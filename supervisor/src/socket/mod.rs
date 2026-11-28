@@ -311,12 +311,10 @@ pub fn spawn_listener(
                         live.fetch_sub(1, Ordering::Relaxed);
                     });
                 }
-                // ponytail: no Supervisor-level process-restart primitive exists in this codebase
-                // to recover into. Fatal accept errors stop the loop; the next change should
-                // decide whether they must crash Supervisor.
+                // Resource exhaustion can clear while the listener stays open.
                 Err(err) => {
-                    error!("control-socket accept failed, listener stopped: {err}");
-                    break;
+                    warn!("control-socket accept failed, retrying: {err}");
+                    tokio::time::sleep(Duration::from_millis(100)).await;
                 }
             }
         }
