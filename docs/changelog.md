@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 
 ## Unreleased
 
+## 0.16.2 - 2026-11-28
+
 9 fixes and 1 addition. No breaking changes.
 
 - Fixed: the screen stays locked when a fingerprint or password check finishes as the machine goes to sleep.
