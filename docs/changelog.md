@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 
 ## Unreleased
 
+8 fixes. No breaking changes.
+
 - Fixed: the screen stays locked when a fingerprint or password check finishes as the machine goes to sleep.
 - Fixed: a notification whose `replaces_id` names another app's notification arrives as a new one instead of overwriting it.
 - Fixed: tray items keep their name and icons if the app fails to answer a property refresh.
