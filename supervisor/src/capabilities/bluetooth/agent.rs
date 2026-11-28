@@ -126,6 +126,9 @@ pub(in crate::capabilities) fn submit(prompts: &PromptSlot, target: &str, secret
 }
 
 /// Takes down a code display for `mac`, if that is what is showing. Returns whether it did.
+// ponytail: a display for `mac` still reserved (`!ready`, awaiting `Alias`) when its pairing ends
+// is left, and goes up afterwards until the next prompt replaces it. Upgrade: drop a matching
+// pending display here too, restoring its `previous`.
 pub(super) fn clear_display(prompts: &PromptSlot, mac: &str) -> bool {
     let mut slot = prompts.lock().expect("mutex poisoned");
     match slot.as_mut() {

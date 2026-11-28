@@ -224,29 +224,31 @@ impl BluetoothController {
         (connected, paired_only, discovered)
     }
 
-    /// Marks `mac` as running `action` until the guard drops, on every return path and on
-    /// cancellation, pushing a rebuild on both edges so the row spins on the click. A later action
-    /// replaces the label, which is how `pair` hands the row to its `connect`; the earlier guard then
-    /// finds its label gone and leaves it.
-    fn mark_busy(&self, mac: &str, action: DeviceAction) -> DropGuard<String, impl FnOnce(String)> {
-        self.busy.lock().expect("mutex poisoned").insert(mac.to_string(), action);
+    /// Marks an action until its guard drops, rebuilding on both edges. Pairing owns the invite
+    /// until BlueZ answers, so other actions cannot replace its label.
+    fn mark_busy(&self, mac: &str, action: DeviceAction) -> Option<DropGuard<String, impl FnOnce(String)>> {
+        let mut busy = self.busy.lock().expect("mutex poisoned");
+        if busy.get(mac) == Some(&DeviceAction::Pairing) {
+            return None;
+        }
+        busy.insert(mac.to_string(), action);
+        drop(busy);
         let _ = self.events.send(BluetoothSignal::DeviceRegistryChanged);
-        DropGuard::new(mac.to_string(), move |mac| {
+        Some(DropGuard::new(mac.to_string(), move |mac| {
             let mut busy = match self.busy.lock() {
                 Ok(g) => g,
                 Err(p) => p.into_inner(),
             };
+            // BlueZ sends no Cancel for a code display. Clear it before admitting another pair.
+            if action == DeviceAction::Pairing && agent::clear_display(&self.prompts, &mac) {
+                let _ = self.events.send(BluetoothSignal::PairingChanged);
+            }
             if busy.get(&mac) == Some(&action) {
                 busy.remove(&mac);
             }
             drop(busy);
             let _ = self.events.send(BluetoothSignal::DeviceRegistryChanged);
-            // A code display has no answer and BlueZ sends no `Cancel` for it, so the pairing call
-            // ending, either way, is what takes it down.
-            if action == DeviceAction::Pairing && agent::clear_display(&self.prompts, &mac) {
-                let _ = self.events.send(BluetoothSignal::PairingChanged);
-            }
-        })
+        }))
     }
 
     /// Whether `mac` may raise a pairing prompt: the adapter is visible, or this Supervisor is
@@ -374,21 +376,28 @@ impl BluetoothController {
     /// for the call; see [`discovery_due`](Self::discovery_due).
     pub async fn pair(&self, mac: &str) {
         let Some((_, device)) = self.resolve_device(mac, "pair") else { return };
-        let busy = self.mark_busy(mac, DeviceAction::Pairing);
+        let Some(busy) = self.mark_busy(mac, DeviceAction::Pairing) else { return };
         self.reconcile_discovery().await;
         // `call_with_flags` skips the connection's call timeout; `PAIR_TIMEOUT` replaces it.
         let call = device.inner().call_with_flags::<_, _, ()>("Pair", Default::default(), &());
-        match tokio::time::timeout(PAIR_TIMEOUT, call).await {
-            Ok(Ok(_)) => self.connect_within(mac, CONNECT_RETRY_WINDOW).await,
-            Ok(Err(err)) => warn!("pair({mac:?}) failed: {err}"),
+        let paired = match tokio::time::timeout(PAIR_TIMEOUT, call).await {
+            Ok(Ok(_)) => true,
+            Ok(Err(err)) => {
+                warn!("pair({mac:?}) failed: {err}");
+                false
+            }
             Err(_) => {
                 warn!("pair({mac:?}) failed: not finished within {}s, cancelling", PAIR_TIMEOUT.as_secs());
                 if let Err(err) = device.cancel_pairing().await {
                     warn!("CancelPairing({mac:?}) failed: {err}");
                 }
+                false
             }
-        }
+        };
         drop(busy);
+        if paired {
+            self.connect_within(mac, CONNECT_RETRY_WINDOW).await;
+        }
         self.reconcile_discovery().await;
     }
 
@@ -405,7 +414,7 @@ impl BluetoothController {
     /// `org.bluez.Error.Failed`.
     async fn connect_within(&self, mac: &str, window: Duration) {
         let Some((_, device)) = self.resolve_device(mac, "connect") else { return };
-        let _busy = self.mark_busy(mac, DeviceAction::Connecting);
+        let Some(_busy) = self.mark_busy(mac, DeviceAction::Connecting) else { return };
         if let Err(err) = device.set_trusted(true).await {
             debug!("failed to set Trusted on {mac:?}: {err}");
         }
@@ -423,7 +432,7 @@ impl BluetoothController {
     /// `bluetooth:disconnect(mac)`.
     pub async fn disconnect(&self, mac: &str) {
         let Some((_, device)) = self.resolve_device(mac, "disconnect") else { return };
-        let _busy = self.mark_busy(mac, DeviceAction::Disconnecting);
+        let Some(_busy) = self.mark_busy(mac, DeviceAction::Disconnecting) else { return };
         if let Err(err) = device.disconnect().await {
             warn!("disconnect({mac:?}) failed: {err}");
         }
@@ -485,13 +494,12 @@ pub(crate) mod tests {
 
         let pairing = controller.mark_busy("AA", DeviceAction::Pairing);
         assert_eq!(running(&controller), Some(DeviceAction::Pairing));
+        drop(pairing);
         let connecting = controller.mark_busy("AA", DeviceAction::Connecting);
         assert_eq!(running(&controller), Some(DeviceAction::Connecting));
 
         drop(connecting);
         assert_eq!(running(&controller), None, "the connect ending clears the row");
-        drop(pairing);
-        assert_eq!(running(&controller), None, "the pair's guard does not resurrect or clear a newer label");
 
         let pushes = std::iter::from_fn(|| receiver.try_recv().ok()).count();
         assert_eq!(pushes, 4, "every edge rebuilds, so the spinner follows each one");
@@ -653,17 +661,22 @@ pub(crate) mod tests {
         assert!(controller.busy.lock().unwrap().is_empty());
     }
 
-    /// Each action runs on its own task, and a waiting `Pair` holds no lock the others need.
     #[tokio::test]
-    async fn a_pending_pair_does_not_hold_up_other_actions() {
+    async fn a_pending_pair_keeps_its_invite_and_display_on_repeat_actions() {
         let (controller, (connects, _), _caller, _served) = with_headset(0, Duration::from_secs(3600)).await;
         let pairing = tokio::spawn({
             let controller = controller.clone();
             async move { controller.pair("AA").await }
         });
         poll_until(|| (controller.busy.lock().unwrap().get("AA") == Some(&DeviceAction::Pairing)).then_some(())).await;
+        *controller.prompts.lock().unwrap() = Some(agent::PendingPrompt::display("AA"));
+        within(controller.pair("AA")).await;
         within(controller.connect("AA")).await;
-        assert_eq!(count(&connects), 1);
+        within(controller.disconnect("AA")).await;
+        assert_eq!(count(&connects), 0);
+        assert!(controller.invited("AA"), "the original Pair still owns the invite on a hidden adapter");
+        assert_eq!(controller.busy.lock().unwrap().get("AA"), Some(&DeviceAction::Pairing));
+        assert!(controller.prompts.lock().unwrap().is_some());
         pairing.abort();
     }
 
