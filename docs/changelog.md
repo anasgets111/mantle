@@ -11,6 +11,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 - Fixed: windows lay out at their configured size before the first frame and skip extra repaints on focus-only configures.
 - Fixed: windows with many rounded clips or effects open with less stutter on NVIDIA.
 - Fixed: large GIFs show their first frame while the rest of the animation decodes in the background.
+- Fixed: rotating box shapes use about 16% less CPU, as before 0.16.0.
 
 ## 0.16.2 - 2026-11-28
 

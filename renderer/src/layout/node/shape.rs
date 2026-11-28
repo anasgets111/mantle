@@ -150,13 +150,13 @@ pub fn boolean(a: &BezPath, b: &BezPath, op: BinaryOp) -> Option<(BezPath, Vec<b
     Some((set.contours().flat_map(|c| c.path.iter()).collect(), set.contours().map(|c| !c.outer).collect()))
 }
 
-/// `path` with each coordinate placed on a box of `size` at the origin.
-fn placed(path: &PathData, shares: &[[f32; 2]], size: (f32, f32)) -> BezPath {
+/// `path` with each coordinate placed on a box of `size`, drawn `scale` times as large from `origin`.
+fn placed(path: &PathData, shares: &[[f32; 2]], size: (f32, f32), origin: (f32, f32), scale: f32) -> BezPath {
     let mut path = path.clone();
     for (n, share) in path.points.iter_mut().zip(shares) {
         *n = place(*n, *share, size);
     }
-    path.bez((0.0, 0.0), 1.0)
+    path.bez(origin, scale)
 }
 
 /// From a box of config px at the origin to one at `rect`, drawn `scale` times as large.
@@ -182,8 +182,12 @@ impl Shape {
         match self {
             Self::Contour { path, shares, scale, .. } => {
                 let size = (rect.width / scale, rect.height / scale);
-                let local = self.holed(rect).map_or_else(|| placed(path, shares, size), |holed| holed.path.clone());
-                to_box(*scale, rect) * local
+                // Placed at `rect` directly: placing at the origin and then moving it cost a 48-cell
+                // rotating repaint 0.14 ms a frame (#202).
+                match self.holed(rect) {
+                    Some(holed) => to_box(*scale, rect) * &holed.path,
+                    None => placed(path, shares, size, (rect.x, rect.y), *scale),
+                }
             }
             Self::Melt(melt) => melt.placed(rect) * melt.traced(rect).path.clone(),
         }
@@ -200,7 +204,7 @@ impl Shape {
         let mut cache = holes.0.borrow_mut();
         let same = |h: &&Rc<Holed>| (h.size.0 - size.0).abs() < 1e-3 && (h.size.1 - size.1).abs() < 1e-3;
         let holed = cache.iter().find(same).cloned();
-        let holed = holed.unwrap_or_else(|| Rc::new(Holed::new(&placed(path, shares, size), size)));
+        let holed = holed.unwrap_or_else(|| Rc::new(Holed::new(&placed(path, shares, size, (0.0, 0.0), 1.0), size)));
         cache.retain(|h| !Rc::ptr_eq(h, &holed));
         cache.insert(0, holed.clone());
         cache.truncate(2);
@@ -576,6 +580,27 @@ pub(crate) fn tail() -> Rc<Shape> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #202. A contour without holes is placed at its box in one pass, as `PathData::bez` places a
+    /// path, not at the origin and then moved: that second pass ran on every repaint of a turning shape.
+    #[test]
+    fn a_contour_without_holes_is_placed_at_its_box_in_one_pass() {
+        let shape = tail();
+        let Shape::Contour { path, shares, .. } = &*shape else { unreachable!() };
+        let rect = LogicalRect { x: 10.3, y: 7.7, width: 96.0, height: 72.0 };
+        let mut direct = path.clone();
+        for (n, share) in direct.points.iter_mut().zip(shares) {
+            *n = place(*n, *share, (rect.width, rect.height));
+        }
+        assert_eq!(shape.bez(rect), direct.bez((rect.x, rect.y), 1.0));
+        // Display scaling places the same outline as moving the one placed at the origin did.
+        let (scaled, size) = (shape.scaled(2.0), (rect.width / 2.0, rect.height / 2.0));
+        let moved = to_box(2.0, rect) * placed(path, shares, size, (0.0, 0.0), 1.0);
+        let new = scaled.bez(rect);
+        assert_eq!(new.elements().len(), moved.elements().len());
+        let (a, b) = (new.bounding_box(), moved.bounding_box());
+        assert!((a.x0 - b.x0).abs() < 1e-3 && (a.y1 - b.y1).abs() < 1e-3 && (new.area() - moved.area()).abs() < 1e-2);
+    }
 
     fn at(w: f32, h: f32) -> LogicalRect {
         LogicalRect { x: 0.0, y: 0.0, width: w, height: h }
