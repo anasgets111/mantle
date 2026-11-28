@@ -37,6 +37,7 @@ impl RendererClient {
                 self.dirty.take();
                 self.last_resolved = None;
                 self.settle_layout();
+                lua::signal::promote_states(self.loader.lua());
                 true
             }
             Err(err) => {
@@ -422,6 +423,22 @@ fn log_applied_surfaces(scene: &Scene, instances: &[SurfaceInstance]) {
 mod tests {
     use super::super::tests::{client_for, instances_for, push, queued_starts, reload, rescue_state, run_startup};
     use super::super::*;
+
+    #[test]
+    fn startup_promotes_states_declared_in_per_output_children() {
+        let (_dir, _, mut client, _) = client_for(
+            r#"return panel { id = "bar", layer = "top", child = function(output)
+                return rect { width = state("w_" .. output, 1), height = 10 }
+            end }"#,
+        );
+
+        assert!(run_startup(&mut client));
+        lua::signal::write_state(
+            client.loader.lua(),
+            &shared::SetState { name: "w_TEST".into(), write: shared::StateWrite::Set(2.into()) },
+        )
+        .unwrap();
+    }
 
     /// ADR-0070 decision 5: polkit has no roster entry or `mantle.polkit`, so only a
     /// `secure_submit` naming it can request the authentication agent.
