@@ -9,6 +9,7 @@
 //! `RendererFrame`/`SupervisorFrame`, which cross a different boundary.
 
 use std::cell::RefCell;
+use std::os::fd::AsFd;
 use std::time::Duration;
 
 use nonstick::{ConversationAdapter, Transaction};
@@ -181,8 +182,13 @@ fn account_verdict(result: nonstick::Result<()>) -> shared::PamOutcome {
 /// Runs `pam_start` via `TransactionBuilder`, then `authenticate` and `account_management`,
 /// relaying every message over stdio (ADR-0381).
 fn run_conversation(username: &str, service: &str) -> shared::PamOutcome {
+    // StdinLock's read-ahead would retain a copy of the secret outside read_frame's scrubbed buffer.
+    let reader = match std::io::stdin().as_fd().try_clone_to_owned() {
+        Ok(fd) => std::fs::File::from(fd),
+        Err(err) => return shared::PamOutcome::StartFailed(format!("could not duplicate worker stdin: {err}")),
+    };
     let conversation = RelayConversation {
-        reader: RefCell::new(std::io::stdin().lock()),
+        reader: RefCell::new(reader),
         writer: RefCell::new(std::io::stdout().lock()),
         hangup: exit_now,
     };
