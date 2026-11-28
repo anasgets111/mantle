@@ -8,10 +8,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 ## Unreleased
 
 - Fixed: the screen stays locked when a fingerprint or password check finishes as the machine goes to sleep.
-- Fixed: a notification replacement ID now matches only notifications sent with the same app name.
+- Fixed: a notification whose `replaces_id` names another app's notification arrives as a new one instead of overwriting it.
 - Fixed: tray items keep their name and icons if the app fails to answer a property refresh.
-- Fixed: tray icons disappear when an app releases their registered bus name while staying connected.
-- Fixed: large image grids no longer spin the renderer while waiting for room in the background decode queue.
+- Fixed: a tray icon goes away when its app releases the bus name it registered under but stays connected, as Qt's `QSystemTrayIcon::hide()` does.
+- Fixed: a grid of more than 64 `image` nodes with `async` or SVG sources no longer keeps a CPU core busy while it loads.
 - Fixed: `mantle set` and `mantle toggle` can update named state declared in per-output children as soon as the shell starts.
 - Fixed: clicking Pair, Connect or Disconnect again while a Bluetooth device is pairing leaves its pairing prompt open.
 - Fixed: `mantle` commands can connect again after a temporary control socket error clears.
