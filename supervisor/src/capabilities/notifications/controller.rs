@@ -487,7 +487,7 @@ impl NotificationsController {
         let (id, incarnation) = {
             let mut state = self.state.lock().expect("mutex poisoned");
             let state = &mut *state;
-            let id = resolve_notification_id(replaces_id, &state.queue, &mut state.next_id);
+            let id = resolve_notification_id(replaces_id, &app_name, &state.queue, &mut state.next_id);
             // The stamp expiry timers compare against replacements ([`find_expiring_entry`]).
             let incarnation = state.next_incarnation;
             state.next_incarnation = state.next_incarnation.wrapping_add(1);
@@ -707,6 +707,31 @@ mod tests {
         assert!(
             server.object_server().interface::<_, NotificationsController>(NOTIFICATIONS_OBJECT_PATH).await.is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn a_different_app_name_gets_a_new_id_and_keeps_the_original_notification() {
+        let (events, sound_tx) = test_channels();
+        let controller = NotificationsController::inert(events, sound_tx);
+        let notify = |app: &str, replaces| {
+            controller.notify(
+                app.into(),
+                replaces,
+                String::new(),
+                app.into(),
+                String::new(),
+                vec![],
+                Hints::default(),
+                0,
+            )
+        };
+
+        let first = notify("mail", 0).await;
+        let second = notify("volume", first).await;
+        assert_ne!(second, first);
+        let feed = controller.snapshot().feed;
+        assert_eq!(feed.len(), 2);
+        assert_eq!((feed[1].id, feed[1].summary.as_str()), (first, "mail"));
     }
 
     /// Also: the live incarnation's expiry retires the entry, drops its timer and pushes state; a

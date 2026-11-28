@@ -40,11 +40,18 @@ pub(super) fn resolve_sound_path(
     client_sound_file.or_else(|| tier_default.map(|tier| sound_name.unwrap_or(tier)))
 }
 
-/// Resolves ids: a `replaces_id` naming a queued notification passes through without consuming an
-/// id (base spec/ADR-0033); anything else allocates monotonically and wraps to `1` (wire `0` means
-/// "new"). An unknown id is not reused, or a later allocation would hand it out a second time.
-pub(super) fn resolve_notification_id(replaces_id: u32, queue: &VecDeque<Notification>, next_id: &mut u32) -> u32 {
-    if replaces_id != 0 && queue.iter().any(|entry| entry.id == replaces_id) {
+/// Resolves ids: a `replaces_id` naming a queued notification from the same app name passes
+/// through without consuming an id (base spec/ADR-0033). Names, not connections, because each
+/// `notify-send -r` call is a new connection. Anything else allocates monotonically and wraps to
+/// `1` (wire `0` means "new"). An unknown id is not reused, or a later allocation would hand it
+/// out a second time.
+pub(super) fn resolve_notification_id(
+    replaces_id: u32,
+    app_name: &str,
+    queue: &VecDeque<Notification>,
+    next_id: &mut u32,
+) -> u32 {
+    if replaces_id != 0 && queue.iter().any(|entry| entry.id == replaces_id && entry.app_name == app_name) {
         return replaces_id;
     }
     let id = *next_id;
@@ -212,24 +219,24 @@ mod tests {
 
         // replaces_id 0 allocates monotonically
         let mut next_id = 1u32;
-        assert_eq!(resolve_notification_id(0, &empty, &mut next_id), 1);
-        assert_eq!(resolve_notification_id(0, &empty, &mut next_id), 2);
+        assert_eq!(resolve_notification_id(0, "app", &empty, &mut next_id), 1);
+        assert_eq!(resolve_notification_id(0, "app", &empty, &mut next_id), 2);
         assert_eq!(next_id, 3);
 
         // a queued replaces_id passes through without bumping the allocator
         let mut next_id = 5u32;
         let queue = VecDeque::from([sample_notification(42, None)]);
-        assert_eq!(resolve_notification_id(42, &queue, &mut next_id), 42);
+        assert_eq!(resolve_notification_id(42, "app", &queue, &mut next_id), 42);
         assert_eq!(next_id, 5, "the allocator must not move for a replaces_id reuse");
 
         // an unknown replaces_id allocates rather than claiming an id the allocator will reach
         let mut next_id = 5u32;
-        assert_eq!(resolve_notification_id(6, &empty, &mut next_id), 5);
-        assert_eq!(resolve_notification_id(0, &empty, &mut next_id), 6);
+        assert_eq!(resolve_notification_id(6, "app", &empty, &mut next_id), 5);
+        assert_eq!(resolve_notification_id(0, "app", &empty, &mut next_id), 6);
 
         // wraps past u32::MAX skipping zero
         let mut next_id = u32::MAX;
-        assert_eq!(resolve_notification_id(0, &empty, &mut next_id), u32::MAX);
+        assert_eq!(resolve_notification_id(0, "app", &empty, &mut next_id), u32::MAX);
         assert_eq!(next_id, 1, "must wrap to 1, never 0 -- 0 is reserved to mean \"new\" on the wire");
     }
 

@@ -7,6 +7,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 
 ## Unreleased
 
+- Fixed: a notification replacement ID now matches only notifications sent with the same app name.
 - Fixed: tray items keep their name and icons if the app fails to answer a property refresh.
 - Fixed: tray icons disappear when an app releases their registered bus name while staying connected.
 - Fixed: large image grids no longer spin the renderer while waiting for room in the background decode queue.
