@@ -9,10 +9,9 @@
 //! Failures are cached as `Failed`, unreadable files included; a *missing* file retries when its
 //! key changes on appearance.
 //!
-//! Decoding is inline by default, or on a worker pool for `async = true` and for an `image`'s SVG
-//! (ADR-0122, ADR-0387). The slot is `Pending` until [`ImageCache::poll`] finds pixels;
-//! [`ImageCache::upload_landed`] uploads them at the next paint's start. Workers decode; only this
-//! canvas-current thread uploads (ADR-0039).
+//! Workers decode `async` images, SVG images, and the rest of a GIF after its inline first frame
+//! (ADR-0122, ADR-0387, ADR-0422). [`ImageCache::poll`] finds pixels and
+//! [`ImageCache::upload_landed`] uploads them at the next paint's start (ADR-0039).
 //! Pool decodes use [`thumbnails`]: read a current thumbnail instead of the file, and leave one
 //! after a full decode for later opens and other cache users.
 //!
@@ -299,6 +298,20 @@ struct Entry {
     text: bool,
     /// A size-only job was queued for a ready slot that lacked its source's size.
     sized: bool,
+    /// A ready first frame can still owe the animation decode.
+    gif_completion: Option<GifCompletion>,
+}
+
+#[derive(PartialEq, Eq)]
+enum GifCompletion {
+    Deferred,
+    Queued,
+}
+
+impl Entry {
+    fn decode_pending(&self) -> bool {
+        matches!(self.slot, Slot::Pending) || self.gif_completion == Some(GifCompletion::Queued)
+    }
 }
 
 /// A queued decode's key, so a late result lands in the right slot, plus its tint and the
@@ -519,8 +532,8 @@ impl ImageCache {
             // A size-only answer (no pixels) arriving at a slot that went Pending again must
             // not land as that slot's pixels nor cancel its real job.
             let size_only = result.1.as_ref().is_ok_and(|decoded| decoded.base.is_empty());
-            let slot = self.entries.get(&result.0).map(|entry| &entry.slot);
-            if size_only && matches!(slot, Some(Slot::Pending)) {
+            let pending = self.entries.get(&result.0).is_some_and(Entry::decode_pending);
+            if size_only && pending {
                 continue;
             }
             // A decode that finished just as its entry was evicted has nowhere to go.
@@ -528,7 +541,7 @@ impl ImageCache {
             // out of the repaint cue, which would otherwise redraw for nothing.
             self.unwant(&result.0);
             let pending = match (self.entries.get_mut(&result.0).map(|entry| &mut entry.slot), &result.1) {
-                (Some(Slot::Pending), _) => true,
+                _ if pending => true,
                 // A size-only job's answer: no pixels, nothing to upload.
                 (Some(Slot::Ready { natural: natural @ None, .. }), Ok(sized)) if sized.natural.is_some() => {
                     *natural = sized.natural;
@@ -572,11 +585,22 @@ impl ImageCache {
     /// the file again.
     pub fn upload_landed(&mut self, canvas: &mut Canvas<OpenGl>) {
         for (key, result) in std::mem::take(&mut self.landed) {
-            if !matches!(self.entries.get(&key).map(|entry| &entry.slot), Some(Slot::Pending)) {
+            let Some(entry) = self.entries.get_mut(&key).filter(|entry| entry.decode_pending()) else {
                 continue;
-            }
+            };
             let text = result.as_ref().is_ok_and(|decoded| decoded.text);
             let slot = upload_or_log(canvas, &key, result);
+            entry.gif_completion = None;
+            if let Slot::Ready { image, bytes, .. } = &entry.slot {
+                // A corrupt later frame leaves the valid opening frame visible.
+                if matches!(slot, Slot::Failed) {
+                    continue;
+                }
+                if let Some(image) = image {
+                    canvas.delete_image(*image);
+                }
+                self.resident_bytes -= *bytes;
+            }
             self.count_animated(&key.path, &slot, true);
             match slot {
                 Slot::Ready { bytes, .. } => {
@@ -598,9 +622,8 @@ impl ImageCache {
     /// The canvas must be current on the sole painting thread (ADR-0039). Static system assets
     /// bypass stat; dynamic paths check [`FileVersion`].
     ///
-    /// `Load::Inline` reads and rasterizes inside the frame, also the Wayland dispatch/config-VM
-    /// thread (ADR-0039). That keeps a wallpaper's first frame whole; tile grids use
-    /// `Load::Background` (ADR-0122).
+    /// `Load::Inline` keeps the first frame whole. For an `image`'s GIF, only frame zero is
+    /// decoded here, and a worker decodes the animation.
     pub fn image(&mut self, canvas: &mut Canvas<OpenGl>, request: &ImageRequest, load: Load) -> Option<ImageId> {
         self.sync_fonts();
         let (vector, tint) = (is_vector(request.path), request.tint);
@@ -608,6 +631,12 @@ impl ImageCache {
         self.tick += 1;
         if let Some(cached) = self.entries.get_mut(&key) {
             cached.last_hit = self.tick;
+            if cached.gif_completion == Some(GifCompletion::Deferred)
+                && self.queue_image(&key, request)
+                && let Some(entry) = self.entries.get_mut(&key)
+            {
+                entry.gif_completion = Some(GifCompletion::Queued);
+            }
             return self.showing(canvas, &key, request.clock);
         }
         if vector {
@@ -624,51 +653,53 @@ impl ImageCache {
                 entry.last_hit = self.tick;
             }
         }
-        match load {
-            Load::Inline => {
-                // Counted against the same ceiling the workers wait on, but never waiting for it:
-                // this is the dispatch thread (ADR-0187). Nothing is queued, so nothing can be
-                // evicted mid-decode and the request is still wanted by definition.
-                let decoded = decode(
-                    &key,
-                    tint,
-                    None,
-                    Charge::Immediate(&self.pool.budget),
-                    &|| true,
-                    self.animation_bytes(),
-                    &self.fonts,
-                );
-                let text = decoded.as_ref().is_ok_and(|decoded| decoded.text);
-                let slot = upload_or_log(canvas, &key, decoded);
-                self.insert(key.clone(), slot).text = text;
-                self.showing(canvas, &key, request.clock)
+        if load == Load::Background {
+            if self.queue_image(&key, request) {
+                self.insert(key, Slot::Pending);
             }
-            Load::Background => {
-                // Marked wanted before the send: see `admit`.
-                if !self.admit(&key) {
-                    return None;
-                }
-                match self.pool.try_send(Job {
-                    fonts: self.fonts.clone(),
-                    key: key.clone(),
-                    tint,
-                    wants_size: request.wants_size,
-                    size_only: false,
-                    animation_bytes: self.animation_bytes(),
-                }) {
-                    Ok(()) => {
-                        self.insert(key, Slot::Pending);
-                    }
-                    Err(Refused::Full) => {
-                        // The set has room but the queue does not, which the workers will clear.
-                        // No slot again, so this owes the same repaint the ceiling above does.
-                        self.unwant(&key);
-                        self.deferred = Some(Instant::now());
-                    }
-                    Err(Refused::Disconnected) => unreachable!("workers outlive the cache that owns their pool"),
-                }
-                None
+            return None;
+        }
+
+        let first_gif_frame = request.clock.is_some() && self.pool.workers > 0 && is_gif(request.path);
+        // Charged against the pool's budget without waiting for it on the dispatch thread.
+        let decoded = decode(
+            &key,
+            tint,
+            None,
+            Charge::Immediate(&self.pool.budget),
+            &|| true,
+            if first_gif_frame { 0 } else { self.animation_bytes() },
+            &self.fonts,
+        );
+        let text = decoded.as_ref().is_ok_and(|decoded| decoded.text);
+        let slot = upload_or_log(canvas, &key, decoded);
+        let completion = (first_gif_frame && matches!(slot, Slot::Ready { .. }))
+            .then(|| if self.queue_image(&key, request) { GifCompletion::Queued } else { GifCompletion::Deferred });
+        let entry = self.insert(key.clone(), slot);
+        entry.text = text;
+        entry.gif_completion = completion;
+        self.showing(canvas, &key, request.clock)
+    }
+
+    fn queue_image(&mut self, key: &CacheKey, request: &ImageRequest) -> bool {
+        if !self.admit(key) {
+            return false;
+        }
+        match self.pool.try_send(Job {
+            fonts: self.fonts.clone(),
+            key: key.clone(),
+            tint: request.tint,
+            wants_size: request.wants_size,
+            size_only: false,
+            animation_bytes: self.animation_bytes(),
+        }) {
+            Ok(()) => true,
+            Err(Refused::Full) => {
+                self.unwant(key);
+                self.deferred = Some(Instant::now());
+                false
             }
+            Err(Refused::Disconnected) => unreachable!("workers outlive the cache that owns their pool"),
         }
     }
 

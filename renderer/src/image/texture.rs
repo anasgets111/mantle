@@ -437,6 +437,48 @@ pub(in crate::image) mod tests {
         &mut cache.clocks.get_mut(&NodeId::test(node)).unwrap()[0]
     }
 
+    #[test]
+    fn an_inline_gif_shows_its_first_frame_while_the_rest_decodes() {
+        use super::super::animation::tests::gif_fixture;
+        use super::super::{ImageRequest, Load};
+        use crate::layout::paint::{init_headless_egl, text_painter};
+        use gif::DisposalMethod::Keep;
+
+        let Some(egl) = init_headless_egl(8, 8) else { return };
+        let shaping = crate::text::shaping::ShapingHandle::spawn();
+        let Some(mut painter) = text_painter(&egl, &shaping, 8, 8) else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let red = [255, 0, 0, 255];
+        let path = gif_fixture(
+            dir.path(),
+            "opening.gif",
+            (2, 2),
+            &[((0, 0, 2, 2), red, Keep), ((0, 0, 2, 2), [0, 0, 255, 255], Keep)],
+        );
+        let mut cache = ImageCache::new();
+        let canvas = painter.canvas_mut();
+        let request = ImageRequest { clock: Some((NodeId::test(1), false)), ..ImageRequest::mask(&path, (2, 2)) };
+        let first = cache.image(canvas, &request, Load::Inline).unwrap();
+        let key = cache.key_for(&request);
+        assert!(matches!(cache.entries[&key].slot, Slot::Ready { image: Some(id), anim: None, .. } if id == first));
+        assert_eq!(cache.loaded(&request), Some(super::super::Loaded::Ready(Some((2, 2)))));
+        let mut rect = femtovg::Path::new();
+        rect.rect(0.0, 0.0, 2.0, 2.0);
+        canvas.fill_path(&rect, &femtovg::Paint::image(first, 0.0, 0.0, 2.0, 2.0, 0.0, 1.0));
+        canvas.flush();
+        assert_eq!(canvas.screenshot().unwrap()[(1_u32, 1_u32)], femtovg::rgb::RGBA8::new(255, 0, 0, 255));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while cache.poll().is_empty() {
+            assert!(Instant::now() < deadline, "the full decode never landed");
+            std::thread::yield_now();
+        }
+        cache.upload_landed(canvas);
+        let Slot::Ready { anim: Some(anim), .. } = &cache.entries[&key].slot else { panic!("the animation was lost") };
+        assert_eq!(anim.base, red.repeat(4));
+        assert_eq!(anim.deltas.len(), 1);
+        assert!(canvas.image_size(first).is_err(), "the preview texture was freed");
+    }
+
     /// `image.playing` is each node's: its own texture and frame, a paused one owing no repaint;
     /// a dissolve's two files keep two clocks; a scrolled-out node frees its texture but keeps its
     /// time, also across a resize; a node gone from every tree frees all; past the budget a node

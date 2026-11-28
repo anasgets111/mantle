@@ -49,7 +49,7 @@ impl ImageCache {
     /// skip the walk when the lists and the node set are unchanged since the last one.
     pub fn trim<'a>(&mut self, pinned: impl FnOnce() -> Vec<ImageRequest<'a>>) {
         let over = self.resident_bytes > self.texture_budget;
-        let pending = self.entries.values().any(|entry| matches!(entry.slot, Slot::Pending));
+        let pending = self.entries.values().any(Entry::decode_pending);
         if !over && !pending && !self.clocks.values().flatten().any(|own| own.texture.is_some()) {
             return;
         }
@@ -77,7 +77,7 @@ impl ImageCache {
             .entries
             .iter()
             .filter(|(key, entry)| {
-                matches!(entry.slot, Slot::Pending) && entry.last_hit <= self.paint_start && !asked.contains(*key)
+                entry.decode_pending() && entry.last_hit <= self.paint_start && !asked.contains(*key)
             })
             .map(|(key, _)| key.clone())
             .collect::<Vec<_>>();
@@ -158,7 +158,10 @@ impl ImageCache {
             Slot::Failed => self.failed_total += 1,
             Slot::Pending => {}
         }
-        self.entries.entry(key).insert_entry(Entry { slot, last_hit: self.tick, text: false, sized: false }).into_mut()
+        self.entries
+            .entry(key)
+            .insert_entry(Entry { slot, last_hit: self.tick, text: false, sized: false, gif_completion: None })
+            .into_mut()
     }
 
     /// Drops one entry, queues its texture for [`ImageCache::release_evicted`], and subtracts its
@@ -169,6 +172,11 @@ impl ImageCache {
                 self.versions.forget(&key.path);
             }
             self.count_animated(&key.path, &entry.slot, false);
+            // A decode for an evicted slot owes a repaint even if it was cancelled before it ran.
+            if entry.decode_pending() {
+                self.unwant(key);
+                self.cancelled.push(key.path.clone());
+            }
             match &entry.slot {
                 Slot::Ready { image, bytes, .. } => {
                     self.evicted.extend(*image);
@@ -176,15 +184,7 @@ impl ImageCache {
                     self.freed = true;
                     self.resident_bytes -= *bytes;
                 }
-                // Its decode is still queued or running; stop it being spent on a slot that has
-                // just gone away. Say so: a surface may be showing a `retain` cover while it waits
-                // for exactly this file, and cancelling in silence leaves it waiting for a result
-                // no worker will ever send (ADR-0185).
-                Slot::Pending => {
-                    self.unwant(key);
-                    self.cancelled.push(key.path.clone());
-                }
-                Slot::Failed => {}
+                Slot::Pending | Slot::Failed => {}
             }
         }
     }

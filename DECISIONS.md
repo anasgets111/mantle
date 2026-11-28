@@ -9613,3 +9613,12 @@ upload brought attachment time down to 6 ms. Allocate scratch targets with GLES3
 and clear them through a framebuffer so even pooled padding starts transparent. Mantle owns the
 native texture names and frees them with their femtovg images. Keep the old upload path for assets
 that supply pixels.
+
+## 0422. An inline GIF presents frame zero before its animation finishes decoding
+
+A full-screen GIF held the renderer for 178–187 ms at first paint. With `async = true`, the
+surface committed in 35–36 ms but could show an empty image. For inline `image` GIFs, decode and
+upload frame zero on the paint thread and queue the full animation in the existing pool. Playback
+starts when the deltas arrive. This decodes frame zero twice and can hold it longer on a cold
+load, but the first paint already has the right pixels. A later decode error leaves that frame
+visible. Keep explicit `async = true` fully asynchronous.

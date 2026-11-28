@@ -10,6 +10,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 - Fixed: rotating text inside rounded clips uses less CPU.
 - Fixed: windows lay out at their configured size before the first frame and skip extra repaints on focus-only configures.
 - Fixed: windows with many rounded clips or effects open with less stutter on NVIDIA.
+- Fixed: large GIFs show their first frame while the rest of the animation decodes in the background.
 
 ## 0.16.2 - 2026-11-28
 

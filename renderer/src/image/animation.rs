@@ -208,6 +208,9 @@ fn assemble(
         if base.is_none() {
             base = Some(extract(&canvas, whole)?.0);
             delays.push(delay);
+            if budget == 0 {
+                break;
+            }
             continue;
         }
         // A frame that changes nothing keeps its delay and costs no pixels; scaling the canvas for it would be work for nothing.
