@@ -9622,3 +9622,14 @@ upload frame zero on the paint thread and queue the full animation in the existi
 starts when the deltas arrive. This decodes frame zero twice and can hold it longer on a cold
 load, but the first paint already has the right pixels. A later decode error leaves that frame
 visible. Keep explicit `async = true` fully asynchronous.
+
+## 0423. A toplevel's configure queues its paint for after the next resolve
+
+A window instance resolves at the first output's size until its first configure. The configure
+handler used to paint at once with that layout, so a 1040×640 window on a 3440×1440 output showed a
+3440-wide layout clipped to its buffer. The correct frame came on the next turn, and its cold paint
+held the frame callback for 153–156 ms. Now the handler records the size and marks the surface
+stale, and the main turn resolves and then paints. A configure that repeats the current size only
+publishes toplevel state. On the RTX 3080 the first buffer moved from 29–31 ms to 46–50 ms after the
+toggle, but the first correctly laid-out buffer moved from 187–188 ms to 46–50 ms. Rejected:
+resolving inside the configure handler, which runs once per configure instead of once per turn.
