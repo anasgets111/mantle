@@ -97,14 +97,13 @@ impl DictFields for Props {
 
 /// Every SNI property in one `GetAll` round trip, or with `text_only` the three a title or tooltip
 /// signal can change as concurrent `Get`s, skipping the icon pixmaps (a failed one is left out).
-/// `NewStatus` takes the full read. An item that refuses reads as all defaults.
-async fn get_props(item: &StatusNotifierItemProxy<'static>, text_only: bool) -> Props {
+/// `NewStatus` takes the full read.
+async fn get_props(item: &StatusNotifierItemProxy<'static>, text_only: bool) -> zbus::Result<Props> {
     let proxy = item.inner();
     if !text_only {
-        return get_all(proxy).await.unwrap_or_else(|err| {
-            debug!("property read failed for {}: {err}", proxy.destination());
-            Props::default()
-        });
+        return get_all(proxy)
+            .await
+            .inspect_err(|err| debug!("property read failed for {}: {err}", proxy.destination()));
     }
     /// Its value, or the type's default when mistyped; `None` when the read failed.
     fn sent<T: Default>(name: &str, read: zbus::Result<Option<T>>, item: &zbus::names::BusName) -> Option<T> {
@@ -113,18 +112,19 @@ async fn get_props(item: &StatusNotifierItemProxy<'static>, text_only: bool) -> 
     let (id, title, tool_tip) =
         futures_util::join!(get_property(proxy, "Id"), get_property(proxy, "Title"), get_property(proxy, "ToolTip"));
     let item = proxy.destination();
-    Props {
+    Ok(Props {
         id: sent("Id", id, item),
         title: sent("Title", title, item),
         tool_tip: sent("ToolTip", tool_tip, item),
         ..Props::default()
-    }
+    })
 }
 
 /// Reads every property `tray.items` needs except `menu`, which uses the caller's bound proxy via
 /// [`super::menu::fetch_menu_via`]. A missing property falls back to its empty/default value. `previous` is the
 /// item this refresh replaces; pixels it already spooled are not encoded again. With `text_only` it reads just
 /// the text properties and keeps the rest of `previous`, including any text property whose read failed.
+/// If the full read fails, all properties keep their previous values.
 pub(super) async fn fetch_tray_item_base(
     item: &StatusNotifierItemProxy<'static>,
     unique_name: &OwnedUniqueName,
@@ -132,7 +132,13 @@ pub(super) async fn fetch_tray_item_base(
     previous: &TrayItem,
     text_only: bool,
 ) -> TrayItem {
-    let mut all = get_props(item, text_only).await;
+    let Ok(mut all) = get_props(item, text_only).await else {
+        let mut kept = TrayItem { menu: None, ..previous.clone() };
+        if kept.id.is_empty() {
+            kept.id = item_id(unique_name.as_str(), object_path.as_str());
+        }
+        return kept;
+    };
     let (got_name, got_tooltip) = (all.id.is_some() && all.title.is_some(), all.tool_tip.is_some());
     // Every string below is whatever application owns this item; cap each on the way in
     // (`MAX_TRAY_TEXT_BYTES`) rather than trusting SNI, which bounds none of them.
@@ -335,6 +341,29 @@ mod tests {
         let item = bind_item(&connection, &destination, &untitled).await.unwrap();
         let next = fetch_tray_item_base(&item, &unique_name, &untitled, &previous, true).await;
         assert_eq!(next.name, "kept", "a failed Title read keeps the name, though Id answered");
+    }
+
+    #[tokio::test]
+    async fn a_failed_full_refetch_keeps_the_item_properties() {
+        use super::super::proxies::bind_item;
+        use super::super::watcher::tests::StubStatusNotifierItem;
+        use crate::capabilities::test_support::{p2p_pair_serving, within};
+
+        let (connection, _peer) =
+            p2p_pair_serving(|peer| peer.serve_at("/StatusNotifierItem", StubStatusNotifierItem)).await;
+        let destination = zbus::names::OwnedBusName::try_from(":1.5").unwrap();
+        let path = OwnedObjectPath::try_from("/Missing").unwrap();
+        let item = bind_item(&connection, &destination, &path).await.unwrap();
+        let previous = TrayItem {
+            id: "1.5/Missing".into(),
+            name: "kept".into(),
+            icon_path: Some("/spool/kept.png".into()),
+            pixmap_digests: [Some(42), None, None],
+            ..TrayItem::default()
+        };
+        let unique = OwnedUniqueName::try_from(":1.5").unwrap();
+        let next = within(fetch_tray_item_base(&item, &unique, &path, &previous, false)).await;
+        assert_eq!(next, previous);
     }
 
     #[tokio::test]
