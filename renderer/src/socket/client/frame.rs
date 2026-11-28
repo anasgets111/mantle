@@ -21,6 +21,8 @@ pub enum FrameOutcome {
     Inject { id: u64, inject: Inject },
     /// A successful `Reevaluate`, which may change the surface set (`crate::wayland::App::apply_pending`).
     ApplyPending,
+    /// The focused password must follow the new polkit request even without a layout pass.
+    PolkitRequestChanged,
     /// Icons now resolve to other files under unchanged display lists.
     IconThemeChanged,
 }
@@ -45,8 +47,19 @@ impl RendererClient {
     pub fn handle_frame(&mut self, frame: SupervisorFrame) -> FrameOutcome {
         match frame {
             SupervisorFrame::StateSnapshot(snapshot) => {
+                let mut polkit_changed = false;
+                if snapshot.capability == "polkit" {
+                    let id = snapshot.payload["request_id"].as_str().filter(|id| !id.is_empty());
+                    if id != self.polkit_request_id.as_deref() {
+                        self.polkit_request_id = id.map(str::to_owned);
+                        polkit_changed = true;
+                    }
+                }
                 if let Err(err) = self.apply_state_snapshot(snapshot) {
                     warn!("failed to convert a pushed StateSnapshot to a Lua value: {err}");
+                }
+                if polkit_changed {
+                    return FrameOutcome::PolkitRequestChanged;
                 }
             }
             SupervisorFrame::Reevaluate => {

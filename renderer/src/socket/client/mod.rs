@@ -90,6 +90,7 @@ pub struct RendererClient {
     screens_handle: CapabilityHandle,
     /// `screens_handle`'s JSON mirror for [`Self::set_screens`] change detection.
     screens_payload: serde_json::Value,
+    pub(crate) polkit_request_id: Option<String>,
     /// `rescue_handle`'s mirror for [`Self::set_rescue_state`] no-op detection.
     rescue_state: (bool, String),
     /// The rescue is `applied_output`'s own apply failure, so a re-resolve that applies clears it.
@@ -186,6 +187,7 @@ impl RendererClient {
             rescue_handle: namespace.rescue,
             screens_handle: namespace.screens,
             screens_payload: namespace.screens_payload,
+            polkit_request_id: None,
             // Matches `lua::namespace::build`'s initial rescue signal.
             rescue_state: (false, String::new()),
             rescue_is_applied_output: false,

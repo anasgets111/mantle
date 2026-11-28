@@ -822,6 +822,7 @@
 ---@field message string The action's prompt, e.g. `"Authentication is required to ..."`, in `en_US`: the locale the agent registers with.
 ---@field messages PamNotice[] The helper's info and error lines, as on `mantle.lock`.
 ---@field prompt? PamPrompt The helper's pending question, as on `mantle.lock`. `nil` until the first submit starts it.
+---@field request_id string Current request ID. The renderer binds password input to it automatically. Changes with the challenge or selected identity and is empty while inactive.
 
 ---@class BatteryState
 ---`mantle.battery`'s payload. Without a system battery, `present = false`; peripherals may remain.

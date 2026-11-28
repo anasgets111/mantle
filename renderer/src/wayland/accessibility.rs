@@ -206,7 +206,8 @@ impl App {
                                 .as_ref()
                                 .filter(|field| &field.surface_id == id)
                                 .filter(|field| {
-                                    input::keyboard::secure_target_at(root, field.id) == Some(&field.target)
+                                    input::keyboard::secure_target_at(root, field.id)
+                                        .is_some_and(|target| field.matches_target(target))
                                 })
                                 .map(|field| field.id)
                         })

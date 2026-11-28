@@ -173,6 +173,7 @@ pub fn run(
             match app.client.handle_frame(frame) {
                 FrameOutcome::Handled => {}
                 FrameOutcome::ApplyPending => app.apply_pending(&qh, None),
+                FrameOutcome::PolkitRequestChanged => app.prune_secure_focus_after_resolve(),
                 FrameOutcome::IconThemeChanged => {
                     app.mark_surfaces_stale_where(crate::layout::paint::DisplayList::draws_an_icon)
                 }

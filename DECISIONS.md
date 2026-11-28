@@ -9590,3 +9590,16 @@ scratch targets per dashed border until the frame flushes, about 640 MiB for ten
 (`ponytail:`). Rejected: stroking the border's centre line at each edge's width, which spilled past
 the silhouette at unequal corners and painted translucent corners twice. With `taper_*`, each dash
 tapers on its own until #176.
+
+## 0420. A polkit password is bound to the request it was typed for by an engine-stamped id
+
+A polkit password answered whichever challenge was open when its `SecureSubmit` reached the
+Supervisor, so a challenge cancelled and replaced between Enter and arrival, while the user typed,
+or by an identity switch, let the password approve a request the user never read. The Supervisor
+now publishes `PolkitState.request_id`, rotated per challenge and per `select_identity`, and refuses
+a submit whose id is missing or stale before PAM starts or hears it. The Renderer stamps the current
+id when it focuses a polkit field and re-focuses the field when a snapshot brings a new id, which
+scrubs anything typed. Unlike `bluetooth/pair` and `network/vpn_secret`, whose configs pass the
+request in `name`, polkit configs change nothing: their static `secure_submit` also starts the
+agent. Rejected: requiring `name = polkit.request_id`, which would refuse every existing config's
+scene.

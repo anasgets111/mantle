@@ -17,7 +17,7 @@ pub(super) fn secure_on_cancel(tree: &layout::ResolvedNode, field: &FocusedField
         }
         if node.id == field.id
             && let Some(node::PaintStyle::TextField { target: Some(found), .. }) = &node.paint
-            && found == &field.target
+            && field.matches_target(found)
         {
             return match node.properties.get("on_cancel") {
                 Some(Value::Function(f)) => Some(f.clone()),
@@ -104,7 +104,8 @@ fn follow_mask(focus: &mut SecureFocus, masked: bool) -> bool {
 fn focus_on_enter(scope: &[(&str, &layout::ResolvedNode)], current: Option<&FocusedField>) -> Option<FocusedField> {
     let still_declared = |field: &&FocusedField| {
         scope.iter().any(|(id, tree)| {
-            *id == field.surface_id && super::focus::secure_target_at(tree, field.id) == Some(&field.target)
+            *id == field.surface_id
+                && super::focus::secure_target_at(tree, field.id).is_some_and(|target| field.matches_target(target))
         })
     };
     if let Some(current) = current.filter(still_declared) {
@@ -155,7 +156,14 @@ impl App {
     /// Every write to `focused_secure_submit` in this file, funnelled so [`retarget_secure_submit`]
     /// enforces the buffer's lifetime; assigning the field directly anywhere else reopens the leak
     /// that function closes.
-    pub(in crate::wayland) fn focus_secure_submit(&mut self, next: Option<FocusedField>) {
+    pub(in crate::wayland) fn focus_secure_submit(&mut self, mut next: Option<FocusedField>) {
+        // ponytail: input between a polkit id change and the frame that shows the new request is
+        // bound to the new request. Upgrade: hold polkit input until the prompt presents it.
+        if let Some(field) = &mut next
+            && field.target.capability == "polkit"
+        {
+            field.target.name.clone_from(&self.client.polkit_request_id);
+        }
         if self.focused_secure_submit.as_deref() != next.as_ref() {
             self.repeating = None;
         }
@@ -242,15 +250,17 @@ impl App {
     }
 
     pub(in crate::wayland) fn prune_secure_focus_after_resolve(&mut self) {
-        let stale = self.focused_secure_submit.as_ref().is_some_and(|field| {
-            self.client
+        if let Some(field) = self.focused_secure_submit.as_deref() {
+            let declared = self
+                .client
                 .scene()
                 .surface(&field.surface_id)
-                .and_then(|tree| super::focus::secure_target_at(tree, field.id))
-                != Some(&field.target)
-        });
-        if stale {
-            self.focus_secure_submit(None);
+                .and_then(|tree| super::focus::secure_target_at(tree, field.id));
+            if !declared.is_some_and(|target| field.matches_target(target)) {
+                self.focus_secure_submit(None);
+            } else if field.target.capability == "polkit" && field.target.name != self.client.polkit_request_id {
+                self.focus_secure_submit(Some(field.clone()));
+            }
         }
         self.follow_secure_mask();
     }
@@ -670,6 +680,23 @@ mod tests {
         app.apply_key(&key(keysym, Some(utf8)), false, Some(1));
     }
 
+    fn push_polkit_request(app: &mut App, request_id: &str) {
+        use crate::socket::client::FrameOutcome;
+
+        let state = shared::state::polkit::PolkitState {
+            active: !request_id.is_empty(),
+            request_id: request_id.into(),
+            ..Default::default()
+        };
+        let frame = shared::SupervisorFrame::StateSnapshot(shared::StateSnapshot {
+            capability: "polkit".into(),
+            revision: 0,
+            payload: serde_json::to_value(state).unwrap(),
+        });
+        assert_eq!(app.client.handle_frame(frame), FrameOutcome::PolkitRequestChanged);
+        app.prune_secure_focus_after_resolve();
+    }
+
     #[test]
     fn enter_sends_the_typed_bytes_to_the_supervisor_once_and_none_to_lua() {
         let (mut app, _dir) =
@@ -677,6 +704,7 @@ mod tests {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         app.outbound_tx = tx;
         app.generation_id = 9;
+        push_polkit_request(&mut app, "1");
         arm(&mut app);
         for text in ["p", "w", "x"] {
             press(&mut app, Keysym::a, text);
@@ -687,13 +715,31 @@ mod tests {
         let Ok(RendererFrame::SecureSubmit(submit)) = rx.try_recv() else { panic!("Enter queued no SecureSubmit") };
         assert_eq!(
             (submit.generation_id, submit.capability, submit.action.as_str(), submit.name.as_deref()),
-            (9, shared::Capability::Polkit, "authenticate", None)
+            (9, shared::Capability::Polkit, "authenticate", Some("1"))
         );
         assert!(submit.secret == b"pw", "the frame must carry exactly what was typed, less the erased key");
         assert!(app.focused_secure_submit.as_ref().is_some_and(|f| f.buffer.is_empty()), "armed and scrubbed");
         press(&mut app, Keysym::Return, "\r");
         assert!(rx.try_recv().is_err(), "an Enter on the emptied field sends nothing");
         assert!(app.lua_log().is_empty(), "no key of a secure field reaches on_key");
+    }
+
+    #[test]
+    fn a_polkit_push_scrubs_and_rearms_a_static_field_without_layout() {
+        let (mut app, _dir) =
+            prompt_app(r#"textfield { secure_submit = { capability = "polkit", action = "authenticate" } }"#);
+        while app.client.re_resolve_if_dirty() {}
+        push_polkit_request(&mut app, "1");
+        arm(&mut app);
+        for (id, expected) in [("2", Some("2")), ("", None)] {
+            press(&mut app, Keysym::a, "a");
+            assert!(!app.focused_secure_submit.as_ref().unwrap().buffer.is_empty());
+            push_polkit_request(&mut app, id);
+            assert!(!app.client.re_resolve_if_dirty());
+            let focus = app.focused_secure_submit.as_ref().unwrap();
+            assert!(focus.buffer.is_empty());
+            assert_eq!(focus.target.name.as_deref(), expected);
+        }
     }
 
     #[test]

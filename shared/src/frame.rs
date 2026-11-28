@@ -282,7 +282,7 @@ pub struct SecureSubmit {
     #[zeroize(skip)]
     pub capability: Capability,
     pub action: String,
-    /// Public lookup key. Secret Service attributes are not encrypted.
+    /// Public lookup key or request ID. Secret Service attributes are not encrypted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(deserialize_with = "secure_buffer::deserialize_secret")]

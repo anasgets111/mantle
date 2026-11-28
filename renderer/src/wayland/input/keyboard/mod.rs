@@ -117,6 +117,12 @@ pub(in crate::wayland) struct FocusedField {
     pub(in crate::wayland) target: node::SecureSubmitTarget,
 }
 
+impl FocusedField {
+    pub(in crate::wayland) fn matches_target(&self, declared: &node::SecureSubmitTarget) -> bool {
+        self.target.matches_declared(declared)
+    }
+}
+
 /// One key event's action for a focused `secure_submit`; borrow the SCTK `KeyEvent` text, avoiding
 /// another allocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

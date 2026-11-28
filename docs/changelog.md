@@ -7,7 +7,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 
 ## Unreleased
 
-8 fixes. No breaking changes.
+9 fixes and 1 addition. No breaking changes.
 
 - Fixed: the screen stays locked when a fingerprint or password check finishes as the machine goes to sleep.
 - Fixed: a notification whose `replaces_id` names another app's notification arrives as a new one instead of overwriting it.
@@ -17,6 +17,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 - Fixed: `mantle set` and `mantle toggle` can update named state declared in per-output children as soon as the shell starts.
 - Fixed: clicking Pair, Connect or Disconnect again while a Bluetooth device is pairing leaves its pairing prompt open.
 - Fixed: `mantle` commands can connect again after a temporary control socket error clears.
+- Fixed: a polkit password typed for a request that was cancelled or replaced, or before you switched identity, is dropped instead of approving the next request.
+- Added: `mantle.polkit.request_id`, the open polkit request's id. It changes with each request and identity switch.
 
 ## 0.16.1 - 2026-11-27
 

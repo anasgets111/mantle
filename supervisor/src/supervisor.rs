@@ -201,7 +201,9 @@ impl Supervisor {
         let generation_id = submit.generation_id;
         match (submit.capability, submit.action.as_str(), submit.name.take()) {
             // ADR-0028, ADR-0114.
-            (Capability::Polkit, "authenticate", None) => self.begin_polkit_authentication(secret, generation_id),
+            (Capability::Polkit, "authenticate", name) => {
+                self.begin_polkit_authentication(name.as_deref(), secret, generation_id);
+            }
             // ADR-0029: empty secret means open network; non-empty is the WPA-PSK password.
             (Capability::Network, "connect", None) => self.capabilities.connect_prompted(generation_id, secret),
             (Capability::Network, "vpn_secret", name) => {
@@ -234,14 +236,19 @@ impl Supervisor {
 
     /// Answers the polkit helper's prompt, starting the helper on the first submit; `secret` is
     /// scrubbed on refusal here and by the conversation otherwise.
-    fn begin_polkit_authentication(&mut self, secret: shared::Zeroizing<Vec<u8>>, generation_id: u32) {
+    fn begin_polkit_authentication(
+        &mut self,
+        request_id: Option<&str>,
+        secret: shared::Zeroizing<Vec<u8>>,
+        generation_id: u32,
+    ) {
         let events = self.polkit_events_tx.clone();
         let start = move |serial, uid, cookie| pam_worker::start_polkit_conversation(uid, cookie, serial, events);
-        if self.polkit.submit(secret, start) {
+        if self.polkit.submit(request_id, secret, start) {
             self.push_polkit_state();
         } else {
             warn!(
-                "generation {generation_id}'s secure_submit(polkit, authenticate) arrived with no challenge on screen, or with an answer already with PAM; dropping"
+                "generation {generation_id}'s secure_submit(polkit, authenticate) named no current challenge or PAM is already busy; dropping"
             );
         }
     }

@@ -202,6 +202,16 @@ pub struct SecureSubmitTarget {
     pub name: Option<String>,
 }
 
+impl SecureSubmitTarget {
+    /// Whether a field focused for `self` is still the one `declared` in the scene. Focus stamps
+    /// polkit's request id into `name` (`App::focus_secure_submit`); a polkit declaration has none.
+    pub fn matches_declared(&self, declared: &Self) -> bool {
+        self.capability == declared.capability
+            && self.action == declared.action
+            && (declared.capability == "polkit" || self.name == declared.name)
+    }
+}
+
 spelled!(SecureSubmitTarget => r#"{ capability: string, action: string, name?: string, [string]: "no such property" }"#);
 
 /// `secure_submit` is optional because an unread mask is unreadable from Lua, and it
@@ -343,6 +353,8 @@ mod tests {
             (r#"{ capability = "secrets", action = "store" }"#, false),
             (r#"{ capability = "secrets", action = "store", name = "\n" }"#, false),
             (r#"{ capability = "lock", action = "authenticate", name = "mail" }"#, false),
+            (r#"{ capability = "polkit", action = "authenticate", name = "1" }"#, false),
+            (r#"{ capability = "polkit", action = "authenticate" }"#, true),
             (r#"{ capability = "bluetooth", action = "pair", name = "1/00:11:22:33:44:55" }"#, true),
             (r#"{ capability = "bluetooth", action = "pair" }"#, false),
             (r#"{ capability = "bluetooth", action = "pair", name = "\n" }"#, false),

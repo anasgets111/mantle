@@ -70,8 +70,13 @@ impl PolkitController {
             let _ = reply.send(Err(AgentError::Cancelled));
             return false;
         }
+        let Some(request_id) = super::next_request_id() else {
+            let _ = reply.send(Err(AgentError::Cancelled));
+            return false;
+        };
         self.state = PolkitState {
             active: true,
+            request_id,
             message: call.message,
             action_id: call.action_id,
             icon_name: call.icon_name,
@@ -101,13 +106,17 @@ impl PolkitController {
 
     /// `secure_submit(polkit, authenticate)`. The first submit starts the helper and holds the
     /// answer for its prompt; closing a helper that waits on a prompt fails PAM, so none runs
-    /// before anything is typed. Refused with no challenge or while an answer is with PAM.
+    /// before anything is typed. Refuses stale request IDs and answers while PAM is busy.
     pub fn submit(
         &mut self,
+        request_id: Option<&str>,
         secret: shared::Zeroizing<Vec<u8>>,
         start: impl FnOnce(u64, u32, String) -> Conversation,
     ) -> bool {
         let Some(pending) = self.pending.as_mut() else { return false };
+        if request_id != Some(self.state.request_id.as_str()) {
+            return false;
+        }
         let (uid, cookie) = (self.state.identity, pending.cookie.clone());
         pending.dialogue.submit(&mut self.state, secret, |serial| start(serial, uid, cookie))
     }
@@ -124,7 +133,9 @@ impl PolkitController {
             warn!("select_identity({uid}) names no identity challenge {:?} offered; ignoring it", pending.cookie);
             return false;
         }
+        let Some(request_id) = super::next_request_id() else { return false };
         pending.dialogue.stop(&mut self.state);
+        self.state.request_id = request_id;
         self.state.identity = uid;
         self.state.error.clear();
         true
@@ -223,6 +234,7 @@ mod tests {
         let select = |uid: u32| envelope(shared::Capability::Polkit, "select_identity", vec![uid.into()]);
         assert!(!dispatch(&mut c, &select(1000)), "already the identity");
         assert!(!c.select_identity(4000), "not offered");
+        let old_request = c.snapshot().request_id;
         let mut old = None;
         assert!(submit(&mut c, &mut old));
         let old = old.unwrap();
@@ -236,7 +248,9 @@ mod tests {
         let late = shared::PamMessage::Outcome(shared::PamOutcome::Success);
         assert!(matches!(c.hear(old, late), Answer::Stale));
         let mut started = None;
-        c.submit(shared::Zeroizing::new(b"x".to_vec()), |serial, uid, _| {
+        let secret = || shared::Zeroizing::new(b"x".to_vec());
+        assert!(!c.submit(Some(&old_request), secret(), |_, _, _| panic!("old identity's answer")));
+        c.submit(Some(&state.request_id), secret(), |serial, uid, _| {
             started = Some((serial, uid));
             Conversation::detached().0
         });
@@ -254,9 +268,26 @@ mod tests {
         assert!(first.try_recv().is_err(), "the first is still waiting on the user");
     }
 
+    #[test]
+    fn a_submit_for_a_cancelled_challenge_does_not_answer_its_replacement() {
+        let mut c = PolkitController::default();
+        let _a = begun(&mut c, "a");
+        let old_request = c.snapshot().request_id;
+        assert!(c.cancel(Some("a")));
+        let _b = begun(&mut c, "b");
+        let before = c.snapshot();
+        let secret = || shared::Zeroizing::new(b"late".to_vec());
+        for id in [None, Some(old_request.as_str())] {
+            assert!(!c.submit(id, secret(), |_, _, _| panic!("replacement's helper started")));
+            assert_eq!(c.snapshot(), before);
+        }
+        assert!(c.submit(Some(&before.request_id), secret(), |_, _, _| Conversation::detached().0));
+    }
+
     /// Submits `secret`, recording the serial a started helper got.
     fn submit(c: &mut PolkitController, started: &mut Option<u64>) -> bool {
-        c.submit(shared::Zeroizing::new(b"hunter2".to_vec()), |serial, uid, cookie| {
+        let request_id = c.snapshot().request_id;
+        c.submit(Some(&request_id), shared::Zeroizing::new(b"hunter2".to_vec()), |serial, uid, cookie| {
             assert_eq!((uid, cookie.as_str()), (1000, "a"));
             *started = Some(serial);
             Conversation::detached().0

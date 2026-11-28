@@ -581,7 +581,7 @@ impl App {
                         list.iter().position(|control| {
                             control.focus.surface_id == field.surface_id
                                 && control.focus.id == field.id
-                                && control.masked.as_ref() == Some(&field.target)
+                                && control.masked.as_ref().is_some_and(|target| field.matches_target(target))
                         })
                     })
                 });
@@ -852,6 +852,30 @@ mod tests {
             dispatch_tab(&list, current.as_ref(), false, |_| panic!("the focused lone field keeps Tab")),
             Some(false)
         );
+    }
+
+    /// Tab finds a focused polkit field by its node although focus stamped the request id.
+    #[test]
+    fn tab_from_a_stamped_polkit_field_moves_on_from_that_field() {
+        let field = r#"textfield { width = 100, height = 20,
+            secure_submit = { capability = "polkit", action = "authenticate" } }"#;
+        let (mut app, _dir) = App::test_app(&format!(
+            r#"return panel {{ id = "prompt", layer = "top", output = "active", width = 200, height = 80,
+                child = column {{ children = {{ {field}, {field} }} }} }}"#
+        ));
+        app.keyboard_focus = Some("prompt".to_string());
+        app.client.polkit_request_id = Some("1".to_string());
+        let list = app.scoped_controls(&app.keyboard_focus_scope());
+        let [first, last] = &list[..] else { panic!("two fields") };
+        let (first_id, last) = (first.focus.id, last.clone());
+        app.focus_secure_submit(Some(FocusedField {
+            surface_id: last.focus.surface_id,
+            id: last.focus.id,
+            target: last.masked.unwrap(),
+        }));
+        assert!(app.apply_tab_key(&super::super::tests::key(Keysym::Tab, Some("\t"))));
+        let focus = app.focused_secure_submit.as_deref().unwrap();
+        assert_eq!((focus.id, focus.target.name.as_deref()), (first_id, Some("1")));
     }
 
     #[test]

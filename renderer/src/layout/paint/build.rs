@@ -603,7 +603,7 @@ fn draw_for(node: &ResolvedNode, rect: LogicalRect, scale: f32, opacity: f32, fo
                     FieldFocus::Masked { id, target: focused, filled, revealed }
                         if *filled > 0
                             && *id == node_id
-                            && target.as_ref().is_some_and(|declared| declared == *focused) =>
+                            && target.as_ref().is_some_and(|declared| focused.matches_declared(declared)) =>
                     {
                         // ponytail: revealed text is ordinary display text (PAM's `echo` says it may be
                         // seen), so it is copied into this list, the shaping caches and the frame unscrubbed;
@@ -1859,6 +1859,23 @@ mod tests {
         ] {
             assert_eq!(drawn_text(&build(&tree, 1.0, focus.as_ref())), vec!["password".to_string()], "{what}");
         }
+    }
+
+    /// Focus carries polkit's request id; the scene declares the field without one.
+    #[test]
+    fn a_polkit_field_draws_the_mask_for_a_focus_stamped_with_its_request() {
+        let lua = Lua::new();
+        let src = r##"return panel { id = "bar", width = 200, height = 40,
+            child = textfield { width = "fill", height = 28,
+                secure_submit = { capability = "polkit", action = "authenticate" } } }"##;
+        let tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
+        let target = node::SecureSubmitTarget {
+            capability: "polkit".to_string(),
+            action: "authenticate".to_string(),
+            name: Some("1".to_string()),
+        };
+        let focus = FieldFocus::Masked { id: tree.children[0].id, target: &target, filled: 3, revealed: None };
+        assert_eq!(drawn_text(&build(&tree, 1.0, Some(&focus))), vec!["•••".to_string()]);
     }
 
     /// The count is all paint ever gets (see [`FieldFocus`]), so there is no path by which a

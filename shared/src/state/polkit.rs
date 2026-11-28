@@ -10,6 +10,8 @@ use super::conversation::{PamNotice, PamPrompt};
 pub struct PolkitState {
     /// polkitd is waiting for the user to authenticate.
     pub active: bool,
+    /// Current request ID. The renderer binds password input to it automatically. Changes with the challenge or selected identity and is empty while inactive.
+    pub request_id: String,
     /// The action's prompt, e.g. `"Authentication is required to ..."`, in `en_US`: the locale the
     /// agent registers with.
     pub message: String,
