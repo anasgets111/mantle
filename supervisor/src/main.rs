@@ -494,9 +494,7 @@ async fn run_supervisor(
                 }
             }
             _ = tokio::time::sleep_until(supervisor.respawn_at.unwrap_or_else(std::time::Instant::now).into()), if supervisor.respawn_at.is_some() => {
-                if supervisor.respawn_renderer().await {
-                    break;
-                }
+                supervisor.respawn_renderer().await;
             }
             Some(_) = memory::tick_sampler(&mut memory_sampler) => {
                 memory::log_sample(

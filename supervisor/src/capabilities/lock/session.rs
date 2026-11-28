@@ -925,7 +925,7 @@ mod tests {
         supervisor.request_lock();
         assert_eq!(supervisor.next_lock_deadline(), None);
         supervisor.renderer = renderer(&fake);
-        assert!(!supervisor.respawn_renderer().await);
+        supervisor.respawn_renderer().await;
         guard.track(&supervisor.authoritative.child);
         let mut frames = up(&mut supervisor);
         assert_eq!(sent(&mut frames), [(true, 1)]);
@@ -959,7 +959,7 @@ mod tests {
         let (mut supervisor, _started, _open) = booted(&bus, dir.path()).await;
         let mut guard = ChildGuard::default();
         supervisor.renderer = Renderer::new(make_fake_renderer(dir.path()), dir.path(), dir.path(), None, 0, None);
-        assert!(!supervisor.respawn_renderer().await);
+        supervisor.respawn_renderer().await;
         guard.track(&supervisor.authoritative.child);
         drop(up(&mut supervisor));
         supervisor.request_lock();

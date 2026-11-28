@@ -338,7 +338,8 @@ impl Supervisor {
             error!("{reason}, so a replacement renderer cannot help; shutting down");
             return true;
         }
-        self.respawn_renderer().await
+        self.respawn_renderer().await;
+        false
     }
 
     /// Kills `generation_id`'s Renderer group, hung up on and still running (`kill_after_hangup`),
@@ -361,14 +362,14 @@ impl Supervisor {
         Some(nix::unistd::Pid::from_raw(pid as i32))
     }
 
-    /// Spawns the replacement unless the brake defers it to `respawn_at` (ADR-0058 decision 3); `true` stops the loop.
-    pub(crate) async fn respawn_renderer(&mut self) -> bool {
+    /// Spawns the replacement unless the brake defers it to `respawn_at` (ADR-0058 decision 3).
+    pub(crate) async fn respawn_renderer(&mut self) {
         if !self.restart_brake.allow(std::time::Instant::now()) {
             warn!(
                 "{RESTART_LIMIT} renderers died within {RESTART_WINDOW:?}; respawning in {RESTART_COOLDOWN:?} (ADR-0058 decision 3)"
             );
             self.respawn_at = Some(std::time::Instant::now() + RESTART_COOLDOWN);
-            return false;
+            return;
         }
         self.respawn_at = None;
         let replacement_generation_id = self.next_generation_id;
@@ -400,14 +401,12 @@ impl Supervisor {
                     let _ = reaped_tx.send(());
                 });
                 // Registration replays every `last_snapshots` entry via `hydrate`.
-                false
             }
             Err(err) => {
                 // A package upgrade or `just swap` can leave the binary briefly unexecutable.
                 // ponytail: retries forever, so a never-executable binary leaves a headless session; cap the count.
                 error!("could not spawn a replacement renderer: {err}; retrying in {RESTART_COOLDOWN:?}");
                 self.respawn_at = Some(std::time::Instant::now() + RESTART_COOLDOWN);
-                false
             }
         }
     }
@@ -714,7 +713,7 @@ pub(crate) mod tests {
             .unwrap();
 
         supervisor.renderer_departed = true;
-        assert!(!supervisor.respawn_renderer().await);
+        supervisor.respawn_renderer().await;
         guard.track(&supervisor.authoritative.child);
         let p1 = nix::unistd::Pid::from_raw(supervisor.authoritative.child.id().unwrap() as i32);
         assert_eq!(supervisor.authoritative.generation_id, 1);
@@ -744,7 +743,7 @@ pub(crate) mod tests {
         assert_eq!(supervisor.authoritative.generation_id, 2);
         assert!(!supervisor.registry.take_protocol_refusal(2), "the record is taken once");
 
-        assert!(!supervisor.respawn_renderer().await);
+        supervisor.respawn_renderer().await;
         guard.track(&supervisor.authoritative.child);
         assert_eq!(supervisor.authoritative.generation_id, 3);
 
@@ -765,7 +764,7 @@ pub(crate) mod tests {
         assert_eq!(supervisor.hung_up_group(0), None, "a reaped generation is never signalled");
 
         supervisor.renderer = Renderer::new(make_fake_renderer(dir.path()), dir.path(), dir.path(), None, 0, None);
-        assert!(!supervisor.respawn_renderer().await);
+        supervisor.respawn_renderer().await;
         guard.track(&supervisor.authoritative.child);
         assert_eq!(supervisor.hung_up_group(0), None, "a departed generation's request is stale");
 
@@ -785,23 +784,23 @@ pub(crate) mod tests {
 
         supervisor.renderer = Renderer::new(dir.path().join("missing-renderer"), dir.path(), dir.path(), None, 0, None);
         let before_fail = std::time::Instant::now();
-        assert!(!supervisor.respawn_renderer().await);
+        supervisor.respawn_renderer().await;
         assert_eq!(supervisor.authoritative.generation_id, 0);
         assert!(supervisor.respawn_at.is_some_and(|at| at > before_fail));
 
         // Recovery clears respawn_at (gen 1 was consumed by the failed attempt); the 4th trips the brake.
         supervisor.renderer = Renderer::new(fake, dir.path(), dir.path(), None, 0, None);
-        assert!(!supervisor.respawn_renderer().await);
+        supervisor.respawn_renderer().await;
         guard.track(&supervisor.authoritative.child);
         assert_eq!(supervisor.authoritative.generation_id, 2);
         assert!(supervisor.respawn_at.is_none());
 
-        assert!(!supervisor.respawn_renderer().await);
+        supervisor.respawn_renderer().await;
         guard.track(&supervisor.authoritative.child);
         assert_eq!(supervisor.authoritative.generation_id, 3);
 
         let before_brake = std::time::Instant::now();
-        assert!(!supervisor.respawn_renderer().await);
+        supervisor.respawn_renderer().await;
         assert_eq!(supervisor.authoritative.generation_id, 3, "brake must defer before spawning");
         assert!(supervisor.respawn_at.is_some_and(|at| at > before_brake));
 
