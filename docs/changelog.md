@@ -7,6 +7,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 
 ## Unreleased
 
+- Fixed: tray icons disappear when an app releases their registered bus name while staying connected.
 - Fixed: large image grids no longer spin the renderer while waiting for room in the background decode queue.
 - Fixed: `mantle set` and `mantle toggle` can update named state declared in per-output children as soon as the shell starts.
 

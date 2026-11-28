@@ -147,19 +147,22 @@ pub(super) async fn register_item(
         }
     }
 
-    // TOCTOU guard: the property/GetLayout awaits can outlive the connection, while
-    // NameOwnerChanged only removes entries that already exist. Check liveness immediately before
-    // insertion, with no await after it. Best-effort failures proceed; this narrows, not
-    // eliminates, the race.
+    // A departure during hydration can arrive before insertion. Check the registered name still
+    // points to this connection just before inserting.
     if let Ok(dbus_proxy) = zbus::fdo::DBusProxy::new(connection).await {
-        match dbus_proxy.name_has_owner(BusName::from(unique_name.clone())).await {
-            Ok(false) => {
-                cleanup_item_icons(&tray_item);
-                return RegisterOutcome::Failed(format!("{unique_name} disconnected during registration"));
-            }
+        let name = item.inner().destination().clone();
+        let still_owned = match name {
+            BusName::WellKnown(_) => dbus_proxy.get_name_owner(name).await.map(|owner| owner == unique_name),
+            BusName::Unique(_) => dbus_proxy.name_has_owner(name).await,
+        };
+        match still_owned {
             Ok(true) => {}
+            Ok(false) | Err(zbus::fdo::Error::NameHasNoOwner(_)) => {
+                cleanup_item_icons(&tray_item);
+                return RegisterOutcome::Failed(format!("{destination} lost its owner during registration"));
+            }
             Err(err) => {
-                debug!("pre-insert liveness check for {unique_name} failed (proceeding anyway): {err}")
+                debug!("pre-insert liveness check for {destination} failed (proceeding anyway): {err}")
             }
         }
     }
@@ -401,7 +404,7 @@ fn spawn_menu_signal_forwarder(
     })
 }
 
-/// Removes entries whose unique name drops off the bus (`new_owner` empty). SNI has no
+/// Removes entries when their connection leaves the bus or releases the registered name. SNI has no
 /// `UnregisterStatusNotifierItem` signal, so this one global subscription supplies liveness
 /// (ADR-0031). `connection` emits `StatusNotifierItemUnregistered` for other hosts on the bus;
 /// Mantle's own tray reads this registry instead.
@@ -414,13 +417,24 @@ pub(super) fn spawn_name_owner_changed_forwarder(
     tokio::spawn(async move {
         while let Some(signal) = stream.next().await {
             let Ok(args) = signal.args() else { continue };
-            let dropped_name = args.name.to_string();
+            let dropped_name = args.name.as_str();
+            let departed_owner = args.old_owner.as_ref().map(|owner| owner.as_str());
+            // ponytail: `name_departures` reports only names left unowned, so a well-known name
+            // handed straight to a queued owner keeps its old row. SNI names carry the PID, so no
+            // second owner queues for one. Upgrade: subscribe to every owner change here.
+            let departed = |unique_name: &str, destination: &str| {
+                unique_name == dropped_name || (destination == dropped_name && Some(unique_name) == departed_owner)
+            };
 
             let (removed, admit) = {
                 let mut guard = registry.lock().expect("mutex poisoned");
-                guard.waiting.retain(|w| w.unique_name.as_str() != dropped_name);
-                let removed: Vec<(ItemKey, ItemEntry)> =
-                    guard.items.extract_if(|(unique_name, _), _| unique_name.as_str() == dropped_name).collect();
+                guard.waiting.retain(|w| !departed(w.unique_name.as_str(), w.destination.as_str()));
+                let removed: Vec<(ItemKey, ItemEntry)> = guard
+                    .items
+                    .extract_if(|(unique_name, _), entry| {
+                        departed(unique_name.as_str(), entry.item.inner().destination().as_str())
+                    })
+                    .collect();
                 let admit = !removed.is_empty()
                     && !guard.admitting
                     && guard.items.len() < MAX_ITEMS
@@ -700,6 +714,45 @@ pub(super) mod tests {
 
         crate::capabilities::test_support::within(pushed.recv()).await.expect("the forwarder announces the removal");
         assert!(registry.lock().unwrap().items.is_empty());
+    }
+
+    #[tokio::test]
+    async fn releasing_a_well_known_name_removes_its_tray_item() {
+        use super::super::registration::resolve_registration;
+        use super::super::watcher::tests::StubStatusNotifierItem;
+        use crate::capabilities::test_support::{private_bus, within};
+
+        let bus = private_bus().await;
+        let app = bus.builder().serve_at("/StatusNotifierItem", StubStatusNotifierItem).unwrap().build().await.unwrap();
+        let name = "org.example.Item";
+        app.request_name(name).await.unwrap();
+        app.request_name("org.example.Other").await.unwrap();
+        let other =
+            bus.builder().serve_at("/StatusNotifierItem", StubStatusNotifierItem).unwrap().build().await.unwrap();
+        other.request_name("org.example.Item2").await.unwrap();
+        let host = bus.connection().await;
+        let dbus = zbus::fdo::DBusProxy::new(&host).await.unwrap();
+        let departures = crate::capabilities::name_departures(&dbus, "test").await.unwrap();
+        let registry = ItemRegistry::default();
+        let (events, mut pushed) = tokio::sync::mpsc::unbounded_channel();
+        for registered in [name, "org.example.Item2"] {
+            let resolved = resolve_registration(&host, registered, None).await.unwrap();
+            assert_eq!(register_item(&host, &registry, &events, resolved, true).await, RegisterOutcome::Registered);
+            assert_eq!(pushed.try_recv(), Ok(()));
+        }
+        spawn_name_owner_changed_forwarder(host.clone(), departures, registry.clone(), events);
+
+        // A name the app never registered under goes first; only the other app's item may leave.
+        assert!(app.release_name("org.example.Other").await.unwrap());
+        assert!(other.release_name("org.example.Item2").await.unwrap());
+        within(pushed.recv()).await.expect("the forwarder announces removal");
+        let left: Vec<String> = ordered_items(&registry).into_iter().map(|item| item.id).collect();
+        assert_eq!(left, [item_id(app.unique_name().unwrap().as_str(), "/StatusNotifierItem")]);
+
+        assert!(app.release_name(name).await.unwrap());
+        within(pushed.recv()).await.expect("the forwarder announces removal");
+        assert!(ordered_items(&registry).is_empty());
+        assert!(dbus.name_has_owner(BusName::from(app.unique_name().unwrap().clone())).await.unwrap());
     }
 
     /// Qt names `/NO_DBUSMENU` until the app sets a menu, then sends `NewMenu`.
