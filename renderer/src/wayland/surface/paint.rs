@@ -259,7 +259,6 @@ impl App {
     pub(super) fn paint_surface(&mut self, index: usize) {
         if let Some(drawn) = self.draw_surface(index, false) {
             self.swap_surface(index, drawn);
-            self.trim_images();
         }
     }
 
@@ -583,7 +582,7 @@ impl App {
         true
     }
 
-    fn trim_images(&mut self) {
+    pub(super) fn trim_images(&mut self) {
         // Images absent from every current list are idle (ADR-0123); queue eviction for the next
         // paint.
         let surfaces = &self.surfaces;
@@ -700,18 +699,15 @@ impl App {
             }
         }
         // A reload's surfaces swap back to back, so their commits leave together (#116).
-        let batched = !batch.is_empty();
         for (index, drawn) in batch {
             self.swap_surface(index, drawn);
             if self.exit {
                 return;
             }
         }
-        if batched {
-            self.trim_images();
-        }
         // Once per repaint rather than per surface: each call walks every surface's list.
         if self.surfaces_drawn != drawn {
+            self.trim_images();
             self.sync_captures();
         }
     }

@@ -563,6 +563,7 @@ impl App {
         }
 
         self.paint_surface(index);
+        self.trim_images();
         self.sync_captures();
     }
 

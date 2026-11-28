@@ -12,6 +12,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 - Fixed: windows with many rounded clips or effects open with less stutter on NVIDIA.
 - Fixed: large GIFs show their first frame while the rest of the animation decodes in the background.
 - Fixed: rotating box shapes use about 16% less CPU, as before 0.16.0.
+- Fixed: several animating windows with a playing GIF paint about 10% more frames per second.
 
 ## 0.16.2 - 2026-11-28
 
