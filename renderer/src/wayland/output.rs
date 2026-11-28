@@ -321,7 +321,7 @@ impl CompositorHandler for App {
     ) {
     }
 
-    /// A frame callback `App::paint_surface` requested because that surface's tree was mid-tween
+    /// A frame callback `App::paint_surface` requested for animation or an immediate image retry
     /// (ADR-0145). Only this surface ticks: another output's callback would otherwise advance and
     /// repaint it faster than its own output refreshes.
     fn frame(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, surface: &wl_surface::WlSurface, _time: u32) {

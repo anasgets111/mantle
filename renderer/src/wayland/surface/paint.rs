@@ -515,15 +515,9 @@ impl App {
         if !self.make_surface_current(egl_surface, &surface_id) {
             return;
         }
+        self.request_paint_frame(index, animating, deferred);
         let Some(egl) = self.egl.as_ref() else { return };
         let timing = crate::layout::scene::timing_on();
-
-        // Before the swap, which is the commit it has to precede. Requested only while a tween is
-        // running, so an idle shell arms nothing and the loop's timeout-free poll stays that way
-        // (ADR-0124, ADR-0130 decision 3).
-        if animating {
-            self.surfaces[index].request_frame(&self.queue_handle);
-        }
         if let Some(surface) = self.surfaces[index].role.wl_surface() {
             self.surfaces[index].scale.set_destination(logical);
             if !self.surfaces[index].scale.fractional() && surface.version() >= 3 {
@@ -565,6 +559,14 @@ impl App {
         self.surfaces[index].stale = next_stale(owed, self.surfaces[index].stale, deferred);
         self.surfaces[index].dirty = false;
         self.surfaces_drawn += 1;
+    }
+
+    /// Request before the swap commits. An already-due retry needs a compositor frame to pace it
+    /// (ADR-0185). A future image deadline wakes the poll loop on its own (ADR-0233).
+    fn request_paint_frame(&mut self, index: usize, animating: bool, deferred: Option<Instant>) {
+        if animating || deferred.is_some_and(|due| due <= Instant::now()) {
+            self.surfaces[index].request_frame(&self.queue_handle);
+        }
     }
 
     /// Makes `egl_surface` current unless it already is; a failure is fatal (`self.exit`).
@@ -747,6 +749,25 @@ mod tests {
         app.finish_reload();
         queue.roundtrip(&mut app).unwrap();
         assert!(destroyed() && app.surfaces.len() == 1);
+    }
+
+    #[test]
+    fn an_immediate_image_retry_waits_for_a_frame_callback() {
+        let (mut app, _dir) =
+            App::test_app(r#"return window { id = "win", child = rect { width = 10, height = 10 } }"#);
+        let now = Instant::now();
+        let future = now + Duration::from_secs(60);
+        app.surfaces[0].map_state = MapState::Mapped;
+        app.surfaces[0].stale = Some(future);
+
+        app.request_paint_frame(0, false, Some(future));
+        assert!(!app.surfaces[0].frame_pending);
+        assert_eq!(app.next_stale_deadline(), Some(future));
+
+        app.surfaces[0].stale = Some(now);
+        app.request_paint_frame(0, false, Some(now));
+        assert!(app.surfaces[0].frame_pending);
+        assert_eq!(app.next_stale_deadline(), None);
     }
 
     /// ADR-0258. An animation's next-frame deadline outlives a paint that did not owe it: that paint's
