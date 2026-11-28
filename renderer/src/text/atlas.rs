@@ -367,7 +367,7 @@ impl TextPainter {
     pub fn layer(&self, surface: &str, command: &DrawCmd) -> Option<((Vec<ImageId>, ImageId), bool)> {
         self.layers
             .iter()
-            .find(|(on, kept, ..)| on == surface && kept == command)
+            .find(|(on, kept, ..)| on == surface && kept.same_layer(command))
             .map(|(_, _, images, clamped, _)| (images.clone(), *clamped))
     }
 
@@ -379,7 +379,7 @@ impl TextPainter {
         images: (Vec<ImageId>, ImageId),
         clamped: bool,
     ) -> Vec<(ImageId, (usize, usize))> {
-        let old = self.layers.iter().position(|(on, kept, ..)| on == surface && kept == command);
+        let old = self.layers.iter().position(|(on, kept, ..)| on == surface && kept.same_layer(command));
         let old = old.map(|at| self.layers.swap_remove(at));
         self.layers.push((surface.to_owned(), command.clone(), images, clamped, self.paints));
         self.pooled(old.into_iter().flat_map(|(.., (casts, content), _, _)| casts.into_iter().chain([content])))

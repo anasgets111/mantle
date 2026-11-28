@@ -166,9 +166,11 @@ pub fn execute(
     (walk.drawn, walk.split)
 }
 
-/// Whether `layer` is in `commands`, at any depth.
+/// Whether `commands` still use `layer`, at any depth.
 fn holds(commands: &[DrawCmd], layer: &DrawCmd) -> bool {
-    commands.iter().any(|command| command == layer || command.draw.nested().is_some_and(|nested| holds(nested, layer)))
+    commands
+        .iter()
+        .any(|command| command.same_layer(layer) || command.draw.nested().is_some_and(|nested| holds(nested, layer)))
 }
 
 /// Flushes, then queues a fill so the next flush opens on a program switch (ADR-0256). Zero area,
@@ -1647,29 +1649,60 @@ pub(crate) mod tests {
     /// A turning run keeps one raster: a second angle composites the image the first drew.
     #[test]
     fn rotating_text_reuses_its_raster() {
-        let Some(instance) = init_headless_egl(100, 100) else { return };
+        let Some(instance) = init_headless_egl(120, 96) else { return };
         let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 100, 100) else { return };
-        let mut kept = |turn: u32| {
+        let Some(mut painter) = text_painter(&instance, &shaping, 120, 96) else { return };
+        let list = |turn: u32, zoom: f32| {
             let src = format!(
-                r##"return panel {{ id = "bar", width = 100, height = 100, padding = 30, child = rect {{ width = 40,
-                height = 40, rotate = {turn}, children = {{ text {{ content = "4", font_size = 20 }} }} }} }}"##
+                r##"return panel {{ id = "bar", width = 120, height = 96, child = rect {{ width = 120,
+                height = 96, radius = 12, clip = "rounded", children = {{ text {{ width = 120, height = 96,
+                content = "Wide label", font_size = 20, text_align = "center", rotate = {turn}, scale = {zoom} }} }} }} }}"##
             );
-            let root = resolved_surface(&Lua::new(), &src, LogicalSize { width: 100.0, height: 100.0 });
-            paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
-            fn text(commands: &[DrawCmd]) -> Option<&DrawCmd> {
-                commands.iter().find_map(|c| match c.draw {
-                    Draw::Text { .. } => Some(c),
-                    _ => c.draw.nested().and_then(text),
-                })
-            }
-            let list = build(&root, 1.0, None);
-            let command = text(&list.commands).expect("a text run");
-            (painter.layer("test", command).map(|(_, image)| image), painter.census().2)
+            let root = resolved_surface(&Lua::new(), &src, LogicalSize { width: 120.0, height: 96.0 });
+            build(&root, 1.0, None)
         };
-        let (first, layers) = kept(10);
-        assert!(first.is_some() && layers == 1, "one raster kept: {layers}");
-        assert_eq!(kept(25), (first, 1), "the new angle composites the same image");
+        fn text(commands: &[DrawCmd]) -> Option<&DrawCmd> {
+            commands.iter().find_map(|c| match c.draw {
+                Draw::Text { .. } => Some(c),
+                _ => c.draw.nested().and_then(text),
+            })
+        }
+        let (first, next) = (list(10, 1.0), list(25, 1.0));
+        let (first_text, next_text) = (text(&first.commands).unwrap(), text(&next.commands).unwrap());
+        assert_ne!(first_text.clip, next_text.clip, "the rounded cell clips each angle differently");
+        let paint = |painter: &mut TextPainter, list: &DisplayList, surface: &str| {
+            execute(
+                surface,
+                painter,
+                &mut ImageCache::new(),
+                &mut CaptureCache::default(),
+                list,
+                1.0,
+                (120.0, 96.0),
+                &[PhysicalRect { x0: 0, x1: 120, y0: 0, y1: 96 }],
+                None,
+            );
+        };
+        paint(&mut painter, &first, "test");
+        let ((_, image), _) = painter.layer("test", first_text).expect("one raster kept");
+        // A retired texture can be reused by the scratch pool and hide a redraw.
+        let retired = painter.prune_surface_layers("test", |kept| holds(&next.commands, kept));
+        assert_eq!(retired.len(), 0, "the new clip must keep the text raster");
+        paint(&mut painter, &next, "test");
+        assert_eq!(painter.layer("test", next_text).map(|((_, id), _)| id), Some(image));
+        assert_eq!(painter.census().2, 1);
+
+        let zoomed = list(25, 1.5);
+        let zoomed_text = text(&zoomed.commands).unwrap();
+        assert_ne!(zoomed_text.clip, next_text.clip);
+        paint(&mut painter, &next, "other");
+        let ((_, other), _) = painter.layer("other", next_text).unwrap();
+        paint(&mut painter, &zoomed, "test");
+        let ((_, replacement), _) = painter.layer("test", zoomed_text).unwrap();
+        assert_ne!(replacement, image, "a different raster scale needs a new texture");
+        assert_eq!(painter.layer("other", next_text).map(|((_, id), _)| id), Some(other));
+        assert_eq!(painter.census().2, 2, "replacing one raster leaves the other surface's raster");
+
         // Any new face can fill a box the raster holds (#55).
         shaping.set_chain(&["sans-serif".into()], &[]);
         painter.sync();

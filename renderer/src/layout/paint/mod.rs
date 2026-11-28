@@ -221,6 +221,15 @@ pub struct DrawCmd {
     pub draw: Draw,
 }
 
+impl DrawCmd {
+    /// Upright text rasters are clipped when composited. Other layers bake in the clip.
+    pub(crate) fn same_layer(&self, other: &Self) -> bool {
+        self.rect == other.rect
+            && (self.clip == other.clip || matches!(self.draw, Draw::Text { .. }))
+            && self.draw == other.draw
+    }
+}
+
 /// One `capture` node as `DisplayList::capture_nodes` reports it: identity plus everything
 /// `wayland::App::sync_captures` paces a source by. No `fit`/`alpha`/`box_px`: those are draw
 /// concerns the registry never reads.
