@@ -226,9 +226,9 @@ it.
 | Reload debounce | 200 ms after the last file event | The watcher | A burst of saves reloads once |
 | Respawn brake | 3 Renderer deaths within 60 s | The Supervisor | The next respawn waits 30 s |
 
-Not budgeted: an evaluation's top level, input handlers (`on_click`, `on_drag`, `on_wheel`,
-`on_drop`, `on_hover`, `on_link`, textfield callbacks, `on_close_request`, `on_dismiss`), `process.run` callbacks,
-`palette` callbacks and idle callbacks. A slow one stalls every surface until it returns.
+The CPU budget exempts an evaluation's top level, `process.run`, `palette` and idle callbacks, and
+input handlers (`on_press`, `on_click`, `on_drag`, `on_wheel`, `on_drop`, `on_hover`, `on_link`, `on_key`,
+`on_key_release`, `on_escape`, textfield callbacks, `on_close_request`, `on_dismiss`). Each can stall every surface.
 
 Keep maps cheap. Build lookup tables once at the top level, which has no budget, and do only an
 index and a format inside the map:
