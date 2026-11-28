@@ -9044,6 +9044,13 @@ sleep waits, within the same 3 s, for its first `CanLock`. Every generation send
 its startup evaluation or apply fails, and an owed relock answers the wait without a second lock
 frame. Rejected: keeping the last `true`, since a lock sent before the replacement connects is
 dropped and a config that dropped its lock would be asked for one.
+Amended 2026-11-28: a sleep stops both lock PAM conversations before logind hears the lock is
+ready, and none starts until `PrepareForSleep(false)`, even for a lock taken during the sleep;
+resume starts them for a held lock. A scan or password answer landing after the delay was released
+could otherwise unlock a sleeping machine, for example a fingerprint reader in the power button
+that reads the press which suspends. Stopping SIGTERMs the worker while its stdin is open, so the
+module dies instead of failing and `pam_faillock` counts nothing; the fingerprint stack has no
+`authfail`. Rejected: letting PAM run until resume.
 
 ## 0386. SVG draw cost is counted from the parsed tree and refused past 2^28 weighted pixel writes
 

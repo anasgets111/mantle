@@ -14,13 +14,18 @@ use crate::capabilities::idle::inhibit::{INHIBIT_WHO, Login1ManagerProxy};
 /// Longest a suspend waits for the lock, under logind's default `InhibitDelayMaxSec` of 5 s.
 pub const LOCK_BEFORE_SLEEP: Duration = Duration::from_secs(3);
 
+pub enum SleepEvent {
+    Prepare(oneshot::Sender<()>),
+    Resume,
+}
+
 /// Takes a delay, then answers each `PrepareForSleep`. Sleep sends `main.rs` a lock request and
 /// closes the delay when it answers or `bound` passes; resume takes a fresh delay. A refused first
 /// delay is logged once and never retried: sleep still asks for the lock, which may then land only
 /// on resume.
 pub async fn delay_sleep_until_locked(
     system_bus: zbus::Connection,
-    lock_requests: UnboundedSender<oneshot::Sender<()>>,
+    events: UnboundedSender<SleepEvent>,
     bound: Duration,
 ) {
     let manager = match Login1ManagerProxy::new(&system_bus).await {
@@ -33,16 +38,22 @@ pub async fn delay_sleep_until_locked(
     };
     let mut delay = take_delay(&manager).await;
     let retake = delay.is_some();
+    // ponytail: a `PrepareForSleep(false)` lost to a logind restart leaves lock authentication
+    // paused until the next resume, and a dropped system bus ends this loop, leaving it paused for
+    // good. Upgrade: read `PreparingForSleep` when logind's name gets an owner again.
     while let Some(signal) = sleeps.next().await {
         let Ok(args) = signal.args() else { continue };
         if !args.start {
+            if events.send(SleepEvent::Resume).is_err() {
+                return;
+            }
             if retake {
                 delay = take_delay(&manager).await;
             }
             continue;
         }
         let (locked_tx, locked) = oneshot::channel();
-        if lock_requests.send(locked_tx).is_err() {
+        if events.send(SleepEvent::Prepare(locked_tx)).is_err() {
             return; // main is gone.
         }
         if tokio::time::timeout(bound, locked).await.is_err() {
@@ -68,7 +79,14 @@ mod tests {
     use crate::capabilities::test_support::{p2p_pair_serving, poll_until, within};
 
     type Inhibited = ((String, String, String, String), std::io::PipeReader);
-    type Requests = UnboundedReceiver<oneshot::Sender<()>>;
+    type Requests = UnboundedReceiver<SleepEvent>;
+
+    async fn prepare(requests: &mut Requests) -> oneshot::Sender<()> {
+        let Some(SleepEvent::Prepare(locked)) = within(requests.recv()).await else {
+            panic!("sleep asks for a lock");
+        };
+        locked
+    }
 
     /// A stub logind and the guard running against it with `bound`.
     async fn guard(bound: Duration) -> (zbus::Connection, UnboundedReceiver<Inhibited>, Requests) {
@@ -121,12 +139,13 @@ mod tests {
         let lock = delay(&mut calls).await;
 
         sleep(&logind, true).await;
-        let locked = within(requests.recv()).await.expect("sleep asks for a lock");
+        let locked = prepare(&mut requests).await;
         assert!(held(&lock), "suspend must wait for the lock");
         locked.send(()).unwrap();
         released(&lock).await;
 
         sleep(&logind, false).await;
+        assert!(matches!(within(requests.recv()).await, Some(SleepEvent::Resume)));
         let lock = delay(&mut calls).await;
         assert!(held(&lock), "the next sleep must wait too");
     }
@@ -137,7 +156,7 @@ mod tests {
         let lock = delay(&mut calls).await;
 
         sleep(&logind, true).await;
-        let _unanswered = within(requests.recv()).await.expect("sleep asks for a lock");
+        let _unanswered = prepare(&mut requests).await;
         released(&lock).await;
     }
 
@@ -169,8 +188,9 @@ mod tests {
 
         for _ in 0..2 {
             sleep(&logind, true).await;
-            within(requests.recv()).await.expect("sleep still asks for a lock").send(()).unwrap();
+            prepare(&mut requests).await.send(()).unwrap();
             sleep(&logind, false).await;
+            assert!(matches!(within(requests.recv()).await, Some(SleepEvent::Resume)));
         }
         // Signals are handled in order, so a retry on the first resume would have arrived by now.
         assert!(calls.try_recv().is_err(), "a refusal must be logged once, not retried on every resume");

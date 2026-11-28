@@ -119,8 +119,7 @@ impl Supervisor {
             *release = Release::None;
             info!("a lock was asked for while the lock screen animated out; it stays up");
             self.lock.record(lock::LockEvent::ReleaseCancelled);
-            self.lock.converse(self.lock_starter(pam_worker::PASSWORD));
-            self.listen_for_fingerprint();
+            self.start_lock_authentication();
         }
         self.sync_lock(Instant::now());
         self.push_lock_state();
@@ -250,6 +249,13 @@ impl Supervisor {
         }
     }
 
+    fn start_lock_authentication(&self) {
+        if !self.sleeping {
+            self.lock.converse(self.lock_starter(pam_worker::PASSWORD));
+            self.listen_for_fingerprint();
+        }
+    }
+
     /// Starts the lock's fingerprint conversation when its stack is installed (ADR-0382).
     fn listen_for_fingerprint(&self) {
         #[cfg(test)]
@@ -264,9 +270,9 @@ impl Supervisor {
     /// Answers the lock's PAM prompt (ADR-0381). ADR-0042, ADR-0052: this and
     /// `record_pam_message` are the only unlock path.
     pub(crate) fn begin_lock_authentication(&mut self, secret: shared::Zeroizing<Vec<u8>>, generation_id: u32) {
-        if !self.lock.submit(secret, self.lock_starter(pam_worker::PASSWORD)) {
+        if self.sleeping || !self.lock.submit(secret, self.lock_starter(pam_worker::PASSWORD)) {
             debug!(
-                "generation {generation_id}'s secure_submit(lock, authenticate) arrived with no lock held, or with an answer already with PAM; dropping"
+                "generation {generation_id}'s secure_submit(lock, authenticate) arrived while authentication is unavailable or already in progress; dropping"
             );
             return;
         }
@@ -285,6 +291,19 @@ impl Supervisor {
     /// logind announced sleep (ADR-0385): lock as `mantle.lock:lock()` does and answer `locked` once
     /// a lock asked for since is up or refused, or at once if one is held and staying up.
     pub(crate) fn lock_before_sleep(&mut self, locked: tokio::sync::oneshot::Sender<()>) {
+        self.sleeping = true;
+        self.lock.stop_authentication();
+        self.push_lock_state();
+        self.settle_sleep_lock(locked);
+    }
+
+    pub(crate) fn resume_from_sleep(&mut self) {
+        self.sleeping = false;
+        self.start_lock_authentication();
+        self.push_lock_state();
+    }
+
+    fn settle_sleep_lock(&mut self, locked: tokio::sync::oneshot::Sender<()>) {
         let Some(can_lock) = self.authoritative.can_lock else {
             info!("the system is about to sleep; waiting for the Renderer to say whether it can lock");
             self.sleep_waits = Some(locked);
@@ -312,7 +331,7 @@ impl Supervisor {
         self.spawned_at = None;
         let unknown = self.authoritative.can_lock.replace(can_lock).is_none();
         match self.sleep_waits.take_if(|_| unknown) {
-            Some(locked) => self.lock_before_sleep(locked),
+            Some(locked) => self.settle_sleep_lock(locked),
             None => self.sync_lock(Instant::now()),
         }
     }
@@ -406,8 +425,7 @@ impl Supervisor {
             let _ = locked.send(());
         }
         // PAM starts with the lock, so its prompt is on screen before anything is typed (ADR-0381).
-        self.lock.converse(self.lock_starter(pam_worker::PASSWORD));
-        self.listen_for_fingerprint();
+        self.start_lock_authentication();
         // A lock wanted since this one began, or owed, goes out now.
         self.sync_lock(Instant::now());
         self.push_lock_state();
@@ -779,9 +797,26 @@ mod tests {
         report(&mut supervisor, 1, shared::LockOutcome::Refused("none".into()));
         assert_eq!(waiting.try_recv(), Ok(()), "a refused lock has nothing left to wait for");
 
+        supervisor.resume_from_sleep();
+        supervisor.fingerprint_installed = Some(true);
         let id = held(&mut supervisor, &mut frames);
+        let pre_sleep = started.lock().unwrap().clone();
+        assert_eq!(pre_sleep.len(), 2, "password and fingerprint both start");
         assert_eq!(sleep(&mut supervisor).try_recv(), Ok(()), "a lock up releases the delay at once");
+        supervisor.begin_lock_authentication(shared::Zeroizing::new(b"late".to_vec()), 0);
+        assert_eq!(*started.lock().unwrap(), pre_sleep, "a submit cannot start PAM during sleep");
+        for &(_, serial) in &pre_sleep {
+            supervisor.record_pam_message(serial, shared::PamMessage::Outcome(shared::PamOutcome::Success));
+            assert!(!supervisor.lock.snapshot().unlocking, "pre-sleep PAM outcomes are stale");
+        }
         assert_eq!(sent(&mut frames), []);
+        supervisor.resume_from_sleep();
+        assert_eq!(started.lock().unwrap().len(), 4, "resume restarts both conversations");
+        let scan = started.lock().unwrap().iter().rev().find(|(mode, _)| *mode == pam_worker::FINGERPRINT).unwrap().1;
+        supervisor.record_pam_message(scan, shared::PamMessage::Outcome(shared::PamOutcome::AuthFailed));
+        supervisor.begin_lock_authentication(shared::Zeroizing::new(b"pw".to_vec()), 0);
+        assert!(supervisor.lock.snapshot().authenticating, "after resume a submit reaches PAM");
+        assert_eq!(started.lock().unwrap().len(), 5, "and retries the ended fingerprint scan");
 
         // A correct password, then the lid closes while the lock animates out: it stays up.
         supervisor.lock.set_unlock_animation(Duration::from_millis(300));
@@ -790,6 +825,7 @@ mod tests {
         assert!(!supervisor.lock.snapshot().unlocking);
 
         // Once the unlock is out, the delay waits for the relock it asked for.
+        supervisor.resume_from_sleep();
         supervisor.lock.set_unlock_animation(Duration::ZERO);
         pam_succeeds(&mut supervisor, &started);
         assert_eq!(sent(&mut frames), [(false, id)]);
@@ -797,8 +833,10 @@ mod tests {
         report(&mut supervisor, id, shared::LockOutcome::Unlocked);
         assert_eq!(waiting.try_recv(), Err(Empty), "a release does not answer the lock asked for");
         assert_eq!(sent(&mut frames), [(true, id + 1)]);
+        let before_relock = started.lock().unwrap().len();
         report(&mut supervisor, id + 1, shared::LockOutcome::Locked);
         assert_eq!(waiting.try_recv(), Ok(()));
+        assert_eq!(started.lock().unwrap().len(), before_relock, "locking for sleep leaves PAM paused");
     }
 
     #[tokio::test]

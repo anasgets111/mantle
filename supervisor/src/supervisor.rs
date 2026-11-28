@@ -86,6 +86,8 @@ pub(crate) struct Supervisor {
     reaps: tokio::task::JoinSet<()>,
     /// Fires when the departed generation's children are gone; see [`Supervisor::dispatch_process_command`].
     departed_reaped: Option<tokio::sync::oneshot::Receiver<()>>,
+    /// Between logind's sleep and resume notifications, while lock PAM is paused.
+    pub(crate) sleeping: bool,
     /// The sleep delay's wait (ADR-0385), answered by the acquisition's `Locked` or `Refused`, or by
     /// a first `CanLock(false)` with no lock owed. Kept past the delay's timeout: it is also the
     /// sleep's lock intent.
@@ -153,6 +155,7 @@ impl Supervisor {
             process_done_tx,
             reaps: tokio::task::JoinSet::new(),
             departed_reaped: None,
+            sleeping: false,
             sleep_waits: None,
             #[cfg(test)]
             pam_starter: None,

@@ -7,6 +7,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 
 ## Unreleased
 
+- Fixed: the screen stays locked when a fingerprint or password check finishes as the machine goes to sleep.
 - Fixed: a notification replacement ID now matches only notifications sent with the same app name.
 - Fixed: tray items keep their name and icons if the app fails to answer a property refresh.
 - Fixed: tray icons disappear when an app releases their registered bus name while staying connected.

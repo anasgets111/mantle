@@ -72,6 +72,13 @@ impl LockController {
         }
     }
 
+    /// Discards both conversations before suspend, including their pending answers.
+    pub fn stop_authentication(&self) {
+        let mut state = self.state.lock().expect("mutex poisoned");
+        self.dialogue.lock().expect("mutex poisoned").stop(&mut *state);
+        stop_fingerprint(&mut state, &mut self.fingerprint.lock().expect("mutex poisoned"));
+    }
+
     pub fn snapshot(&self) -> LockState {
         self.state.lock().expect("mutex poisoned").clone()
     }

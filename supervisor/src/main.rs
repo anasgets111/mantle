@@ -430,9 +430,9 @@ async fn run_supervisor(
     let session_bridge = lock::logind::SessionBridge::new(connection.clone(), logind_lock_tx).await;
     // From boot, so a suspend before the first Renderer is up still waits to learn whether it can
     // lock. One that cannot answers at once (ADR-0385).
-    let (sleep_locks_tx, mut sleep_locks) = tokio::sync::mpsc::unbounded_channel();
+    let (sleep_events_tx, mut sleep_events) = tokio::sync::mpsc::unbounded_channel();
     let bound = lock::sleep::LOCK_BEFORE_SLEEP;
-    tokio::spawn(lock::sleep::delay_sleep_until_locked(connection.clone(), sleep_locks_tx, bound));
+    tokio::spawn(lock::sleep::delay_sleep_until_locked(connection.clone(), sleep_events_tx, bound));
     let (pam_events_tx, mut pam_events) = tokio::sync::mpsc::unbounded_channel::<(u64, shared::PamMessage)>();
     let (process_done_tx, mut process_done) = tokio::sync::mpsc::unbounded_channel::<(u32, u64)>();
 
@@ -521,7 +521,10 @@ async fn run_supervisor(
             }
             () = lock_timer(lock_deadline) => supervisor.lock_deadline_passed(std::time::Instant::now()),
             Some(()) = logind_lock_requests.recv() => supervisor.lock_requested_by_logind(),
-            Some(locked) = sleep_locks.recv() => supervisor.lock_before_sleep(locked),
+            Some(event) = sleep_events.recv() => match event {
+                lock::sleep::SleepEvent::Prepare(locked) => supervisor.lock_before_sleep(locked),
+                lock::sleep::SleepEvent::Resume => supervisor.resume_from_sleep(),
+            },
             // Other half of the `secure_submit(lock, authenticate)` arm: the only path where
             // Success becomes an unlock order (ADR-0042).
             Some((serial, message)) = pam_events.recv() => supervisor.record_pam_message(serial, message),
