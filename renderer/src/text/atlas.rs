@@ -10,10 +10,12 @@ use rustc_hash::FxHashMap as HashMap;
 use std::error::Error;
 use std::ffi::c_void;
 use std::ops::Range;
+use std::rc::Rc;
 use unicode_segmentation::UnicodeSegmentation;
 
 use femtovg::renderer::OpenGl;
-use femtovg::{Canvas, FontId, ImageId, Paint, Path, PositionedGlyph, TextContext};
+use femtovg::{Canvas, FontId, ImageFlags, ImageId, ImageInfo, Paint, Path, PixelFormat, PositionedGlyph, TextContext};
+use glow::HasContext;
 use shared::debug;
 
 use crate::layout::field_rows;
@@ -51,6 +53,9 @@ type KeptSource = (String, PhysicalRect, Vec<DrawCmd>, ImageId, u64);
 /// shaping worker can place a glyph in registered and ready to draw with.
 pub struct TextPainter {
     canvas: Canvas<OpenGl>,
+    gl: Rc<glow::Context>,
+    /// Scratch textures are registered with femtovg by name, so this painter owns their deletion.
+    scratch_textures: HashMap<ImageId, glow::Texture>,
     /// femtovg's id for each face, keyed by the worker's mapped fontdb id (ADR-0211).
     faces: HashMap<fontdb::ID, FontId>,
     /// The shaping worker's face-set generation this was built from, so [`TextPainter::sync`] can
@@ -276,7 +281,7 @@ impl TextPainter {
     /// so reaching the shared API means building the context first and handing it over.
     pub fn new(
         load_fn: impl FnMut(&str) -> *const c_void,
-        gl: &glow::Context,
+        gl: Rc<glow::Context>,
         width: u32,
         height: u32,
         shaping: ShapingHandle,
@@ -285,10 +290,8 @@ impl TextPainter {
         // thread. The caller binds the context with `eglMakeCurrent` before constructing this
         // (`wayland::surface::ensure_bound`, or the headless EGL helper in paint's tests),
         // and the renderer is used only from that same thread. `gl` is that context.
-        let (max_texture, renderer) = unsafe {
-            use glow::HasContext;
-            (gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE), OpenGl::new_from_function(load_fn)?)
-        };
+        let (max_texture, renderer) =
+            unsafe { (gl.get_parameter_i32(glow::MAX_TEXTURE_SIZE), OpenGl::new_from_function(load_fn)?) };
         let text_context = TextContext::default();
         let mut canvas = Canvas::new_with_text_context(renderer, text_context.clone())?;
         canvas.set_size(width, height, 1.0);
@@ -301,6 +304,8 @@ impl TextPainter {
         }
         Ok(Self {
             canvas,
+            gl,
+            scratch_textures: HashMap::default(),
             faces,
             generation,
             text_context,
@@ -514,6 +519,78 @@ impl TextPainter {
         images.map(|id| (id, self.canvas.image_size(id).unwrap_or_default())).collect()
     }
 
+    /// Allocates render targets without uploading zero pixels from the CPU. On NVIDIA that
+    /// upload can cost milliseconds at each texture's first framebuffer attachment.
+    pub fn allocate_scratch(&mut self, (width, height): (usize, usize)) -> Option<ImageId> {
+        let (w, h) = (i32::try_from(width).ok()?, i32::try_from(height).ok()?);
+        let gl = &self.gl;
+        // SAFETY: the painter's context is current. Restore bindings and clear state before
+        // returning to femtovg, whose queued commands have yet to run.
+        let texture = unsafe {
+            let framebuffer = gl.create_framebuffer().ok()?;
+            let Ok(texture) = gl.create_texture() else {
+                gl.delete_framebuffer(framebuffer);
+                return None;
+            };
+            let bound_texture = gl.get_parameter_texture(glow::TEXTURE_BINDING_2D);
+            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            gl.tex_storage_2d(glow::TEXTURE_2D, 1, glow::RGBA8, w, h);
+            for param in [glow::TEXTURE_MIN_FILTER, glow::TEXTURE_MAG_FILTER] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, param, glow::LINEAR as i32);
+            }
+            for param in [glow::TEXTURE_WRAP_S, glow::TEXTURE_WRAP_T] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, param, glow::CLAMP_TO_EDGE as i32);
+            }
+            gl.bind_texture(glow::TEXTURE_2D, bound_texture);
+
+            let bound_framebuffer = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(framebuffer));
+            gl.framebuffer_texture_2d(
+                glow::DRAW_FRAMEBUFFER,
+                glow::COLOR_ATTACHMENT0,
+                glow::TEXTURE_2D,
+                Some(texture),
+                0,
+            );
+            let complete = gl.check_framebuffer_status(glow::DRAW_FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE;
+            if complete {
+                let scissor = gl.is_enabled(glow::SCISSOR_TEST);
+                let [r, g, b, a] = gl.get_parameter_bool_array(glow::COLOR_WRITEMASK);
+                gl.disable(glow::SCISSOR_TEST);
+                gl.color_mask(true, true, true, true);
+                gl.clear_buffer_f32_slice(glow::COLOR, 0, &[0.0; 4]);
+                gl.color_mask(r, g, b, a);
+                if scissor {
+                    gl.enable(glow::SCISSOR_TEST);
+                }
+            }
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, bound_framebuffer);
+            gl.delete_framebuffer(framebuffer);
+            if !complete {
+                gl.delete_texture(texture);
+                return None;
+            }
+            texture
+        };
+        let flags = ImageFlags::PREMULTIPLIED | ImageFlags::FLIP_Y;
+        let info = ImageInfo::new(flags, width, height, PixelFormat::Rgba8);
+        let Ok(id) = self.canvas.create_image_from_native_texture(texture, info) else {
+            // SAFETY: allocation succeeded in the current context and registration failed.
+            unsafe { gl.delete_texture(texture) };
+            return None;
+        };
+        self.scratch_textures.insert(id, texture);
+        Some(id)
+    }
+
+    fn delete_scratch(&mut self, id: ImageId) {
+        self.canvas.delete_image(id);
+        if let Some(texture) = self.scratch_textures.remove(&id) {
+            // SAFETY: the painter's context is current and femtovg dropped its framebuffer.
+            unsafe { self.gl.delete_texture(texture) };
+        }
+    }
+
     /// Returns one paint's offscreens to the pool and deletes the sizes [`stalest`] picks.
     pub fn recycle_scratch(&mut self, surface: &str, used: impl IntoIterator<Item = (ImageId, (usize, usize))>) {
         let (now, mine) = self.coming(surface);
@@ -526,7 +603,7 @@ impl TextPainter {
         }
         for key in stalest(&self.scratch, now, &self.painted) {
             for id in self.scratch.remove(&key).into_iter().flat_map(|(.., free)| free) {
-                self.canvas.delete_image(id);
+                self.delete_scratch(id);
             }
         }
     }
@@ -555,10 +632,11 @@ impl TextPainter {
         let layers = gone.into_iter().flat_map(|(.., (casts, content), _, _)| casts.into_iter().chain([content]));
         let sources = gone_sources.into_iter().map(|(_, _, _, id, _)| id);
         let owned: Vec<_> = self.scratch.keys().filter(|(on, _)| on == surface).cloned().collect();
-        let pooled = owned.into_iter().filter_map(|key| self.scratch.remove(&key)).flat_map(|(.., free)| free);
+        let pooled: Vec<_> =
+            owned.into_iter().filter_map(|key| self.scratch.remove(&key)).flat_map(|(.., free)| free).collect();
         self.painted.remove(surface);
         for id in layers.chain(sources).chain(pooled) {
-            self.canvas.delete_image(id);
+            self.delete_scratch(id);
         }
     }
 
@@ -578,11 +656,11 @@ impl TextPainter {
         // A face landed in the background can fill what a kept raster drew as a box (#55).
         for (.., (casts, content), _, _) in std::mem::take(&mut self.layers) {
             for id in casts.into_iter().chain([content]) {
-                self.canvas.delete_image(id);
+                self.delete_scratch(id);
             }
         }
         for (_, _, _, id, _) in std::mem::take(&mut self.sources) {
-            self.canvas.delete_image(id);
+            self.delete_scratch(id);
         }
     }
 

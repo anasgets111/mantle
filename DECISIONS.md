@@ -9603,3 +9603,13 @@ scrubs anything typed. Unlike `bluetooth/pair` and `network/vpn_secret`, whose c
 request in `name`, polkit configs change nothing: their static `secure_submit` also starts the
 agent. Rejected: requiring `name = polkit.request_id`, which would refuse every existing config's
 scene.
+
+## 0421. Offscreen paint targets are cleared on the GPU before use
+
+FemtoVG 0.27 uploads zeroes when allocating an empty texture. On the RTX 3080, attaching those
+textures for the first rotating-text frame spent 134 ms across 78 calls to
+`glFramebufferTexture2D`. Immutable storage with the same upload still took 140 ms. Omitting the
+upload brought attachment time down to 6 ms. Allocate scratch targets with GLES3 immutable storage
+and clear them through a framebuffer so even pooled padding starts transparent. Mantle owns the
+native texture names and frees them with their femtovg images. Keep the old upload path for assets
+that supply pixels.

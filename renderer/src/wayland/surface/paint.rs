@@ -239,9 +239,9 @@ impl App {
         // SAFETY: `eglMakeCurrent` directly above binds the loader's context on this single
         // dispatch thread, with no intervening context switch.
         self.gl.get_or_insert_with(|| unsafe {
-            glow::Context::from_loader_function(|s| {
+            std::rc::Rc::new(glow::Context::from_loader_function(|s| {
                 egl.instance.get_proc_address(s).map_or(std::ptr::null(), |f| f as *const c_void)
-            })
+            }))
         });
 
         debug!("{surface_id} up: {width}x{height}, EGL context current");
@@ -424,7 +424,7 @@ impl App {
         {
             match TextPainter::new(
                 |s| egl.instance.get_proc_address(s).map_or(std::ptr::null(), |f| f as *const c_void),
-                gl,
+                gl.clone(),
                 width,
                 height,
                 self.shaping.clone(),
@@ -458,7 +458,7 @@ impl App {
                 &mut self.captures,
                 &mut self.capture_cache,
                 self.egl.as_ref(),
-                self.gl.as_ref(),
+                self.gl.as_deref(),
                 painter.canvas_mut(),
             );
             // The context is current from `make_current` above, so a config shader can take a
@@ -496,7 +496,7 @@ impl App {
                     .is_some_and(|tree| tree.needs_frames(std::time::Instant::now(), &mut None));
             }
         }
-        self.captures.read_presented(self.gl.as_ref(), &list, surface_rect);
+        self.captures.read_presented(self.gl.as_deref(), &list, surface_rect);
         // Straight after this surface's `execute` and before any other paint runs, which is what
         // scopes a cache-wide flag to the surface that earned it (ADR-0185).
         let deferred = self.image_cache.take_deferred();

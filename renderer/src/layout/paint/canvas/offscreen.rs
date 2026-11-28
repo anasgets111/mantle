@@ -1,7 +1,7 @@
 //! Offscreen target pooling, node masking, and rounded clipping.
 
 use femtovg::renderer::OpenGl;
-use femtovg::{Canvas, Color, CompositeOperation, ImageFlags, ImageId, Paint, Path, PixelFormat, RenderTarget};
+use femtovg::{Canvas, Color, CompositeOperation, ImageId, Paint, Path, RenderTarget};
 
 use crate::image::{ImageRequest, Load};
 use crate::layout::node::{self, MaskSource};
@@ -248,12 +248,9 @@ pub(super) fn scratch(
     if size.0.max(size.1) > painter.max_texture() {
         return None;
     }
-    // `PREMULTIPLIED` prevents a second alpha multiplication; `FLIP_Y` maps canvas y=0 to the last
-    // GL texture row. Both match femtovg 0.27's drop-shadow flags (`src/lib.rs`).
-    let flags = ImageFlags::PREMULTIPLIED | ImageFlags::FLIP_Y;
     let image = match painter.take_scratch(walk.surface, size) {
         Some(image) => image,
-        None => painter.canvas_mut().create_image_empty(size.0, size.1, PixelFormat::Rgba8, flags).ok()?,
+        None => painter.allocate_scratch(size)?,
     };
     walk.scratch.push((image, size));
     Some(image)
@@ -845,6 +842,12 @@ mod tests {
         paint_tree(&mut painter, &mut images, &root, 1.0);
         let reused = [painter.take_scratch("test", (64, 64)).unwrap(), painter.take_scratch("test", (64, 64)).unwrap()];
         assert!(reused.contains(&first) && reused.contains(&second));
+        let textures = reused.map(|id| painter.canvas_mut().get_native_texture(id).unwrap());
+        painter.recycle_scratch("test", reused.map(|id| (id, (64, 64))));
+        painter.release_surface("test");
+        let gl = test_gl(&instance);
+        // SAFETY: the test's GLES context is still current.
+        assert!(textures.into_iter().all(|texture| unsafe { !glow::HasContext::is_texture(&gl, texture) }));
     }
 
     /// ADR-0370. A rounded clip tweening its width within one size class draws every frame into

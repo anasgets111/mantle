@@ -144,7 +144,7 @@ pub struct App {
     /// `libgallium`, and LLVM: 125 MB mapped and 13-35 ms. No-surface configs avoid it
     /// (ADR-0070 decision 7, ADR-0071).
     egl: Option<egl::EglState>,
-    gl: Option<glow::Context>,
+    gl: Option<std::rc::Rc<glow::Context>>,
     /// Config shaders compiled against `gl`, kept for the context's lifetime rather than a
     /// generation's: a reload replaces the scene, not the GL objects (ADR-0184).
     shader_stage: crate::layout::image_shader::ShaderStage,
