@@ -543,9 +543,7 @@ impl App {
 
     /// A configure records the compositor size, updates scene geometry and exclusive zone, and
     /// presents (a single-pixel buffer for a static solid background panel, or EGL). Layer-shell
-    /// and xdg-shell share this path because both require an initial unbuffered commit (ADR-0040
-    /// decision 4). The callers differ only in size source: layer-shell supplies it, while a
-    /// toplevel's `None` axes may be chosen by the client (see `xdg_shell::window::toplevel_size_for`).
+    /// panels, popups and lock surfaces use this path from their configure handlers.
     pub(super) fn bind_and_clear(&mut self, index: usize, width: u32, height: u32) {
         self.set_surface_size(index, (width, height));
         // No buffer may attach before this first or remap configure; everything below may draw.
@@ -593,10 +591,7 @@ impl App {
     /// Records the logical buffer size; the next paint resizes the EGL window to it.
     pub(super) fn set_surface_size(&mut self, index: usize, (width, height): (u32, u32)) {
         self.surfaces[index].configured_size = (width, height);
-        // The startup resolve used output size; replace it with the granted size and dirty the
-        // scene. This paint uses the old resolve; the next poll turn applies the corrected one;
-        // re-resolving here would run once per configure instead of once per startup burst
-        // (ADR-0044 decision 2).
+        // The next resolve uses the granted size and coalesces configures received in one turn.
         self.client.set_instance_size(
             &self.surfaces[index].surface_id,
             layout::LogicalSize { width: width as f32, height: height as f32 },

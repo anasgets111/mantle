@@ -8,6 +8,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 ## Unreleased
 
 - Fixed: rotating text inside rounded clips uses less CPU.
+- Fixed: windows lay out at their configured size before the first frame and skip extra repaints on focus-only configures.
 
 ## 0.16.2 - 2026-11-28
 

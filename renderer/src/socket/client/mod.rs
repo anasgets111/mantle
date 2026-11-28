@@ -389,6 +389,11 @@ impl RendererClient {
         self.dirty.mark();
     }
 
+    /// Re-applies a newly configured surface's state even when its layout constraints stayed put.
+    pub fn mark_instance_dirty(&self, instance_id: &str) {
+        self.dirty.mark_instance(instance_id);
+    }
+
     /// Replaces one instance's compositor-configured `available` size and marks that instance
     /// dirty ([`DirtyFlag::mark_instance`], ADR-0023). Ignore unknown ids instead of dirtying a
     /// nonexistent surface.

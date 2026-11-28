@@ -357,12 +357,23 @@ impl WindowHandler for App {
         };
         let surface_id = self.surfaces[index].surface_id.clone();
         crate::lua::toplevel::publish(self.client.lua(), &surface_id, toplevel_state(&configure));
+        let first = self.surfaces[index].map_state == MapState::AwaitingConfigure;
         let TrackedRole::Window { spec, geometry, .. } = &mut self.surfaces[index].role else {
             return;
         };
-        *geometry = toplevel_size_for(configure.new_size, spec);
-        if let Some((width, height)) = self.frame_window(index) {
-            self.bind_and_clear(index, width, height);
+        let size = toplevel_size_for(configure.new_size, spec);
+        if !first && *geometry == size {
+            return;
+        }
+        *geometry = size;
+        if let Some(buffer) = self.frame_window(index) {
+            self.set_surface_size(index, buffer);
+            self.map_on_configure(index);
+            // An equal-size remap still needs its input region and other surface state applied.
+            if first {
+                self.client.mark_instance_dirty(&surface_id);
+            }
+            self.surfaces[index].mark_stale();
         }
     }
 }
@@ -518,6 +529,73 @@ mod tests {
             ToplevelState::default(),
             "no flags, all capabilities, client-drawn"
         );
+    }
+
+    #[test]
+    fn window_configures_ack_and_queue_only_new_geometry() {
+        let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(
+            r#"return window { id = "win",
+                title = toplevel("win"):state():map(function(s) return s.activated and "active" or "idle" end),
+                child = rect { width = "fill", height = "fill" } }"#,
+        );
+        let window = |app: &App| match &app.surfaces[0].role {
+            TrackedRole::Window { window: Some(window), .. } => window.clone(),
+            _ => panic!("a shown window"),
+        };
+        let configure = |window: &Window, width: u32, serial: u32| {
+            // xdg_toplevel.configure(width, height, states=[activated]), then xdg_surface.configure.
+            let state = [width, 480, 4, 4].map(u32::to_ne_bytes).concat();
+            let xdg = window.xdg_surface().id().protocol_id();
+            mock.send(window.xdg_toplevel().id().protocol_id(), 0, &state);
+            mock.send(xdg, 0, &serial.to_ne_bytes());
+            (xdg, 4, serial)
+        };
+        let first = window(&app);
+        let wl = first.wl_surface().id().protocol_id();
+        queue.roundtrip(&mut app).unwrap();
+        assert_eq!(app.surfaces[0].map_state, MapState::AwaitingConfigure);
+        assert_eq!(mock.commits_for(wl), 1, "the initial unbuffered commit");
+
+        // Stand in for the first swap and its outstanding callback without requiring EGL.
+        app.set_surface_size(0, (640, 480));
+        app.map_on_configure(0);
+        let TrackedRole::Window { geometry, .. } = &mut app.surfaces[0].role else { unreachable!() };
+        *geometry = (640, 480);
+        app.surfaces[0].frame_pending = true;
+        let repeat_ack = configure(&first, 640, 1);
+        queue.roundtrip(&mut app).unwrap();
+        assert!(app.surfaces[0].frame_pending, "a repeated size keeps the pending callback");
+        assert!(!app.has_stale_surfaces(), "a state-only configure owes no full repaint");
+        assert!(app.client.re_resolve_if_dirty());
+        app.apply_resolved_surface_state();
+        let TrackedRole::Window { spec, .. } = &app.surfaces[0].role else { unreachable!() };
+        assert_eq!(spec.title, "active", "activation still reaches Lua readers");
+        app.repaint_surfaces_named(&[&["win".into()]]);
+        assert!(app.surfaces[0].paint_deferred, "state readers update on the pending frame");
+
+        let resize_ack = configure(&first, 700, 2);
+        queue.roundtrip(&mut app).unwrap();
+        assert_eq!(app.surfaces[0].configured_size, (700, 480));
+        assert!(app.surfaces[0].frame_pending);
+        assert!(app.has_stale_surfaces(), "a resize owes a new buffer");
+        assert!(app.client.re_resolve_if_dirty());
+        assert_eq!(app.client.scene().surface("win").unwrap().rect.width, 700.0);
+
+        app.drop_role_object(0);
+        app.show_window(&queue.handle(), 0);
+        let reopened = window(&app);
+        let remap_ack = configure(&reopened, 700, 3);
+        queue.roundtrip(&mut app).unwrap();
+        assert_eq!(app.surfaces[0].map_state, MapState::Mapped);
+        assert_eq!(app.surfaces[0].configured_size, (700, 480));
+        assert!(!app.surfaces[0].frame_pending);
+        assert!(app.has_stale_surfaces(), "a remap at the old size still owes its first buffer");
+        assert!(app.egl.is_none() && !app.exit, "configure dispatch never paints");
+        queue.roundtrip(&mut app).unwrap();
+        let requests = mock.requests.lock().unwrap();
+        for ack in [repeat_ack, resize_ack, remap_ack] {
+            assert!(requests.contains(&ack), "SCTK acks each configure");
+        }
     }
 
     fn armed(on: &str) -> ArmedSerial {
