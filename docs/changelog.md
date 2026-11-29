@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 
 ## Unreleased
 
+## 0.16.3 - 2026-11-29
+
 6 fixes. No breaking changes.
 
 - Fixed: rotating `text` inside a rounded `clip` uses as little CPU as before 0.16.0.
