@@ -7,12 +7,14 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 
 ## Unreleased
 
-- Fixed: rotating text inside rounded clips uses less CPU.
-- Fixed: windows lay out at their configured size before the first frame and skip extra repaints on focus-only configures.
+6 fixes. No breaking changes.
+
+- Fixed: rotating `text` inside a rounded `clip` uses as little CPU as before 0.16.0.
+- Fixed: rotating a box whose `shape` has no holes uses as little CPU as before 0.16.0.
+- Fixed: a window paints its first frame at the size the compositor gave it, and a focus change alone no longer repaints it.
 - Fixed: windows with many rounded clips or effects open with less stutter on NVIDIA.
-- Fixed: large GIFs show their first frame while the rest of the animation decodes in the background.
-- Fixed: rotating box shapes use about 16% less CPU, as before 0.16.0.
-- Fixed: several animating windows with a playing GIF paint about 10% more frames per second.
+- Fixed: a large GIF shows its first frame while the rest of the animation decodes in the background, and costs less to paint each frame while it plays.
+- Fixed: several animating windows together use less CPU per frame while a GIF plays.
 
 ## 0.16.2 - 2026-11-28
 
