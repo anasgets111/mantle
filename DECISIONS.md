@@ -9633,3 +9633,14 @@ stale, and the main turn resolves and then paints. A configure that repeats the 
 publishes toplevel state. On the RTX 3080 the first buffer moved from 29–31 ms to 46–50 ms after the
 toggle, but the first correctly laid-out buffer moved from 187–188 ms to 46–50 ms. Rejected:
 resolving inside the configure handler, which runs once per configure instead of once per turn.
+
+## 0424. Indexed animation replay reuses a single RGBA buffer
+
+After ADR-0422 moved GIF decode off the paint thread, replay expanded the same 86 frames with the
+same upload sizes, but palette expansion rose from 0.146 to 0.388 ms per frame on the RTX 3080
+desktop. Each indexed delta had allocated and filled a fresh RGBA buffer. Reuse a single buffer
+across the renderer's animation textures, sized to the largest indexed delta expanded so far.
+Cache trimming releases it once painted lists pin no animation or its capacity exceeds the
+display-derived texture budget. Full-screen repaint dropped to 0.435 ms per frame over three
+rounds. Keeping every delta expanded would give up the host memory saved by ADR-0235's indexed
+pixels. The worker still delivers the animation after the first frame is visible.

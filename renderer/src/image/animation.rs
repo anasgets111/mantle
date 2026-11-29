@@ -284,12 +284,15 @@ impl Delta {
         });
     }
 
-    /// The RGBA8 pixels, expanded from the palette if there is one.
-    pub(super) fn rgba(&self) -> std::borrow::Cow<'_, [u8]> {
+    /// The RGBA8 pixels, expanded into reusable storage if indexed.
+    pub(super) fn rgba<'a>(&'a self, scratch: &'a mut Vec<[u8; 4]>) -> &'a [u8] {
         if self.palette.is_empty() {
-            return std::borrow::Cow::Borrowed(&self.pixels);
+            return &self.pixels;
         }
-        self.pixels.iter().flat_map(|&index| self.palette[usize::from(index)]).collect()
+        scratch.clear();
+        scratch.reserve_exact(self.pixels.len());
+        scratch.extend(self.pixels.iter().map(|&index| self.palette[usize::from(index)]));
+        scratch.as_flattened()
     }
 }
 
@@ -550,10 +553,11 @@ pub(in crate::image) mod tests {
             ::image::codecs::gif::GifDecoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap())).unwrap();
         let ground_truth = ::image::AnimationDecoder::into_frames(gif_decoder).collect_frames().unwrap();
         assert_eq!(ground_truth.len(), decoded.deltas.len() + 1);
+        let mut scratch = Vec::new();
         for (index, frame) in ground_truth.iter().enumerate() {
             let mut replayed = decoded.base.clone();
             for delta in &decoded.deltas[..index] {
-                write_rect(&mut replayed, width, delta.rect, &delta.rgba());
+                write_rect(&mut replayed, width, delta.rect, delta.rgba(&mut scratch));
             }
             assert_eq!(replayed, stored(frame.buffer()), "frame {index} diverged from the full recomposite");
         }
@@ -587,7 +591,7 @@ pub(in crate::image) mod tests {
             |count: u32| (0..count).flat_map(|n| [&colour(n)[..3], &[255]].concat()).collect::<Vec<u8>>().repeat(2);
         let fits = Delta::indexed((0, 0, 512, 1), colours(256));
         assert_eq!((fits.pixels.len(), fits.palette.len()), (512, 256));
-        assert_eq!(fits.rgba(), colours(256));
+        assert_eq!(fits.rgba(&mut Vec::new()), colours(256));
         let over = Delta::indexed((0, 0, 514, 1), colours(257));
         assert!(over.palette.is_empty());
         assert_eq!(over.pixels, colours(257));
@@ -604,11 +608,17 @@ pub(in crate::image) mod tests {
         let pixels = [[200, 100, 50, 128], [10, 20, 30, 0], [101, 0, 0, 1], [100, 0, 0, 1], [9, 9, 9, 255]].repeat(2);
         let indexed = Delta::indexed((0, 0, 10, 1), pixels.concat());
         assert!(!indexed.palette.is_empty());
+        let mut scratch = Vec::with_capacity(10);
+        let storage = scratch.as_ptr();
         for mut delta in [indexed, Delta { rect: (0, 0, 10, 1), pixels: pixels.concat(), palette: Vec::new() }] {
-            let mut expected = delta.rgba().into_owned();
+            let mut expected = delta.rgba(&mut scratch).to_vec();
             super::super::decode::premultiply(&mut expected);
             delta.premultiply();
-            assert_eq!(delta.rgba(), expected);
+            let expanded = delta.rgba(&mut scratch);
+            assert_eq!(expanded, expected);
+            if !delta.palette.is_empty() {
+                assert_eq!(expanded.as_ptr(), storage.cast(), "indexed replay uses the existing buffer");
+            }
         }
     }
 
@@ -753,9 +763,10 @@ pub(in crate::image) mod tests {
     /// The pixels frame `index` shows: the base with every delta up to it written over.
     fn replayed(decoded: &Decoded, index: usize) -> Vec<u8> {
         let mut pixels = decoded.base.clone();
+        let mut scratch = Vec::new();
         decoded.deltas[..index]
             .iter()
-            .for_each(|delta| write_rect(&mut pixels, decoded.width, delta.rect, &delta.rgba()));
+            .for_each(|delta| write_rect(&mut pixels, decoded.width, delta.rect, delta.rgba(&mut scratch)));
         pixels
     }
 

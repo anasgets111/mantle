@@ -50,7 +50,16 @@ impl ImageCache {
     pub fn trim<'a>(&mut self, pinned: impl FnOnce() -> Vec<ImageRequest<'a>>) {
         let over = self.resident_bytes > self.texture_budget;
         let pending = self.entries.values().any(Entry::decode_pending);
-        if !over && !pending && !self.clocks.values().flatten().any(|own| own.texture.is_some()) {
+        // ponytail: retain at most a texture budget of replay scratch. Upload larger deltas in
+        // strips if their transient allocation becomes a bottleneck.
+        if self.replay_pixels.capacity() * size_of::<[u8; 4]>() > self.texture_budget {
+            self.replay_pixels = Vec::new();
+        }
+        if !over
+            && !pending
+            && self.replay_pixels.capacity() == 0
+            && !self.clocks.values().flatten().any(|own| own.texture.is_some())
+        {
             return;
         }
         let mut asked = HashSet::new();
@@ -83,6 +92,13 @@ impl ImageCache {
             .collect::<Vec<_>>();
         stale.iter().for_each(|key| self.evict(key));
         self.release_undrawn_node_textures(&pinned);
+        if self.replay_pixels.capacity() != 0
+            && !pinned.iter().any(|(_, key)| {
+                self.entries.get(key).is_some_and(|entry| matches!(entry.slot, Slot::Ready { anim: Some(_), .. }))
+            })
+        {
+            self.replay_pixels = Vec::new();
+        }
         if !over {
             return;
         }

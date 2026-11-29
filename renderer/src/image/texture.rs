@@ -179,7 +179,14 @@ fn first_frame(canvas: &mut Canvas<OpenGl>, anim: &Animation) -> Option<ImageId>
 }
 
 /// Puts frame `target` on `id`, which shows frame `current`.
-fn replay(canvas: &mut Canvas<OpenGl>, id: ImageId, anim: &Animation, current: &mut usize, target: usize) {
+fn replay(
+    canvas: &mut Canvas<OpenGl>,
+    id: ImageId,
+    anim: &Animation,
+    current: &mut usize,
+    target: usize,
+    scratch: &mut Vec<[u8; 4]>,
+) {
     let (reset, catch_up) = replay_steps(*current, target);
     if reset {
         let source = ImageSource::from(femtovg::imgref::Img::new(
@@ -192,7 +199,7 @@ fn replay(canvas: &mut Canvas<OpenGl>, id: ImageId, anim: &Animation, current: &
     // A change the crop cut away entirely extracts to nothing and uploads nothing.
     for delta in anim.deltas[catch_up].iter().filter(|delta| !delta.pixels.is_empty()) {
         let (left, top, width, height) = delta.rect;
-        let pixels = delta.rgba();
+        let pixels = delta.rgba(scratch);
         let source = ImageSource::from(femtovg::imgref::Img::new(pixels.as_rgba(), width as usize, height as usize));
         let _ = canvas.update_image(id, source, left as usize, top as usize);
     }
@@ -256,7 +263,7 @@ impl ImageCache {
                     own.texture = Some(NodeTexture { key: key.clone(), image, current: 0, bytes });
                 }
                 let own_id = own.texture.as_mut().map(|texture| {
-                    replay(canvas, texture.image, anim, &mut texture.current, target);
+                    replay(canvas, texture.image, anim, &mut texture.current, target, &mut self.replay_pixels);
                     texture.image
                 });
                 (own_id, target, next, playing)
@@ -270,7 +277,7 @@ impl ImageCache {
                     None => *image.insert(first_frame(canvas, anim)?),
                 };
                 let mut current = anim.current;
-                replay(canvas, id, anim, &mut current, target);
+                replay(canvas, id, anim, &mut current, target, &mut self.replay_pixels);
                 anim.current = current;
                 id
             }
@@ -476,7 +483,19 @@ pub(in crate::image) mod tests {
         let Slot::Ready { anim: Some(anim), .. } = &cache.entries[&key].slot else { panic!("the animation was lost") };
         assert_eq!(anim.base, red.repeat(4));
         assert_eq!(anim.deltas.len(), 1);
+        let second_frame = anim.delays[0];
         assert!(canvas.image_size(first).is_err(), "the preview texture was freed");
+
+        let texture = cache.image(canvas, &request, Load::Inline).unwrap();
+        own(&mut cache, 1).clock.held = second_frame;
+        assert_eq!(cache.image(canvas, &request, Load::Inline), Some(texture));
+        canvas.fill_path(&rect, &femtovg::Paint::image(texture, 0.0, 0.0, 2.0, 2.0, 0.0, 1.0));
+        canvas.flush();
+        assert_eq!(canvas.screenshot().unwrap()[(1_u32, 1_u32)], femtovg::rgb::RGBA8::new(0, 0, 255, 255));
+        cache.trim(|| vec![request]);
+        assert!(cache.replay_pixels.capacity() >= 4, "the next frame can reuse the buffer");
+        cache.trim(Vec::new);
+        assert_eq!(cache.replay_pixels.capacity(), 0, "nothing visible needs the buffer");
     }
 
     /// `image.playing` is each node's: its own texture and frame, a paused one owing no repaint;

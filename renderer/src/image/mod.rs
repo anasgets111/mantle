@@ -382,6 +382,8 @@ pub struct ImageCache {
     /// Bytes across `Ready` slots -- texture, plus an animation's host deltas (ADR-0235) --
     /// maintained by [`ImageCache::insert`] and [`ImageCache::evict`].
     resident_bytes: usize,
+    /// One indexed delta at a time, reused by both shared and per-node textures.
+    replay_pixels: Vec<[u8; 4]>,
     /// Lamport clock incremented per [`ImageCache::image`], avoiding `Instant` and frame state.
     tick: u64,
     /// `tick` when the current paint began: entries with a later `last_hit` were asked for by it.
@@ -449,6 +451,7 @@ impl ImageCache {
             landed_total: 0,
             failed_total: 0,
             resident_bytes: 0,
+            replay_pixels: Vec::new(),
             deferred: None,
             cancelled: Vec::new(),
             tick: 0,
@@ -514,7 +517,7 @@ impl ImageCache {
             }
         }
         ImageCacheCensus {
-            resident_bytes: self.resident_bytes,
+            resident_bytes: self.resident_bytes + self.replay_pixels.capacity() * size_of::<[u8; 4]>(),
             ready,
             pending,
             failed: self.failed_total,
