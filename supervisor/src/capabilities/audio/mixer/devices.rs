@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use pipewire::keys;
 
 use super::PropsLookup;
-use crate::capabilities::audio::{master, profile, route};
+use crate::capabilities::audio::{master, route};
 use crate::capabilities::scale::percent_from_fraction;
 
 /// What the mixer tracks for one bound ALSA or BlueZ device. Proxies live in `devices`, keeping this
@@ -20,11 +20,11 @@ pub(super) struct Card {
     /// `device.description`, else `device.nick`, else `device.name`.
     pub(super) name: String,
     /// The profiles from the last finished `EnumProfile`, keyed by index.
-    pub(super) profiles: std::collections::BTreeMap<i32, profile::Profile>,
+    pub(super) profiles: std::collections::BTreeMap<i32, CardProfile>,
     /// The index `Profile` reports.
     pub(super) active: Option<i32>,
     /// `EnumProfile` answers collected since the last `Profile` answer, swapped in when it arrives.
-    pub(super) incoming: std::collections::BTreeMap<i32, profile::Profile>,
+    pub(super) incoming: std::collections::BTreeMap<i32, CardProfile>,
     /// The ports from the last finished `EnumRoute`, keyed by index.
     pub(super) ports: std::collections::BTreeMap<i32, route::Port>,
     /// `EnumRoute` answers collected since the last `Profile` answer, which is asked after them.
@@ -33,7 +33,7 @@ pub(super) struct Card {
 
 impl Card {
     /// Collects one `EnumProfile` answer.
-    pub(super) fn enumerated(&mut self, profile: profile::Profile) {
+    pub(super) fn enumerated(&mut self, profile: CardProfile) {
         self.incoming.insert(profile.index, profile);
     }
 
@@ -68,19 +68,7 @@ pub(super) fn card_list(
             device,
             name: card.name.clone(),
             mac: card.mac.clone(),
-            profiles: card
-                .profiles
-                .values()
-                .map(|profile| CardProfile {
-                    index: profile.index,
-                    name: profile.name.clone(),
-                    description: profile.description.clone(),
-                    codec: profile::codec_from_name(&profile.name).or_else(|| profile::codec_of(&profile.description)),
-                    available: profile.available,
-                    outputs: profile.outputs,
-                    inputs: profile.inputs,
-                })
-                .collect(),
+            profiles: card.profiles.values().cloned().collect(),
             active: card.active,
             ports: card
                 .ports
@@ -247,10 +235,11 @@ mod tests {
 
     #[test]
     fn a_profile_enumeration_replaces_the_list_and_reports_only_a_change() {
-        let profile = |index: i32, name: &str| profile::Profile {
+        let profile = |index: i32, name: &str| CardProfile {
             index,
             name: name.to_string(),
             description: String::new(),
+            codec: None,
             available: true,
             outputs: 1,
             inputs: 0,

@@ -96,10 +96,10 @@ mod tests {
     use tokio::sync::mpsc::UnboundedSender;
     use tokio::sync::watch;
 
-    use super::super::devices::{AudioCard, AudioDevice, Card, DeviceEntry, DeviceNames, DeviceRoute};
+    use super::super::devices::{AudioCard, AudioDevice, Card, CardProfile, DeviceEntry, DeviceNames, DeviceRoute};
     use super::super::streams::CaptureApp;
     use super::*;
-    use crate::capabilities::audio::{profile, route};
+    use crate::capabilities::audio::route;
     use shared::state::audio::AudioChannel;
 
     fn sample_stream(node_id: u32) -> AppStream {
@@ -202,11 +202,12 @@ mod tests {
         let (updates, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let (privacy_updates, _privacy_rx) = watch::channel(PrivacySources::default());
         let mut state = mixer_state(updates, privacy_updates);
-        let profile = |index: i32, name: &str, description: &str, available: bool| {
-            let profile = profile::Profile {
+        let profile = |index: i32, name: &str, codec: Option<&str>, available: bool| {
+            let profile = CardProfile {
                 index,
                 name: name.to_string(),
-                description: description.to_string(),
+                description: String::new(),
+                codec: codec.map(str::to_string),
                 available,
                 outputs: 1,
                 inputs: 0,
@@ -219,11 +220,10 @@ mod tests {
                 Card {
                     mac: Some("AA:BB:CC:DD:EE:FF".to_string()),
                     profiles: [
-                        profile(0, "off", "Off", true),
-                        profile(1, "a2dp-sink-sbc", "High Fidelity Playback (A2DP Sink, codec SBC)", true),
-                        // A translated description names no codec in English; the name still does.
-                        profile(2, "a2dp-sink-aac", "High-Fidelity-Wiedergabe (A2DP-Senke, Codec AAC)", true),
-                        profile(3, "a2dp-sink-ldac", "High Fidelity Playback (A2DP Sink, codec LDAC)", false),
+                        profile(0, "off", None, true),
+                        profile(1, "a2dp-sink-sbc", Some("SBC"), true),
+                        profile(2, "a2dp-sink-aac", Some("AAC"), true),
+                        profile(3, "a2dp-sink-ldac", Some("LDAC"), false),
                     ]
                     .into_iter()
                     .collect(),
@@ -236,9 +236,9 @@ mod tests {
                 Card {
                     name: "Built-in Audio".to_string(),
                     profiles: [
-                        profile(0, "off", "Off", true),
-                        profile(1, "output:analog-stereo", "Analog Stereo Output", true),
-                        profile(4, "output:hdmi-stereo", "Digital Stereo (HDMI) Output", false),
+                        profile(0, "off", None, true),
+                        profile(1, "output:analog-stereo", None, true),
+                        profile(4, "output:hdmi-stereo", None, false),
                     ]
                     .into_iter()
                     .collect(),
@@ -260,13 +260,13 @@ mod tests {
         assert_eq!(
             profiles(&published.cards[0]),
             [(0, None, true), (1, None, true), (4, None, false)],
-            "unplugged HDMI stays listed, flagged unavailable, and no ALSA profile names a codec"
+            "unplugged HDMI stays listed, flagged unavailable"
         );
         let codec = |name: &str| Some(name.to_string());
         assert_eq!(
             profiles(&published.cards[1]),
             [(0, None, true), (1, codec("SBC"), true), (2, codec("AAC"), true), (3, codec("LDAC"), false)],
-            "off names no codec, a translated description still names one, and LDAC stays flagged"
+            "each profile keeps its codec, and LDAC stays flagged"
         );
         assert_eq!(published.cards[0].name, "Built-in Audio");
     }

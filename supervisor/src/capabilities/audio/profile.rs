@@ -3,25 +3,12 @@
 use pipewire::spa::pod::{Object, Property, Value};
 use pipewire::spa::sys as spa_sys;
 use pipewire::spa::utils::Id;
+use shared::state::audio::CardProfile;
 
-/// One card profile from `EnumProfile` or `Profile`, e.g. BlueZ index 2, `a2dp-sink-aac`, described
-/// as `"High Fidelity Playback (A2DP Sink, codec AAC)"`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Profile {
-    pub index: i32,
-    /// PipeWire's untranslated id, empty when the object carries none.
-    pub name: String,
-    pub description: String,
-    /// `false` only when PipeWire reports the profile unavailable; unknown counts as available.
-    pub available: bool,
-    /// `Audio/Sink` and `Audio/Source` nodes the profile makes, from its `classes`.
-    pub outputs: u32,
-    pub inputs: u32,
-}
-
-/// Pulls a [`Profile`] from an `EnumProfile` or `Profile` object. `None` skips an object missing
-/// its index or description.
-pub(super) fn extract_profile(value: &Value) -> Option<Profile> {
+/// Pulls a [`CardProfile`] from an `EnumProfile` or `Profile` object, e.g. BlueZ index 2,
+/// `a2dp-sink-aac`, described as `"High Fidelity Playback (A2DP Sink, codec AAC)"`. `None` skips an
+/// object missing its index or description; a missing availability counts as available.
+pub(super) fn extract_profile(value: &Value) -> Option<CardProfile> {
     let Value::Object(object) = value else { return None };
     let mut index = None;
     let mut name = String::new();
@@ -52,12 +39,14 @@ pub(super) fn extract_profile(value: &Value) -> Option<Profile> {
             _ => {}
         }
     }
-    Some(Profile { index: index?, name, description: description?, available, outputs, inputs })
+    let description = description?;
+    let codec = codec_from_name(&name).or_else(|| codec_of(&description));
+    Some(CardProfile { index: index?, name, description, codec, available, outputs, inputs })
 }
 
 /// The codec after a BlueZ profile name's role, e.g. `"AAC"` from `a2dp-sink-aac`, or `None` for
 /// `off` or a bare `a2dp-sink`. Read before the description because the name is never translated.
-pub(super) fn codec_from_name(name: &str) -> Option<String> {
+fn codec_from_name(name: &str) -> Option<String> {
     let codec = ["a2dp-sink-", "a2dp-duplex-", "headset-head-unit-", "bap-sink-", "bap-duplex-"]
         .iter()
         .find_map(|role| name.strip_prefix(role))?;
@@ -76,7 +65,7 @@ pub(super) fn codec_from_name(name: &str) -> Option<String> {
 /// `"High Fidelity Playback (A2DP Sink, codec AAC)"`, or `None` for a profile without one, such as
 /// `Off`. The fallback for a name [`codec_from_name`] cannot read; it matches only an English
 /// description.
-pub(super) fn codec_of(description: &str) -> Option<String> {
+fn codec_of(description: &str) -> Option<String> {
     let rest = &description[description.find("codec ")? + "codec ".len()..];
     let codec = rest.split([')', ',']).next()?.trim();
     (!codec.is_empty()).then(|| codec.to_string())
@@ -121,13 +110,13 @@ mod tests {
         assert!(has(spa_sys::SPA_PARAM_PROFILE_save, Value::Bool(true)));
     }
 
-    fn enum_profile(index: i32, description: &str, availability: u32) -> Value {
+    fn enum_profile(index: i32, name: &str, description: &str, availability: u32) -> Value {
         Value::Object(Object {
             type_: spa_sys::SPA_TYPE_OBJECT_ParamProfile,
             id: spa_sys::SPA_PARAM_EnumProfile,
             properties: vec![
                 Property::new(spa_sys::SPA_PARAM_PROFILE_index, Value::Int(index)),
-                Property::new(spa_sys::SPA_PARAM_PROFILE_name, Value::String("a2dp-sink-aac".to_string())),
+                Property::new(spa_sys::SPA_PARAM_PROFILE_name, Value::String(name.to_string())),
                 Property::new(spa_sys::SPA_PARAM_PROFILE_description, Value::String(description.to_string())),
                 Property::new(spa_sys::SPA_PARAM_PROFILE_available, Value::Id(Id(availability))),
             ],
@@ -135,21 +124,32 @@ mod tests {
     }
 
     #[test]
-    fn extract_profile_reads_index_description_and_availability() {
+    fn extract_profile_reads_index_description_availability_and_codec() {
         let aac = "High Fidelity Playback (A2DP Sink, codec AAC)";
         assert_eq!(
-            extract_profile(&enum_profile(2, aac, spa_sys::SPA_PARAM_AVAILABILITY_yes)),
-            Some(Profile {
+            extract_profile(&enum_profile(2, "a2dp-sink-aac", aac, spa_sys::SPA_PARAM_AVAILABILITY_yes)),
+            Some(CardProfile {
                 index: 2,
                 name: "a2dp-sink-aac".to_string(),
                 description: aac.to_string(),
+                codec: Some("AAC".to_string()),
                 available: true,
                 outputs: 0,
                 inputs: 0,
             })
         );
-        let gone = enum_profile(3, aac, spa_sys::SPA_PARAM_AVAILABILITY_no);
+        let gone = enum_profile(3, "a2dp-sink-aac", aac, spa_sys::SPA_PARAM_AVAILABILITY_no);
         assert_eq!(extract_profile(&gone).map(|profile| profile.available), Some(false));
         assert_eq!(extract_profile(&Value::Bool(true)), None);
+
+        let codec = |name, description| {
+            let value = enum_profile(0, name, description, spa_sys::SPA_PARAM_AVAILABILITY_yes);
+            extract_profile(&value).and_then(|profile| profile.codec)
+        };
+        // A translated description names no codec in English; the name still does.
+        assert_eq!(codec("a2dp-sink-aac", "High-Fidelity-Wiedergabe (A2DP-Senke, Codec AAC)").as_deref(), Some("AAC"));
+        assert_eq!(codec("a2dp-sink", "High Fidelity Playback (A2DP Sink, codec SBC)").as_deref(), Some("SBC"));
+        assert_eq!(codec("off", "Off"), None);
+        assert_eq!(codec("output:analog-stereo", "Analog Stereo Output"), None);
     }
 }
