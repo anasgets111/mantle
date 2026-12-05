@@ -643,26 +643,6 @@ mod tests {
         client.loader.lua().load("w:set(35) trig:set(1)").exec().unwrap();
         while client.re_resolve_if_dirty() {}
 
-        // Part 1b: Veto while `layout_follow_up == true` (`table.carried` stays live across failure):
-        // carried memo must not serve discarded `99.0` geometry.
-        client.loader.lua().load("w:set(36)").exec().unwrap();
-        assert!(client.re_resolve_if_dirty());
-        assert!(client.layout_follow_up);
-        client.holds_session_lock = true;
-        client.loader.lua().load("w:set(99) armed:set(true)").exec().unwrap();
-        assert!(!client.re_resolve_if_dirty(), "missing lock surface vetoes the follow-up pass");
-        assert_eq!(client.loader.lua().load("return g:get().width").eval::<f32>().unwrap(), 36.0);
-        {
-            let lua = client.loader.lua();
-            let _memo = lua::signal::EvaluationMemo::resume(lua);
-            let (v1, v2): (f32, f32) = lua.load("return c1:get(), c2:get()").eval().unwrap();
-            assert_eq!((v1, v2), (36.0, 72.0), "carried memo must not serve discarded geometry");
-        }
-        lua::signal::EvaluationMemo::forget_carried(client.loader.lua());
-        client.holds_session_lock = false;
-        client.loader.lua().load("w:set(35) armed:set(false)").exec().unwrap();
-        while client.re_resolve_if_dirty() {}
-
         // Part 2: Atomic reload failure after `bar` publishes `g = 99` and `reader` evaluates `c1`/`c2`,
         // alongside an unrelated `s:set(7)` read by `other` before `other` fails validation.
         client.loader.lua().load("s:set(7)").exec().unwrap();

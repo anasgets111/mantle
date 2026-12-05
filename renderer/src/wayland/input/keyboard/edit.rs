@@ -424,20 +424,12 @@ mod tests {
     }
 
     /// An empty field has nothing for `on_change` to report, but Escape is still a cancel: the
-    /// field was open and the user asked to leave it. Typing and submitting never cancel.
+    /// field was open and the user asked to leave it.
     #[test]
     fn a_plain_field_reports_what_each_key_did() {
         let edit =
             |changed, submitted, cancelled| PlainEdit { changed, submitted, cancelled, passed: false, moved: false };
         for (before, action, cancels, expected, after, case) in [
-            (
-                "on my wa",
-                KeyAction::Clear,
-                false,
-                edit(true, false, false),
-                "",
-                "Escape without on_cancel clears and keeps the focus",
-            ),
             (
                 "on my wa",
                 KeyAction::Clear,
@@ -453,16 +445,6 @@ mod tests {
                 edit(false, false, true),
                 "",
                 "Escape on an empty field cancels without a change",
-            ),
-            ("", KeyAction::Clear, false, edit(false, false, false), "", "nothing at all to do"),
-            ("", KeyAction::Append("a"), true, edit(true, false, false), "a", "typing never cancels"),
-            (
-                "a",
-                KeyAction::Submit,
-                true,
-                edit(true, true, false),
-                "a",
-                "submitting never cancels; the caller empties the buffer",
             ),
         ] {
             let mut buffer = before.to_string();

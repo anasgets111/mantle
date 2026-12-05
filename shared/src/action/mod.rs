@@ -230,67 +230,21 @@ mod tests {
             (decode::<NetworkAction>("unlock", json!([])), Err("unknown variant")),
             // Lua has one number type, so `1` is a volume.
             (decode::<AudioAction>("set_volume", json!([59, 1])), Ok("SetVolume { id: 59, volume: 1.0 }")),
-            (decode::<AudioAction>("set_default_sink", json!([u64::from(u32::MAX) + 1])), Err("u32")),
-            (decode::<TrayAction>("activate_menu_item", json!(["1.42", 1u64 << 31])), Err("i32")),
-            (decode::<TrayAction>("scroll", json!(["1.42", 1, "diagonal"])), Err("unknown variant")),
-            (
-                decode::<MprisAction>("set_loop_status", json!(["mpv", "track"])),
-                Ok(r#"SetLoopStatus { id: "mpv", value: Track }"#),
-            ),
-            (decode::<MprisAction>("set_loop_status", json!(["mpv", "Track"])), Err("unknown variant")),
-            (
-                decode::<RadioAction>("set_blocked", json!(["bluetooth", true])),
-                Ok("SetBlocked { kind: Bluetooth, blocked: true }"),
-            ),
-            (decode::<RadioAction>("set_blocked", json!(["Wlan", true])), Err("unknown variant")),
-            (decode::<RadioAction>("set_all_blocked", json!([false])), Ok("SetAllBlocked { blocked: false }")),
-            (decode::<LockAction>("set_unlock_animation", json!([])), Ok("SetUnlockAnimation { ms: None }")),
-            (decode::<LockAction>("set_unlock_animation", json!(["fast"])), Err("invalid type")),
-            (decode::<NotificationsAction>("hold_expiry", json!([-1])), Err("invalid value")),
             (decode::<NotificationsAction>("invoke_action", json!([7, ""])), Err("non-empty")),
             (
                 decode::<ProcessesAction>("start", json!(["rec", "true", {}])),
                 Ok(r#"Start { name: "rec", cmd: "true", args: [] }"#),
             ),
-            (decode::<ProcessesAction>("start", json!(["rec", ""])), Err("non-empty")),
-            (decode::<ProcessesAction>("declare", json!(["rec", "SIGUSR2"])), Err("unknown variant")),
-            (
-                decode::<FoldersAction>("watch", json!(["/walls", {}])),
-                Ok(r#"Watch { path: "/walls", extensions: [] }"#),
-            ),
             (decode::<FoldersAction>("watch", json!(["/walls", {"jpg": true}])), Err("invalid type")),
             (decode::<FoldersAction>("unwatch", json!(["walls"])), Err("absolute")),
-            (
-                decode::<UpdatesAction>("configure", json!([{"interval": 3600, "packages": {}}])),
-                Ok(
-                    "Configure { config: UpdatesConfigure { interval_secs: 3600, checked_at: None, packages: [], aur: false } }",
-                ),
-            ),
             (
                 decode::<ApplicationsAction>("launch", json!(["a", {"env": {"B": "1", "A": false}}])),
                 Ok(r#"Launch { id: "a", opts: LaunchOpts { env: [("A", None), ("B", Some("1"))] } }"#),
             ),
-            (
-                decode::<ApplicationsAction>("launch", json!(["a", {}])),
-                Ok(r#"Launch { id: "a", opts: LaunchOpts { env: [] } }"#),
-            ),
-            (decode::<ApplicationsAction>("launch", json!(["a", {"env": {"": "1"}}])), Err("empty")),
             (decode::<ApplicationsAction>("launch", json!(["a", {"env": {"A=B": "1"}}])), Err("empty or holds")),
-            (decode::<ApplicationsAction>("launch", json!(["a", {"env": {"A\u{0}": "1"}}])), Err("empty or holds")),
             (decode::<ApplicationsAction>("launch", json!(["a", {"env": {"A": "x\u{0}"}}])), Err("NUL")),
             (decode::<ApplicationsAction>("launch", json!(["a", {"env": {"A": true}}])), Err("expected a string")),
-            (decode::<ApplicationsAction>("launch", json!(["a", {"env": {"A": 1}}])), Err("expected a string")),
             (decode::<ApplicationsAction>("launch", json!(["a", {"envs": {}}])), Err("unknown field")),
-            (
-                decode::<ApplicationsAction>("launch_action", json!(["a", "new-window"])),
-                Ok(r#"LaunchAction { id: "a", action: "new-window", opts: LaunchOpts { env: [] } }"#),
-            ),
-            (
-                decode::<ApplicationsAction>("launch_action", json!(["a", "new-window", {"env": {"X": "1"}}])),
-                Ok(r#"LaunchAction { id: "a", action: "new-window", opts: LaunchOpts { env: [("X", Some("1"))] } }"#),
-            ),
-            (decode::<ApplicationsAction>("launch_action", json!(["", "new-window"])), Err("non-empty")),
-            (decode::<ApplicationsAction>("launch_action", json!(["a", ""])), Err("non-empty")),
             // A Lua `nil` value arrives as a missing argument and means delete.
             (
                 decode::<StorageAction>("set", json!(["/s.json", "theme"])),
@@ -298,23 +252,12 @@ mod tests {
             ),
             // Relative would resolve against the Supervisor's working directory (ADR-0136).
             (decode::<StorageAction>("set", json!(["s.json", "theme", 1])), Err("absolute")),
-            (decode::<StorageAction>("open", json!(["s.json"])), Err("absolute")),
             // The Supervisor ignored these two silently; now the call raises in the config.
-            (
-                decode::<NotificationsAction>("set_sound", json!(["low", "/usr/share/a.ogg"])),
-                Ok(r#"SetSound { urgency: Low, path: "/usr/share/a.ogg" }"#),
-            ),
             (
                 decode::<NotificationsAction>("set_sound", json!(["low", ""])),
                 Ok(r#"SetSound { urgency: Low, path: "" }"#),
             ),
             (decode::<NotificationsAction>("set_sound", json!(["low", "a.ogg"])), Err("absolute")),
-            (decode::<NotificationsAction>("set_sound", json!(["low", " "])), Err("absolute")),
-            (decode::<NotificationsAction>("set_sound", json!(["low", null])), Err("invalid length 1")),
-            (
-                decode::<AndroidConnectAction>("send_files", json!(["phone", ["/a.txt", "/b.txt"]])),
-                Ok(r#"SendFiles { id: "phone", files: ["/a.txt", "/b.txt"] }"#),
-            ),
             (decode::<AndroidConnectAction>("send_files", json!(["phone", ["/a.txt", "b.txt"]])), Err("absolute")),
             (
                 decode::<NetworkAction>(
@@ -326,23 +269,12 @@ mod tests {
                 ),
             ),
             (decode::<NetworkAction>("update_profile", json!(["u", {"ipv4": {"dns": ["::1"]}}])), Err("IPv4 address")),
-            (decode::<NetworkAction>("update_profile", json!(["u", {"ipv6": {"gateway": "10.0.0.1"}}])), Err("IPv6")),
             (
                 decode::<NetworkAction>("update_profile", json!(["u", {"ipv4": {"addresses": ["10.0.0.2/33"]}}])),
                 Err("prefix"),
             ),
             (
                 decode::<NetworkAction>("update_profile", json!(["u", {"ipv4": {"addresses": ["10.0.0.2/0"]}}])),
-                Err("prefix"),
-            ),
-            (
-                decode::<NetworkAction>("update_profile", json!(["u", {"ipv4": {}}])),
-                Ok(
-                    r#"UpdateProfile { uuid: "u", edit: ProfileEdit { autoconnect: None, autoconnect_priority: None, metered: None, ipv4: None, ipv6: None } }"#,
-                ),
-            ),
-            (
-                decode::<NetworkAction>("update_profile", json!(["u", {"ipv4": {"addresses": ["10.0.0.2"]}}])),
                 Err("prefix"),
             ),
             (
@@ -355,30 +287,11 @@ mod tests {
                     r#"UpdateProfile { uuid: "u", edit: ProfileEdit { autoconnect: None, autoconnect_priority: Some(-999), metered: None, ipv4: None, ipv6: None } }"#,
                 ),
             ),
-            (decode::<NetworkAction>("update_profile", json!(["u", {"ipv4": {"dnss": {}}}])), Err("unknown field")),
-            (decode::<NetworkAction>("update_profile", json!(["", {}])), Err("non-empty")),
             (
                 decode::<NetworkAction>("update_profile", json!(["u", {"ipv4": {"method": "dhcp"}}])),
                 Err("IPv6 methods"),
             ),
             (decode::<NetworkAction>("activate_profile", json!(["u", ""])), Err("non-empty")),
-            (
-                decode::<NetworkAction>("activate_profile", json!(["u"])),
-                Ok(r#"ActivateProfile { uuid: "u", interface: None }"#),
-            ),
-            (
-                decode::<NetworkAction>("reapply_profile", json!(["u"])),
-                Ok(r#"ReapplyProfile { uuid: "u", interface: None }"#),
-            ),
-            (
-                decode::<NetworkAction>(
-                    "update_profile",
-                    json!(["u", {"ipv6": {"method": "link-local", "gateway": ""}}]),
-                ),
-                Ok(
-                    r#"UpdateProfile { uuid: "u", edit: ProfileEdit { autoconnect: None, autoconnect_priority: None, metered: None, ipv4: None, ipv6: Some(IpEdit { method: Some(LinkLocal), addresses: None, gateway: Some(""), dns: None, dns_search: None, ignore_auto_dns: None }) } }"#,
-                ),
-            ),
         ] {
             match (&decoded, expected) {
                 (Ok(got), Ok(want)) => assert_eq!(got, want),

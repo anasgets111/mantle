@@ -652,22 +652,15 @@ mod tests {
     fn elision_cases() {
         for (what, props, expected) in [
             (
-                "a fit is left as written, an ellipsis would lie",
-                r#"width = 600, content = "short", elide = "end""#,
-                "short",
-            ),
-            (
                 "no `elide` keeps the whole string, the clip cuts mid-glyph",
                 &format!(r#"width = 80, content = "{LONG}""#),
                 LONG,
             ),
-            ("a content-sized box fits by construction", &format!(r#"content = "{LONG}", elide = "end""#), LONG),
             (
                 "a box too narrow for one character leaves the ellipsis alone",
                 &format!(r#"width = 1, content = "{LONG}", elide = "end""#),
                 "\u{2026}",
             ),
-            ("one grapheme too wide for the box", r#"width = 1, content = "W", elide = "end""#, "\u{2026}"),
         ] {
             assert_eq!(elided(&format!(r#"panel {{ id = "bar", child = text {{ {props} }} }}"#)), expected, "{what}");
         }

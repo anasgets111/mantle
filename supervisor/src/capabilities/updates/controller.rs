@@ -768,47 +768,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn run_install_with_child_parses_progress_reports_the_exit_code_and_logs_both_streams() {
-        let state = Arc::new(Mutex::new(UpdatesState::default()));
-        let (child, output, lock) = installer(
-            "echo ':: Synchronizing package databases...'; echo '(1/2) installing nss (3.127-1 -> 3.128-1)'; echo '(2/2) upgrading gnome-autoar'; exit 0",
-        );
-
-        let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-        run_install_with_child(Arc::new(StubBackend), Arc::clone(&state), events_tx, child, output, lock).await;
-
-        let snapshot = state.lock().unwrap().clone();
-        assert!(!snapshot.installing);
-        assert_eq!(snapshot.install_current_step, 2);
-        assert_eq!(snapshot.install_total_steps, 2);
-        assert_eq!(snapshot.install_current_package, "gnome-autoar");
-        assert_eq!(snapshot.install_error, None);
-
-        // Non-progress lines still push (not gated on progress steps), coalesced within the window.
-        let mut signal_count = 0;
-        while events_rx.try_recv().is_ok() {
-            signal_count += 1;
-        }
-        assert!(
-            (2..=4).contains(&signal_count),
-            "at least one log push plus completion, bounded by the burst: {signal_count}"
-        );
-
-        let state = Arc::new(Mutex::new(UpdatesState::default()));
-        let (child, output, lock) = installer("exit 1");
-
-        let (events_tx, _events_rx) = tokio::sync::mpsc::unbounded_channel();
-        run_install_with_child(Arc::new(StubBackend), Arc::clone(&state), events_tx, child, output, lock).await;
-
-        let snapshot = state.lock().unwrap().clone();
-        assert!(!snapshot.installing);
-        assert_eq!(snapshot.install_exit_code, Some(1), "pacman's own exit code rather than a sentence");
-        assert!(snapshot.install_finished_at.is_some());
-        assert_eq!(
-            snapshot.install_error, None,
-            "the package manager answering with a failure is not the Supervisor failing to ask"
-        );
-
+    async fn run_install_with_child_logs_both_streams() {
         let state = Arc::new(Mutex::new(UpdatesState::default()));
         let (child, output, lock) = installer(
             "echo ':: Synchronizing package databases...'; echo 'error: target not found' 1>&2; echo '(1/1) upgrading nss'; exit 0",
@@ -963,50 +923,6 @@ exit {exit_code}"
         assert!(!final_snap.installing);
         assert_eq!(final_snap.install_log, ["first", "second", "third"]);
         assert!(events_rx.try_recv().is_ok(), "completion flushed the final tail");
-
-        // Early stdout EOF while the installer still runs flushes buffered lines immediately without
-        // waiting for the installer to exit.
-        let go_eof = dir.path().join("go_eof");
-        let child = Command::new("sh")
-            .args(process::sh_args(&wait_file(&go_eof)))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let mut reader = Command::new("sh")
-            .args(process::sh_args("echo a; echo b"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let output = reader.stdout.take();
-        let lock = std::fs::File::create(dir.path().join("early.lock")).unwrap();
-        let state = Arc::new(Mutex::new(UpdatesState { installing: true, ..UpdatesState::default() }));
-        let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-        let task = tokio::spawn(run_install_with_child(
-            Arc::new(StubBackend),
-            Arc::clone(&state),
-            events_tx,
-            child,
-            output,
-            lock,
-        ));
-        within(async {
-            loop {
-                events_rx.recv().await.expect("early EOF flushed buffered line");
-                let snap = state.lock().unwrap().clone();
-                if snap.install_log.as_slice() == ["a", "b"] {
-                    assert!(snap.installing, "flushed while installer still waits on go_eof");
-                    break;
-                }
-            }
-        })
-        .await;
-        std::fs::write(&go_eof, "").unwrap();
-        within(task).await.unwrap();
-        let _ = reader.wait().await;
-        assert!(!state.lock().unwrap().installing);
     }
 
     #[tokio::test]

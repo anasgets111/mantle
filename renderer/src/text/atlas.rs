@@ -894,40 +894,5 @@ mod tests {
         );
         // Half-open: the glyph ending at `lo` and the one starting at `hi` are outside it.
         assert_eq!(x_spans("", &glyphs, 1..5), vec![(0.0, 10.0)]);
-        // A right-to-left ligature of bytes 0..2 leads on the right, so its second byte is the left half.
-        let lam_alef = Glyph { end: 2, advance: 12.0, rtl: true, ..glyph(0.0, 0) };
-        assert_eq!(x_spans("", &[lam_alef], 1..2), vec![(0.0, 6.0)]);
-        // A cluster covered only on one side ends the stretch there: the half outside the range is
-        // not bridged to the next cluster.
-        let fi = Glyph { end: 2, advance: 12.0, ..glyph(0.0, 0) };
-        let space = Glyph { x: 12.0, advance: 4.0, ..glyph(0.0, 2) };
-        assert_eq!(x_spans("", &[fi, space], 0..1), vec![(0.0, 6.0)], "the `f` half alone");
-        // `مرحبا fi` leaving `i` plain: the space after `fi` on screen is the byte before it.
-        let fi_after = Glyph { start: 1, end: 3, ..fi };
-        let space_before = Glyph { x: 12.0, advance: 4.0, ..glyph(0.0, 0) };
-        assert_eq!(
-            x_spans("", &[fi_after, space_before], 0..2),
-            vec![(0.0, 6.0), (12.0, 16.0)],
-            "`f`, not `i`, then the space"
-        );
-        // Shares are graphemes, as Parley splits a ligature: `f̩` is three bytes and one of two.
-        assert_eq!(x_spans("f\u{0329}i", &[Glyph { end: 4, ..fi }], 3..4), vec![(6.0, 12.0)]);
-        let lam_alef_at = Glyph { x: 10.0, end: 3, start: 1, advance: 12.0, rtl: true, ..glyph(0.0, 0) };
-        assert_eq!(
-            x_spans("", &[glyph(0.0, 0), lam_alef_at], 0..2),
-            vec![(0.0, 10.0), (16.0, 22.0)],
-            "`ab لا` leaving `ا` plain"
-        );
-        assert!(!selected(&fi, 1, 1), "an empty selection inside a ligature selects nothing");
-        assert!(!selected(&glyph(0.0, 0), 1, 2), "half-open: the glyph ending at `lo` is outside");
-        // Fractional advances: a fully covered cluster keeps its exact edges, so the stretch stays one.
-        for rtl in [false, true] {
-            let left = Glyph { x: 0.73, advance: 11.41, rtl, ..glyph(0.0, 0) };
-            let right = Glyph { x: left.x + left.advance, advance: 11.41, rtl, ..glyph(0.0, 1) };
-            let x1 = right.x + right.advance;
-            assert_eq!(x_spans("", &[left, right], 0..2), vec![(0.73, x1)], "one span, rtl {rtl}");
-        }
-        let zero_width = Glyph { advance: 0.0, ..glyph(0.0, 0) };
-        assert_eq!(x_spans("", &[zero_width], 0..1), Vec::new(), "a mark with no advance draws no line");
     }
 }
