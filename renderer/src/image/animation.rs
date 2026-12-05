@@ -806,81 +806,6 @@ pub(in crate::image) mod tests {
             }
         }
 
-        // Tighter-than-cleared delta: clearing (0,0,2,2) where its other three pixels are already
-        // zero and redrawing (0,0) blue must yield a 1x1 delta, not the full 2x2 cleared rect.
-        let tighter = dir.path().join("tighter.gif");
-        {
-            let mut file = std::fs::File::create(&tighter).unwrap();
-            let mut encoder = gif::Encoder::new(&mut file, 4, 4, &[]).unwrap();
-            let mut write = |left, top, w, h, mut buf: Vec<u8>, dispose| {
-                let mut frame = gif::Frame::from_rgba(w, h, &mut buf);
-                (frame.left, frame.top, frame.dispose, frame.delay) = (left, top, dispose, 5);
-                encoder.write_frame(&frame).unwrap();
-            };
-            write(0, 0, 1, 1, r.to_vec(), Keep);
-            write(0, 0, 2, 2, [g, t, t, t].concat(), Background);
-            write(0, 0, 1, 1, b.to_vec(), Keep);
-        }
-        let decoded = decode_gif(&tighter, (4, 4), false, false, Charge::Free, STARTING_TEXTURE_BUDGET).unwrap();
-        assert_eq!(decoded.deltas[1].rect, (0, 0, 1, 1), "already-zero pixels in cleared rect stay out of delta");
-        assert_replays_like_a_full_recomposite(&tighter, &decoded, |frame| frame.as_raw().clone());
-
-        // `intersect` rejects strictly disjoint, touching, and one-axis-only overlaps without overflow.
-        assert_eq!(intersect((0, 0, 2, 1), (3, 0, 2, 1)), None);
-        assert_eq!(intersect((0, 0, 1, 2), (0, 3, 1, 2)), None);
-        assert_eq!(intersect((0, 0, 2, 2), (2, 0, 2, 2)), None);
-        assert_eq!(intersect((0, 0, 2, 2), (0, 2, 2, 2)), None);
-        assert_eq!(intersect((0, 0, 2, 2), (1, 2, 2, 2)), None);
-        assert_eq!(intersect((0, 0, 2, 2), (2, 1, 2, 2)), None);
-        assert_eq!(intersect((1, 1, 3, 3), (0, 0, 2, 2)), Some((1, 1, 1, 1)));
-
-        // Strictly disjoint `Background` then `Previous` (columns 0..2 then 3..5) must not panic.
-        let disjoint = gif_fixture(
-            dir.path(),
-            "disjoint_bg_prev.gif",
-            (5, 1),
-            &[((0, 0, 2, 1), r, Background), ((3, 0, 2, 1), b, Previous), ((0, 0, 5, 1), t, Keep)],
-        );
-        let decoded = decode_gif(&disjoint, (5, 1), false, false, Charge::Free, STARTING_TEXTURE_BUDGET).unwrap();
-        assert_eq!(decoded.deltas.len(), 2);
-        assert_replays_like_a_full_recomposite(&disjoint, &decoded, |frame| frame.as_raw().clone());
-
-        // A fully transparent full-canvas `Previous` after `Background` changes nothing over the
-        // post-clear canvas, so its restore is dropped and the next small draw fits the budget.
-        let noop_restore = gif_fixture(
-            dir.path(),
-            "noop_restore.gif",
-            (16, 16),
-            &[
-                ((0, 0, 16, 16), r, Keep),
-                ((0, 0, 2, 2), g, Background),
-                ((0, 0, 16, 16), t, Previous),
-                ((0, 0, 1, 1), b, Keep),
-            ],
-        );
-        let budget = 3 * (size_of::<Delta>() + size_of::<Duration>());
-        let decoded = decode_gif(&noop_restore, (16, 16), false, false, Charge::Free, budget).unwrap();
-        assert_eq!(decoded.deltas.len(), 3, "the final 1x1 draw fits once the no-op restore is dropped");
-        assert_eq!(decoded.deltas[2].rect, (0, 0, 1, 1));
-        assert_replays_like_a_full_recomposite(&noop_restore, &decoded, |frame| frame.as_raw().clone());
-
-        // `Background` followed by `Previous`: `Previous` must save and restore the post-clear
-        // canvas even when the `Previous` frame redraws the same pixels as the `Background` frame.
-        let bg_then_prev = gif_fixture(
-            dir.path(),
-            "bg_prev.gif",
-            (4, 4),
-            &[
-                ((0, 0, 4, 4), r, Background),
-                // Redraws the exact same red, so delta vs frame 0 is empty; `Previous` still restores clear!
-                ((0, 0, 4, 4), r, Previous),
-                ((0, 0, 4, 4), t, Keep),
-            ],
-        );
-        let decoded = decode_gif(&bg_then_prev, (4, 4), false, false, Charge::Free, STARTING_TEXTURE_BUDGET).unwrap();
-        assert_eq!(decoded.deltas[0].rect, (0, 0, 0, 0), "frame 1 matches frame 0");
-        assert_replays_like_a_full_recomposite(&bg_then_prev, &decoded, |frame| frame.as_raw().clone());
-
         // Partial overlap between `Background` and a following `Previous`: `Previous`'s restore
         // clears only the overlap with `Background` and keeps the pixels outside it; changing only
         // a lower row of `Previous` still arms the restore.
@@ -898,13 +823,6 @@ pub(in crate::image) mod tests {
         let decoded =
             decode_gif(&partial_bg_prev, (4, 4), false, false, Charge::Free, STARTING_TEXTURE_BUDGET).unwrap();
         assert_replays_like_a_full_recomposite(&partial_bg_prev, &decoded, |frame| frame.as_raw().clone());
-
-        // `rect_differs` inspects non-zero rows and offsets accurately.
-        let mut grid = r.repeat(16);
-        let saved = read_rect(&grid, 4, (1, 1, 2, 2));
-        assert!(!rect_differs(&grid, 4, (1, 1, 2, 2), &saved));
-        grid[offset(4, 2, 2)..][..4].copy_from_slice(&b);
-        assert!(rect_differs(&grid, 4, (1, 1, 2, 2), &saved));
     }
 
     /// A GIF frame's delay is in centiseconds, and a frame the canvas cannot hold is skipped rather

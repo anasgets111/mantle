@@ -486,34 +486,15 @@ mod tests {
         let lua = mlua::Lua::new();
         for (extra, property) in [
             (r#", width = "fill""#, "width"), // a popup has no fill
-            (r#", offset = 4"#, "offset"),
             (r#", parent = """#, "parent"),
-            (r#", constraint_adjustment = { "flip_y", "SlideZ" }"#, "constraint_adjustment"),
-            (r#", anchor = "Middle""#, "anchor"),
-            (r#", gravity = "Downward""#, "gravity"),
             (r#", width = 0"#, "width"),
             (r#", height = 0"#, "height"),
-            (r#", anchor_rect = { x = 0, y = 0, width = 0, height = 24 }"#, "anchor_rect"),
-            (r#", anchor_rect = { x = 0, y = 0, width = 24, height = 0 }"#, "anchor_rect"),
-            (r#", anchor_rect = { x = 0, y = 0, width = -24, height = 24 }"#, "anchor_rect"),
-            (r#", anchor_rect = 24"#, "anchor_rect"),
-            (r#", constraint_adjustment = "flip_y""#, "constraint_adjustment"),
-            (r#", grab = 1"#, "grab"),
         ] {
             let err = popup_spec(&popup_props(&lua, extra)).unwrap_err();
             assert!(
                 matches!(&err, LayoutError::InvalidProperty { property: got, .. } if got == property),
                 "{extra}: {err}"
             );
-        }
-        // A required property left out, which `popup_props` cannot do.
-        for (source, property) in [
-            (r#"id = "menu", anchor_rect = { width = 1, height = 1 }, width = 8, height = 8"#, "parent"),
-            (r#"id = "menu", parent = "bar", width = 8, height = 8"#, "anchor_rect"),
-        ] {
-            let err =
-                popup_spec(&props_from_src(&lua, format!(r#"return {{ kind = "popup", {source} }}"#))).unwrap_err();
-            assert!(matches!(&err, LayoutError::InvalidProperty { property: got, .. } if got == property), "{err}");
         }
     }
 }

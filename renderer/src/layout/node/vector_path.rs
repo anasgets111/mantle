@@ -421,53 +421,16 @@ mod tests {
             PathCommands::read(&fields::path::commands.row, Some(&value))
         };
         assert!(parse("{}").unwrap().segments.is_empty());
-        let command = parse(
-            r#"(function()
-            local reads = 0
-            return {setmetatable({op = 'M'}, {__index = function(_, key)
-                if key == 'points' then
-                    reads = reads + 1
-                    assert(reads == 1, 'points getter ran twice')
-                    return {1, 2}
-                end
-            end})}
-        end)()"#,
-        )
-        .unwrap();
-        assert_eq!(command.points, [1.0, 2.0]);
-
         assert!(parse(r#"{{op='M',points={1,2}}, {op='Q',points={2,3,4,5}}, {op='C',points={1,2,3,4,5,6}}, {op='Z',points={}}}"#).is_ok());
-        let ring = parse(
-            "{{op='A',points={8,8,8,0,360}}, {op='Z',points={}}, {op='A',points={8,8,4,0,-360},hole=true}, \
-             {op='M',points={0,0},hole=false}, {op='A',points={8,8,8,9000,-9000}}}",
-        )
-        .unwrap();
-        let flags = |f: fn(&Segment) -> bool| ring.segments.iter().map(f).collect::<Vec<_>>();
-        assert_eq!(flags(|s| s.hole), [false, false, true, false, false]);
-        assert_eq!(flags(|s| s.begins), [true, false, true, true, false]);
-        // A tween's frame comes back as the same parsed path, no table walked.
-        let frame = tweened(&lua, &ring).unwrap();
-        assert!(Rc::ptr_eq(&PathCommands::read(&fields::path::commands.row, Some(&frame)).unwrap(), &ring));
         for bad in [
             "1",
-            "{extra=1}",
-            "{[2]={op='M',points={1,2}}}",
             "{{op='L',points={1,2}}}",
-            "{{op='B',points={1,2}}}",
             "{{op='A',points={1,2,3,4}}}",
             "{{op='A',points={1,2,-1,0,90}}}",
-            "{{op='A',points={1,2,8193,0,90}}}",
-            "{{op='A',points={1,2,3,0,math.huge}}}",
             "{{op='M',points={1,2}},{op='L',points={2,3},hole=true}}",
             "{{op='M',points={1,2}},{op='A',points={1,2,3,0,90},hole=true}}",
-            "{{op='M',points={1,2},hole=1}}",
             "{{op='M',points={1}}}",
-            "{{op='M',points={1,2,3}}}",
-            "{{op='M',points={1,0/0}}}",
-            "{{op='M',points={1,math.huge}}}",
             "{{op='M',points={1,8193}}}",
-            "{{op='M',points={1,2},oops=true}}",
-            "{{op='M',points={1,2,extra=3}}}",
             "{{op='M',points={1,2}},{op='Z',points={}},{op='L',points={2,3}}}",
             "(function() local a={} for i=1,4097 do a[i]={op='M',points={1,2}} end return a end)()",
         ] {

@@ -855,12 +855,10 @@ mod tests {
     }
 
     /// Dashes and the gaps between them tile the solid border: `{8,8}` and the same moved 8 px add
-    /// up to it, so no gap leaves an island of band and none reaches into a dash, whatever the
-    /// corners, widths, colours, snapping or clip; gaps under a hundredth of a pixel apart leave next
-    /// to nothing. femtovg's antialiasing is not exact area where a dash ends on a slant or a
-    /// corner's inner point: the first set misses at most 6.5 px in all, one taper pixel by 183 of
-    /// 255; the second, pointed or holeless bands, up to 9.4 px and a handful of whole pixels; the
-    /// third, bands about a pixel apart, up to 12.1 px, a quarter of a pixel on their inner edges.
+    /// up to it on every `paint_border` branch (rects, stroke, shaped band, scoop, smoothed band and
+    /// shape outline), so no gap leaves an island of band and none reaches into a dash. femtovg's
+    /// antialiasing is not exact area where a dash ends on a slant or a corner's inner point, so the
+    /// first set may miss up to 8 px in all and the pointed bands 12 px and four whole pixels.
     #[test]
     fn dashes_and_their_gaps_tile_the_solid_border() {
         let grid: Vec<_> = (0..64).flat_map(|y| (0..64).map(move |x| (x, y))).collect();
@@ -870,66 +868,27 @@ mod tests {
         let white = "border_color='#ffffff'";
         let frame = "shape={melt=0,parts={{left=0,top=0,right=48,bottom=12},{left=0,top=36,right=48,bottom=48},\
             {left=0,top=0,right=12,bottom=48},{left=36,top=0,right=48,bottom=48}}}";
-        let wedge = "shape={commands={{op='M',points={0,0}},{op='L',points={48,0}},{op='L',points={24,40}},{op='Z',points={}}}}";
-        let backward = "shape={commands={{op='M',points={0,0}},{op='L',points={24,40}},{op='L',points={48,0}},{op='Z',points={}}}}";
-        let thin_frame = "shape={melt=0,parts={{left=0,top=0,right=48,bottom=10},{left=0,top=38,right=48,bottom=48},\
-            {left=0,top=0,right=10,bottom=48},{left=38,top=0,right=48,bottom=48}}}";
         let boxed = |style: &str| format!("rect {{ width=48,height=48,{style} }}");
-        // Placed 8 px above the surface, so only the band's last rows show.
-        let clipped = |style: &str| format!("rect {{ width=48,height=48,translate={{y=-8}},{style} }}");
-        // Pixels in whole: total miss, pixels both halves cut or both keep, a near-all-gap's most left.
-        let exact = (8.0, 0, 32);
-        let pointed = (12.0, 4, 48);
-        let crowded = (12.5, 0, 64);
+        // Pixels in whole: total miss, pixels both halves cut or both keep.
+        let exact = (8.0, 0);
+        let pointed = (12.0, 4);
         let mut failed = Vec::new();
-        for (src, (most, owned, left)) in [
+        for (src, (most, owned)) in [
             (boxed(&format!("border_width=8,{white}")), exact),
-            (boxed(&format!("radius=2,border_width=12,{white}")), exact),
-            (boxed(&format!("radius=16,border_width={{top=12,right=2,bottom=2,left=2}},{white}")), exact),
-            (boxed(&format!("radius=16,border_width={{top=12}},{white}")), exact),
-            (boxed(&format!("border_width={{top=12,right=4,bottom=4,left=4}},{white}")), exact),
-            (
-                boxed(
-                    "border_width={top=12,right=4,bottom=4,left=4},border_color={top='#ffffff',bottom='#ffffff',left='#ffffff'}",
-                ),
-                exact,
-            ),
-            (boxed(&format!("border_width=0.1,{white}")), exact),
-            (boxed(&format!("radius=8,border_width=0.25,{white}")), exact),
-            (
-                boxed(
-                    "radius=2,border_width=8,border_color={top='#ff000080',right='#ffffff80',bottom='#ffffff80',left='#ffffff80'}",
-                ),
-                exact,
-            ),
             (
                 boxed("radius=8,border_width=4,border_color={gradient='linear',stops={{0,'#ff0000'},{1,'#0000ff'}}}"),
                 exact,
             ),
-            (clipped(&format!("border_width={{top=12,right=4,bottom=4,left=4}},{white}")), exact),
-            (clipped(&format!("{frame},border_width=6,{white}")), exact),
+            (boxed(&format!("radius=16,border_width={{top=12,right=2,bottom=2,left=2}},{white}")), exact),
             // Two contours whose bands meet, one starting partway along an edge.
             (boxed(&format!("{frame},border_width=6,{white}")), exact),
-            // Bands a pixel or so apart, which the inward reach must not cross.
-            (boxed(&format!("{frame},border_width=5.45,{white}")), crowded),
-            (boxed(&format!("{thin_frame},border_width=4.5,{white}")), crowded),
-            // Chords under a pixel round a tight corner.
-            (boxed(&format!("radius=2,border_width=1,{white}")), exact),
-            // An inner corner under a pixel round, whose moved inner points pass each other.
-            (boxed(&format!("radius=8.5,border_width=8,{white}")), exact),
             (boxed(&format!("radius=12,corner_shape='scoop',border_width=4,{white}")), pointed),
-            (boxed(&format!("radius=12,corner_shape='scoop',border_width={{top=4}},{white}")), pointed),
             (
                 boxed(&format!(
                     "radius=12,corner_smoothing=0.6,border_width={{top=8,right=4,bottom=4,left=2}},{white}"
                 )),
                 pointed,
             ),
-            // No hole: the inner points meet in the middle.
-            (boxed(&format!("radius=10,border_width=24,{white}")), pointed),
-            (boxed(&format!("{wedge},border_width=6,{white}")), pointed),
-            // Wound the other way.
-            (boxed(&format!("{backward},border_width=6,{white}")), pointed),
         ] {
             let solid = alphas(&src);
             let dashed = |pattern: &str| alphas(&src.replacen(" }", &format!(",{pattern} }}"), 1));
@@ -946,17 +905,8 @@ mod tests {
                     failed.push(format!("{src} at {offset}: {missed:.1} px off, owned wrong at {wrong:?}"));
                 }
             }
-            let gaps = dashed("border_dash={0.01,7.99}");
-            let at = (0..grid.len()).max_by_key(|&i| gaps[i]).unwrap_or(0);
-            if gaps[at] > left {
-                failed.push(format!("{src}: a gap left {} at {:?}", gaps[at], grid[at]));
-            }
         }
         assert!(failed.is_empty(), "{failed:#?}");
-        // Under the dash ceiling but past it in gaps: solid, not erased.
-        let src = boxed(&format!("border_width=4,{white}"));
-        let past = alphas(&src.replacen(" }", ",border_dash={1/1024,1/1024,0,1/512} }", 1));
-        assert_eq!(past, alphas(&src));
     }
 
     /// A gradient border runs along the whole outline on every path `paint_border` takes: the

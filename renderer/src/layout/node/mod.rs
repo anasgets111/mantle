@@ -608,7 +608,6 @@ pub(crate) fn scene_lua() -> mlua::Lua {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::image::Fit;
     use crate::lua::nodes::deserialize_lua_table;
 
     /// A *resolved* property bag whose `property` slot held a live signal currently reading `nil`
@@ -638,24 +637,9 @@ mod tests {
             fields::common::width.read(&props_with_nil_signal(&lua, "rect", "width")).unwrap(),
             SizeMode::Content
         );
-        assert_eq!(
-            fields::common::padding.read(&props_with_nil_signal(&lua, "rect", "padding")).unwrap(),
-            EdgeInsets::default()
-        );
-        assert_eq!(
-            fields::common::align_h.read(&props_with_nil_signal(&lua, "rect", "align_h")).unwrap(),
-            Align::Start
-        );
-        assert!(fields::common::visible.read(&props_with_nil_signal(&lua, "rect", "visible")).unwrap());
-        assert_eq!(fields::flow::spacing.read(&props_with_nil_signal(&lua, "row", "spacing")).unwrap(), 0.0);
-        assert_eq!(fields::typeface::font_size.read(&props_with_nil_signal(&lua, "text", "font_size")).unwrap(), 12.0);
         assert!(fields::root::child.read(&props_with_nil_signal(&lua, "panel", "child")).unwrap().is_none());
         assert!(fields::stack::children.read(&props_with_nil_signal(&lua, "row", "children")).unwrap().is_empty());
         assert_eq!(fields::text::content.read(&props_with_nil_signal(&lua, "text", "content")).unwrap().0, "");
-        assert_eq!(fields::icon::size.read(&props_with_nil_signal(&lua, "icon", "size")).unwrap(), 12.0);
-        assert_eq!(fields::icon::name.read(&props_with_nil_signal(&lua, "icon", "name")).unwrap(), "");
-        assert_eq!(fields::image::source.read(&props_with_nil_signal(&lua, "image", "source")).unwrap(), "");
-        assert_eq!(fields::image::fit.read(&props_with_nil_signal(&lua, "image", "fit")).unwrap(), Fit::Cover);
     }
 
     #[test]

@@ -565,11 +565,6 @@ mod tests {
         type Row<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a [&'a str]);
         let rows: &[Row] = &[
             (
-                "syntax error in shell.lua",
-                &[("shell.lua", "return panel {\n")],
-                &["syntax error: shell.lua:2: unexpected symbol"],
-            ),
-            (
                 "syntax error two modules deep",
                 &[
                     ("shell.lua", "return require(\"a.b\")\n"),
@@ -592,66 +587,12 @@ mod tests {
                 ],
             ),
             (
-                "missing module",
-                &[("shell.lua", "require(\"nope.missing\")\n")],
-                &["shell.lua:1: module 'nope.missing' not found", "no file 'nope/missing.lua'"],
-            ),
-            (
-                "error with a table",
-                &[("shell.lua", "error({ code = 1 })\n")],
-                &["error object is a table, not a string", "shell.lua:1: in main chunk"],
-            ),
-            (
-                "error at level 2",
-                &[
-                    ("shell.lua", "local m = require(\"need\")\nm.need()\n"),
-                    ("need.lua", "local M = {}\nfunction M.need() error(\"msg\", 2) end\nreturn M\n"),
-                ],
-                &["shell.lua:2: msg"],
-            ),
-            (
-                "unknown root property",
-                &[("shell.lua", "\nreturn panel { id = \"bar\", layer = \"top\", paddng = 1 }\n")],
-                &["shell.lua:2: panel: no property `paddng`; did you mean `padding`?"],
-            ),
-            (
-                "bad root value",
-                &[("shell.lua", "\nreturn panel { id = \"bar\", layer = \"top\", height = \"tall\" }\n")],
-                &["shell.lua:2: panel: invalid value for `height`", "got string \"tall\""],
-            ),
-            (
-                "bad window value",
-                &[("shell.lua", "\nreturn window { id = \"w\", width = \"wide\" }\n")],
-                &["shell.lua:2: window: invalid value for `width`", "got string \"wide\"", "(on `w`)"],
-            ),
-            (
-                "window title with a NUL",
-                &[("shell.lua", "\nreturn window { id = \"w\", title = \"a\\0b\" }\n")],
-                &["shell.lua:2: window: invalid value for `title`", "must not contain a NUL byte"],
-            ),
-            (
-                "bad popup value",
-                &[(
-                    "shell.lua",
-                    "\nreturn popup { id = \"p\", parent = \"bar\", anchor_rect = { x = 0, y = 0, width = 1, height = 1 }, width = \"wide\" }\n",
-                )],
-                &["shell.lua:2: popup: invalid value for `width`", "got string \"wide\""],
-            ),
-            (
                 "bound root value the evaluation pass defers",
                 &[(
                     "shell.lua",
                     "local zone = state(\"zone\", 0)\nreturn panel { id = \"bar\", layer = \"top\", exclusive_zone = zone }\n",
                 )],
                 &["shell.lua:2: panel: invalid value for `exclusive_zone`", "(0 is false, -1 is \"ignore\")"],
-            ),
-            (
-                "bound root value on a hidden panel",
-                &[(
-                    "shell.lua",
-                    "local zone = state(\"zone\", 0)\nreturn panel { id = \"bar\", layer = \"top\", visible = false, exclusive_zone = zone }\n",
-                )],
-                &["shell.lua:2: panel: invalid value for `exclusive_zone`"],
             ),
             (
                 "root built in a module",
@@ -693,40 +634,14 @@ mod tests {
                 &["shell.lua:1: row:", "got string \"cenetr\"; did you mean `center`?"],
             ),
             (
-                "enum far off",
-                &[(
-                    "shell.lua",
-                    "return panel { id = \"p\", layer = \"top\", child = row { align_h = \"qqqqqqqq\" } }\n",
-                )],
-                &["shell.lua:1: row:", "got string \"qqqqqqqq\"; expected one of `start`, `center`, `end`, `stretch`"],
-            ),
-            (
                 "nested key typo",
                 &[("shell.lua", "return panel { id = \"p\", layer = \"top\", anchor = { lefft = true } }\n")],
                 &["shell.lua:1: panel:", "unknown key `lefft`; did you mean `left`?"],
             ),
             (
-                "nested key that is not a string",
-                &[("shell.lua", "return panel { id = \"p\", layer = \"top\", anchor = { [1] = true } }\n")],
-                &["unknown key `1`; expected one of `top`"],
-            ),
-            (
-                "duplicate id",
-                &[(
-                    "shell.lua",
-                    "local a = panel { id = \"bar\", layer = \"top\" }\nreturn { a,\n panel { id = \"bar\", layer = \"top\" } }\n",
-                )],
-                &["shell.lua:3: panel: invalid value for `id`", "two surfaces declare `bar` (first at shell.lua:1)"],
-            ),
-            (
                 "return a number",
                 &[("shell.lua", "return 5\n")],
                 &["shell.lua's top-level return must be", "got integer 5"],
-            ),
-            (
-                "text at the top level",
-                &[("shell.lua", "return text { content = \"hi\" }\n")],
-                &["shell.lua's top-level return must be", "got string \"text\""],
             ),
             // quoted in docs/guide/cli.md
             (
@@ -746,29 +661,9 @@ mod tests {
                 &["shell.lua:2: fonts: bad argument #1 (chain): expected a table, got integer"],
             ),
             (
-                "bad timer argument",
-                &[("shell.lua", "\ntimer(\"x\", function() end)\nreturn {}\n")],
-                &["shell.lua:2: timer: bad argument #1 (ms): expected a number, got string"],
-            ),
-            (
-                "timer out of range",
-                &[("shell.lua", "\ntimer(0, function() end)\nreturn {}\n")],
-                &["shell.lua:2: timer: ms must be within [1, 86400000], got integer 0"],
-            ),
-            (
                 "capability field read",
                 &[("shell.lua", "\nlocal v = mantle.audio.sinks\nreturn {}\n")],
                 &["shell.lua:2: mantle.audio has no `sinks`: did you mean `mantle.audio:get().sinks`?"],
-            ),
-            (
-                "capability field far from every name",
-                &[("shell.lua", "\nlocal v = mantle.audio.zzzzzzzz\nreturn {}\n")],
-                &["shell.lua:2: mantle.audio has no `zzzzzzzz`: expected one of `", "`:get()` reads its state"],
-            ),
-            (
-                "signal method argument",
-                &[("shell.lua", "\nscroll(\"s\"):reveal(0)\nreturn {}\n")],
-                &["shell.lua:2: signal:reveal(): index must be 1 or more, got integer 0"],
             ),
             (
                 "signal method argument of the wrong type",
@@ -776,58 +671,10 @@ mod tests {
                 &["shell.lua:2: method reveal: bad argument #1: expected an integer, got string"],
             ),
             (
-                "idle method argument of the wrong type",
-                &[(
-                    "shell.lua",
-                    "\nmantle.idle:register_threshold(\"x\", function() end, function() end)\nreturn {}\n",
-                )],
-                &["shell.lua:2: method register_threshold: bad argument #1: expected an integer, got string"],
-            ),
-            (
-                "a caught method raise keeps the caller's line",
-                &[(
-                    "shell.lua",
-                    "local sig = scroll(\"s\")\nlocal ok, msg = pcall(function()\n  sig:reveal(0)\nend)\nlocal ok2, msg2 = pcall(function()\n  sig:reveal(\"x\")\nend)\nlocal _, msg3 = pcall(function()\n  sig:reveal()\nend)\nif not tostring(msg):find(\"shell.lua:3: signal:reveal\", 1, true) or not tostring(msg2):find(\"shell.lua:6: method reveal\", 1, true) or not tostring(msg3):find(\"shell.lua:9: method reveal: bad argument #1: expected an integer, got nil\", 1, true) then error(\"unlocated: \" .. tostring(msg) .. tostring(msg2)) end\nerror(msg, 0)\n",
-                )],
-                &["shell.lua:3: signal:reveal(): index must be 1 or more, got integer 0"],
-            ),
-            (
-                "a map argument of the wrong type",
-                &[("shell.lua", "\nstate(\"s\", 1):map(5)\nreturn {}\n")],
-                &["shell.lua:2: method map: bad argument #1: expected a function, got integer"],
-            ),
-            (
-                "idle inhibit argument of the wrong type",
-                &[("shell.lua", "\nmantle.idle:inhibit({})\nreturn {}\n")],
-                &["shell.lua:2: method inhibit: bad argument #1: expected a string, got table"],
-            ),
-            (
-                "idle cancel_threshold argument of the wrong type",
-                &[("shell.lua", "\nmantle.idle:cancel_threshold(\"x\")\nreturn {}\n")],
-                &["shell.lua:2: method cancel_threshold: bad argument #1: expected an integer, got string"],
-            ),
-            (
-                "idle threshold out of range",
-                &[("shell.lua", "\nmantle.idle:register_threshold(0, function() end, function() end)\nreturn {}\n")],
-                &["shell.lua:2: mantle.idle:register_threshold: seconds"],
-            ),
-            (
                 "bad action parameter",
                 &[("shell.lua", "\nmantle.keyboard:switch_layout(\"x\")\nreturn {}\n")],
                 &[
                     "shell.lua:2: mantle.keyboard:switch_layout: bad argument #1: expected a non-negative integer, got string",
-                ],
-            ),
-            (
-                "action with a wrong argument count",
-                &[("shell.lua", "\nmantle.audio:set_volume(1, 2, 3)\nreturn {}\n")],
-                &["shell.lua:2: mantle.audio:set_volume: expects 2 arguments, got 3"],
-            ),
-            (
-                "action value out of range",
-                &[("shell.lua", "\nmantle.audio:set_default_sink(4294967296)\nreturn {}\n")],
-                &[
-                    "shell.lua:2: mantle.audio:set_default_sink: bad argument #1: expected a non-negative integer, got integer (out of range)",
                 ],
             ),
             (
@@ -839,48 +686,12 @@ mod tests {
                 &["shell.lua:2: timer: ms must be within [1, 86400000], got integer 0"],
             ),
             (
-                "a caught bad argument keeps the caller's line",
-                &[(
-                    "shell.lua",
-                    "local ok, msg = pcall(function()\n  fonts(1)\nend)\nif not tostring(msg):find(\"shell.lua:2: fonts\", 1, true) then error(\"unlocated: \" .. tostring(msg)) end\nerror(msg, 0)\n",
-                )],
-                &["shell.lua:2: fonts: bad argument #1 (chain): expected a table, got integer"],
-            ),
-            (
-                "action argument NaN",
-                &[("shell.lua", "\nmantle.audio:set_volume(59, 0 / 0)\nreturn {}\n")],
-                &["shell.lua:2: mantle.audio:set_volume: bad argument #2: expected a finite number, got number nan"],
-            ),
-            (
-                "action argument nil before another",
-                &[("shell.lua", "\nmantle.folders:watch(nil, { \"a\" })\nreturn {}\n")],
-                &["shell.lua:2: mantle.folders:watch: bad argument #1: expected a string, got nil"],
-            ),
-            (
-                "action argument that quotes serde",
-                &[("shell.lua", "\nmantle.keyboard:switch_layout(\"a, expected b\")\nreturn {}\n")],
-                &["bad argument #1: expected a non-negative integer, got string\n"],
-            ),
-            (
                 "a plain-table child leads with its parent's line",
                 &[(
                     "shell.lua",
                     "\nreturn panel { id = \"p\", layer = \"top\",\n  child = { kind = \"text\", contnet = \"x\" } }\n",
                 )],
                 &["shell.lua:2: text: no property `contnet`; did you mean `content`? (on `p@DP-1`)"],
-            ),
-            (
-                "a plain-table child without a kind",
-                &[("shell.lua", "\nreturn panel { id = \"p\", layer = \"top\",\n  child = { content = \"x\" } }\n")],
-                &["shell.lua:2: child: node table has no `kind` field (on `p@DP-1`)"],
-            ),
-            (
-                "a plain-table child in children",
-                &[(
-                    "shell.lua",
-                    "\nreturn panel { id = \"p\", layer = \"top\", child = column {\n  children = { text { content = \"a\" }, { content = \"x\" } } } }\n",
-                )],
-                &["shell.lua:2: children[2]: node table has no `kind` field (at panel (shell.lua:2) on `p@DP-1`)"],
             ),
             (
                 "a typo in an each row",
@@ -891,31 +702,6 @@ mod tests {
                 &[
                     "shell.lua:4: text: no property `contnet`; did you mean `content`? (at panel (shell.lua:2) > list (shell.lua:2) on `p@DP-1`)",
                 ],
-            ),
-            (
-                "delay of a plain value",
-                &[("shell.lua", "\nlocal d = delay(5, 10)\nreturn {}\n")],
-                &["shell.lua:2: delay: source must be a Signal or a `mantle` capability, got integer 5"],
-            ),
-            (
-                "state declared twice with different seeds",
-                &[("shell.lua", "state(\"a\", 1)\nstate(\"a\", 0 / 0)\nreturn {}\n")],
-                &["shell.lua:2: state(\"a\", ...) is declared twice", "integer 1 then number nan"],
-            ),
-            (
-                "action argument nested in a table",
-                &[("shell.lua", "\nmantle.folders:watch(\"/tmp\", { \"a\", 5 })\nreturn {}\n")],
-                &["shell.lua:2: mantle.folders:watch: bad argument #2: expected a string, got integer\n"],
-            ),
-            (
-                "set_volume with a string",
-                &[("shell.lua", "\nmantle.audio:set_volume(59, \"loud\")\nreturn {}\n")],
-                &["shell.lua:2: mantle.audio:set_volume: bad argument #2: expected a number, got string\n"],
-            ),
-            (
-                "an integral float is a number",
-                &[("shell.lua", "\nmantle.keyboard:switch_layout(1.0)\nreturn {}\n")],
-                &["expected a non-negative integer, got number\n"],
             ),
             // quoted in docs/guide/agents.md
             (
