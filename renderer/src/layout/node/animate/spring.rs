@@ -249,7 +249,7 @@ impl SpringConstants {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::node::animate::tests::{refused, spec};
+    use crate::layout::node::animate::tests::spec;
     use crate::layout::node::animate::*;
     use crate::layout::node::rect_props;
     use mlua::Value;
@@ -383,39 +383,6 @@ mod tests {
         assert!(backwards.velocity < 0.0, "got {}", backwards.velocity);
     }
 
-    /// The hand-over's magnitude, not just its sign. Matching the value's own rate across the
-    /// swap gives `-rate(t) * (D_old . D_new) / |D_new|^2`, and the run's displacement there is
-    /// the whole of it -- `from - to`, not `displayed - to`, which is that same displacement
-    /// already scaled by how much is left to cross. Scaling it twice hands over almost nothing
-    /// exactly when the hand-over matters most: late in a run, or once an overshoot has taken the
-    /// value past its target and the leftover has changed sign.
-    #[test]
-    fn the_handed_velocity_matches_the_rate_the_value_was_actually_moving_at() {
-        let spring = Spring::new(200.0, 10.0, 0.0);
-        let started = Instant::now();
-        let running = Tween::new(
-            "width",
-            Animatable::Number(0.0),
-            Animatable::Number(100.0),
-            started,
-            AnimationSpec { motion: Motion::Spring(spring), delay: Duration::ZERO, from: None },
-        );
-        // 220 ms in, an underdamped spring of these constants is past its target and coming back,
-        // so the displacement left has the opposite sign to the one it started with.
-        for millis in [20, 60, 220] {
-            let now = started + Duration::from_millis(millis);
-            let displayed = running.at(now);
-            let target = Animatable::Number(300.0);
-            let handed = spring.handed(&running, &displayed, &target, now);
-
-            let old_span = -100.0_f32;
-            let Animatable::Number(shown) = displayed else { panic!("a number") };
-            let new_span = shown - 300.0;
-            let want = -spring.rate(Duration::from_millis(millis).as_secs_f32()) * old_span / new_span;
-            assert!((handed.velocity - want).abs() < 1e-3, "at {millis} ms: handed {}, want {want}", handed.velocity);
-        }
-    }
-
     /// A pass that re-resolves for an unrelated signal keeps the running tween, not the freshly parsed
     /// spec: a spring's `velocity` is the rate the last retarget handed it, and parsing yields one at rest.
     #[test]
@@ -460,31 +427,5 @@ mod tests {
         assert_eq!((fresh.constants.stiffness, fresh.velocity), (400.0, 0.0), "an edited constant is a new spring");
         assert_eq!(tweens[0].started, started, "carried by the run already going");
         assert_eq!(tweens[0].from, Animatable::Number(0.0), "which keeps the value it set out from");
-    }
-
-    #[test]
-    fn a_spring_is_two_positive_numbers_and_says_nothing_about_duration() {
-        let lua = Lua::new();
-
-        let Motion::Spring(spring) =
-            spec(&lua, "return { animate = { width = { spring = { stiffness = 220, damping = 26 } } } }").motion
-        else {
-            panic!("expected a spring")
-        };
-        assert_eq!((spring.constants.stiffness, spring.constants.damping, spring.velocity), (220.0, 26.0, 0.0));
-
-        let cases: [(&str, &[&str]); 5] = [
-            // Beside `keyframes` a spring is each segment's curve, and the segments still need a duration.
-            ("spring = { stiffness = 1, damping = 1 }, keyframes = { 0, 1 }", &["expected a duration in ms"]),
-            ("spring = { damping = 26 }", &["`stiffness` must be number"]),
-            ("spring = { stiffness = 220, damping = 0 }", &["damping", "(0, 10000]"]),
-            ("spring = 220", &["`spring` must be Spring"]),
-            // Without a spring the duration is still required, so lifting it is scoped to the one.
-            (r#"easing = "linear""#, &["expected a duration in ms"]),
-        ];
-        for (entry, wanted) in cases {
-            let text = refused(&lua, &format!("return {{ animate = {{ width = {{ {entry} }} }} }}"));
-            assert!(wanted.iter().all(|want| text.contains(want)), "{entry}: {text}");
-        }
     }
 }

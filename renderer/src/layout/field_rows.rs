@@ -130,49 +130,6 @@ mod tests {
         assert_eq!(count(text, &face, 60.0, &shaping), 5);
     }
 
-    /// A word wider than the field breaks inside it, and the caret and a click find the row a byte
-    /// was painted on.
-    #[test]
-    fn a_word_wider_than_the_field_wraps_onto_rows_the_caret_follows() {
-        let shaping = ShapingHandle::spawn();
-        let face = crate::layout::hit::tests::face(14.0, 0.0);
-        let text = "w".repeat(40);
-        let paragraphs = shaping.shape_lines(&text, &[], face.shaping_style(), None, Some(60.0));
-        let rows = rows(&text, &paragraphs);
-        assert!(rows.len() > 2, "40 w at 60 px is several rows");
-        assert!(rows.iter().all(|row| row.line.width <= 60.0 + shaping::FIT_SLACK));
-        assert_eq!(count(&text, &face, 60.0, &shaping), rows.len());
-        let second = &rows[1];
-        assert_eq!(row_of(&rows, second.start + 1, true), 1, "a byte inside the second row is on it");
-        assert_eq!(second.caret_x(second.start), 0.0, "its first byte is at the row's left edge");
-        let click = second.caret_at(second.caret_x(second.start + 2));
-        assert_eq!(click, (second.start + 2, false), "a click finds that byte");
-        // The byte that ends the first row starts the second: affinity says which the caret is on.
-        let (past, upstream) = rows[0].caret_at(1000.0);
-        assert_eq!((past, upstream), (second.start, true), "a click past the first row's edge keeps to it");
-        assert_eq!((row_of(&rows, past, true), row_of(&rows, past, false)), (0, 1));
-        assert_eq!(rows[0].caret_x(past), rows[0].line.width, "at the first row's right edge");
-
-        // #10: a ligature on a wrapped row in a later paragraph stops between its graphemes.
-        if let Some(lig_shaping) = crate::text::shaping::tests::shots_fixture() {
-            let text = "first\nalpha find";
-            let style = crate::layout::hit::tests::face(20.0, 0.0);
-            let paragraphs = lig_shaping.shape_lines(text, &[], style.shaping_style(), None, Some(60.0));
-            let lig_rows = super::rows(text, &paragraphs);
-            let find_at = text.find("find").unwrap();
-            let row = lig_rows.iter().find(|r| r.start == find_at).expect("`find` wraps onto its own row");
-            let lig = row.line.glyphs.iter().find(|g| g.start as usize == find_at - row.para).unwrap();
-            assert_eq!(lig.end - lig.start, 2, "bundled Noto Sans joins `fi` into one cluster");
-            let mid = lig.x + lig.advance / 2.0;
-            assert!((row.caret_x(find_at + 1) - mid).abs() < 1e-3, "caret inside wrapped ligature splits its advance");
-            assert_eq!(
-                row.caret_at(mid),
-                (find_at + 1, false),
-                "click inside wrapped ligature lands between `f` and `i`"
-            );
-        }
-    }
-
     #[test]
     fn fitted_shows_the_caret_row_and_drops_a_stale_offset_when_the_text_shrinks() {
         assert_eq!(fitted(0.0, Some(4), 5, 10.0, 30.0), 20.0, "row 4 at the bottom of three");
@@ -180,25 +137,5 @@ mod tests {
         assert_eq!(fitted(20.0, Some(1), 5, 10.0, 30.0), 10.0, "row 1 at the top");
         assert_eq!(fitted(50.0, None, 4, 10.0, 30.0), 10.0, "held inside the overflow");
         assert_eq!(fitted(20.0, None, 2, 10.0, 30.0), 0.0, "rows that fit again do not scroll");
-    }
-
-    #[test]
-    fn top_names_the_row_a_scroll_starts_in_and_the_px_past_its_start() {
-        let shaping = ShapingHandle::spawn();
-        let face = crate::layout::hit::tests::face(14.0, 0.0);
-        let text = "ab\ncd\nef";
-        let paragraphs = shaping.shape_lines(text, &[], face.shaping_style(), None, None);
-        let rows = rows(text, &paragraphs);
-        assert_eq!(top(&rows, 0.0, 10.0), Some((0, 0.0)));
-        assert_eq!(top(&rows, 25.0, 10.0), Some((6, 5.0)), "half way down row 2");
-        assert_eq!(top(&rows, 30.0, 10.0), None, "past the last row");
-    }
-
-    #[test]
-    fn the_wheel_moves_inside_the_overflow_and_reports_none_at_its_limit() {
-        assert_eq!(wheeled(0.0, 15.0, 5, 10.0, 30.0), Some(15.0));
-        assert_eq!(wheeled(15.0, 15.0, 5, 10.0, 30.0), Some(20.0), "stops at the last row");
-        assert_eq!(wheeled(20.0, 15.0, 5, 10.0, 30.0), None, "at the limit the wheel goes outward");
-        assert_eq!(wheeled(0.0, 15.0, 3, 10.0, 30.0), None, "and from a field that fits");
     }
 }

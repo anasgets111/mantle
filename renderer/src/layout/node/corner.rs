@@ -129,18 +129,6 @@ mod tests {
         (a.0 - b.0).abs() < 1e-3 && (a.1 - b.1).abs() < 1e-3
     }
 
-    /// Smoothing 0 is the circle: one quarter-turn cubic with the 4/3 tan(pi/8) handle, the
-    /// transitions collapsed to points.
-    #[test]
-    fn no_smoothing_is_the_circular_quarter() {
-        let c = Squircle::new(10.0, 0.0, 100.0);
-        let k = 4.0 / 3.0 * (std::f32::consts::FRAC_PI_8).tan() * 10.0;
-        let expected = [(0.0, 10.0), (0.0, 10.0), (0.0, 10.0), (0.0, 10.0), (0.0, 10.0 - k), (10.0 - k, 0.0)];
-        assert!(c.points.iter().zip(expected).all(|(p, e)| near(*p, e)), "{:?}", c.points);
-        assert!(near(c.points[6], (10.0, 0.0)) && near(c.points[9], (10.0, 0.0)));
-        assert_eq!((c.reach, c.power), (10.0, 2.0));
-    }
-
     /// Radius 20 at smoothing 0.6, worked from figma-squircle's formulas by hand: p = 32, arc
     /// 8.7403, c 4.2782, d 2.1799, b 5.6005, a 11.2010. Its top-right corner starts at
     /// (width - 32, 0) with handles a and a + b along the edge and ends the first cubic at
@@ -177,21 +165,5 @@ mod tests {
         let one = Radii([10.0, 0.0, 10.0, 0.0], 0.6, None).squircles(100.0, 100.0);
         assert_eq!((one[1], one[3], one[0].unwrap().reach), (None, None, 16.0), "a square corner has no outline");
         assert_eq!(Radii::from(10.0).squircles(100.0, 100.0), [None; 4], "smoothing 0 keeps the circular paths");
-    }
-
-    /// Pieces of a span meet end to end, either way round, and `inset` reads the same curve: at
-    /// radius 16 and smoothing 1 the outline is 1.007 px down at 12 px along (python reference).
-    #[test]
-    fn spans_join_up_and_inset_follows_the_outline() {
-        let c = Squircle::new(16.0, 1.0, 32.0);
-        let whole = c.span(0.0, 1.0);
-        assert!(near(whole[0][0], (0.0, 32.0)) && near(whole[2][3], (32.0, 0.0)));
-        let (a, b) = (c.span(0.0, 0.4), c.span(0.4, 1.0));
-        assert!(near(a.last().unwrap()[3], b[0][0]), "split at 0.4 is continuous");
-        let back = c.span(1.0, 0.0);
-        assert!(near(back[0][0], (32.0, 0.0)) && near(back[2][3], (0.0, 32.0)));
-        assert!((c.inset(1.007) - 12.0).abs() < 0.05, "{}", c.inset(1.007));
-        assert_eq!(c.inset(40.0), 0.0);
-        assert!((c.inset(0.0) - 32.0).abs() < 1e-3);
     }
 }

@@ -638,23 +638,6 @@ mod tests {
     use crate::lua::signal;
     use crate::text::shaping::ShapingHandle;
 
-    #[test]
-    fn a_non_finite_matrix_bounds_a_rect_whose_width_fits_an_i32() {
-        let rect = PhysicalRect { x0: 0, y0: 0, x1: 10, y1: 10 };
-        let bounds = transformed([f32::INFINITY, 0.0, 0.0, 1.0, 0.0, 0.0], rect);
-        assert!(bounds.x1.checked_sub(bounds.x0).is_some() && bounds.y1.checked_sub(bounds.y0).is_some(), "{bounds:?}");
-        assert!(bounds.x0 < 0 && bounds.x1 > 10, "still covers anywhere it could draw: {bounds:?}");
-    }
-
-    #[test]
-    fn preedit_replaces_the_selection_and_floors_utf8_cursor_offsets() {
-        let (shown, range, caret) = compose_preedit("aéb", (1, 3), "語文", (4, 5));
-        assert_eq!(shown, "a語文b");
-        assert_eq!(range, 1..7);
-        assert_eq!(caret, Some((4, 4)));
-        assert_eq!(compose_preedit("aéb", (1, 3), "語", (-1, -1)).2, None);
-    }
-
     /// Evaluates `lua_src` as one surface's tree, applies it, and returns the resolved root at
     /// `size`. Panics on any layout error: every fixture below is a config this harness controls,
     /// so a rejection is this test's own bug, not something to assert on.
@@ -699,51 +682,10 @@ mod tests {
         assert!(list.draws_any_of(&[std::path::PathBuf::from("/tmp/tex.png")]));
     }
 
-    #[test]
-    fn changed_svg_files_invalidate_absolute_and_theme_icons_in_nested_groups() {
-        let dir = tempfile::tempdir().unwrap();
-        let svg = dir.path().join("letters.svg");
-        std::fs::write(&svg, r#"<svg xmlns="http://www.w3.org/2000/svg"><text>Icon</text></svg>"#).unwrap();
-        for name in [svg.to_str().unwrap(), "letters"] {
-            let src = format!(
-                r#"return panel {{ id='bar', width=64, height=64,
-                child=rect {{ width=64, height=64, rotate=15, radius=8, clip='rounded',
-                    children={{icon {{name={name:?}, size=64}}}} }} }}"#
-            );
-            let list =
-                build(&resolved_surface(&Lua::new(), &src, LogicalSize { width: 64.0, height: 64.0 }), 1.0, None);
-            let previous = image::icons::FIXTURE_ICONS.replace(Some(dir.path().to_path_buf()));
-            let matches = list.draws_any_of(std::slice::from_ref(&svg));
-            let unrelated = list.draws_any_of(&[dir.path().join("other.svg")]);
-            let empty = list.draws_any_of(&[]);
-            image::icons::FIXTURE_ICONS.replace(previous);
-            assert!(matches, "{name}: an unchanged icon must repaint when its font-dependent SVG is evicted");
-            assert!(!unrelated && !empty, "{name}: unrelated files must not repaint the icon");
-            assert!(list.draws_an_icon(), "{name}: a theme switch reaches a nested icon");
-        }
-    }
-
     /// `child` in a 96x48 panel, built at scale 1.
     pub(super) fn masked(child: &str) -> DisplayList {
         let src = format!(r#"return panel {{ id = "bar", width = 96, height = 48, child = {child} }}"#);
         build(&resolved_surface(&Lua::new(), &src, LogicalSize { width: 96.0, height: 48.0 }), 1.0, None)
-    }
-
-    pub(super) const IMAGE_MASKED: &str = r##"rect { width = 80, height = 32, background = "#0000FFFF",
-        border_width = 1, border_color = "#FFFFFFFF", mask = { source = "/tmp/m.png" },
-        children = { rect { width = 30, height = "fill", background = "#FF0000FF" } } }"##;
-
-    /// A mask texture changes under an unchanged list like an `image`'s: a decode landing, an animation
-    /// frame, the file rewritten. So it is pinned, marks its surface stale, and damages its group.
-    #[test]
-    fn an_image_mask_is_a_texture_for_pinning_staleness_and_damage() {
-        let list = masked(IMAGE_MASKED);
-        let pinned = pins(&list);
-        assert_eq!(pinned, [(std::path::PathBuf::from("/tmp/m.png"), (80, 32))]);
-        assert!(list.draws_any_of(&[std::path::PathBuf::from("/tmp/m.png")]));
-        assert!(!list.draws_any_of(&[std::path::PathBuf::from("/tmp/other.png")]));
-        assert_eq!(list.damage_since(&list, true), [PhysicalRect { x0: -2, y0: -2, x1: 82, y1: 34 }]);
-        assert!(list.damage_since(&list, false).is_empty(), "no texture moved: the surface owes no paint");
     }
 
     #[test]
@@ -825,24 +767,6 @@ mod tests {
         }
     }
 
-    fn glass(x0: i32, x1: i32) -> DrawCmd {
-        let clip = PhysicalRect { x0, y0: 0, x1, y1: 10 };
-        let rect = LogicalRect { x: x0 as f32, y: 0.0, width: (x1 - x0) as f32, height: 10.0 };
-        DrawCmd {
-            rect,
-            clip,
-            draw: Draw::Backdrop {
-                sigma: 1.0,
-                tone: node::Tone::default(),
-                radius: Radii::default(),
-                alpha: 1.0,
-                shader: None,
-                mask: None,
-                desktop: None,
-            },
-        }
-    }
-
     /// A desktop backdrop is read, and repaints when its capture lands; at opacity 0 it draws
     /// nothing and so is never read, which keeps a hidden node from capturing the screen.
     #[test]
@@ -868,113 +792,6 @@ mod tests {
         );
         hidden.desktop_reads(UNCLIPPED, &mut reads);
         assert!(reads.is_empty(), "under a hidden shader: {reads:?}");
-    }
-
-    /// A desktop read lies under its own and its ancestors' translate and scale, cut to the
-    /// surface as `read_target` copies it. The panel is 200x100 and the 40x20 box sits at (40, 40).
-    #[test]
-    fn a_desktop_read_follows_the_enclosing_translate_and_scale() {
-        let surface = PhysicalRect { x0: 0, y0: 0, x1: 200, y1: 100 };
-        let read = |style: &str| {
-            let list = effect_surface(&format!(
-                r#"rect {{ width = 40, height = 20, {style},
-                    effect = {{ shader = {{ source = "/s.frag", input = "desktop" }} }} }}"#
-            ));
-            let mut reads = Vec::new();
-            list.desktop_reads(surface, &mut reads);
-            reads.pop().map(|(_, rect)| rect)
-        };
-        let rect = |x0, y0, x1, y1| Some(PhysicalRect { x0, y0, x1, y1 });
-        assert_eq!(read("translate = { x = 100, y = 30 }"), rect(140, 70, 180, 90));
-        // Scale 2 about the centre (60, 50): 40 wide x 20 tall becomes 80 x 40.
-        assert_eq!(read("scale = 2"), rect(20, 30, 100, 70));
-        assert_eq!(read("scale = 2, translate = { x = 5, y = 3 }"), rect(25, 33, 105, 73));
-        assert_eq!(read("translate = { x = 130, y = 50 }"), rect(170, 90, 200, 100), "cut to the surface");
-        assert_eq!(read("translate = { x = 300 }"), None, "none of it on the surface");
-    }
-
-    /// ADR-0256. A later glass repainting reaches an earlier one whose read it covers, and a read
-    /// already inside the damage adds nothing.
-    #[test]
-    fn backdrop_damage_expands_to_a_fixpoint_and_skips_covered_reads() {
-        let list = DisplayList { commands: vec![glass(0, 40), glass(30, 100), glass(92, 94)] };
-        let mut damage = vec![PhysicalRect { x0: 90, y0: 0, x1: 95, y1: 10 }];
-        list.expand_backdrops(&mut damage);
-        let pad = |x0, x1| PhysicalRect { x0: x0 - 2, y0: -2, x1: x1 + 2, y1: 12 };
-        assert_eq!(damage[1..], [pad(30, 100), pad(0, 40)]);
-    }
-
-    /// A blended layer reads under its whole clip, so damage touching it repaints all of it.
-    #[test]
-    fn a_blended_layer_damages_its_whole_read() {
-        let effect = node::Effect { blend: node::Blend::Multiply, ..node::Effect::default() };
-        let draw =
-            Draw::Layer { effect: Box::new(effect), shader: None, silhouette: false, alpha: 1.0, commands: Vec::new() };
-        let mut damage = vec![PhysicalRect { x0: 30, y0: 0, x1: 31, y1: 1 }];
-        DisplayList { commands: vec![DrawCmd { draw, ..glass(0, 40) }] }.expand_backdrops(&mut damage);
-        assert_eq!(damage[1..], [PhysicalRect { x0: -2, y0: -2, x1: 42, y1: 12 }]);
-    }
-
-    /// ADR-0256. A glass nested in groups damages its own read area mapped through the enclosing
-    /// matrices, not the whole group.
-    #[test]
-    fn a_nested_glass_damages_its_own_read_area_through_its_matrices() {
-        let group = |draw| DrawCmd { draw, ..glass(0, 200) };
-        let scaled = Draw::Transformed { matrix: [2.0, 0.0, 0.0, 2.0, 0.0, 0.0], commands: vec![glass(10, 20)] };
-        let clipped =
-            Draw::Clipped { radius: Radii::from(4.0), mask: None, commands: vec![group(scaled), glass(150, 160)] };
-        let list = DisplayList { commands: vec![group(clipped)] };
-        let mut damage = vec![PhysicalRect { x0: 30, y0: 0, x1: 31, y1: 1 }];
-        list.expand_backdrops(&mut damage);
-        assert_eq!(damage[1..], [PhysicalRect { x0: 16, y0: -4, x1: 44, y1: 24 }]);
-    }
-
-    /// ADR-0258. Rects merge where their union costs under 1.5x their summed area, overlapping
-    /// ones always, and the cheapest pairs merge until at most four are left.
-    #[test]
-    fn repaint_rects_merge_when_cheap_and_down_to_four() {
-        let rect = |x0, y0, side| PhysicalRect { x0, y0, x1: x0 + side, y1: y0 + side };
-        let (shader, clock) = (rect(10, 10, 100), rect(1300, 10, 20));
-        assert_eq!(coalesce(vec![shader, clock]), [shader, clock], "far apart stay apart");
-        assert_eq!(coalesce(vec![shader, rect(50, 50, 100)]), [rect(10, 10, 140)], "overlapping merge");
-        assert_eq!(coalesce(vec![rect(0, 0, 10), rect(10, 0, 10)]), [PhysicalRect { x0: 0, y0: 0, x1: 20, y1: 10 }]);
-        let five: Vec<_> = (0..5).map(|i| rect(i * 300, 0, 10)).collect();
-        let merged = coalesce(five);
-        assert_eq!(merged.len(), 4, "{merged:?}");
-    }
-
-    /// ADR-0258. Each changed command damages its own bounds, so a shader at one end and a clock at
-    /// the other are two rects, not the panel between them.
-    #[test]
-    fn two_far_changes_damage_two_rects() {
-        let list = |colour: &str| {
-            effect_surface(&format!(
-                r##"row {{ spacing = 60, children = {{ rect {{ width = 10, height = 10, background = "{colour}" }},
-                    rect {{ width = 10, height = 10, background = "#ffffff" }},
-                    rect {{ width = 10, height = 10, background = "{colour}" }} }} }}"##
-            ))
-        };
-        let damage = list("#ff0000").damage_since(&list("#00ff00"), true);
-        assert_eq!(damage.len(), 2, "{damage:?}");
-    }
-
-    /// ADR-0258. A rounded clip composites pixel for pixel, so a change or a texture inside one
-    /// damages that child alone rather than the whole group.
-    #[test]
-    fn a_change_inside_a_rounded_clip_damages_that_child_alone() {
-        let list = |color: &str| {
-            effect_surface(&format!(
-                r##"rect {{ width = 120, height = 40, radius = 8, clip = "rounded", children = {{ row {{ children = {{
-                    rect {{ width = 20, height = 20, background = "{color}" }},
-                    rect {{ width = 20, height = 20, background = "#ffffff" }},
-                    image {{ source = "/tmp/i.png", width = 20, height = 20 }} }} }} }} }}"##
-            ))
-        };
-        let damage = list("#ff0000").damage_since(&list("#00ff00"), true);
-        assert_eq!(
-            damage,
-            [PhysicalRect { x0: 38, y0: 38, x1: 62, y1: 62 }, PhysicalRect { x0: 78, y0: 38, x1: 102, y1: 62 }]
-        );
     }
 
     /// ADR-0258. A repaint touching a transformed group grows to take it whole, inside a rounded

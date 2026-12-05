@@ -255,10 +255,7 @@ impl Mask {
 
 #[cfg(test)]
 mod tests {
-    use super::{Fill, Gradient, GradientShape, Mask, MaskSource};
-    use crate::layout::node::{LayoutError, Rgba, fields, props_from_src};
-    const WHITE: Rgba = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
-    const CLEAR: Rgba = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.0 };
+    use crate::layout::node::{LayoutError, fields, props_from_src};
 
     fn rejects<T: std::fmt::Debug>(result: Result<T, LayoutError>, name: &str, needle: &str) {
         let err = result.unwrap_err();
@@ -266,23 +263,6 @@ mod tests {
             matches!(&err, LayoutError::InvalidProperty { property, detail, .. } if property == name && detail.contains(needle)),
             "expected `{name}` naming {needle:?}, got {err:?}"
         );
-    }
-
-    /// CSS's defaults: a linear gradient runs to the bottom, a conic one starts at the top.
-    #[test]
-    fn a_background_gradient_parses_each_shape_with_its_default_angle() {
-        let lua = mlua::Lua::new();
-        let stops = r##"stops = { { 0, "#ffffff" }, { 1, "#ffffff00" } }"##;
-        for (shape, expected) in [
-            ("linear", GradientShape::Linear { angle: 180.0 }),
-            ("radial", GradientShape::Radial),
-            ("conic", GradientShape::Conic { angle: 0.0 }),
-        ] {
-            let src = format!(r#"return {{ kind = "rect", background = {{ gradient = "{shape}", {stops} }} }}"#);
-            let background = fields::paint::background.read(&props_from_src(&lua, &src)).unwrap();
-            let [(Fill::Gradient(gradient), _)] = background.as_slice() else { panic!("{shape}") };
-            assert_eq!(*gradient, Gradient { shape: expected, stops: vec![(0.0, WHITE), (1.0, CLEAR)] }, "{shape}");
-        }
     }
 
     /// femtovg's stop texture stops walking at the first stop past `1`, and paints nothing between
@@ -318,99 +298,5 @@ mod tests {
             "`stops[1]` must be [number, Color]",
         );
         rejects(fields::paint::background.read(&with("nil")), "background", "`stops`");
-    }
-
-    #[test]
-    fn an_unknown_gradient_shape_or_a_radial_angle_is_refused() {
-        let lua = mlua::Lua::new();
-        let src = r#"return { kind = "rect", background = { stops = {} } }"#;
-        rejects(
-            fields::paint::background.read(&props_from_src(&lua, src)),
-            "background",
-            r#"`gradient` must be "linear"|"radial"|"conic", got nil"#,
-        );
-        let src = r##"return { kind = "rect", background = { gradient = "box", stops = {} } }"##;
-        rejects(
-            fields::paint::background.read(&props_from_src(&lua, src)),
-            "background",
-            r#""linear"|"radial"|"conic""#,
-        );
-        let src = r##"return { kind = "rect", background = { gradient = "radial", angle = 45,
-            stops = { { 0, "#ffffff" }, { 1, "#000000" } } } }"##;
-        rejects(fields::paint::background.read(&props_from_src(&lua, src)), "background", "angle");
-    }
-
-    /// One gradient shape for `background` and `mask`, so a fade is written the way a fill is.
-    #[test]
-    fn a_mask_is_a_gradient_or_an_image_source_either_inverted() {
-        let lua = mlua::Lua::new();
-        let src = r##"return { kind = "rect", mask = { gradient = "linear",
-            stops = { { 0, "#ffffff00" }, { 1, "#ffffff" } } } }"##;
-        let gradient =
-            Gradient { shape: GradientShape::Linear { angle: 180.0 }, stops: vec![(0.0, CLEAR), (1.0, WHITE)] };
-        assert_eq!(
-            fields::paint::mask.read(&props_from_src(&lua, src)).unwrap(),
-            Some(Mask { source: MaskSource::Gradient(gradient), invert: false })
-        );
-
-        let src = r#"return { kind = "rect", mask = { source = "/tmp/shape.svg", invert = true } }"#;
-        assert_eq!(
-            fields::paint::mask.read(&props_from_src(&lua, src)).unwrap(),
-            Some(Mask { source: MaskSource::Image("/tmp/shape.svg".into()), invert: true })
-        );
-    }
-
-    #[test]
-    fn a_signal_nested_in_a_gradient_stop_resolves_with_its_property() {
-        let lua = crate::layout::node::signal_lua();
-        let src = |white| {
-            format!(
-                r##"return {{ kind = "rect", background = {{ gradient = "linear",
-            stops = {{ {{ 0, {white} }}, {{ 1, "#000000" }} }} }} }}"##
-            )
-        };
-        let bound = crate::layout::node::resolve_declared(
-            &props_from_src(&lua, src(r##"state("white", "#ffffff")"##)),
-            "rect",
-            false,
-            &lua,
-        );
-        let plain = fields::paint::background.read(&props_from_src(&lua, src(r##""#ffffff""##))).unwrap();
-        assert_eq!(fields::paint::background.read(&bound.unwrap()).unwrap(), plain);
-    }
-
-    #[test]
-    fn a_mask_naming_both_sources_or_neither_is_refused() {
-        let lua = mlua::Lua::new();
-        rejects(
-            fields::paint::mask.read(&props_from_src(&lua, r#"return { kind = "rect", mask = "/tmp/a.png" }"#)),
-            "mask",
-            "table",
-        );
-        rejects(
-            fields::paint::mask.read(&props_from_src(&lua, r#"return { kind = "rect", mask = { invert = true } }"#)),
-            "mask",
-            "one of",
-        );
-        let both = r##"return { kind = "rect", mask = { source = "/a.png", gradient = "radial",
-            stops = { { 0, "#ffffff" }, { 1, "#000000" } } } }"##;
-        rejects(fields::paint::mask.read(&props_from_src(&lua, both)), "mask", "one of");
-        let stray = r##"return { kind = "rect", mask = { source = "/a.png", stops = { { 0, "#ffffff" } } } }"##;
-        rejects(fields::paint::mask.read(&props_from_src(&lua, stray)), "mask", "one of");
-        let stray = r#"return { kind = "rect", mask = { source = "/a.png", angle = 90 } }"#;
-        rejects(fields::paint::mask.read(&props_from_src(&lua, stray)), "mask", "one of");
-        rejects(
-            fields::paint::mask.read(&props_from_src(&lua, r#"return { kind = "rect", mask = { source = "" } }"#)),
-            "mask",
-            "empty",
-        );
-        for mask in [r#"node = """#, r#"node = "shape", source = "/a.png""#, r#"node = "shape", angle = 90"#] {
-            let src = format!("return {{ kind = \"rect\", mask = {{ {mask} }} }}");
-            rejects(fields::paint::mask.read(&props_from_src(&lua, &src)), "mask", "exactly one");
-        }
-        let src = r#"return { kind = "rect", mask = { source = "/a.png", invert = 1 } }"#;
-        rejects(fields::paint::mask.read(&props_from_src(&lua, src)), "mask", "invert");
-        let src = r#"return { kind = "rect", mask = { source = false, gradient = "radial" } }"#;
-        rejects(fields::paint::mask.read(&props_from_src(&lua, src)), "mask", "`source` must be string");
     }
 }

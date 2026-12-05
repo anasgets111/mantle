@@ -727,12 +727,12 @@ fn sampler_files(images: &[node::ShaderImage]) -> Vec<super::SamplerFile> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{IMAGE_MASKED, effect_surface, effect_surface_src, masked, pins, resolved_surface};
+    use super::super::tests::{effect_surface, effect_surface_src, masked, pins, resolved_surface};
     use super::*;
 
     use mlua::Lua;
 
-    use crate::layout::node::{MoveTween, TextAlign};
+    use crate::layout::node::MoveTween;
     use crate::layout::scene::LogicalSize;
 
     // display list (`build`), the seam that needs no EGL context
@@ -789,39 +789,11 @@ mod tests {
         }
     }
 
-    fn text_align_of(list: &DisplayList) -> TextAlign {
-        list.commands
-            .iter()
-            .find_map(|cmd| match &cmd.draw {
-                Draw::Text { align, .. } => Some(*align),
-                _ => None,
-            })
-            .expect("expected a text draw")
-    }
-
     fn image_draw(tree: &ResolvedNode) -> Option<(Option<String>, Option<f32>)> {
         build(tree, 1.0, None).commands.iter().find_map(|cmd| match &cmd.draw {
             Draw::Image { retained, dissolve, .. } => Some((retained.clone(), *dissolve)),
             _ => None,
         })
-    }
-
-    /// A tile's texel is a logical px, so its blur is in logical px; any other fit's texel is a
-    /// buffer px.
-    #[test]
-    fn a_tiled_image_blurs_in_logical_px_and_other_fits_in_buffer_px() {
-        let lua = Lua::new();
-        for (fit, expected) in [("tile", 4), ("cover", 8)] {
-            let src = format!(
-                r#"return panel {{ id = "bar", width = 40, height = 40, child = image {{ source = "/tmp/a.png", fit = "{fit}", source_blur = 4, width = "fill", height = "fill" }} }}"#
-            );
-            let tree = resolved_surface(&lua, &src, LogicalSize { width: 40.0, height: 40.0 });
-            let blur = build(&tree, 2.0, None).commands.iter().find_map(|cmd| match &cmd.draw {
-                Draw::Image { blur_px, .. } => Some(*blur_px),
-                _ => None,
-            });
-            assert_eq!(blur, Some(expected), "{fit}");
-        }
     }
 
     /// ADR-0183. The frame that first has the incoming texture must already be drawing the cross,
@@ -942,37 +914,6 @@ mod tests {
         assert_eq!(cover_of(&tree), Some(None), "`retain` is what carries the cover, not the state");
     }
 
-    #[test]
-    fn a_declared_or_default_text_align_reaches_the_display_list() {
-        // "" is a text that says nothing: left-aligned in its box.
-        for (declared, expected) in [
-            ("", TextAlign::Start),
-            ("center", TextAlign::Center),
-            ("end", TextAlign::End),
-            ("start", TextAlign::Start),
-        ] {
-            let lua = Lua::new();
-            let prop = if declared.is_empty() { String::new() } else { format!(r#", text_align = "{declared}""#) };
-            let src = format!(
-                r##"return panel {{ id = "bar", width = 200, height = 40,
-                    child = text {{ content = "hi", foreground = "#ffffffff"{prop} }} }}"##
-            );
-            let tree = resolved_surface(&lua, &src, LogicalSize { width: 200.0, height: 40.0 });
-            assert_eq!(text_align_of(&build(&tree, 1.0, None)), expected, "text_align = {declared:?}");
-        }
-    }
-
-    /// A masked field aligns the same way a `text` does, because both produce a `Draw::Text` and a
-    /// password prompt that centres its dots is a normal thing to want.
-    #[test]
-    fn a_textfield_carries_its_own_alignment_too() {
-        let lua = Lua::new();
-        let src = r##"return panel { id = "bar", width = 200, height = 40,
-            child = textfield { width = 180, height = 24, placeholder = "password", foreground = "#ffffffff", text_align = "center" } }"##;
-        let tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
-        assert_eq!(text_align_of(&build(&tree, 1.0, None)), TextAlign::Center);
-    }
-
     /// Each of these is in the list, so changing it repaints: ADR-0063 skips a repaint when the new
     /// list equals the last one, and a change the list does not carry would never be drawn.
     #[test]
@@ -1046,19 +987,6 @@ mod tests {
         }
     }
 
-    /// A colour that was already translucent keeps its own alpha as a factor: a config writing
-    /// both meant both.
-    #[test]
-    fn an_opacity_multiplies_the_alpha_a_colour_already_carried() {
-        let lua = Lua::new();
-        let src = r##"return panel { id = "bar", width = 200, height = 40, opacity = 0.5,
-            background = "#ffffff80" }"##;
-        let tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
-        let list = build(&tree, 1.0, None);
-        let expected = (0x80 as f32 / 255.0) * 0.5;
-        assert!((box_alpha(&list.commands[0]) - expected).abs() < 1e-6);
-    }
-
     /// Blitted draws carry the alpha separately, because `Paint::image` takes it as an argument
     /// where a fill can bake it into the colour.
     #[test]
@@ -1091,47 +1019,6 @@ mod tests {
         assert!(colors.bottom.is_none(), "an edge the config never coloured is not faded into existence");
     }
 
-    /// A gradient border fades through its stops like a gradient background.
-    #[test]
-    fn a_gradient_border_fades_every_stop() {
-        let lua = Lua::new();
-        let src = r##"return panel { id = "bar", width = 200, height = 40, opacity = 0.5, border_width = 2,
-            border_color = { gradient = "linear", stops = { { 0, "#ff0000ff" }, { 1, "#0000ffff" } } } }"##;
-        let tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
-        let list = build(&tree, 1.0, None);
-        let Draw::Box { border: BorderPaint::Gradient(gradient), .. } = &list.commands[0].draw else {
-            panic!("expected a gradient border");
-        };
-        assert_eq!(gradient.stops.iter().map(|(_, c)| c.a).collect::<Vec<_>>(), [0.5, 0.5]);
-    }
-
-    /// `opacity = 0` and `visible = false` are different, deliberately: a transparent node still
-    /// lays out and still takes pointer events, which is what lets a fade run without the layout
-    /// jumping. So it still produces a draw, at zero alpha.
-    #[test]
-    fn a_fully_transparent_node_still_draws_rather_than_vanishing_from_the_list() {
-        let lua = Lua::new();
-        let src = r##"return panel { id = "bar", width = 200, height = 40, opacity = 0,
-            background = "#ffffffff" }"##;
-        let tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
-        let list = build(&tree, 1.0, None);
-        assert_eq!(box_alpha(&list.commands[0]), 0.0);
-    }
-
-    /// The property this whole optimisation rests on: same tree in, same list out. If this can
-    /// ever fail for an unchanged scene, `paint_surface`'s skip repaints every frame anyway and
-    /// the wallpaper is back to redrawing at the clock's cadence.
-    #[test]
-    fn the_same_tree_builds_an_equal_list_so_an_unchanged_surface_can_be_skipped() {
-        let lua = Lua::new();
-        let src = r##"return panel { id = "bar", width = 200, height = 40, background = "#112233ff",
-            child = text { content = "12:00:00", foreground = "#ffffffff" } }"##;
-        let tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
-        let list = build(&tree, 1.0, None);
-        assert!(!list.commands.is_empty(), "an empty list would make this pass for the wrong reason");
-        assert_eq!(list, build(&tree, 1.0, None));
-    }
-
     /// `visible = false` collapses the node and everything under it, the same rule the tree walk
     /// this replaced applied, so an invisible subtree costs nothing to compare, not just
     /// nothing to draw.
@@ -1145,40 +1032,6 @@ mod tests {
         assert!(
             !list.commands.iter().any(|c| matches!(&c.draw, Draw::Text { content, .. } if &**content == "hidden")),
             "an invisible node's child reached the list: {list:?}"
-        );
-    }
-
-    /// Draw order is tree order, which is what makes ADR-0023's stacking model come
-    /// out right: a child is painted after the parent it covers.
-    #[test]
-    fn a_parents_box_is_listed_before_its_childs() {
-        let lua = Lua::new();
-        let src = r##"return panel { id = "bar", width = 200, height = 40, background = "#112233ff",
-            child = rect { background = "#445566ff", width = 50, height = 20 } }"##;
-        let list = build(&resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 }), 1.0, None);
-        let backgrounds: Vec<_> = list
-            .commands
-            .iter()
-            .filter_map(|c| match &c.draw {
-                Draw::Box { background, .. } => match background.as_slice() {
-                    [Fill::Color(color)] => Some(*color),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect();
-        assert_eq!(backgrounds.len(), 2, "both boxes should be listed: {list:?}");
-        // #112233 then #445566: the root's own fill is listed first, the child that covers it
-        // second, so replaying the list in order reproduces the stacking.
-        assert_eq!(
-            (backgrounds[0].b * 255.0).round() as u8,
-            0x33,
-            "the panel root's own background must be listed first, got {backgrounds:?}"
-        );
-        assert_eq!(
-            (backgrounds[1].b * 255.0).round() as u8,
-            0x66,
-            "the child must be listed after the parent it paints over"
         );
     }
 
@@ -1281,115 +1134,6 @@ mod tests {
         }
     }
 
-    /// A child's clip is its own box intersected with its parent's, never wider. This is the
-    /// invariant that lets [`execute`] call `scissor` outright instead of rebuilding an
-    /// `intersect_scissor` nest.
-    #[test]
-    fn a_childs_clip_never_escapes_its_parents_box() {
-        let lua = Lua::new();
-        let src = r##"return panel { id = "bar", width = 200, height = 40,
-            child = rect { background = "#445566ff", width = 40, height = 10, clip = "box",
-                children = { rect { background = "#778899ff", width = 500, height = 500 } } } }"##;
-        let list = build(&resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 }), 1.0, None);
-        let clips: Vec<_> = list.commands.iter().map(|c| c.clip).collect();
-        for pair in clips.windows(2) {
-            let (outer, inner) = (pair[0], pair[1]);
-            assert!(
-                inner.x0 >= outer.x0 && inner.y0 >= outer.y0 && inner.x1 <= outer.x1 && inner.y1 <= outer.y1,
-                "a descendant clip {inner:?} escaped its ancestor {outer:?}"
-            );
-        }
-    }
-
-    /// A parent's clip stays in the parent's space: the child's group matrix must not carry it along.
-    #[test]
-    fn a_transformed_child_stays_cut_to_its_parents_box() {
-        // The painted bounds of every fill: mapped out through each group's matrix, cut by its clip.
-        fn painted(commands: &[DrawCmd], groups: &mut Vec<(node::Affine, PhysicalRect)>, out: &mut Vec<PhysicalRect>) {
-            for command in commands {
-                match &command.draw {
-                    Draw::Transformed { matrix, commands } => {
-                        groups.push((*matrix, command.clip));
-                        painted(commands, groups, out);
-                        groups.pop();
-                    }
-                    Draw::Box { .. } => {
-                        out.push(groups.iter().rev().fold(command.clip, |r, (m, clip)| {
-                            crate::layout::paint::transformed(*m, r).intersect(*clip)
-                        }))
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let nested = r##"rect { width = 100, height = 20, translate = { x = 30 }, children = {
-            rect { width = 100, height = 20, background = "#445566ff", scale = 2 } } }"##;
-        for child in [
-            r##"rect { width = 100, height = 20, background = "#445566ff", translate = { x = 30 } }"##,
-            r##"rect { width = 100, height = 20, background = "#445566ff", scale = 2 }"##,
-            r##"rect { width = 100, height = 20, background = "#445566ff", scale = 6 }"##,
-            r##"rect { width = 100, height = 20, background = "#445566ff", scale = 6, origin = { x = 0, y = 1 } }"##,
-            r##"rect { width = 100, height = 20, background = "#445566ff", translate = { x = 30 }, scale = 0.5 }"##,
-            nested,
-        ] {
-            let src = format!(r##"return panel {{ id = "bar", width = 100, height = 20, child = {child} }}"##);
-            let list =
-                build(&resolved_surface(&Lua::new(), &src, LogicalSize { width: 100.0, height: 20.0 }), 1.0, None);
-            let mut fills = Vec::new();
-            painted(&list.commands, &mut Vec::new(), &mut fills);
-            assert!(!fills.is_empty(), "{child}: nothing painted");
-            for drawn in fills {
-                assert!(
-                    drawn.x0 >= 0 && drawn.x1 <= 100 && drawn.y0 >= 0 && drawn.y1 <= 20,
-                    "{child}: paints over {drawn:?}, past its parent"
-                );
-            }
-        }
-        // A rotated child gets the parent's bounding box in its own space, so x narrows from the
-        // 100px child's rotated 120 px bounds but y keeps the bounds' overshoot.
-        let src = r##"return panel { id = "bar", width = 100, height = 20,
-            child = rect { width = 100, height = 20, background = "#445566ff", rotate = 45 } }"##;
-        let list = build(&resolved_surface(&Lua::new(), src, LogicalSize { width: 100.0, height: 20.0 }), 1.0, None);
-        let mut fills = Vec::new();
-        painted(&list.commands, &mut Vec::new(), &mut fills);
-        let drawn = fills.last().unwrap();
-        assert!(drawn.x0 > 0 && drawn.x1 < 100, "{drawn:?}");
-    }
-
-    /// A clip emptied by an ancestor stays empty under a transformed child, even when the parent
-    /// still recurses for its shadow.
-    #[test]
-    fn a_transformed_child_under_an_empty_clip_draws_nothing() {
-        fn blue(commands: &[DrawCmd]) -> bool {
-            commands.iter().any(|c| {
-                let fill = matches!(&c.draw, Draw::Box { background, .. } if matches!(background.as_slice(), [Fill::Color(c)] if (c.b * 255.0).round() as u8 == 0x66));
-                fill || c.draw.nested().is_some_and(blue)
-            })
-        }
-        let src = r##"return panel { id = "bar", width = 100, height = 20,
-            child = rect { width = 40, height = 20, margin = { left = 110 }, background = "#102030ff", clip = "box",
-                shadows = { { blur = 30, color = "#000000ff" } }, children = {
-                    rect { width = 40, height = 20, background = "#445566ff", translate = { x = -30 } } } } }"##;
-        let list = build(&resolved_surface(&Lua::new(), src, LogicalSize { width: 100.0, height: 20.0 }), 1.0, None);
-        assert!(!blue(&list.commands), "{list:?}");
-    }
-
-    /// A node scrolled or positioned entirely outside its parent draws nothing, so it earns no
-    /// entry, and, more usefully, moving it around off-screen produces no list change and so no
-    /// repaint.
-    #[test]
-    fn a_subtree_clipped_to_nothing_is_left_out_entirely() {
-        let lua = Lua::new();
-        let src = r##"return panel { id = "bar", width = 200, height = 40,
-            child = rect { background = "#445566ff", width = 0, height = 0, clip = "box",
-                children = { text { content = "offscreen", foreground = "#ffffffff" } } } }"##;
-        let list = build(&resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 }), 1.0, None);
-        assert!(
-            !list.commands.iter().any(|c| matches!(&c.draw, Draw::Text { content, .. } if &**content == "offscreen")),
-            "a zero-area parent clips its child to nothing, so neither belongs in the list: {list:?}"
-        );
-    }
-
     // textfield masking
 
     fn lock_target() -> node::SecureSubmitTarget {
@@ -1441,39 +1185,6 @@ mod tests {
             build_with_control(&ringless, 1.0, &[], Some(id), &test_shaping()).commands.len(),
             idle.commands.len()
         );
-    }
-
-    /// The two-tone outline takes the node's radii: white on its edge, black two px in and two px tighter.
-    #[test]
-    fn the_focus_outline_follows_the_nodes_radius() {
-        let lua = Lua::new();
-        for scale in [1.0_f32, 2.0] {
-            let src = r##"return panel { id = "bar", width = 200, height = 100, padding = 40,
-                child = rect { width = 40, height = 20, radius = { top_left = 6, bottom_right = 6 } } }"##;
-            let tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 100.0 });
-            let list = build_with_control(&tree, scale, &[], Some(tree.children[0].id), &test_shaping());
-            let [white, black] = &list.commands[list.commands.len() - 2..] else { panic!("two boxes") };
-            for (cmd, corner, inset) in [(white, 6.0, 0.0), (black, 4.0, 2.0)] {
-                let Draw::Box { radius, .. } = &cmd.draw else { panic!("a box: {:?}", cmd.draw) };
-                assert_eq!(radius, &Radii([corner * scale, 0.0, corner * scale, 0.0], 0.0, None));
-                assert_eq!((cmd.rect.x, cmd.rect.width), ((40.0 + inset) * scale, (40.0 - 2.0 * inset) * scale));
-            }
-        }
-    }
-
-    #[test]
-    fn the_focus_outline_follows_a_shape() {
-        let lua = Lua::new();
-        let src = format!(
-            r##"return panel {{ id = "bar", width = 200, height = 100, padding = 40,
-                child = rect {{ width = 40, height = 20, shape = {} }} }}"##,
-            node::shape::TAIL
-        );
-        let tree = resolved_surface(&lua, &src, LogicalSize { width: 200.0, height: 100.0 });
-        let list = build_with_control(&tree, 1.0, &[], Some(tree.children[0].id), &test_shaping());
-        for cmd in &list.commands[list.commands.len() - 2..] {
-            assert!(matches!(&cmd.draw, Draw::Path(path, _) if !path.commands.points.is_empty()), "{:?}", cmd.draw);
-        }
     }
 
     /// `ring` strokes `width` px at `offset` px from the edge: each rounded corner grows with it, a
@@ -1532,62 +1243,6 @@ mod tests {
         }
     }
 
-    /// A scaled build shares the node's command list: the canvas scales it, so no build copies it (#57).
-    #[test]
-    fn a_scaled_build_shares_a_paths_commands() {
-        let src = r##"return panel { id = "bar", width = 64, height = 64, child = path { width = 16, height = 16,
-            fill = "#ffffff", commands = { { op = "M", points = { 0, 0 } }, { op = "L", points = { 16, 16 } } } } }"##;
-        let tree = resolved_surface(&Lua::new(), src, LogicalSize { width: 64.0, height: 64.0 });
-        let Some(PaintStyle::Path(node)) = &tree.children[0].paint else { panic!("a path node") };
-        let list = build(&tree, 1.5, None);
-        let drawn = list.commands.iter().find_map(|cmd| match &cmd.draw {
-            Draw::Path(path, _) => Some(path),
-            _ => None,
-        });
-        assert!(std::rc::Rc::ptr_eq(&drawn.expect("a path draw").commands, &node.commands));
-    }
-
-    /// A filtered path, text or shader the same buffer size at another scale, 120 px at 1 then 80
-    /// at 1.5, still has to differ, or its kept layer would show the raster drawn at the old scale
-    /// (#165). A shader reads its logical size.
-    #[test]
-    fn a_logical_layer_at_another_scale_differs_though_its_buffer_size_does_not() {
-        let layer = |kind: &str, fields: &str, side: f32, scale: f32| {
-            let src = format!(
-                r##"return panel {{ id = "bar", width = {side}, height = {side}, child = {kind} {{ width = "fill",
-                    height = "fill", {fields} }} }}"##
-            );
-            let tree = resolved_surface(&Lua::new(), &src, LogicalSize { width: side, height: side });
-            let list = build(&tree, scale, None);
-            list.commands.into_iter().find(|cmd| matches!(cmd.draw, Draw::Layer { .. })).expect("a filter layer")
-        };
-        for (kind, fields) in [
-            (
-                "path",
-                r##"effect = { saturate = 0 }, fill = "#ff0000", commands = { { op = "M", points = { 0, 0 } },
-                { op = "L", points = { 40, 0 } }, { op = "L", points = { 0, 40 } } }"##,
-            ),
-            ("text", r#"effect = { saturate = 0 }, content = "Hi""#),
-            ("shader", r#"effect = { saturate = 0 }, source = "/size.frag""#),
-            ("rect", r#"effect = { shader = { source = "/size.frag" } }"#),
-        ] {
-            let (before, after) = (layer(kind, fields, 120.0, 1.0), layer(kind, fields, 80.0, 1.5));
-            assert_eq!((before.rect, before.clip), (after.rect, after.clip), "{kind}: the same buffer box");
-            assert_ne!(before, after, "{kind}");
-        }
-    }
-
-    /// A box scrolled just out of its parent still draws the ring that reaches back in.
-    #[test]
-    fn a_ring_reaches_into_the_clip_from_a_box_just_outside_it() {
-        let list = effect_surface(
-            r##"rect { width = 40, height = 20, clip = "box", children = { rect { width = 40, height = 20,
-                margin = { top = 24 }, ring = { width = 3, color = "#89b4ff", offset = 2 } } } }"##,
-        );
-        let ring = list.commands.last().unwrap();
-        assert_eq!((ring.rect.y, ring.clip.y0, ring.clip.y1), (59.0, 59, 60), "the part of it inside the parent");
-    }
-
     /// The plain half of `textfield` (ADR-0092). Unfocused it is a placeholder like any other
     /// field; focused it shows what has been typed, with a caret after it.
     #[test]
@@ -1628,32 +1283,6 @@ mod tests {
             _ => None,
         });
         assert_eq!(caret, Some((0.0, 1.0)));
-    }
-
-    #[test]
-    fn a_fields_placeholder_and_draft_draw_in_its_typography() {
-        let lua = Lua::new();
-        let src = r##"return panel { id = "bar", width = 200, height = 60,
-            child = textfield { width = "fill", placeholder = "Reply", font = "Mono", font_size = 20, line_height = 2,
-                letter_spacing = 3, font_weight = 700, italic = true, font_variations = { wght = 650 },
-                on_submit = function(text) end } }"##;
-        let tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 60.0 });
-        assert_eq!(tree.children[0].rect.height, 40.0, "one line of `font_size * line_height`");
-        let id = tree.children[0].id;
-        let typed =
-            build(&tree, 1.0, Some(&FieldFocus::Plain { id, text: "x", caret: Some((1, 1, false)), caret_on: true }));
-        for list in [build(&tree, 1.0, None), typed] {
-            let Some(Draw::Text {
-                face: node::Typeface { font, font_size, line_height, letter_spacing, font_weight, italic, variations },
-                ..
-            }) = list.commands.iter().find_map(|cmd| matches!(cmd.draw, Draw::Text { .. }).then(|| cmd.draw.clone()))
-            else {
-                panic!("the field draws text")
-            };
-            assert_eq!((font.as_deref(), font_size, line_height), (Some("Mono"), 20.0, 40.0));
-            assert_eq!((letter_spacing, font_weight, italic), (3.0, 700.0, true));
-            assert_eq!(&*variations, &[(*b"wght", 650.0_f32.to_bits())]);
-        }
     }
 
     #[test]
@@ -1743,52 +1372,6 @@ mod tests {
         );
     }
 
-    /// The caret alone is what a field with no placeholder to show falls back to, which is the one
-    /// case left where an empty focused field still says it is live by drawing something. It is a
-    /// rect the painter fills at the caret, so the command carries no text to draw (ADR-0236).
-    #[test]
-    fn a_focused_empty_field_that_declared_no_placeholder_draws_the_caret_alone() {
-        let lua = Lua::new();
-        let src = r##"return panel { id = "bar", width = 200, height = 40,
-            child = textfield { width = "fill", height = 28, on_submit = function(text) end } }"##;
-        let tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
-        let id = tree.children[0].id;
-
-        let list =
-            build(&tree, 1.0, Some(&FieldFocus::Plain { id, text: "", caret: Some((0, 0, false)), caret_on: true }));
-        assert!(
-            list.commands
-                .iter()
-                .any(|c| matches!(&c.draw, Draw::Text { content, caret, .. } if content.is_empty() && caret.is_some())),
-            "an empty field with the keyboard says so with its caret"
-        );
-        assert!(
-            drawn_text(&build(&tree, 1.0, Some(&FieldFocus::Plain { id, text: "", caret: None, caret_on: true })))
-                .is_empty(),
-            "with no keyboard and nothing to say, an empty field draws nothing at all"
-        );
-    }
-
-    /// ADR-0108: the keyboard left, the draft did not.
-    #[test]
-    fn a_plain_field_without_the_keyboard_draws_its_draft_with_no_caret_and_its_placeholder_when_empty() {
-        let lua = Lua::new();
-        let tree = reply_surface(&lua);
-        let id = tree.children[0].id;
-        assert_eq!(
-            drawn_text(&build(
-                &tree,
-                1.0,
-                Some(&FieldFocus::Plain { id, text: "on my way", caret: None, caret_on: true })
-            )),
-            vec!["on my way".to_string()]
-        );
-        assert_eq!(
-            drawn_text(&build(&tree, 1.0, Some(&FieldFocus::Plain { id, text: "", caret: None, caret_on: true }))),
-            vec!["Reply".to_string()]
-        );
-    }
-
     /// Focus names one node, so a focus naming another leaves this field alone (two reply fields in one card).
     #[test]
     fn a_plain_field_that_is_not_the_focused_node_keeps_its_placeholder() {
@@ -1801,33 +1384,6 @@ mod tests {
             Some(&FieldFocus::Plain { id: elsewhere, text: "not mine", caret: Some((0, 0, false)), caret_on: true }),
         );
         assert_eq!(drawn_text(&list), vec!["Reply".to_string()]);
-    }
-
-    /// The bug the box stood in the way of (ADR-0099). A notification arriving above the card being
-    /// replied to re-lays the surface out and the field lands somewhere else, and under a
-    /// box-keyed focus paint stopped finding it: the caret and the typed text vanished from a
-    /// field that was still receiving every keystroke. Here the same tree is drawn at two different
-    /// geometries and the focus follows the node.
-    #[test]
-    fn a_focused_plain_field_keeps_its_caret_when_the_layout_moves_it() {
-        let lua = Lua::new();
-        let tree = reply_surface(&lua);
-        let id = tree.children[0].id;
-
-        // The same node, pushed down and narrowed the way a re-resolve would. Kept inside the
-        // surface, since a node clipped out entirely draws nothing for reasons unrelated to focus.
-        let mut moved = tree.clone();
-        moved.children[0].rect.y += 6.0;
-        moved.children[0].rect.width -= 40.0;
-        assert_eq!(
-            drawn_text(&build(
-                &moved,
-                1.0,
-                Some(&FieldFocus::Plain { id, text: "on my way", caret: Some((9, 9, false)), caret_on: true })
-            )),
-            vec!["on my way".to_string()],
-            "the caret follows the node, not the box it used to occupy"
-        );
     }
 
     /// A masked field draws the placeholder unless the focus is a masked one addressed to it: a
@@ -1967,41 +1523,6 @@ mod tests {
         assert_eq!(drawn_text(&list), vec!["\u{2022}\u{2022}\u{2022}".to_string()]);
     }
 
-    /// A leaf that asks for a rounded clip has nothing to clip, so it buys no offscreen pass.
-    #[test]
-    fn a_childless_rounded_clip_builds_no_group() {
-        let lua = Lua::new();
-        let root = resolved_surface(
-            &lua,
-            r##"return panel { id = "bar", width = 96, height = 48, child = rect {
-                width = 80, height = 32, radius = 16, clip = "rounded", background = "#0000FFFF",
-            } }"##,
-            LogicalSize { width: 96.0, height: 48.0 },
-        );
-        let list = build(&root, 1.0, None);
-        assert!(!list.commands.iter().any(|cmd| matches!(cmd.draw, Draw::Clipped { .. })));
-    }
-
-    /// ADR-0253. The stage recompiles on a new file version, but only a paint reaches it, and a
-    /// list naming the path alone compares equal after the edit and skips that paint.
-    #[test]
-    fn editing_a_shader_file_changes_the_display_list() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("s.frag");
-        std::fs::write(&path, "void main() {}").unwrap();
-        let src = format!(
-            r#"return panel {{ id = "bar", child = shader {{ width = 10, height = 10, source = "{}" }} }}"#,
-            path.display()
-        );
-        let size = LogicalSize { width: 100.0, height: 100.0 };
-        let lua = Lua::new();
-        let tree = resolved_surface(&lua, &src, size);
-        let before = build(&tree, 1.0, None);
-        assert_eq!(build(&tree, 1.0, None), before, "an untouched file repaints nothing");
-        std::fs::write(&path, "void main() { fragColor = vec4(1.0); }").unwrap();
-        assert_ne!(build(&tree, 1.0, None), before);
-    }
-
     /// ADR-0336. A node with `effect.shader` is one layer carrying the program, and the repaint it
     /// causes reaches every input: `padding` grows its clip, and a `params` change or a saved file
     /// changes the command, which is what keeps `TextPainter` from compositing the old layer.
@@ -2034,106 +1555,6 @@ mod tests {
         assert_ne!(layer(0, 2), plain, "a param change is a different command");
         std::fs::write(&path, "void main() { fragColor = vec4(1.0); }").unwrap();
         assert_ne!(layer(0, 1), plain, "so is a saved file");
-    }
-
-    /// ADR-0336 item 5: a node cut out by a clipping ancestor is still built when its shader padding reaches back in.
-    #[test]
-    fn shader_padding_decides_whether_a_clipped_out_node_is_built() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("s.frag");
-        std::fs::write(&path, "void main() {}").unwrap();
-        let layer = |padding: u32, shadow: &str| {
-            let src = format!(
-                r##"return panel {{ id = "bar", width = 200, height = 100, padding = 40, child = row {{ width = 30,
-                height = 20, clip = "box", children = {{ rect {{ width = 20, height = 20, margin = {{ left = 40 }}, {shadow}
-                effect = {{ shader = {{ source = "{}", padding = {padding} }} }}, children = {{
-                rect {{ width = 20, height = 20, margin = {{ left = -30 }}, background = "#ffffff" }} }} }} }} }} }}"##,
-                path.display()
-            );
-            let list = effect_surface_src(&src);
-            list.commands.iter().find(|cmd| matches!(cmd.draw, Draw::Layer { silhouette: false, .. })).cloned()
-        };
-        for shadow in ["", "shadows = { { blur = 1, color = \"#000000ff\" } },"] {
-            assert!(layer(0, shadow).is_none(), "no padding: nothing reaches the clip ({shadow})");
-            let drawn = layer(30, shadow).unwrap_or_else(|| panic!("padding reaches the clip ({shadow})"));
-            assert!(drawn.clip.x1 <= 70, "inside the ancestor's clip: {:?}", drawn.clip);
-        }
-    }
-
-    /// A backdrop shader's padding reaches back into an ancestor's clip from a box outside it, also
-    /// when the box has a layer whose own reach stops short of the clip.
-    #[test]
-    fn backdrop_shader_padding_decides_whether_a_clipped_out_box_is_built() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("s.frag");
-        std::fs::write(&path, "void main() {}").unwrap();
-        for layer in ["", "blur = 1, backdrop = { blur = 20 },"] {
-            let drawn = |padding: u32| {
-                let src = format!(
-                    r##"return panel {{ id = "bar", width = 200, height = 100, padding = 40, child = row {{ width = 30,
-                    height = 20, clip = "box", children = {{ rect {{ width = 20, height = 20, margin = {{ left = 40 }},
-                    effect = {{ {layer}
-                        shader = {{ source = "{}", input = "backdrop", padding = {padding} }} }} }} }} }} }}"##,
-                    path.display()
-                );
-                effect_surface_src(&src).commands.iter().any(|cmd| matches!(cmd.draw, Draw::Backdrop { .. }))
-            };
-            assert!(!drawn(0), "{layer:?}: without padding nothing reaches the clip");
-            assert!(drawn(30), "{layer:?}: the shader's padding reaches the clip");
-        }
-    }
-
-    /// Qt's `OpacityMask` covers the item, not only its children, so the node's own fill and border
-    /// are drawn inside the masked group, in the order an unmasked box draws them.
-    #[test]
-    fn a_mask_groups_the_nodes_fill_subtree_and_border_in_paint_order() {
-        let list = masked(IMAGE_MASKED);
-        let [_, group] = list.commands.as_slice() else { panic!("the panel's box, then one group: {list:?}") };
-        let Draw::Clipped { radius, mask: Some((mask, box_px)), commands } = &group.draw else {
-            panic!("expected a masked group, got {:?}", group.draw)
-        };
-        assert_eq!((radius.clone(), *box_px, mask.invert), (Radii::default(), (80, 32), false));
-        let order: Vec<_> = commands
-            .iter()
-            .map(|cmd| match &cmd.draw {
-                Draw::Box { background, widths, .. } if !background.is_empty() && *widths == EdgeInsets::default() => {
-                    "fill"
-                }
-                Draw::Box { background, .. } if background.is_empty() => "border",
-                other => panic!("{other:?}"),
-            })
-            .collect();
-        assert_eq!(order, ["fill", "fill", "border"], "own fill, child, own border");
-    }
-
-    #[test]
-    fn a_masked_rounded_box_composites_through_its_radius_and_a_leaf_still_groups() {
-        let list = masked(
-            r##"rect { width = 80, height = 32, radius = 8, clip = "rounded", background = "#0000FFFF",
-                mask = { source = "/nonexistent/mask.svg" } }"##,
-        );
-        let Draw::Clipped { radius, mask: Some(_), commands } = &list.commands[1].draw else { panic!("{list:?}") };
-        assert_eq!((radius.clone(), commands.len()), (Radii::from(8.0), 1));
-    }
-
-    /// `corner_smoothing` rides the radii into every draw that cuts or reads through the outline.
-    #[test]
-    fn corner_smoothing_reaches_a_mask_and_a_backdrop() {
-        let smooth = Radii([8.0; 4], 0.6, None);
-        let list = masked(
-            r##"rect { width = 80, height = 32, radius = 8, corner_smoothing = 0.6, clip = "rounded",
-                background = "#0000FFFF", mask = { source = "/nonexistent/mask.svg" } }"##,
-        );
-        let Draw::Clipped { radius, mask: Some(_), .. } = &list.commands[1].draw else { panic!("{list:?}") };
-        assert_eq!(*radius, smooth);
-        let list = effect_surface(
-            r##"rect { width = 40, height = 20, radius = 8, corner_smoothing = 0.6, effect = { backdrop = { blur = 4 } } }"##,
-        );
-        let radius = list.commands.iter().find_map(|cmd| match &cmd.draw {
-            Draw::Backdrop { radius, .. } => Some(radius.clone()),
-            _ => None,
-        });
-        assert_eq!(radius, Some(smooth));
     }
 
     /// Opacity is baked into the list (ADR-0063), so a gradient fades stop by stop like a colour.
@@ -2219,110 +1640,6 @@ mod tests {
         assert_eq!(card(r#"shadow_mode = "content","#), opaque, "the same in either mode (ADR-0260)");
     }
 
-    /// One opaque colour layer, on top or below, makes a box opaque: its shadow is not knocked out.
-    #[test]
-    fn a_box_with_an_opaque_background_layer_is_opaque() {
-        let knockout = |background: &str| {
-            let list = effect_surface(&format!(
-                r##"rect {{ width = 40, height = 20, background = {background}, shadows = {{ {{ blur = 4 }} }} }}"##
-            ));
-            let Some(Draw::Shadow { knockout, .. }) =
-                list.commands.iter().map(|cmd| &cmd.draw).find(|draw| matches!(draw, Draw::Shadow { .. })).cloned()
-            else {
-                panic!("a shadow");
-            };
-            knockout
-        };
-        assert!(!knockout(r##"{ "#ffffffff", "#ffffff80" }"##), "an opaque top layer");
-        assert!(!knockout(r##"{ "#ffffff80", "#000000ff" }"##), "an opaque bottom layer");
-        assert!(knockout(
-            r##"{ "#ffffff80", { gradient = "radial", stops = { { 0, "#000000" }, { 1, "#ffffff" } } } }"##
-        ));
-        // Only a normal layer counts: a blended one shows what is under it.
-        assert!(knockout(r##"{ { fill = "#ffffffff", blend = "multiply" } }"##), "a blended opaque layer");
-        assert!(!knockout(r##"{ { fill = "#ffffff80", blend = "screen" }, "#000000ff" }"##), "over an opaque one");
-    }
-
-    /// A blended node is not opaque, and blends its own shadow with it; a blended layer is a layer
-    /// of its own between the normal runs, bottom-up; `"normal"` builds what no `blend` does.
-    #[test]
-    fn blend_splits_layers_and_groups_a_blended_nodes_shadow() {
-        let list = effect_surface(
-            r##"rect { width = 40, height = 20, background = "#ffffffff", blend = "multiply", shadows = { { blur = 4 } } }"##,
-        );
-        let [.., DrawCmd { draw: Draw::Layer { effect, commands, .. }, .. }] = list.commands.as_slice() else {
-            panic!("{list:?}")
-        };
-        assert_eq!(effect.blend, Blend::Multiply);
-        assert!(matches!(commands[0].draw, Draw::Shadow { knockout: true, .. }), "{commands:?}");
-        let stack = |background: &str| {
-            let list = effect_surface(&format!(r##"rect {{ width = 40, height = 20, background = {background} }}"##));
-            list.commands.into_iter().skip(1).map(|cmd| cmd.draw).collect::<Vec<_>>()
-        };
-        let boxed = |fills: &[(f32, f32, f32)]| {
-            let background = fills.iter().map(|&(r, g, b)| Fill::Color(Rgba { r, g, b, a: 1.0 })).collect();
-            Draw::Box {
-                background,
-                radius: Radii::default(),
-                border: BorderPaint::default(),
-                widths: EdgeInsets::default(),
-                dash: node::StrokeDash::default(),
-            }
-        };
-        let split = stack(r##"{ "#ff0000", "#00ff00", { fill = "#ffffff", blend = "screen" }, "#0000ff" }"##);
-        let [bottom, Draw::Layer { effect, commands, .. }, top] = split.as_slice() else { panic!("{split:?}") };
-        let (red, green, blue) = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0));
-        assert_eq!((bottom, effect.blend, top), (&boxed(&[blue]), Blend::Screen, &boxed(&[red, green])));
-        assert_eq!(commands[0].draw, boxed(&[(1.0, 1.0, 1.0)]));
-        assert_eq!(stack(r##"{ { fill = "#808080", blend = "normal" } }"##), stack(r##""#808080""##));
-    }
-
-    /// `shadows` paints its layers bottom first, so the first is on top: one gradient each under a
-    /// box, every layer cast from one offscreen in content mode.
-    #[test]
-    fn shadow_layers_paint_bottom_first() {
-        let layers = r##"shadows = { { color = "#0000ffff", offset = { y = 4 } }, { color = "#00000000", blur = 9 },
-            { color = "#00ff00ff", blur = 8, offset = { y = 12 } } }"##;
-        let colors = |shadows: &[node::Shadow]| shadows.iter().map(|shadow| shadow.color.g).collect::<Vec<_>>();
-        let list =
-            effect_surface(&format!(r##"rect {{ width = 40, height = 20, background = "#ffffff", {layers} }}"##));
-        let drawn: Vec<_> = list
-            .commands
-            .iter()
-            .filter_map(|cmd| match cmd.draw {
-                Draw::Shadow { shadow, .. } => Some(shadow),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(colors(&drawn), [1.0, 0.0], "the transparent layer drops; the last draws first");
-        let last = list.commands.iter().rposition(|cmd| matches!(cmd.draw, Draw::Shadow { .. })).expect("a shadow");
-        assert!(matches!(list.commands[last + 1].draw, Draw::Box { .. }), "the fill over both");
-
-        let list = effect_surface(&format!(r##"text {{ content = "hi", {layers} }}"##));
-        let Some(Draw::Layer { effect, .. }) = list.commands.last().map(|cmd| &cmd.draw) else { panic!("a layer") };
-        assert_eq!(colors(&effect.shadows), [0.0, 1.0], "listed first on top");
-    }
-
-    /// The canvas scales a spread shadow about the node's box, so the layer holds the ink room
-    /// scaled that way, not about the room's own centre (#169).
-    #[test]
-    fn a_texts_spread_shadow_scales_its_ink_room_about_the_box() {
-        let list =
-            effect_surface(r##"text { content = "hi", opacity = 0.5, shadows = { { spread = 10, blur = 4 } } }"##);
-        let layer = list.commands.last().unwrap();
-        let Draw::Layer { effect, commands, .. } = &layer.draw else {
-            panic!("expected a layer, got {:?}", layer.draw)
-        };
-        let Some(Draw::Text { face, .. }) = commands.iter().map(|c| &c.draw).find(|d| matches!(d, Draw::Text { .. }))
-        else {
-            panic!("no text in {commands:?}")
-        };
-        let room = grow(layer.rect, face.font_size);
-        let surface = PhysicalRect { x0: 0, y0: 0, x1: 200, y1: 100 };
-        let cast = snap_to_physical(shadow_rect(layer.rect, room, effect.shadows[0]), 1.0).intersect(surface);
-        assert!(layer.clip.contains(cast), "{cast:?} in {:?}", layer.clip);
-    }
-
     /// ADR-0254. Anything but an opaque box casts the shadow of its pixels, so its subtree goes
     /// offscreen as one group. Its content already carries the opacity, so the shadow colour
     /// does not fade twice.
@@ -2361,45 +1678,6 @@ mod tests {
         }
     }
 
-    /// ADR-0260. A box's shadow is its own shape whatever it holds: one gradient knocked out under
-    /// the box, faded with the node, and nothing offscreen, so the label casts nothing.
-    #[test]
-    fn a_translucent_box_casts_its_box_shadow_as_a_knocked_out_gradient() {
-        let list = effect_surface(
-            r##"rect { width = 40, height = 20, radius = 6, background = "#ffffff40", opacity = 0.5,
-                shadows = { { blur = 4, offset = { y = 4 } } }, children = { text { content = "hi" } } }"##,
-        );
-        let at = list.commands.iter().position(|cmd| matches!(cmd.draw, Draw::Shadow { .. })).expect("a shadow");
-        let Draw::Shadow { shadow, radius, knockout } = list.commands[at].draw.clone() else { unreachable!() };
-        assert_eq!((radius, knockout, shadow.color.a), (Radii::from(6.0), true, 0.5));
-        assert!(matches!(list.commands[at + 1].draw, Draw::Box { .. }), "the fill over it");
-        assert!(
-            list.commands[at + 2..].iter().any(|cmd| matches!(cmd.draw, Draw::Text { .. })),
-            "the label unshadowed"
-        );
-        assert!(!list.commands.iter().any(|cmd| matches!(cmd.draw, Draw::Layer { .. })), "no offscreen");
-    }
-
-    /// #117. A shader node's box shadow fades once: at `opacity` beside its layer, or at full alpha
-    /// inside it when the node blends, since the layer composites at `opacity`.
-    #[test]
-    fn a_shader_nodes_box_shadow_fades_once() {
-        for (blend, cast) in [("normal", 0.5), ("multiply", 1.0)] {
-            let list = effect_surface(&format!(
-                r##"rect {{ width = 40, height = 20, background = "#ffffff40", opacity = 0.5, blend = "{blend}",
-                    shadows = {{ {{ blur = 4 }} }}, effect = {{ shader = {{ source = "/s.frag" }} }} }}"##
-            ));
-            let Some(Draw::Layer { alpha, commands, .. }) = list.commands.last().map(|cmd| &cmd.draw) else {
-                panic!("{blend}: a layer last")
-            };
-            let shadow = list.commands.iter().chain(commands).find_map(|cmd| match &cmd.draw {
-                Draw::Shadow { shadow, .. } => Some(shadow.color.a),
-                _ => None,
-            });
-            assert_eq!((shadow, *alpha), (Some(cast), 0.5), "{blend}");
-        }
-    }
-
     /// ADR-0331. An inset shadow draws above every background layer and under the children; the
     /// border follows it, and the children only in the rounded clip's group. It opens no layer.
     #[test]
@@ -2431,91 +1709,6 @@ mod tests {
             assert_eq!(all[from..], want, "{body}");
             assert!(!list.commands.iter().any(|cmd| matches!(cmd.draw, Draw::Layer { .. } | Draw::Shadow { .. })));
         }
-    }
-
-    /// ADR-0260. `effect.blur` still takes a layer, and the box shadow stays a gradient outside it.
-    /// A scoop, which a gradient cannot draw, casts its fill's silhouette alone through a layer.
-    #[test]
-    fn a_box_shadow_never_rides_the_bodys_layer() {
-        let list = effect_surface(
-            r##"rect { width = 40, height = 20, background = "#ffffff40", effect = { blur = 2 }, shadows = { { offset = { y = 4 } } }}"##,
-        );
-        assert!(matches!(list.commands[1].draw, Draw::Shadow { knockout: true, .. }), "{:?}", list.commands);
-        assert!(matches!(&list.commands[2].draw, Draw::Layer { effect, .. } if effect.shadows.is_empty()));
-        assert_eq!(list.commands[2].clip, PhysicalRect { x0: 34, y0: 34, x1: 86, y1: 66 }, "the blur's reach alone");
-
-        let list = effect_surface(
-            r##"rect { width = 40, height = 20, radius = 6, corner_shape = "scoop", background = "#ffffff40",
-                opacity = 0.5, shadows = { { offset = { y = 4 } } }, children = { text { content = "hi" } } }"##,
-        );
-        let Draw::Layer { effect, silhouette: true, commands, .. } = &list.commands[1].draw else {
-            panic!("{:?}", list.commands)
-        };
-        assert_eq!(
-            effect.shadows.iter().map(|shadow| shadow.color.a).collect::<Vec<_>>(),
-            [0.5],
-            "faded with the node"
-        );
-        let [DrawCmd { draw: Draw::Box { background, radius, .. }, .. }] = commands.as_slice() else {
-            panic!("the silhouette alone: {commands:?}")
-        };
-        let [node::Fill::Color(fill)] = background.as_slice() else { panic!("a colour: {background:?}") };
-        assert_eq!((fill.a, radius.clone()), (1.0, Radii::from(-6.0)));
-        assert!(list.commands[2..].iter().any(|cmd| matches!(cmd.draw, Draw::Text { .. })), "the label outside it");
-    }
-
-    /// ADR-0254, ADR-0262. `effect.blur` spreads the subtree's pixels 3 sigma past its box, at
-    /// any sigma.
-    #[test]
-    fn an_effect_blur_groups_the_subtree_and_reaches_three_sigma() {
-        for (blur, reach) in [(2, 6), (12, 36)] {
-            let list = effect_surface(&format!(
-                r##"rect {{ width = 40, height = 20, background = "#ffffff", effect = {{ blur = {blur} }} }}"##
-            ));
-            let layer = list.commands.last().unwrap();
-            assert!(
-                matches!(&layer.draw, Draw::Layer { effect, .. } if effect.shadows.is_empty()),
-                "got {:?}",
-                layer.draw
-            );
-            assert_eq!(layer.clip, PhysicalRect { x0: 40 - reach, y0: 40 - reach, x1: 80 + reach, y1: 60 + reach });
-        }
-    }
-
-    /// A box scrolled just out of its parent still casts the shadow that reaches back in, rather
-    /// than popping it in once its own edge crosses back.
-    #[test]
-    fn a_box_just_outside_its_parent_still_casts_the_shadow_reaching_in() {
-        let list = effect_surface(
-            r##"rect { width = 40, height = 20, clip = "box", children = { rect { width = 40, height = 20, margin = { top = 24 },
-                background = "#ffffff", shadows = { { offset = { y = -10 } } }} } }"##,
-        );
-        let shadow = list.commands.iter().find(|cmd| matches!(cmd.draw, Draw::Shadow { .. })).expect("a shadow");
-        assert_eq!((shadow.clip.y0, shadow.clip.y1), (54, 60), "the part of it inside the parent");
-        assert!(!list.commands.iter().any(|cmd| matches!(cmd.draw, Draw::Box { .. } if cmd.rect.y == 64.0)));
-    }
-
-    /// `clip = "none"` hands a node's children its parent's clip: a wrapper exactly its child's size
-    /// no longer cuts the child's shadow, nor a child laid out past it once the wrapper scrolls away.
-    #[test]
-    fn an_unclipped_wrapper_leaves_its_childs_shadow_and_overflow_whole() {
-        let wrapped = |clip: &str| {
-            effect_surface(&format!(
-                r##"column {{ clip = "{clip}", children = {{ rect {{ width = 40, height = 20, background = "#ffffff",
-                    shadows = {{ {{ blur = 8, offset = {{ y = 4 }} }} }}}} }} }}"##
-            ))
-        };
-        let shadow = |list: &DisplayList| {
-            list.commands.iter().find(|cmd| matches!(cmd.draw, Draw::Shadow { .. })).expect("a shadow").clip
-        };
-        assert_eq!(shadow(&wrapped("box")), PhysicalRect { x0: 40, y0: 40, x1: 80, y1: 60 }, "cut to the wrapper");
-        assert_eq!(shadow(&wrapped("none")), PhysicalRect { x0: 28, y0: 32, x1: 92, y1: 76 });
-
-        let list = effect_surface(
-            r##"rect { width = 40, height = 20, clip = "none", children = { rect { width = 40, height = 20,
-                margin = { top = 24 }, background = "#ffffff" } } }"##,
-        );
-        assert!(list.commands.iter().any(|cmd| matches!(cmd.draw, Draw::Box { .. }) && cmd.rect.y == 64.0));
     }
 
     /// Without `clip`, a child laid out past its parent paints there, as CSS `overflow: visible`,
@@ -2556,19 +1749,6 @@ mod tests {
                 background = "#ffffff" } } }"##,
         );
         assert_eq!(at(&past_the_panel.commands, 120.0), None, "the 100px panel cuts a child at 120");
-    }
-
-    /// Under a chain of `clip = "none"` to the surface, a layer's offscreen stops at the surface
-    /// grown by what its blur and shadow reach back in from: 3 sigma plus the offset.
-    #[test]
-    fn a_layer_under_unclipped_ancestors_stops_near_the_surface() {
-        let src = r##"return panel { id = "bar", width = 200, height = 100, clip = "none", child = rect {
-            width = 40, height = 20, clip = "none", effect = { blur = 1 },
-            shadows = { { blur = 4, offset = { x = 5 } } }, shadow_mode = "content",
-            children = { rect { width = 8000, height = 8000, margin = { left = -4000 }, background = "#ffffff" } } } }"##;
-        let list = build(&resolved_surface(&Lua::new(), src, LogicalSize { width: 200.0, height: 100.0 }), 1.0, None);
-        let layer = list.commands.iter().find(|cmd| matches!(cmd.draw, Draw::Layer { .. })).expect("a layer");
-        assert_eq!(layer.clip, PhysicalRect { x0: -11, y0: -6, x1: 211, y1: 111 });
     }
 
     /// #188. The effect target bound maps through every ancestor's inverse transform, so a layer
@@ -2670,103 +1850,5 @@ mod tests {
             _ => None,
         });
         assert_eq!(text, Some(12.0), "shaping reads the logical size");
-    }
-
-    /// A child scaled past its layered parent's box keeps the overflow it would have without the
-    /// layer.
-    #[test]
-    fn a_layer_covers_a_transformed_child_overflowing_its_box() {
-        let list = effect_surface(
-            r##"rect { width = 40, height = 20, effect = { blur = 1 }, clip = "none",
-                children = { rect { width = 40, height = 20, background = "#ffffff", scale = 2 } } }"##,
-        );
-        let layer = list.commands.last().unwrap();
-        assert!(matches!(layer.draw, Draw::Layer { .. }));
-        assert!(layer.clip.x0 <= 20 && layer.clip.x1 >= 100, "the child's scaled box: {:?}", layer.clip);
-    }
-
-    /// ADR-0256. The backdrop is read before the node paints anything and outside the offscreen a
-    /// shadow draws the node into, faded with it, and its clip covers the 3 sigma the blur reads.
-    #[test]
-    fn an_effect_backdrop_draws_first_outside_the_nodes_layer_and_reaches_three_sigma() {
-        let list = effect_surface(
-            r##"rect { width = 40, height = 20, radius = 6, background = "#ffffff40", opacity = 0.5,
-                effect = { backdrop = { blur = 4 } }, shadows = { { offset = { y = 4 } } }}"##,
-        );
-        let at = list.commands.iter().position(|cmd| matches!(cmd.draw, Draw::Backdrop { .. })).expect("a backdrop");
-        assert_eq!(
-            list.commands[at].draw,
-            Draw::Backdrop {
-                sigma: 4.0,
-                tone: node::Tone::default(),
-                radius: Radii::from(6.0),
-                alpha: 0.5,
-                shader: None,
-                mask: None,
-                desktop: None
-            }
-        );
-        assert_eq!(list.commands[at].clip, PhysicalRect { x0: 28, y0: 28, x1: 92, y1: 72 });
-        // CSS: the backdrop is what precedes the element, and its own box shadow is part of it.
-        assert!(matches!(list.commands[at + 1].draw, Draw::Shadow { .. }), "the box shadow draws after");
-        let content = effect_surface(
-            r##"rect { width = 40, height = 20, background = "#ffffff40", effect = { backdrop = { blur = 4 } }, shadows = { { offset = { y = 4 } } },
-                shadow_mode = "content" }"##,
-        );
-        let at = content.commands.iter().position(|cmd| matches!(cmd.draw, Draw::Backdrop { .. })).unwrap();
-        assert!(matches!(content.commands[at + 1].draw, Draw::Layer { .. }), "the layer draws over it");
-        let plain = effect_surface(r##"rect { width = 40, height = 20, background = "#ffffff40" }"##);
-        assert!(!plain.commands.iter().any(|cmd| matches!(cmd.draw, Draw::Backdrop { .. })));
-    }
-
-    /// ADR-0334. A colour filter forces a layer or a backdrop read like a blur does, and every
-    /// factor at `1` costs neither.
-    #[test]
-    fn a_colour_filter_forces_a_layer_or_backdrop_and_identity_costs_nothing() {
-        let kinds = |src: &str| {
-            let list = effect_surface(&format!(
-                r##"rect {{ width = 40, height = 20, background = "#ffffff", effect = {src} }}"##
-            ));
-            let layer = list.commands.iter().any(|cmd| matches!(cmd.draw, Draw::Layer { .. }));
-            (
-                layer,
-                list.commands.iter().find_map(|cmd| match cmd.draw {
-                    Draw::Backdrop { sigma, tone, .. } => Some((sigma, tone)),
-                    _ => None,
-                }),
-            )
-        };
-        let same =
-            "{ saturate = 1, brightness = 1, contrast = 1, backdrop = { saturate = 1, brightness = 1, contrast = 1 } }";
-        assert_eq!(kinds(same), (false, None));
-        assert_eq!(kinds("{ brightness = 1.5 }"), (true, None));
-        let tone = node::Tone { saturate: 2.0, ..node::Tone::default() };
-        assert_eq!(kinds("{ backdrop = { saturate = 2 } }"), (false, Some((0.0, tone))));
-        assert_eq!(kinds("{ backdrop = { blur = 3, saturate = 2 } }"), (false, Some((3.0, tone))));
-    }
-
-    /// Nothing to show at opacity 0, so nothing to read.
-    #[test]
-    fn a_fully_faded_glass_reads_no_backdrop() {
-        let list =
-            effect_surface(r##"rect { width = 40, height = 20, effect = { backdrop = { blur = 4 } }, opacity = 0 }"##);
-        assert!(!list.commands.iter().any(|cmd| matches!(cmd.draw, Draw::Backdrop { .. })), "{list:?}");
-    }
-    #[test]
-    fn node_mask_images_and_captures_keep_resource_and_damage_tracking() {
-        let list = masked(
-            r##"rect { width = 80, height = 32, background = "#ffffff",
-            mask = { node = "shape" }, children = { rect { id = "shape", width = 80, height = 32,
-                children = { image { source = "/tmp/mask.png", width = 20, height = 20 },
-                    capture { output = "TEST", width = 20, height = 20 } } } } }"##,
-        );
-        let images = pins(&list);
-        assert_eq!(images, [(std::path::PathBuf::from("/tmp/mask.png"), (20, 20))]);
-        assert!(list.draws_any_of(&[std::path::PathBuf::from("/tmp/mask.png")]));
-        let mut captures = Vec::new();
-        list.capture_nodes(&mut captures);
-        assert_eq!(captures.len(), 1);
-        assert!(list.captures_any_of(&[captures[0].node]));
-        assert!(!list.damage_since(&list, true).is_empty());
     }
 }

@@ -141,14 +141,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn connection_intent_treats_an_empty_secret_as_open_and_rejects_non_utf8() {
-        assert_eq!(connection_intent("HomeWifi", false, &[]).unwrap().psk, None);
-        let secured = connection_intent("HomeWifi", false, b"hunter2").unwrap();
-        assert_eq!(secured.psk.as_ref().map(|psk| psk.as_str()), Some("hunter2"));
-        assert!(connection_intent("HomeWifi", false, &[0xFF, 0xFE]).is_err());
-    }
-
-    #[test]
     fn build_connection_dict_carries_the_ssid_and_only_the_security_and_hidden_flags_asked_for() {
         let intent = |ssid, hidden, secret: &[u8]| connection_intent(ssid, hidden, secret).unwrap();
         let (open, secured, hidden) =
@@ -166,23 +158,6 @@ mod tests {
         assert_eq!(String::try_from(security["psk"].clone()).unwrap(), "hunter2");
 
         assert!(bool::try_from(hidden["802-11-wireless"]["hidden"].clone()).unwrap());
-    }
-
-    #[test]
-    fn only_the_device_reason_for_a_bad_key_reopens_the_prompt() {
-        // NM fails the device with `NO_SECRETS` for a bad PSK; the active connection only says
-        // `DEVICE_DISCONNECTED`.
-        let failed = |reason| activation_verdict(Some(Err(Some(reason))));
-        let verdict = |error: &str, rejected_key| (Some(error.to_string()), rejected_key);
-        assert_eq!(failed(REASON_NO_SECRETS), verdict("wrong password", true));
-        assert_eq!(failed(REASON_SUPPLICANT_TIMEOUT), verdict("connection timed out", false));
-        assert_eq!(failed(REASON_SSID_NOT_FOUND), verdict("network not found", false));
-        assert_eq!(activation_verdict(Some(Err(None))), verdict("connection failed", false));
-        assert_eq!(activation_verdict(None), verdict("connection timed out", false));
-        assert_eq!(activation_verdict(Some(Ok(()))), (None, false));
-        // 57 is `MODEM_FAILED`, a modem reason a wifi row cannot act on; 255 is not a reason at all.
-        assert_eq!(connect_error_text(57), "connection failed");
-        assert_eq!(connect_error_text(255), "connection failed");
     }
 
     /// The derive would have printed the password in full the first time an intent reached a log

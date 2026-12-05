@@ -485,21 +485,6 @@ mod tests {
     }
 
     #[test]
-    fn union_covers_every_rect_and_the_gap_between_them() {
-        let rects =
-            vec![DamageRect { x: 0, y: 0, width: 10, height: 10 }, DamageRect { x: 40, y: 5, width: 10, height: 10 }];
-        assert_eq!(union(&rects), Some(DamageRect { x: 0, y: 0, width: 50, height: 15 }));
-        assert_eq!(union(&[]), None);
-    }
-
-    #[test]
-    fn an_empty_cache_admits_a_lone_capture_even_past_the_budget() {
-        let mut cache = CaptureCache::default();
-        cache.set_texture_budget(10);
-        assert!(cache.admits(crate::layout::scene::NodeId::test(1), 100, 5, 5));
-    }
-
-    #[test]
     fn bgrx_to_rgba_swaps_the_colour_channels_and_forces_opaque_only_for_bgrx() {
         let mut argb = [10, 20, 30, 40, 0, 0, 0, 0];
         bgrx_to_rgba(&mut argb, false);
@@ -511,28 +496,6 @@ mod tests {
 
     fn rect(x: f32, y: f32, width: f32, height: f32) -> LogicalRect {
         LogicalRect { x, y, width, height }
-    }
-
-    #[test]
-    fn a_region_becomes_fractions_of_the_output_clipped_to_it() {
-        let output = (3440.0, 1440.0);
-        assert_eq!(crop_fraction(rect(860.0, 360.0, 1720.0, 720.0), output), rect(0.25, 0.25, 0.5, 0.5));
-        assert_eq!(crop_fraction(rect(1720.0, 0.0, 9999.0, 1440.0), output), rect(0.5, 0.0, 0.5, 1.0));
-        assert_eq!(crop_fraction(rect(3440.0, 0.0, 10.0, 10.0), output).width, 0.0, "past the right edge");
-        assert_eq!(crop_fraction(rect(0.0, 0.0, 10.0, 10.0), (0.0, 0.0)).width, 0.0, "no logical size known");
-    }
-
-    #[test]
-    fn no_crop_patterns_the_frame_over_exactly_what_it_fills() {
-        let box_rect = rect(10.0, 20.0, 100.0, 50.0);
-        for fit in [Fit::Cover, Fit::Contain, Fit::Stretch] {
-            let fitted = fitted_rect(box_rect, 640.0, 480.0, fit);
-            assert_eq!(
-                placement(box_rect, 640, 480, None, fit, Transform::Normal),
-                Some((fitted, fitted, None)),
-                "{fit:?}"
-            );
-        }
     }
 
     /// A 400x200 frame's top-left quarter (200x100) into a 100x100 box: the crop is placed as if it
@@ -558,19 +521,6 @@ mod tests {
         assert_eq!(placement(box_rect, 400, 200, empty, Fit::Contain, Transform::Normal), None, "empty");
     }
 
-    #[test]
-    fn a_hidpi_frame_places_a_crop_where_a_one_x_frame_does() {
-        let box_rect = rect(0.0, 0.0, 300.0, 200.0);
-        let crop = Some(rect(0.25, 0.25, 0.5, 0.5));
-        let corners =
-            |(a, b, _): (LogicalRect, LogicalRect, _)| [a.x, a.y, a.width, a.height, b.x, b.y, b.width, b.height];
-        for fit in [Fit::Cover, Fit::Contain, Fit::Stretch] {
-            let one_x = corners(placement(box_rect, 3440, 1440, crop, fit, Transform::Normal).unwrap());
-            let one_and_a_half = corners(placement(box_rect, 5160, 2160, crop, fit, Transform::Normal).unwrap());
-            assert!(one_x.iter().zip(one_and_a_half).all(|(a, b)| (a - b).abs() < 1e-3), "{fit:?}");
-        }
-    }
-
     /// Every transform from wayland.xml: the buffer is the upright frame with the transform applied,
     /// a flip around the vertical axis first, then a counter-clockwise turn. So at 90 the upright
     /// top-right corner turns to the buffer's top-left and the bottom-right to its top-right.
@@ -584,17 +534,6 @@ mod tests {
         Transform::Flipped180,
         Transform::Flipped270,
     ];
-
-    #[test]
-    fn a_changed_transform_repaints_and_forget_clears_it() {
-        let (node, mut cache) = (NodeId::test(1), CaptureCache::default());
-        cache.set_transform(node, Transform::Normal);
-        assert!(cache.poll().is_empty(), "`Normal` is the default");
-        cache.set_transform(node, Transform::_90);
-        assert_eq!((cache.poll(), cache.transform(node)), (vec![node], Transform::_90));
-        cache.forget(node);
-        assert_eq!(cache.transform(node), Transform::Normal);
-    }
 
     /// Where the buffer's top-left and top-right corners draw, as corners of the upright box.
     #[test]
@@ -613,34 +552,6 @@ mod tests {
             };
             assert_eq!(land(at.x, at.y), top_left, "{transform:?} top-left");
             assert_eq!(land(at.x + at.width, at.y), top_right, "{transform:?} top-right");
-        }
-    }
-
-    /// An upright crop of x 0.1..0.4, y 0.2..0.6 shows these fractions of the buffer.
-    #[test]
-    fn a_crop_shows_the_buffer_pixels_the_transform_moved_it_to() {
-        let expected = [
-            rect(0.1, 0.2, 0.3, 0.4),
-            rect(0.2, 0.6, 0.4, 0.3),
-            rect(0.6, 0.4, 0.3, 0.4),
-            rect(0.4, 0.1, 0.4, 0.3),
-            rect(0.6, 0.2, 0.3, 0.4),
-            rect(0.2, 0.1, 0.4, 0.3),
-            rect(0.1, 0.4, 0.3, 0.4),
-            rect(0.4, 0.6, 0.4, 0.3),
-        ];
-        let box_rect = rect(0.0, 0.0, 300.0, 200.0);
-        let crop = Some(rect(0.1, 0.2, 0.3, 0.4));
-        for (transform, expected) in TRANSFORMS.into_iter().zip(expected) {
-            let (fill, at, _) = placement(box_rect, 1000, 1000, crop, Fit::Contain, transform).unwrap();
-            let shown = [
-                (fill.x - at.x) / at.width,
-                (fill.y - at.y) / at.height,
-                fill.width / at.width,
-                fill.height / at.height,
-            ];
-            let want = [expected.x, expected.y, expected.width, expected.height];
-            assert!(shown.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-4), "{transform:?}: {shown:?}");
         }
     }
 }

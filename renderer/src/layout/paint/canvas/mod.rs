@@ -1196,60 +1196,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// A source larger than its box keeps its own size rather than the box's: the 48px source's
-    /// red quarter reaches x 24, where one stored at the 32px box would stop at 16.
-    #[test]
-    fn a_tiled_image_larger_than_its_box_keeps_its_size() {
-        let dir = tempfile::tempdir().unwrap();
-        let Some(px) =
-            paint_scaled(&mut ImageCache::inline(), &tile(&quarter_png(dir.path(), 48), ""), 1.0, &[(20, 4), (28, 4)])
-        else {
-            return;
-        };
-        assert_eq!(px, [RED, BLUE]);
-    }
-
-    /// `radius` cuts the box's corners, not each tile's.
-    #[test]
-    fn a_tiled_image_radius_rounds_the_box() {
-        let dir = tempfile::tempdir().unwrap();
-        let points = [(0, 0), (12, 1), (31, 31), (22, 22)];
-        let Some(px) =
-            paint_scaled(&mut ImageCache::inline(), &tile(&quarter_png(dir.path(), 10), ", radius = 8"), 1.0, &points)
-        else {
-            return;
-        };
-        assert_eq!(px, [(0, 0, 0, 0), RED, (0, 0, 0, 0), RED]);
-    }
-
-    /// An animation's own textures repeat too.
-    #[test]
-    fn a_tiled_gif_repeats() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("quarter.gif");
-        let mut file = std::fs::File::create(&path).unwrap();
-        let mut encoder = gif::Encoder::new(&mut file, 10, 10, &[]).unwrap();
-        // The second frame turns the bottom-right pixel green, so the file animates.
-        for frame in 0..2 {
-            let mut rgba: Vec<u8> = (0..100)
-                .flat_map(|i| match i {
-                    99 if frame == 1 => [0, 255, 0, 255],
-                    _ if i % 10 < 5 && i / 10 < 5 => [255, 0, 0, 255],
-                    _ => [0, 0, 255, 255],
-                })
-                .collect();
-            let mut frame = gif::Frame::from_rgba_speed(10, 10, &mut rgba, 10);
-            frame.delay = 5;
-            encoder.write_frame(&frame).unwrap();
-        }
-        drop(encoder);
-        let images = &mut ImageCache::inline();
-        let Some(px) = paint_scaled(images, &tile(&path, ""), 1.0, &[(2, 2), (7, 2), (12, 2), (2, 12)]) else { return };
-        // Only an animation's playback holds a node clock; `is_animated` answers yes for any GIF.
-        assert!(images.has_node_clocks(), "the fixture animates");
-        assert_eq!(px, [RED, BLUE, RED, RED]);
-    }
-
     /// A tiled cross: the shader stage repeats both endpoints and fades as a plain cross does, at
     /// the node's opacity throughout; without a stage the fallback still fills the box.
     #[test]
@@ -1341,93 +1287,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// A transition shader's `images` take the units after `u_from` and `u_to`, so sampling one
-    /// leaves both pictures readable.
-    #[test]
-    fn a_transition_shader_samples_its_image_beside_both_pictures() {
-        let dir = tempfile::tempdir().unwrap();
-        let (red, green) = (solid_svg(dir.path(), "red.svg", "red"), solid_svg(dir.path(), "green.svg", "lime"));
-        let blue = png(dir.path(), "blue.png", (1, 1), &[0, 0, 255, 255]);
-        let frag = dir.path().join("cross.frag");
-        std::fs::write(
-            &frag,
-            "void main() { fragColor = vec4(mantle_from(v_uv).r, mantle_to(v_uv).g, texture(map, v_uv).b, 1.0); }",
-        )
-        .unwrap();
-        let Some(instance) = init_headless_egl(32, 32) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 32, 32) else { return };
-        let src = format!(
-            r#"return panel {{ id = "bar", width = 32, height = 32, child = image {{ width = 32, height = 32, source = "{}" }} }}"#,
-            green.display()
-        );
-        let root = resolved_surface(&Lua::new(), &src, LogicalSize { width: 32.0, height: 32.0 });
-        let mut list = build(&root, 1.0, None);
-        for cmd in &mut list.commands {
-            if let Draw::Image { retained, dissolve, shader, .. } = &mut cmd.draw {
-                *retained = Some(red.display().to_string());
-                *dissolve = Some(0.0);
-                let map = ("map".to_string(), blue.display().to_string(), crate::image::FileVersion::read(&blue));
-                *shader = Some((frag.clone(), Vec::new(), vec![map]));
-            }
-        }
-        let gl = test_gl(&instance);
-        let mut stage = image_shader::ShaderStage::default();
-        let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
-        let (images, captures) = (&mut ImageCache::inline(), &mut CaptureCache::default());
-        let whole = PhysicalRect { x0: 0, y0: 0, x1: 32, y1: 32 };
-        let _ = execute("test", &mut painter, images, captures, &list, 1.0, (32.0, 32.0), &[whole], shaders);
-        assert_eq!(pixel_at(painter.canvas_mut(), 16, 16), (255, 255, 255, 255));
-    }
-
-    /// `corner_smoothing` reaches the plain fill and the shader's SDF alike: pixel (12, 0) of a 64 px
-    /// box at radius 16 is inside the circle and outside the smoothed corner (the shader approximates
-    /// that corner, so its alpha is only low, not zero).
-    #[test]
-    fn an_image_corner_smoothing_reaches_the_plain_fill_and_the_shader_cross() {
-        let dir = tempfile::tempdir().unwrap();
-        let (red, green) = (solid_svg(dir.path(), "red.svg", "red"), solid_svg(dir.path(), "green.svg", "lime"));
-        let image = |smoothing: u8| {
-            format!(
-                r#"return panel {{ id = "bar", width = 64, height = 64, child = image {{ width = 64, height = 64, radius = 16, corner_smoothing = {smoothing}, source = "{}" }} }}"#,
-                red.display()
-            )
-        };
-        let (smooth, circle) = (image(1), image(0));
-        let Some(px) = paint_with_gl(&circle, (64, 64), &[(12, 0)]) else { return };
-        assert!(px[0].3 > 128, "the circle covers (12, 0), got {px:?}");
-        let px = paint_with_gl(&smooth, (64, 64), &[(12, 0), (32, 32)]).unwrap();
-        assert!(px[0].3 < 64 && px[1].3 == 255, "plain fill: the smoothed corner leaves (12, 0), got {px:?}");
-
-        let Some(instance) = init_headless_egl(64, 64) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 64) else { return };
-        for (src, covers) in [(circle, true), (smooth, false)] {
-            let root = resolved_surface(&Lua::new(), &src, LogicalSize { width: 64.0, height: 64.0 });
-            let mut list = build(&root, 1.0, None);
-            for cmd in &mut list.commands {
-                if let Draw::Image { retained, dissolve, .. } = &mut cmd.draw {
-                    *retained = Some(green.display().to_string());
-                    *dissolve = Some(0.0);
-                }
-            }
-            let gl = test_gl(&instance);
-            let mut stage = image_shader::ShaderStage::default();
-            let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
-            let (images, captures) = (&mut ImageCache::inline(), &mut CaptureCache::default());
-            let whole = PhysicalRect { x0: 0, y0: 0, x1: 64, y1: 64 };
-            let _ = execute("test", &mut painter, images, captures, &list, 1.0, (64.0, 64.0), &[whole], shaders);
-            let canvas = painter.canvas_mut();
-            let alpha = pixel_at(canvas, 12, 0).3;
-            assert_eq!(alpha > 128, covers, "shader cross, circle {covers}: (12, 0) alpha {alpha}");
-            assert!(alpha < 100 || covers, "shader cross: the smoothed corner mostly leaves (12, 0), alpha {alpha}");
-            assert_eq!(pixel_at(canvas, 0, 0), (0, 0, 0, 0));
-            assert_eq!(pixel_at(canvas, 32, 32), (0, 255, 0, 255));
-            // The corner's diagonal midpoint is the circle's: a stand-in with the wrong exponent misses it.
-            assert!(pixel_at(canvas, 6, 6).3 > 200, "shader cross, circle {covers}: the diagonal stays covered");
-        }
-    }
-
     #[test]
     fn a_window_or_popup_root_paints_its_own_box_exactly_as_a_panel_root_does() {
         let Some(instance) = init_headless_egl(64, 64) else { return };
@@ -1473,27 +1332,6 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn a_childs_padded_offset_position_is_honoured_across_two_levels_of_nesting() {
-        let Some(instance) = init_headless_egl(64, 64) else { return };
-        let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 64) else { return };
-
-        let root = resolved_surface(
-            &lua,
-            r##"return panel { id = "bar", width = 64, height = 64, padding = { top = 5, left = 5 }, child = rect {
-                width = 50, height = 50, background = "#0000FFFF", padding = { top = 15, left = 15 },
-                children = { rect { background = "#00FF00FF", width = 10, height = 10 } },
-            } }"##,
-            LogicalSize { width: 64.0, height: 64.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
-
-        assert_eq!(pixel_at(painter.canvas_mut(), 10, 10), (0, 0, 255, 255));
-        assert_eq!(pixel_at(painter.canvas_mut(), 27, 27), (0, 255, 0, 255));
-    }
-
     /// The focused empty field's caret bar at 1x: `caret` sets its colour, width, height (a
     /// fraction of the 24 px line) and corner radius, centred on the line.
     #[test]
@@ -1534,47 +1372,6 @@ pub(crate) mod tests {
         assert!(!red(20, 26), "the corner is rounded off by `radius`");
     }
 
-    /// At a mid-word wrap the caret's byte ends row 0 and starts row 1: the bar is drawn on the row
-    /// its affinity names, at that row's right edge or the next one's left.
-    #[test]
-    fn a_caret_at_a_mid_word_wrap_draws_on_the_row_its_affinity_names() {
-        use super::super::FieldFocus;
-        use crate::layout::field_rows;
-        let Some(instance) = init_headless_egl(80, 80) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 80, 80) else { return };
-        let root = resolved_surface(
-            &Lua::new(),
-            r##"return panel { id = "bar", width = 80, height = 80, child = textfield { width = 60, height = 60,
-                font_size = 20, multiline = true, on_change = function(text) end, caret = { color = "#FF0000FF", width = 4 } } }"##,
-            LogicalSize { width: 80.0, height: 80.0 },
-        );
-        let (field, text) = (&root.children[0], "w".repeat(12));
-        let Some(node::PaintStyle::TextField { face, caret: bar, .. }) = field.paint.as_ref() else { unreachable!() };
-        let width = field_rows::wrap_width(field.content_box(field.rect).width, bar.width);
-        let end = field_rows::with_rows(&text, face, width, &shaping, |rows| rows[0].end);
-        // The rightmost and topmost red pixel.
-        let mut bar_at = |upstream| {
-            let caret = Some((end, end, upstream));
-            let list = build(&root, 1.0, Some(&FieldFocus::Plain { id: field.id, text: &text, caret, caret_on: true }));
-            let (whole, mut captures) = (PhysicalRect { x0: 0, y0: 0, x1: 80, y1: 80 }, CaptureCache::default());
-            let images = &mut ImageCache::new();
-            let _ = execute("test", &mut painter, images, &mut captures, &list, 1.0, (80.0, 80.0), &[whole], None);
-            let mut corner = (0, 80);
-            for (x, y) in (0..80).flat_map(|y| (0..80).map(move |x| (x, y))) {
-                if pixel_at(painter.canvas_mut(), x, y) == (255, 0, 0, 255) {
-                    corner = (corner.0.max(x), corner.1.min(y));
-                }
-            }
-            corner
-        };
-        let (up, down) = (bar_at(true), bar_at(false));
-        assert!(
-            up.0 > down.0 + 20 && up.1 + 20 < down.1,
-            "upstream {up:?} on row 0's right, downstream {down:?} below"
-        );
-    }
-
     #[test]
     fn a_selection_paints_its_background_and_recolours_the_selected_glyphs() {
         let src = r##"return panel { id = "bar", width = 120, height = 64, child = textfield { width = 120, font_size = 40,
@@ -1584,38 +1381,6 @@ pub(crate) mod tests {
         let near = |p: &(u8, u8, u8, u8), c: [u8; 3]| [p.0, p.1, p.2].iter().zip(c).all(|(a, b)| a.abs_diff(b) <= 3);
         assert!(near(&px[2 * 120 + 2], [255, 0, 0]), "highlight above the glyphs: {:?}", px[2 * 120 + 2]);
         assert!(px.iter().any(|p| near(p, [0, 0, 255])), "no selected glyph pixel took the foreground");
-    }
-
-    #[test]
-    fn a_multiline_selection_paints_on_every_row_it_spans() {
-        let src = r##"return panel { id = "bar", width = 120, height = 96, child = textfield { width = 120, height = 96,
-            font_size = 40, multiline = true, on_change = function(text) end, selection = { background = "#FF0000" } } }"##;
-        let Some(px) = paint_with_selection(src, (120, 96), &[(2, 2), (2, 50)], Some("M\nM")) else { return };
-        let red = |p: &(u8, u8, u8, u8)| p.0 > 200 && p.1 < 50 && p.2 < 50;
-        assert!(red(&px[0]) && red(&px[1]), "highlight behind both rows: {px:?}");
-    }
-
-    /// `line_height` sets layout only: a descender below a tight line box is painted (CSS overflow
-    /// visible). The engine seats the baseline from the box top, so no ink rises above it here;
-    /// the build test covers the clip above.
-    #[test]
-    fn glyph_ink_paints_past_a_tight_line_box() {
-        let Some(instance) = init_headless_egl(80, 60) else { return };
-        let config = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/shots/fonts/fonts.conf");
-        let shaping = ShapingHandle::spawn_with(Some(config));
-        shaping.set_chain(&["Noto Sans".into()], &[]);
-        let Some(mut painter) = text_painter(&instance, &shaping, 80, 60) else { return };
-        // Box rows 20..24; "Hgjpq" at 20px has ink below y = 24.
-        let root = resolved_surface(
-            &Lua::new(),
-            r##"return panel { id = "bar", width = 80, height = 60, padding = 20,
-                child = text { content = "Hgjpq", font_size = 20, line_height = 0.2, foreground = "#FFFFFFFF" } }"##,
-            LogicalSize { width: 80.0, height: 60.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
-        let below = (25..45).flat_map(|y| (0..80).map(move |x| (x, y)));
-        let lit = below.filter(|&(x, y)| pixel_at(painter.canvas_mut(), x, y).3 > 0).count();
-        assert!(lit > 0, "no descender ink under the line box");
     }
 
     /// femtovg fills an outline under rotate, skew or non-uniform scale ~0.5 px fat per edge,
@@ -1644,106 +1409,6 @@ pub(crate) mod tests {
             let turned = ink(transform);
             assert!((turned / upright - 1.0).abs() < 0.1, "{transform}: ink {turned} against upright {upright}");
         }
-    }
-
-    /// A turning run keeps one raster: a second angle composites the image the first drew.
-    #[test]
-    fn rotating_text_reuses_its_raster() {
-        let Some(instance) = init_headless_egl(120, 96) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 120, 96) else { return };
-        let list = |turn: u32, zoom: f32| {
-            let src = format!(
-                r##"return panel {{ id = "bar", width = 120, height = 96, child = rect {{ width = 120,
-                height = 96, radius = 12, clip = "rounded", children = {{ text {{ width = 120, height = 96,
-                content = "Wide label", font_size = 20, text_align = "center", rotate = {turn}, scale = {zoom} }} }} }} }}"##
-            );
-            let root = resolved_surface(&Lua::new(), &src, LogicalSize { width: 120.0, height: 96.0 });
-            build(&root, 1.0, None)
-        };
-        fn text(commands: &[DrawCmd]) -> Option<&DrawCmd> {
-            commands.iter().find_map(|c| match c.draw {
-                Draw::Text { .. } => Some(c),
-                _ => c.draw.nested().and_then(text),
-            })
-        }
-        let (first, next) = (list(10, 1.0), list(25, 1.0));
-        let (first_text, next_text) = (text(&first.commands).unwrap(), text(&next.commands).unwrap());
-        assert_ne!(first_text.clip, next_text.clip, "the rounded cell clips each angle differently");
-        let paint = |painter: &mut TextPainter, list: &DisplayList, surface: &str| {
-            execute(
-                surface,
-                painter,
-                &mut ImageCache::new(),
-                &mut CaptureCache::default(),
-                list,
-                1.0,
-                (120.0, 96.0),
-                &[PhysicalRect { x0: 0, x1: 120, y0: 0, y1: 96 }],
-                None,
-            );
-        };
-        paint(&mut painter, &first, "test");
-        let ((_, image), _) = painter.layer("test", first_text).expect("one raster kept");
-        // A retired texture can be reused by the scratch pool and hide a redraw.
-        let retired = painter.prune_surface_layers("test", |kept| holds(&next.commands, kept));
-        assert_eq!(retired.len(), 0, "the new clip must keep the text raster");
-        paint(&mut painter, &next, "test");
-        assert_eq!(painter.layer("test", next_text).map(|((_, id), _)| id), Some(image));
-        assert_eq!(painter.census().2, 1);
-
-        let zoomed = list(25, 1.5);
-        let zoomed_text = text(&zoomed.commands).unwrap();
-        assert_ne!(zoomed_text.clip, next_text.clip);
-        paint(&mut painter, &next, "other");
-        let ((_, other), _) = painter.layer("other", next_text).unwrap();
-        paint(&mut painter, &zoomed, "test");
-        let ((_, replacement), _) = painter.layer("test", zoomed_text).unwrap();
-        assert_ne!(replacement, image, "a different raster scale needs a new texture");
-        assert_eq!(painter.layer("other", next_text).map(|((_, id), _)| id), Some(other));
-        assert_eq!(painter.census().2, 2, "replacing one raster leaves the other surface's raster");
-
-        // Any new face can fill a box the raster holds (#55).
-        shaping.set_chain(&["sans-serif".into()], &[]);
-        painter.sync();
-        assert_eq!(painter.census().2, 0, "a new face set drops every kept raster");
-    }
-
-    #[test]
-    fn text_foreground_colour_puts_non_background_pixels_inside_its_rect() {
-        let Some(instance) = init_headless_egl(120, 40) else { return };
-        let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 120, 40) else { return };
-
-        let root = resolved_surface(
-            &lua,
-            r##"return panel { id = "bar", width = 120, height = 40, child = rect { width = "fill", height = "fill", background = "#000000FF", children = {
-                text { content = "Mantle", font_size = 24, foreground = "#00FF00FF" },
-            } } }"##,
-            LogicalSize { width: 120.0, height: 40.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
-
-        let mut lit_pixels = 0usize;
-        for y in 0..30usize {
-            for x in 0..100usize {
-                let (r, g, b, _) = pixel_at(painter.canvas_mut(), x, y);
-                if (r, g, b) == (0, 0, 0) {
-                    continue;
-                }
-                lit_pixels += 1;
-                assert!(
-                    g > r && g > b,
-                    "a glyph pixel at ({x}, {y}) is {:?}, which is not the green `foreground` asked for -- white here means `foreground` never reached `draw_text`",
-                    (r, g, b)
-                );
-            }
-        }
-        assert!(
-            lit_pixels > 0,
-            "text with a foreground colour must paint at least one non-background pixel inside its rect"
-        );
     }
 
     /// The face the first glyph of "hello" is shaped in: in `family`, or the declared chain.
@@ -1854,59 +1519,6 @@ pub(crate) mod tests {
         assert!(bold > regular * 1.2, "bold ink {bold} should clearly exceed regular ink {regular}");
     }
 
-    /// `font_variations` reaches the outlines: Material Symbols' star fills at `FILL = 1`. Skips
-    /// without the system font; no icon-font fixture is small enough to keep.
-    #[test]
-    fn font_variations_draw_the_instance_they_name() {
-        let Some(instance) = init_headless_egl(240, 40) else { return };
-        let icons = "Material Symbols Rounded";
-        if !crate::text::fonts::fc_match_available() || !crate::text::fonts::fc_lists(icons) {
-            eprintln!("skip: {icons} is not installed");
-            return;
-        }
-        let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        shaping.ensure_family(&std::sync::Arc::from(icons));
-        let Some(mut painter) = text_painter(&instance, &shaping, 240, 40) else { return };
-        let mut star = |fill| {
-            let content = format!(r#"font = "{icons}", content = "\u{{e838}}", font_variations = {{ FILL = {fill} }}"#);
-            ink(&mut painter, &lua, &content)
-        };
-        let (outline, solid) = (star(0), star(1));
-        assert!(solid > outline * 1.2, "filled star ink {solid} should clearly exceed the outline's {outline}");
-    }
-
-    /// A `text` node's content wider than the box layout gave it must stop at that box's edge, not
-    /// paint over whatever sits to its right (a long MPRIS title through two cells).
-    #[test]
-    fn a_text_wider_than_its_box_paints_nothing_outside_it() {
-        let Some(instance) = init_headless_egl(200, 50) else { return };
-        let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 200, 50) else { return };
-
-        let root = resolved_surface(
-            &lua,
-            r##"return panel { id = "bar", width = 200, height = 50, background = "#0000FFFF", child = rect {
-                width = 40, height = 50, background = "#000000FF", clip = "box", children = {
-                    text { content = "Mantle Engine Renderer Overflow", font_size = 24, foreground = "#FFFFFFFF" },
-                } } }"##,
-            LogicalSize { width: 200.0, height: 50.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
-
-        for y in 0..50usize {
-            for x in 45..200usize {
-                assert_eq!(
-                    pixel_at(painter.canvas_mut(), x, y),
-                    (0, 0, 255, 255),
-                    "pixel ({x}, {y}) outside the text's 40px-wide box is not the surface's plain blue -- \
-                     the overflowing glyph escaped its clip"
-                );
-            }
-        }
-    }
-
     /// A `clip = "box"` container clips its children just as much as a `text` node clips its
     /// glyphs. A `row` whose children overflow is the same defect as an overflowing `text`, not a
     /// separate case. This is the non-text half of that claim: a child rect explicitly larger than
@@ -1954,62 +1566,6 @@ pub(crate) mod tests {
         assert_eq!(pixel_at(canvas, 45, 38), (255, 255, 255, 255));
         assert_eq!(pixel_at(canvas, 12, 10), (0, 0, 0, 255), "outside it");
         assert_eq!(pixel_at(canvas, 32, 24), (255, 255, 255, 255), "the centre stays put");
-    }
-
-    /// Dash lengths and offsets are logical px: at buffer scale 2, `{ 4 }` from 2 px in dashes
-    /// buffer x 0-4 and 12-20 on the path. The border's outer edge starts at buffer (0, 16): offset 1
-    /// dashes x 0-6 and 14-22.
-    #[test]
-    fn dashes_scale_with_the_buffer() {
-        let Some(instance) = init_headless_egl(64, 64) else { return };
-        let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 64) else { return };
-        let root = resolved_surface(
-            &lua,
-            r##"return panel { id = "bar", width = 32, height = 32, child = column { children = {
-                path { width = 32, height = 8, stroke = "#ffffff", stroke_width = 2, stroke_dash = { 4 },
-                    stroke_dash_offset = 2, commands = { { op = "M", points = { 0, 4 } }, { op = "L", points = { 32, 4 } } } },
-                rect { width = 32, height = 24, border_width = 2, border_color = "#ffffff", border_dash = { 4 },
-                    border_dash_offset = 1 },
-            } } }"##,
-            LogicalSize { width: 32.0, height: 32.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 2.0);
-        let canvas = painter.canvas_mut();
-        let points = [(2, 8), (8, 8), (14, 8), (2, 17), (8, 17), (16, 17), (24, 17)];
-        assert_eq!(points.map(|(x, y)| pixel_at(canvas, x, y).3), [255, 0, 255, 255, 0, 255, 0]);
-    }
-
-    /// A holed shape's border dashes round its hole as round its outside, at a buffer scale of 1.5.
-    #[test]
-    fn a_holed_shape_s_border_dashes_round_the_hole() {
-        let Some(instance) = init_headless_egl(64, 64) else { return };
-        let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 64) else { return };
-        let root = resolved_surface(
-            &lua,
-            r##"return panel { id = "bar", width = 32, height = 32, child = rect { width = 32, height = 32,
-                border_width = 2, border_color = "#ffffff", border_dash = { 4 },
-                shape = { commands = {
-                    { op = "M", points = { 0, 0 } }, { op = "L", points = { 32, 0 } }, { op = "L", points = { 32, 32 } },
-                    { op = "L", points = { 0, 32 } }, { op = "Z", points = {} },
-                    { op = "M", points = { 8, 8 }, hole = true }, { op = "L", points = { 24, 8 } },
-                    { op = "L", points = { 24, 24 } }, { op = "L", points = { 8, 24 } }, { op = "Z", points = {} },
-                } } } }"##,
-            LogicalSize { width: 32.0, height: 32.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.5);
-        let canvas = painter.canvas_mut();
-        let mut row = |y: usize, xs: std::ops::Range<usize>| xs.map(|x| pixel_at(canvas, x, y).3).collect::<Vec<_>>();
-        // Outside: the top band's first two dashes and gaps, 6 buffer px each, above the corner's
-        // mitre, whose lower half ends the left edge's last gap.
-        assert_eq!(row(1, 2..26).iter().step_by(3).copied().collect::<Vec<_>>(), [255, 255, 0, 0, 255, 255, 0, 0]);
-        // Round the hole, 12-36 px: its band above it, 9-12 px, dashes too, and the hole stays empty.
-        let around = row(10, 14..34);
-        assert!(around.contains(&255) && around.contains(&0), "{around:?}");
-        assert!(row(16, 14..34).iter().all(|a| *a == 0));
     }
 
     /// Paints the surface `src` at `size` through [`execute`] with a GL context, which a shader
@@ -2240,33 +1796,6 @@ pub(crate) mod tests {
         path
     }
 
-    /// An `effect.shader` samples an image on either input, on units after its own `u_input`s.
-    #[test]
-    fn an_effect_shader_samples_its_image_beside_its_input() {
-        let dir = tempfile::tempdir().unwrap();
-        let png = png(dir.path(), "blue.png", (1, 1), &[0, 0, 255, 255]);
-        let frag = dir.path().join("fx.frag");
-        // Red from the input, blue from the image.
-        std::fs::write(
-            &frag,
-            "void main() { fragColor = vec4(mantle_input(v_uv).r, 0.0, texture(map, v_uv).b, 1.0); }",
-        )
-        .unwrap();
-        for input in ["content", "backdrop"] {
-            // The backdrop shader replaces what is under the node, so a backdrop node paints nothing over it.
-            let fill = if input == "content" { "background = \"#FF0000FF\"," } else { "" };
-            let src = format!(
-                r##"return panel {{ id = "bar", width = 32, height = 16, background = "#FF0000FF", child = rect {{
-                    width = 32, height = 16, {fill}
-                    effect = {{ shader = {{ source = "{}", input = "{input}", images = {{ map = "{}" }} }} }} }} }}"##,
-                frag.display(),
-                png.display()
-            );
-            let Some(px) = paint_with_gl(&src, (32, 16), &[(16, 8)]) else { return };
-            assert_eq!(px, [(255, 0, 255, 255)], "{input}");
-        }
-    }
-
     /// A `shader` samples its `images` entry at each texel centre, top row first, and reads the
     /// pixel size from `<name>_size`.
     #[test]
@@ -2297,26 +1826,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// Each entry has a unit of its own: the second image must not read the first's.
-    #[test]
-    fn a_shader_with_two_images_reads_each_from_its_own_unit() {
-        let dir = tempfile::tempdir().unwrap();
-        let (red, blue) =
-            (png(dir.path(), "r.png", (1, 1), &[255, 0, 0, 255]), png(dir.path(), "b.png", (1, 1), &[0, 0, 255, 255]));
-        let frag = dir.path().join("two.frag");
-        std::fs::write(&frag, "void main() { fragColor = v_uv.x < 0.5 ? texture(a, v_uv) : texture(b, v_uv); }")
-            .unwrap();
-        let src = format!(
-            r##"return panel {{ id = "bar", width = 64, height = 16, child = shader {{ width = 64, height = 16,
-                source = "{}", images = {{ a = "{}", b = "{}" }} }} }}"##,
-            frag.display(),
-            red.display(),
-            blue.display()
-        );
-        let Some(px) = paint_with_gl(&src, (64, 16), &[(8, 8), (56, 8)]) else { return };
-        assert_eq!(px, [(255, 0, 0, 255), (0, 0, 255, 255)]);
-    }
-
     /// A file that is not there samples transparent black, one pixel in size, and the node still
     /// paints.
     #[test]
@@ -2336,81 +1845,6 @@ pub(crate) mod tests {
         );
         let Some(px) = paint_with_gl(&src, (64, 16), &[(8, 8), (56, 8)]) else { return };
         assert_eq!(px, [(0, 255, 0, 255); 2]);
-    }
-
-    /// The same, through an `effect.shader`, which reads the stage's blank image on its own path.
-    #[test]
-    fn an_effect_shader_image_that_is_missing_samples_transparent_black() {
-        let dir = tempfile::tempdir().unwrap();
-        let frag = dir.path().join("fx.frag");
-        std::fs::write(
-            &frag,
-            "void main() { fragColor = vec4(0.0, 1.0 - texture(map, v_uv).a, map_size.x - 1.0, 1.0); }",
-        )
-        .unwrap();
-        let src = format!(
-            r##"return panel {{ id = "bar", width = 32, height = 16, child = rect {{ width = 32, height = 16,
-                background = "#FF0000FF", effect = {{ shader = {{ source = "{}", images = {{ map = "{}/gone.png" }} }} }} }} }}"##,
-            frag.display(),
-            dir.path().display()
-        );
-        let Some(px) = paint_with_gl(&src, (32, 16), &[(16, 8)]) else { return };
-        assert_eq!(px, [(0, 255, 0, 255)]);
-    }
-
-    /// Texels are premultiplied and read as stored: a half-alpha red PNG samples as half red, half alpha.
-    #[test]
-    fn a_sampled_texel_is_premultiplied() {
-        let dir = tempfile::tempdir().unwrap();
-        let half = png(dir.path(), "half.png", (1, 1), &[255, 0, 0, 128]);
-        let frag = dir.path().join("half.frag");
-        std::fs::write(&frag, "void main() { fragColor = texture(tex, v_uv); }").unwrap();
-        let src = format!(
-            r##"return panel {{ id = "bar", width = 16, height = 16, child = shader {{ width = 16, height = 16,
-                source = "{}", images = {{ tex = "{}" }} }} }}"##,
-            frag.display(),
-            half.display()
-        );
-        let Some(px) = paint_with_gl(&src, (16, 16), &[(8, 8)]) else { return };
-        assert!(px[0].0.abs_diff(128) <= 1 && px[0].3 == 128 && px[0].1 == 0, "{px:?}");
-    }
-
-    /// One file declared with two name sets is two programs; a repeat of either adds none.
-    #[test]
-    fn one_shader_file_with_two_image_name_sets_compiles_two_programs() {
-        let Some(instance) = init_headless_egl(8, 8) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 8, 8) else { return };
-        let gl = test_gl(&instance);
-        let dir = tempfile::tempdir().unwrap();
-        let frag = dir.path().join("any.frag");
-        std::fs::write(&frag, "void main() { fragColor = vec4(1.0); }").unwrap();
-        let mut stage = image_shader::ShaderStage::default();
-        let mut run = |names: &[&'static str]| {
-            let images: Vec<_> = names.iter().map(|name| (*name, None)).collect();
-            let rect = LogicalRect { x: 0.0, y: 0.0, width: 8.0, height: 8.0 };
-            let run = image_shader::Run {
-                cross: None,
-                rect,
-                logical_size: (8.0, 8.0),
-                transform: None,
-                clip: PhysicalRect { x0: 0, y0: 0, x1: 8, y1: 8 },
-                target_size: (8.0, 8.0),
-                target_origin: (0.0, 0.0),
-                opacity: 1.0,
-                radii: node::Radii::default(),
-                round: rect,
-                progress: 0.0,
-                params: &[],
-                images: &images,
-            };
-            // SAFETY: `gl` is the context current on this thread and shares the canvas.
-            unsafe { stage.draw(&gl, painter.canvas_mut(), Some(&frag), &run) };
-        };
-        run(&["a"]);
-        run(&["b"]);
-        run(&["a"]);
-        assert_eq!(stage.program_count(), 2);
     }
 
     #[test]

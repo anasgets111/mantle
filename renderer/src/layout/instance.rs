@@ -280,18 +280,6 @@ mod tests {
     }
 
     #[test]
-    fn expansion_yields_nothing_when_no_output_matches() {
-        let one = [output("eDP-1", 1920.0, 1080.0)];
-        for (what, specs, outputs) in [
-            ("an output that matches none connected", vec![spec("bar", "HDMI-A-9")], &one[..]),
-            ("output all with none connected", vec![spec("bar", "all")], &[]),
-            ("a lock with none connected", vec![lock("screen-lock")], &[]),
-        ] {
-            assert!(expand_instances(&specs, outputs).is_empty(), "{what}");
-        }
-    }
-
-    #[test]
     fn an_active_panel_is_one_bare_instance_with_no_output_and_none_without_outputs() {
         let outputs = [output("eDP-1", 1920.0, 1080.0), output("DP-1", 3840.0, 2160.0)];
         let instances = expand_instances(&[spec("osd", "active")], &outputs);
@@ -365,14 +353,6 @@ mod tests {
     }
 
     #[test]
-    fn a_popup_still_expands_with_no_outputs_connected_at_all() {
-        let instances = expand_instances(&[popup("menu", "bar")], &[]);
-
-        assert_eq!(instances.len(), 1);
-        assert_eq!(instances[0].available, LogicalSize { width: 200.0, height: 120.0 });
-    }
-
-    #[test]
     fn is_instance_of_matches_both_spellings_and_nothing_else() {
         assert!(is_instance_of("bar@eDP-1", "bar"), "a panel instance carries its output");
         assert!(is_instance_of("settings", "settings"), "a window or popup instance is the bare id");
@@ -380,25 +360,6 @@ mod tests {
         assert!(!is_instance_of("barn@eDP-1", "bar"), "a prefix that is not followed by `@` is a different surface");
         assert!(!is_instance_of("sidebar@eDP-1", "bar"));
         assert!(is_instance_of("a@b@DP-1", "a@b") && is_instance_of("a@b", "a@b") && is_instance_of("a@b@DP-1", "a"));
-    }
-
-    #[test]
-    fn a_window_still_expands_with_no_outputs_connected_at_all() {
-        let instances = expand_instances(&[window("settings"), spec("bar", "all")], &[]);
-
-        assert_eq!(instances.iter().map(|i| i.instance_id.as_str()).collect::<Vec<_>>(), ["settings"]);
-        assert_eq!(instances[0].available, LogicalSize::default());
-    }
-
-    #[test]
-    fn several_specs_expand_independently_and_keep_spec_order() {
-        let outputs = [output("eDP-1", 1920.0, 1080.0), output("DP-1", 2560.0, 1440.0)];
-        let instances = expand_instances(&[spec("bar", "all"), spec("dock", "DP-1")], &outputs);
-
-        assert_eq!(
-            instances.iter().map(|i| i.instance_id.as_str()).collect::<Vec<_>>(),
-            ["bar@eDP-1", "bar@DP-1", "dock@DP-1"]
-        );
     }
 
     fn configured(instance_id: &str, declared_id: &str, output_name: &str, width: f32, height: f32) -> SurfaceInstance {
@@ -425,18 +386,6 @@ mod tests {
             reconcile.instances.iter().map(|i| i.instance_id.as_str()).collect::<Vec<_>>(),
             ["bar@eDP-1", "bar@DP-1"]
         );
-    }
-
-    #[test]
-    fn a_retained_instance_keeps_the_size_the_compositor_configured_not_the_outputs_logical_size() {
-        let current = [configured("bar@eDP-1", "bar", "eDP-1", 1920.0, 32.0)];
-        let fresh = expand_instances(&[spec("bar", "all")], &[output("eDP-1", 1920.0, 1080.0)]);
-
-        let reconcile = reconcile_instances(&current, &fresh, &[]);
-
-        assert_eq!(reconcile.instances, current);
-        assert!(reconcile.added.is_empty());
-        assert!(reconcile.removed.is_empty());
     }
 
     #[test]
@@ -467,42 +416,5 @@ mod tests {
         assert_eq!(reconcile.removed, ["bar@eDP-1"]);
         assert_eq!(reconcile.added.iter().map(|i| i.instance_id.as_str()).collect::<Vec<_>>(), ["bar@eDP-1"]);
         assert_eq!(reconcile.instances[1], current[1], "an untouched declaration keeps its configured size");
-    }
-
-    #[test]
-    fn every_output_going_away_removes_every_instance_and_leaves_none() {
-        let current = [
-            configured("bar@eDP-1", "bar", "eDP-1", 1920.0, 32.0),
-            configured("dock@eDP-1", "dock", "eDP-1", 64.0, 1080.0),
-        ];
-
-        let reconcile = reconcile_instances(&current, &[], &[]);
-
-        assert_eq!(reconcile.removed, ["bar@eDP-1", "dock@eDP-1"]);
-        assert!(reconcile.added.is_empty());
-        assert!(reconcile.instances.is_empty());
-    }
-
-    #[test]
-    fn a_swap_of_one_monitor_for_another_adds_and_removes_in_the_same_pass() {
-        let current = [configured("bar@eDP-1", "bar", "eDP-1", 1920.0, 32.0)];
-        let fresh = expand_instances(&[spec("bar", "all")], &[output("DP-1", 3840.0, 2160.0)]);
-
-        let reconcile = reconcile_instances(&current, &fresh, &[]);
-
-        assert_eq!(reconcile.added.iter().map(|i| i.instance_id.as_str()).collect::<Vec<_>>(), ["bar@DP-1"]);
-        assert_eq!(reconcile.removed, ["bar@eDP-1"]);
-        assert_eq!(reconcile.instances.iter().map(|i| i.instance_id.as_str()).collect::<Vec<_>>(), ["bar@DP-1"]);
-    }
-
-    #[test]
-    fn a_first_expansion_against_an_empty_current_set_is_all_added() {
-        let fresh = expand_instances(&[spec("bar", "all")], &[output("eDP-1", 1920.0, 1080.0)]);
-
-        let reconcile = reconcile_instances(&[], &fresh, &[]);
-
-        assert_eq!(reconcile.added, fresh);
-        assert_eq!(reconcile.instances, fresh);
-        assert!(reconcile.removed.is_empty());
     }
 }

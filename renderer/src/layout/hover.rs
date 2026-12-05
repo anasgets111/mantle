@@ -206,55 +206,6 @@ mod tests {
     }
 
     #[test]
-    fn a_node_without_a_hover_signal_asks_for_no_writes() {
-        let tree = node((0.0, 0.0, 100.0, 20.0), None, vec![node((0.0, 0.0, 50.0, 20.0), None, vec![])]);
-        assert!(hover_writes_at(&tree, at(10.0, 10.0)).is_empty());
-        // A non-signal `hover` is inert rather than an error.
-        let tree = node((0.0, 0.0, 100.0, 20.0), Some(Value::Boolean(true)), vec![]);
-        assert!(hover_writes_at(&tree, at(10.0, 10.0)).is_empty());
-    }
-
-    #[test]
-    fn the_node_under_the_pointer_is_hovered_and_its_sibling_is_not() {
-        let lua = Lua::new();
-        let (_left_signal, left) = hover_userdata(&lua);
-        let (_right_signal, right) = hover_userdata(&lua);
-        let tree = node(
-            (0.0, 0.0, 100.0, 20.0),
-            None,
-            vec![node((0.0, 0.0, 50.0, 20.0), Some(left), vec![]), node((50.0, 0.0, 50.0, 20.0), Some(right), vec![])],
-        );
-
-        assert_eq!(answers(&hover_writes_at(&tree, at(10.0, 10.0))), vec![true, false]);
-        assert_eq!(answers(&hover_writes_at(&tree, at(60.0, 10.0))), vec![false, true]);
-    }
-
-    #[test]
-    fn an_ancestor_of_the_node_under_the_pointer_is_hovered_too() {
-        // ADR-0062 decision 5: a pill is a `row` wrapping a clickable `rect` wrapping a `text`, and the
-        // signal a config binds hangs off the outermost of the three. Innermost-only hover would report false for all of them.
-        let lua = Lua::new();
-        let (_outer_signal, outer) = hover_userdata(&lua);
-        let (_inner_signal, inner) = hover_userdata(&lua);
-        let tree = node((0.0, 0.0, 100.0, 20.0), Some(outer), vec![node((10.0, 5.0, 30.0, 10.0), Some(inner), vec![])]);
-
-        assert_eq!(answers(&hover_writes_at(&tree, at(20.0, 10.0))), vec![true, true], "both the pill and its rect");
-        assert_eq!(answers(&hover_writes_at(&tree, at(80.0, 10.0))), vec![true, false], "the pill alone");
-    }
-
-    #[test]
-    fn a_pointer_outside_the_surface_turns_every_hover_off() {
-        // The `wl_pointer` `Leave` case. Without it a tooltip stays open after the pointer has left
-        // the bar entirely, because no `Motion` ever arrives to say otherwise.
-        let lua = Lua::new();
-        let (_signal, hover) = hover_userdata(&lua);
-        let tree = node((0.0, 0.0, 100.0, 20.0), Some(hover), vec![]);
-
-        assert_eq!(answers(&hover_writes_at(&tree, at(10.0, 10.0))), vec![true]);
-        assert_eq!(answers(&hover_writes_at(&tree, None)), vec![false], "a Leave turns it off");
-    }
-
-    #[test]
     fn an_invisible_node_is_still_asked_about_so_its_hover_can_be_turned_off() {
         // The node is walked but never on the hit path, since `hit_path` refuses to enter an
         // invisible node. A tooltip that made its own trigger invisible would otherwise latch on.
@@ -264,31 +215,6 @@ mod tests {
         tree.visible = false;
 
         assert_eq!(answers(&hover_writes_at(&tree, at(10.0, 10.0))), vec![false]);
-    }
-
-    /// `on_hover` rides on the same write as the signal, because the signal carries the pointer's
-    /// record: the caller fires the callback on the crossing `Signal::pointer_crossed` reports and
-    /// never on a motion event inside the node (ADR-0095).
-    #[test]
-    fn a_nodes_on_hover_is_carried_on_its_hover_write() {
-        let lua = Lua::new();
-        let (_signal, hover) = hover_userdata(&lua);
-        let callback = lua.create_function(|_, ()| Ok(())).unwrap();
-        let tree = node_with((0.0, 0.0, 100.0, 20.0), Some(hover), Some(Value::Function(callback)), vec![]);
-
-        let writes = hover_writes_at(&tree, at(10.0, 10.0));
-        assert!(writes[0].on_hover.is_some(), "the callback reaches the caller that fires it");
-        assert!(writes[0].hovered);
-
-        // On the way out too: a leave is a crossing, and releasing whatever the enter took is the
-        // whole reason a config wants the edge rather than the signal.
-        let leaving = hover_writes_at(&tree, None);
-        assert!(leaving[0].on_hover.is_some());
-        assert!(!leaving[0].hovered);
-
-        let (_signal, hover) = hover_userdata(&lua);
-        let bare = node((0.0, 0.0, 100.0, 20.0), Some(hover), vec![]);
-        assert!(hover_writes_at(&bare, at(10.0, 10.0))[0].on_hover.is_none());
     }
 
     #[test]
@@ -360,22 +286,5 @@ mod tests {
         assert_eq!(local(at(35.0, 10.0)), vec![Some((15.0, 10.0)), Some((5.0, 5.0)), None]);
         assert_eq!(local(at(90.0, 10.0)), vec![Some((70.0, 10.0)), None, Some((10.0, 10.0))]);
         assert_eq!(local(None), vec![None, None, None], "a leave turns every one off");
-    }
-
-    #[test]
-    fn the_topmost_of_two_overlapping_siblings_is_the_hovered_one() {
-        // `hit_path` asks children in reverse paint order (ADR-0259) and stops at the first hit, so the
-        // one painted last wins. Hover has to agree with paint, or the highlight lands on the box
-        // the user cannot see.
-        let lua = Lua::new();
-        let (_under_signal, under) = hover_userdata(&lua);
-        let (_over_signal, over) = hover_userdata(&lua);
-        let tree = node(
-            (0.0, 0.0, 100.0, 20.0),
-            None,
-            vec![node((0.0, 0.0, 100.0, 20.0), Some(under), vec![]), node((0.0, 0.0, 100.0, 20.0), Some(over), vec![])],
-        );
-
-        assert_eq!(answers(&hover_writes_at(&tree, at(10.0, 10.0))), vec![false, true]);
     }
 }

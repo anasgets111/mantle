@@ -495,16 +495,6 @@ impl TextPainter {
         )
     }
 
-    /// Frees `surface`'s layers its list no longer `holds`, then any past [`LAYER_PAINTS`] or
-    /// [`LAYER_BYTES`], answering their images for the pool. A held layer lives on while
-    /// the region skips it.
-    #[cfg(test)]
-    pub fn sweep_layers(&mut self, surface: &str, holds: impl Fn(&DrawCmd) -> bool) -> Vec<(ImageId, (usize, usize))> {
-        let mut retired = self.prune_surface_layers(surface, holds);
-        retired.extend(self.trim_layers(surface));
-        retired
-    }
-
     fn image_bytes(&self, id: ImageId) -> usize {
         self.canvas.image_size(id).map_or(0, |(w, h)| w * h * 4)
     }

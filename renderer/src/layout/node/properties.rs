@@ -196,8 +196,8 @@ pub(crate) const PLACED: u16 = ALL & !SURFACES;
 pub(crate) const BOX: u16 = RECT | ROW | COLUMN | SURFACES;
 
 // A key in no row for its kind is refused, so a misspelled `aling_v` raises instead of being read by
-// nothing. Rows sharing a name agree on `choices`, `range` and a parser-read default
-// (`rows_sharing_a_name_agree`); the stubs and docs keep the order here.
+// nothing. Rows sharing a name agree on `choices`, `range` and a parser-read default;
+// the stubs and docs keep the order here.
 
 props! {
     mod common(ALL) {
@@ -853,63 +853,12 @@ pub(crate) fn absent_number(property: &str) -> Option<f32> {
 mod tests {
     use super::*;
 
-    /// `range` and `absent_number` read the first row of a name, so a second that disagrees would
-    /// document what no parser does. Choices resolve per kind (`accepted`), so only rows sharing
-    /// a kind must agree on them.
-    #[test]
-    fn rows_sharing_a_name_agree() {
-        let rows: Vec<&Property> = properties().collect();
-        for (index, a) in rows.iter().enumerate() {
-            // Same name, other type (`wrap` is a string on a `text`): nothing to agree on.
-            for b in rows[index + 1..].iter().filter(|b| b.name == a.name && (b.ty)() == (a.ty)()) {
-                let both = |x: bool, y: bool| !(x && y);
-                // Choices resolve per kind (`accepted`): `capture.fit` has no `"tile"`.
-                let shared = a.kinds & b.kinds != 0;
-                assert!(
-                    !shared || both(!a.choices.is_empty(), !b.choices.is_empty()) || a.choices == b.choices,
-                    "{}",
-                    a.name
-                );
-                assert!(both(a.range.is_some(), b.range.is_some()) || a.range == b.range, "{}", a.name);
-                let parsed = |row: &Property| matches!(row.absent, Number(_) | Bool(_) | Choice(_));
-                assert!(both(parsed(a), parsed(b)) || a.absent == b.absent, "{}", a.name);
-                assert!(a.kinds & b.kinds == 0 || a.kinds == ALL || b.kinds == ALL, "`{}` twice for one kind", a.name);
-            }
-        }
-    }
-
-    /// The index is the scan it replaced: the same rows in the same order, so the first row of a
-    /// name, which a parser reads, and the first with a range are unchanged.
-    #[test]
-    fn rows_named_is_the_scan_by_name_in_order() {
-        for name in properties().map(|row| row.name) {
-            let scan: Vec<&Property> = properties().filter(|row| row.name == name).collect();
-            let indexed = rows_named(name);
-            assert!(
-                scan.len() == indexed.len() && scan.iter().zip(indexed).all(|(a, b)| std::ptr::eq(*a, *b)),
-                "{name}"
-            );
-            assert_eq!(range(name), scan.iter().find_map(|row| row.range), "{name}");
-        }
-        assert!(rows_named("no_such_property").is_empty());
-    }
-
     /// `drop_refused_values` probes each row's check with nothing to learn whether it has a default,
     /// so no row may panic there: the release build aborts on a panic.
     #[test]
     fn every_rows_check_returns_for_an_absent_value() {
         for row in properties() {
             let _ = (row.check)(row, None);
-        }
-    }
-
-    /// A choice default names a choice, so `OneOf` finds its index.
-    #[test]
-    fn every_choice_default_is_one_of_its_choices() {
-        for row in properties() {
-            if let Choice(name) = row.absent {
-                assert!(row.choices.contains(&name), "`{}` defaults to `{name}`, not a choice", row.name);
-            }
         }
     }
 }

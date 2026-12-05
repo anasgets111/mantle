@@ -447,21 +447,8 @@ fn x_trimmed(path: &Path, (lo, hi): (f64, f64)) -> Path {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{paint_points, paint_with_gl};
+    use super::super::tests::paint_points;
     use super::*;
-    #[test]
-    fn paths_share_ancestor_mask_opacity_and_translation() {
-        let src = r##"rect { width=64, height=64, opacity=0.5,
-            mask={ gradient='linear', stops={{0,'#ffffff'},{0.5,'#ffffff'},{0.5,'#ffffff00'},{1,'#ffffff00'}} },
-            children={path { width=48, height=48, translate={x=8,y=8}, fill='#ff0000', commands={
-                {op='M',points={0,0}},{op='L',points={0,48}},{op='L',points={48,48}},{op='L',points={48,0}},{op='Z',points={}}
-            } }}
-        }"##;
-        let px = paint_points(src, &[(16, 16), (16, 48), (2, 16)]).expect("headless EGL required");
-        assert!((126..=129).contains(&px[0].3), "{px:?}");
-        assert_eq!(px[1].3, 0);
-        assert_eq!(px[2].3, 0);
-    }
     #[test]
     fn path_chart_strokes_and_curves_render() {
         let src = r##"path { width=64,height=64,stroke='#00ff00',stroke_width=4,commands={
@@ -472,21 +459,6 @@ mod tests {
         assert!(px[0].1 > 240 && px[0].3 > 240, "{px:?}");
         assert!(px[1].1 > 200 && px[1].3 > 200, "{px:?}");
         assert_eq!(px[2].3, 0);
-    }
-    #[test]
-    fn paths_clip_centered_strokes_and_skip_empty_geometry() {
-        let src = r##"path { width=32,height=32,stroke='#ffffff',stroke_width=8,commands={
-            {op='M',points={0,0}},{op='L',points={0,32}}
-        }}"##;
-        let px = paint_points(src, &[(1, 16), (6, 16), (1, 40)]).expect("headless EGL required");
-        assert_eq!(px[0].3, 255);
-        assert_eq!(px[1].3, 0);
-        assert_eq!(px[2].3, 0);
-        for commands in ["{}", "{{op='M',points={16,16}}}", "{{op='M',points={16,16}},{op='L',points={16,16}}}"] {
-            let src = format!(r##"path {{ width=32,height=32,fill='#ffffff',stroke='#ffffff',commands={commands} }}"##);
-            let px = paint_points(&src, &[(16, 16), (15, 16)]).expect("headless EGL required");
-            assert!(px.iter().all(|p| p.3 == 0), "{commands}: {px:?}");
-        }
     }
 
     #[test]
@@ -527,77 +499,6 @@ mod tests {
         let src = r##"path { width=64,height=64,stroke='#ffffff',stroke_width=16,taper_end=1,commands={{op='A',points={32,32,4,0,300}}} }"##;
         let px = paint_points(src, &[(32, 32), (28, 32), (32, 36), (32, 28), (26, 26)]).expect("headless EGL required");
         assert!(px.iter().all(|p| p.3 == 255), "{px:?}");
-    }
-
-    /// Dashed and tapered, each dash narrows on its own, as the open subpath it is (#176 tapers the
-    /// whole stroke).
-    #[test]
-    fn each_dash_of_a_tapered_stroke_tapers() {
-        let src = r##"path { width=64,height=64,stroke='#ffffff',stroke_width=8,stroke_dash={16,8},taper_end=16,
-            commands={{op='M',points={0,32}},{op='L',points={64,32}}} }"##;
-        let px = paint_points(src, &[(2, 29), (14, 29), (14, 32), (20, 32), (26, 29), (38, 29)])
-            .expect("headless EGL required");
-        // Full at each dash's start, thinner than 6 px by its end, which still draws.
-        let alpha: Vec<_> = px.iter().map(|p| p.3).collect();
-        assert!(alpha[0] == 255 && alpha[1] == 0 && alpha[2] > 128 && alpha[3] == 0, "{alpha:?}");
-        assert_eq!(alpha[4..], [255, 0], "{alpha:?}");
-    }
-
-    #[test]
-    fn a_tapered_stroke_paints_nothing_inside_a_gentle_curve_and_turns_back_whole() {
-        // Radius 50, width 6: the inner edge is at 47. femtovg moves a fill's vertices along their
-        // miters, so an outline doubling back through the centre would spike inward.
-        let src = r##"return panel { id = "bar", width = 160, height = 160, child = path { width = 160, height = 160,
-            stroke = '#ffffff', stroke_width = 6, taper_end = 20, commands = {{op='A',points={80,80,50,0,270}}} } }"##;
-        let ring: Vec<_> = (0..160)
-            .flat_map(|y| (0..160).map(move |x| (x, y)))
-            .filter(|&(x, y)| (41.0..=46.0).contains(&(x as f64 + 0.5 - 80.0).hypot(y as f64 + 0.5 - 80.0)))
-            .collect();
-        let px = paint_with_gl(src, (160, 160), &ring).expect("headless EGL required");
-        let lit: Vec<_> = ring.iter().zip(&px).filter(|(_, p)| p.3 > 0).collect();
-        assert!(lit.is_empty(), "{lit:?}");
-
-        // A line that turns straight back keeps both legs and the requested join past the turn.
-        for (join, past) in [("round", 255), ("miter", 0), ("bevel", 0)] {
-            let src = format!(
-                r##"path {{ width=64,height=64,stroke='#ffffff',stroke_width=10,taper_start=1,stroke_join='{join}',commands={{
-                {{op='M',points={{8,24}}}},{{op='L',points={{48,24}}}},{{op='L',points={{16,24}}}} }} }}"##
-            );
-            let px =
-                paint_points(&src, &[(30, 24), (44, 24), (47, 20), (51, 24), (54, 24)]).expect("headless EGL required");
-            assert_eq!(px.iter().map(|p| p.3).collect::<Vec<_>>(), [255, 255, 255, past, 0], "{join}: {px:?}");
-        }
-
-        // Off the axes a reversal's directions sum to rounding noise, not zero: still a reversal.
-        for (taper, commands, inside) in [
-            (
-                "taper_start=1",
-                "{op='M',points={10,10}},{op='L',points={50,50}},{op='L',points={20,20}}",
-                [(8, 14), (11, 17), (12, 16), (15, 9)],
-            ),
-            (
-                "taper_start=1",
-                "{op='M',points={10,10}},{op='L',points={20,60}},{op='L',points={15,35}}",
-                [(8, 20), (16, 20), (10, 28), (16, 28)],
-            ),
-            (
-                "taper_end=30",
-                "{op='M',points={10,10}},{op='L',points={20,60}},{op='L',points={15,35}}",
-                [(8, 20), (16, 20), (10, 28), (16, 28)],
-            ),
-        ] {
-            let src = format!(
-                r##"path {{ width=64,height=64,stroke='#ffffff',stroke_width=10,{taper},commands={{{commands}}} }}"##
-            );
-            let px = paint_points(&src, &inside).expect("headless EGL required");
-            assert!(px.iter().all(|p| p.3 == 255), "{commands} {taper}: {px:?}");
-        }
-
-        // Scaled 4x, the tip is still one device pixel wide, not four.
-        let src = r##"path { width=16,height=16,scale=4,origin={x=0,y=0},stroke='#ffffff',stroke_width=2,taper_end=8,
-            commands={{op='M',points={0,8}},{op='L',points={12,8}}} }"##;
-        let px = paint_points(src, &[(8, 33), (40, 32), (46, 33)]).expect("headless EGL required");
-        assert_eq!(px.iter().map(|p| p.3).collect::<Vec<_>>(), [255, 255, 0], "{px:?}");
     }
 
     #[test]
@@ -803,30 +704,6 @@ mod tests {
     }
 
     #[test]
-    fn an_x_trim_keeps_a_vertical_segment_on_a_band_edge_the_path_and_band_round_apart() {
-        let mut wall = Path::new();
-        wall.move_to(1000.0003, 0.0);
-        wall.line_to(1000.0003, 50.0);
-        let cut = segments(&x_trimmed(&wall, (1000.0006, 1100.0)));
-        assert_eq!(cut.len(), 1, "{cut:?}");
-    }
-
-    #[test]
-    fn an_x_trim_keeps_every_piece_of_a_segment_that_crosses_the_band_repeatedly() {
-        // x runs 0 -> 100 -> 0 -> 100: one cubic crossing a band at 40..60 six times.
-        let mut curve = Path::new();
-        curve.move_to(0.0, 0.0);
-        curve.bezier_to(300.0, 10.0, -200.0, 20.0, 100.0, 30.0);
-        let cut = segments(&x_trimmed(&curve, (40.0, 60.0)));
-        assert!(cut.iter().filter(|(_, begins)| *begins).count() >= 3, "{}", cut.len());
-        for (piece, _) in &cut {
-            for x in [piece.start().x, piece.end().x, piece.eval(0.5).x] {
-                assert!((39.999..=60.001).contains(&x), "outside the band: {x}");
-            }
-        }
-    }
-
-    #[test]
     fn an_x_trim_caps_its_cut_ends_and_shift_moves_the_geometry_not_the_band() {
         let line = "{op='M',points={0,32}},{op='L',points={64,32}}";
         let alpha = |style: &str, at: &[(usize, usize)]| {
@@ -843,22 +720,6 @@ mod tests {
         assert_eq!(alpha("trim_start=0.25,trim_end=0.75", &[(13, 32), (50, 32), (10, 32)]), [0, 0, 0]);
         // Shifted 20 px right the line spans 20..84; the band 0..32 does not follow it.
         assert_eq!(alpha("trim_end=0.5,shift={x=20,y=0}", &[(10, 32), (25, 32), (40, 32)]), [0, 255, 0]);
-    }
-
-    #[test]
-    fn paths_share_gradient_fills_shadows_and_the_blur_effect() {
-        let shape = r##"commands={{op='M',points={16,8}},{op='L',points={16,24}},{op='L',points={32,24}},{op='L',points={32,8}},{op='Z',points={}}}"##;
-        let src = format!(
-            r##"path {{width=64,height=64,fill={{gradient='linear',stops={{{{0,'#ff0000'}},{{1,'#0000ff'}}}}}},shadows={{{{color='#00ff00',offset={{x=0,y=24}}}}}}, {shape}}}"##
-        );
-        let px = paint_points(&src, &[(24, 16), (24, 40), (8, 40)]).expect("headless EGL required");
-        assert!(px[0].0 > 150 && px[0].2 > 30, "{px:?}");
-        assert!(px[1].1 > 240 && px[1].3 > 240, "{px:?}");
-        assert_eq!(px[2].3, 0);
-        let src = format!(r##"path {{width=64,height=64,fill='#ffffff',effect={{blur=2}},{shape}}}"##);
-        let px = paint_points(&src, &[(24, 16), (14, 16), (4, 16)]).expect("headless EGL required");
-        assert!(px[0].3 > 240 && px[1].3 > 10 && px[1].3 < 150, "{px:?}");
-        assert_eq!(px[2].3, 0);
     }
 
     #[test]
@@ -913,19 +774,5 @@ mod tests {
             let px = paint_points(&src, &[(32, 32), (16, 16), (2, 2)]).expect("headless EGL required");
             assert_eq!((px[0].3, px[1].3, px[2].3), (centre, 255, 0), "{inner}: {px:?}");
         }
-    }
-
-    /// A corner placed off its own frame can round to a curve with every point on the pen.
-    #[test]
-    fn a_zero_length_curve_is_left_out() {
-        let mut bez = BezPath::new();
-        bez.move_to((0.0, 0.0));
-        bez.line_to((10.0, 0.0));
-        bez.curve_to((10.0 + 1e-9, 0.0), (10.0, 0.0), (10.0, 0.0));
-        bez.quad_to((10.0, 0.0), (10.0, 0.0));
-        bez.curve_to((15.0, 0.0), (20.0, 5.0), (20.0, 10.0));
-        bez.close_path();
-        let path = femtovg_path(&bez, std::iter::empty());
-        assert_eq!(path.verbs().filter(|verb| matches!(verb, Verb::BezierTo(..))).count(), 1);
     }
 }

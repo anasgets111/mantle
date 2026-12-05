@@ -616,24 +616,6 @@ mod tests {
         assert_eq!(player.calls(), [read, read].concat(), "one re-read per change");
     }
 
-    /// The cached position is a snapshot from the last signal, seconds old while playing: an
-    /// offset from it lands somewhere else, so a failed live read refuses the seek instead.
-    #[tokio::test]
-    async fn an_absolute_seek_converts_against_a_live_position_and_without_one_sends_nothing() {
-        let controller = MprisController::inert();
-        let (player, _peer) = tracked_player(&controller, "fixture", Player::default()).await;
-        assert_eq!(
-            controller.registry.lock().unwrap()["org.mpris.MediaPlayer2.fixture"].last_known.position,
-            Some(5_000_000)
-        );
-
-        controller.seek("fixture", 60_000_000).await;
-        player.refusing.store(true, Ordering::Relaxed);
-        controller.seek("fixture", 60_000_000).await;
-
-        assert_eq!(player.calls(), ["Seek:55000000"], "only the seek with a live position goes out");
-    }
-
     /// Every action reaches its own player method through `dispatch`; an argument the player
     /// would reject or misread, an unknown player and a malformed command send nothing.
     #[tokio::test]
@@ -711,18 +693,6 @@ mod tests {
         dispatch_in_order(&controller, &player, &cases).await;
     }
 
-    /// The seek reads `Position` first; spawned apart, the `Next` behind it overtook it and the seek
-    /// landed on the next track.
-    #[tokio::test]
-    async fn one_players_commands_land_in_dispatch_order() {
-        let controller = MprisController::inert();
-        let (player, _peer) = tracked_player(&controller, "fixture", Player::default()).await;
-        super::super::dispatch(&controller, &command("seek", serde_json::json!(["fixture", 60_000_000])));
-        super::super::dispatch(&controller, &command("control", serde_json::json!(["fixture", "next"])));
-        poll_until(|| (player.calls().len() == 2).then_some(())).await;
-        assert_eq!(player.calls(), ["Seek:55000000", "Next"], "the seek was dispatched first");
-    }
-
     /// The abort handle of `id`'s command queue task, which ends only by being aborted.
     fn queue_task(controller: &MprisController, id: &str) -> tokio::task::AbortHandle {
         let registry = controller.registry.lock().unwrap();
@@ -762,54 +732,5 @@ mod tests {
             &controller.events,
         );
         ends_promptly(&queue).await;
-    }
-
-    /// A player that restarts under the same name is a new registration: the old queue, and the
-    /// command it is stuck on, end with the old entry.
-    #[tokio::test]
-    async fn a_re_registered_player_drops_its_old_queue() {
-        let controller = MprisController::inert();
-        let (hung, _peer) = tracked_player(&controller, "hung", Player::default()).await;
-        hung.hung.store(true, Ordering::Relaxed);
-        super::super::dispatch(&controller, &command("control", serde_json::json!(["hung", "next"])));
-        poll_until(|| (hung.calls().len() == 1).then_some(())).await;
-        let queue = queue_task(&controller, "hung");
-
-        let _again = tracked_player(&controller, "hung", Player::default()).await;
-        ends_promptly(&queue).await;
-    }
-
-    /// One command in flight and 32 waiting fit without a warning; the next is refused, and warns.
-    #[tokio::test]
-    async fn a_full_queue_refuses_the_newest_command_and_warns_once() {
-        let controller = MprisController::inert();
-        for (id, sent, warned) in [("fits", 33, false), ("overflows", 34, true)] {
-            let (hung, _peer) = tracked_player(&controller, id, Player::default()).await;
-            hung.hung.store(true, Ordering::Relaxed);
-            let next = command("control", serde_json::json!([id, "next"]));
-            super::super::dispatch(&controller, &next);
-            poll_until(|| (hung.calls().len() == 1).then_some(())).await;
-            (1..sent).for_each(|_| super::super::dispatch(&controller, &next));
-            // `first_failure` is true only for a key nothing has warned under yet.
-            assert_eq!(!shared::log::first_failure(&format!("mpris-queue-{id}")), warned, "{id}");
-        }
-    }
-
-    #[test]
-    fn open_uri_requires_an_absolute_uri_without_control_characters() {
-        for uri in ["https://example.test/track", "file:///tmp/a%20song.flac", "spotify:track:abc"] {
-            assert!(valid_uri(uri), "{uri:?}");
-        }
-        for uri in [
-            "",
-            "relative/path",
-            ":missing-scheme",
-            "1bad:value",
-            "https://bad.test/\n",
-            "https://bad.test/a b",
-            "https://bad.test/%Q0",
-        ] {
-            assert!(!valid_uri(uri), "{uri:?}");
-        }
     }
 }

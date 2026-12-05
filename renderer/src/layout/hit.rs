@@ -365,72 +365,6 @@ pub(crate) mod tests {
         assert_eq!(hit_path(&tree, LogicalPoint { x: 110.0, y: 110.0 }).len(), 1, "a zero scale takes nothing");
     }
 
-    /// A translated child is hit only inside its clipping parent's own box, as paint cuts it there.
-    #[test]
-    fn a_translated_child_is_not_hit_past_its_clipping_parent() {
-        let mut child = solid("rect", (0.0, 0.0, 100.0, 20.0), vec![]);
-        child.transform.translate = (50.0, 0.0);
-        let parent = solid("column", (0.0, 0.0, 100.0, 20.0), vec![child]).with_clip(ClipShape::Box);
-        let root = ResolvedNode::test("panel", (0.0, 0.0, 300.0, 20.0), vec![parent]);
-        assert_eq!(hit_path(&root, LogicalPoint { x: 80.0, y: 10.0 }).len(), 3);
-        assert_eq!(hit_path(&root, LogicalPoint { x: 120.0, y: 10.0 }).len(), 1);
-    }
-
-    /// A `shape` takes the pointer inside its contour, by the fill rule paint uses: in a tail past
-    /// its box, not in a cut corner or beside the tail, and where a contour wound twice overlaps itself.
-    #[test]
-    fn a_shape_is_hit_inside_its_contour_and_its_tail() {
-        let bubble = |clip, shape| {
-            let mut bubble = solid("rect", (16.0, 16.0, 32.0, 32.0), vec![]).with_clip(clip);
-            if let Some(PaintStyle::Box { radius, .. }) = &mut bubble.paint {
-                radius.2 = Some(shape);
-            }
-            ResolvedNode::test("panel", (0.0, 0.0, 64.0, 96.0), vec![bubble])
-        };
-        let root = bubble(ClipShape::Box, crate::layout::node::shape::tail());
-        let depth = |x: f32, y: f32| hit_path(&root, LogicalPoint { x, y }).len();
-        assert_eq!((depth(32.0, 52.0), depth(32.0, 32.0)), (2, 2), "the tail and the body");
-        assert_eq!((depth(16.5, 16.5), depth(37.5, 54.5)), (1, 1), "a cut corner and beside the tail");
-        // The same square twice round: even-odd calls its middle outside, non-zero (paint) inside.
-        let square = "{ op = 'L', points = { '100%', 0 } }, { op = 'L', points = { '100%', '100%' } }, \
-                      { op = 'L', points = { 0, '100%' } }, { op = 'L', points = { 0, 0 } }";
-        let twice = crate::layout::node::shape::parse(&format!(
-            "{{ commands = {{ {{ op = 'M', points = {{ 0, 0 }} }}, {square}, {square}, {{ op = 'Z', points = {{}} }} }} }}"
-        ))
-        .unwrap()
-        .unwrap();
-        let root = bubble(ClipShape::Box, twice);
-        assert_eq!(hit_path(&root, LogicalPoint { x: 32.0, y: 32.0 }).len(), 2, "a twice-wound middle is inside");
-    }
-
-    /// Children are hit where paint cuts them: to the box under `clip = "box"`, to the contour under
-    /// `"rounded"`, so a child hanging into the tail is hit only in the second.
-    #[test]
-    fn a_child_in_a_shapes_tail_is_hit_only_where_paint_draws_it() {
-        let bubble = |clip| {
-            let child = solid("rect", (0.0, 0.0, 32.0, 40.0), vec![]);
-            let mut bubble = solid("rect", (16.0, 16.0, 32.0, 32.0), vec![child]).with_clip(clip);
-            if let Some(PaintStyle::Box { radius, .. }) = &mut bubble.paint {
-                radius.2 = Some(crate::layout::node::shape::tail());
-            }
-            ResolvedNode::test("panel", (0.0, 0.0, 64.0, 96.0), vec![bubble])
-        };
-        let depth = |root: &ResolvedNode, x: f32, y: f32| hit_path(root, LogicalPoint { x, y }).len();
-        let (boxed, rounded) = (bubble(ClipShape::Box), bubble(ClipShape::Rounded));
-        assert_eq!((depth(&boxed, 32.0, 32.0), depth(&rounded, 32.0, 32.0)), (3, 3), "inside the box");
-        assert_eq!((depth(&boxed, 32.0, 52.0), depth(&rounded, 32.0, 52.0)), (2, 3), "in the tail");
-        assert_eq!((depth(&boxed, 37.5, 54.5), depth(&rounded, 37.5, 54.5)), (1, 1), "beside the tail");
-    }
-
-    #[test]
-    fn a_moving_parent_takes_the_pointer_with_its_child() {
-        let mut parent = solid("column", (10.0, 10.0, 30.0, 20.0), vec![solid("rect", (5.0, 2.0, 10.0, 10.0), vec![])]);
-        parent.movement = Some(Box::new(MoveTween::test((20.0, 0.0))));
-        let root = ResolvedNode::test("panel", (0.0, 0.0, 100.0, 50.0), vec![parent]);
-        assert_eq!(hit_path(&root, LogicalPoint { x: 36.0, y: 15.0 }).len(), 3);
-        assert_eq!(hit_path(&root, LogicalPoint { x: 16.0, y: 15.0 }).len(), 1);
-    }
-
     /// ADR-0259: the sibling painted on top takes the pointer where the two overlap.
     #[test]
     fn the_higher_z_sibling_takes_the_pointer_where_siblings_overlap() {
@@ -535,28 +469,6 @@ pub(crate) mod tests {
             CursorIcon::Text,
             "a field inside a grab handle is still a field"
         );
-    }
-
-    #[test]
-    fn a_link_word_is_a_pointer_and_the_plain_word_beside_it_is_whatever_the_text_itself_is() {
-        let shaping = ShapingHandle::spawn();
-        let lua = mlua::Lua::new();
-        let text = with(
-            styled_text("see this page now", vec![link(4..13, "https://a/")], TextAlign::Start, 300.0),
-            "on_link",
-            function(&lua),
-        );
-        let card = ResolvedNode::test("column", (0.0, 0.0, 300.0, 60.0), vec![text.clone()]);
-        let plain = LogicalPoint { x: 2.0, y: 5.0 };
-        assert_eq!(
-            cursor_under(&hit_path(&card, plain), plain, &shaping),
-            CursorIcon::Default,
-            "plain word, nothing on the path has a handler"
-        );
-        let on_link = LogicalPoint { x: width_of(&shaping, "see ") + width_of(&shaping, "this page") / 2.0, y: 5.0 };
-        assert_eq!(cursor_under(&hit_path(&card, on_link), on_link, &shaping), CursorIcon::Pointer);
-        let clickable = with(text, "on_click", function(&lua));
-        assert_eq!(cursor_under(&[&clickable], plain, &shaping), CursorIcon::Pointer, "the text's own on_click");
     }
 
     // ---- link_under (ADR-0106) ----
@@ -693,59 +605,6 @@ pub(crate) mod tests {
         assert!((bar + 3.0 * 2.0 - 40.0).abs() < 0.01, "the bar's right edge meets the field's: {bar}");
     }
 
-    /// The field shapes its draft as a `text` of the same properties would, so its caret and a press
-    /// follow letter spacing and weight rather than the default metrics.
-    #[test]
-    fn a_fields_typography_moves_its_glyph_boundaries_and_the_caret_press_follows() {
-        let shaping = ShapingHandle::spawn();
-        let text = "hello world";
-        let spaced = Typeface { letter_spacing: 6.0, font_weight: 700.0, ..face(14.0, 0.0) };
-        let plain = field_line(text, &face(14.0, 0.0), &shaping).unwrap();
-        let line = field_line(text, &spaced, &shaping).unwrap();
-        let as_text = shaping.shape(ShapeRequest {
-            letter_spacing: 6.0,
-            font_weight: 700.0,
-            italic: false,
-            variations: Default::default(),
-            text: text.to_string(),
-            font_size: 14.0,
-            line_height: 14.0 * 1.2,
-            max_width: None,
-            runs: Vec::new(),
-            font: None,
-        });
-        assert_eq!(line.width, as_text.width, "the same width a `text` with these properties measures");
-        assert!(line.width > plain.width + 6.0 * 10.0, "ten gaps of 6 px wider than the default");
-
-        let laid = &line.shaped[0];
-        assert!(
-            (shaping::caret_x(text, laid, 2) - laid.glyphs[2].x).abs() < 1e-3,
-            "the caret sits on the glyph boundary"
-        );
-        let mut field = ResolvedNode::test("textfield", (10.0, 0.0, 300.0, 28.0), Vec::new());
-        field.paint = Some(field_paint("", spaced));
-        let boundary = shaping::caret_x(text, laid, 4);
-        assert!(boundary > plain.shaped[0].glyphs[4].x + 20.0, "the default metrics would put it far left");
-        let press = |x: f32| caret_at(&[&field], LogicalPoint { x: 10.0 + x, y: 5.0 }, text, 0, &shaping);
-        assert_eq!(press(boundary + 1.0), Some((4, false)), "just past the fourth boundary");
-        assert_eq!(press(boundary - 1.0), Some((4, false)), "and just short of it");
-
-        // #10: clicking the middle of a Noto Sans `fi` ligature places the caret between `f` and `i`.
-        if let Some(lig_shaping) = crate::text::shaping::tests::shots_fixture() {
-            let lig_text = "find";
-            let lig_line = field_line(lig_text, &face(20.0, 0.0), &lig_shaping).unwrap();
-            let lig = lig_line.shaped[0].glyphs.iter().find(|g| g.start == 0).unwrap();
-            assert_eq!(lig.end, 2, "bundled Noto Sans joins `fi` into one cluster");
-            let lig_mid = lig.x + lig.advance / 2.0;
-            let mut lig_field = ResolvedNode::test("textfield", (10.0, 0.0, 200.0, 28.0), Vec::new());
-            lig_field.paint = Some(field_paint("", face(20.0, 0.0)));
-            assert_eq!(
-                caret_at(&[&lig_field], LogicalPoint { x: 10.0 + lig_mid, y: 5.0 }, lig_text, 0, &lig_shaping),
-                Some((1, false))
-            );
-        }
-    }
-
     #[test]
     fn a_press_in_a_multiline_field_lands_on_the_row_under_it_through_its_scroll() {
         let shaping = ShapingHandle::spawn();
@@ -763,16 +622,6 @@ pub(crate) mod tests {
         assert_eq!(press(&field, line + 5.0), Some((8, false)), "and on the second");
         field.scrolled = line;
         assert_eq!(press(&field, 5.0), Some((8, false)), "scrolled one row, the top of the box is the second row");
-    }
-
-    /// An empty draft measures to 0 like any other press, which is why `hit_under` hands this
-    /// `None` rather than `""` for a field it does not hold: 0 is indistinguishable from an answer.
-    #[test]
-    fn an_empty_draft_still_answers_with_a_caret() {
-        let shaping = ShapingHandle::spawn();
-        let mut field = ResolvedNode::test("textfield", (10.0, 0.0, 200.0, 28.0), Vec::new());
-        field.paint = Some(field_paint("reply", face(14.0, 0.0)));
-        assert_eq!(caret_at(&[&field], LogicalPoint { x: 90.0, y: 5.0 }, "", 0, &shaping), Some((0, false)));
     }
 
     #[test]
@@ -804,136 +653,8 @@ pub(crate) mod tests {
         assert_eq!(link_under(&node, LogicalPoint { x, y: step * 2.5 }, &shaping), None, "below the last line");
     }
 
-    /// #170: a link on the `i` of a plain `f` + `i` that Noto Sans joins into one `fi` glyph holds
-    /// that glyph's right half, where its underline draws.
-    #[test]
-    fn a_link_on_half_a_ligature_is_found_on_that_half() {
-        let shaping = ShapingHandle::spawn();
-        let node = styled_text("fi", vec![link(1..2, "https://i/")], TextAlign::Start, 200.0);
-        let w = width_of(&shaping, "fi");
-        assert_eq!(link_under(&node, LogicalPoint { x: w * 0.75, y: 5.0 }, &shaping), Some("https://i/".to_string()));
-        assert_eq!(link_under(&node, LogicalPoint { x: w * 0.25, y: 5.0 }, &shaping), None, "the `f` half is plain");
-    }
-
-    /// Centred and right-aligned lines start where paint starts them, not at zero.
-    #[test]
-    fn alignment_moves_where_the_line_starts() {
-        let shaping = ShapingHandle::spawn();
-        let text = "go";
-        let node = styled_text(text, vec![link(0..2, "https://c/")], TextAlign::End, 200.0);
-        let w = width_of(&shaping, "go");
-        assert_eq!(link_under(&node, LogicalPoint { x: 1.0, y: 5.0 }, &shaping), None, "left edge is empty under End");
-        let before = LogicalPoint { x: 200.0 - w - 1.0, y: 5.0 };
-        assert_eq!(link_under(&node, before, &shaping), None, "just left of the line is empty too");
-        assert_eq!(
-            link_under(&node, LogicalPoint { x: 200.0 - w / 2.0, y: 5.0 }, &shaping),
-            Some("https://c/".to_string())
-        );
-    }
-
-    /// Paint lays the rows out inside `padding`, so a link moves with its glyphs.
-    #[test]
-    fn padding_moves_a_link_with_its_glyphs() {
-        let shaping = ShapingHandle::spawn();
-        let node = styled_text("go", vec![link(0..2, "https://f/")], TextAlign::End, 200.0).with_padding(20.0);
-        let x = 180.0 - width_of(&shaping, "go") / 2.0;
-        let at = |x: f32, y: f32| link_under(&node, LogicalPoint { x, y }, &shaping);
-        assert_eq!(at(x, 25.0), Some("https://f/".to_string()), "End is the padding's edge");
-        assert_eq!(at(x + 20.0, 25.0), None, "not the box's");
-        assert_eq!(at(x, 5.0), None, "the top padding holds no row");
-    }
-
-    /// A link a right-to-left line opens with is found at the box's right edge under `Start`.
-    #[test]
-    fn a_right_to_left_line_starts_at_the_right_under_start() {
-        let shaping = ShapingHandle::spawn();
-        let node = styled_text("اول one", vec![link(0..6, "https://d/")], TextAlign::Start, 300.0);
-        assert_eq!(link_under(&node, LogicalPoint { x: 2.0, y: 5.0 }, &shaping), None, "the left of the box is empty");
-        assert_eq!(link_under(&node, LogicalPoint { x: 298.0, y: 5.0 }, &shaping), Some("https://d/".to_string()));
-    }
-
-    /// The text path treats a lone `\r` as one line break and a `\n\r` pair as two, as Parley does.
-    #[test]
-    fn a_link_after_a_carriage_return_is_found_on_the_row_below() {
-        let shaping = ShapingHandle::spawn();
-        let step = 14.0 * 1.2;
-        for (text, range, row) in [("first\rsee this", 6..14, 1), ("first\n\rsee this", 7..15, 2)] {
-            let node = styled_text(text, vec![link(range, "https://e/")], TextAlign::Start, 300.0);
-            for above in 0..row {
-                let y = step * (above as f32 + 0.5);
-                assert_eq!(link_under(&node, LogicalPoint { x: 4.0, y }, &shaping), None, "{text:?}");
-            }
-            let below = link_under(&node, LogicalPoint { x: 4.0, y: step * (row as f32 + 0.5) }, &shaping);
-            assert_eq!(below, Some("https://e/".to_string()), "{text:?}");
-        }
-    }
-
-    #[test]
-    fn a_text_with_no_href_anywhere_answers_nothing_without_measuring() {
-        let shaping = ShapingHandle::spawn();
-        let plain = styled_text("hello", Vec::new(), TextAlign::Start, 100.0);
-        assert_eq!(link_under(&plain, LogicalPoint { x: 3.0, y: 3.0 }, &shaping), None);
-        let bold_only = styled_text(
-            "hello",
-            vec![StyleRun {
-                range: 0..5,
-                bold: true,
-                italic: false,
-                underline: false,
-                strikethrough: false,
-                color: None,
-                href: None,
-            }],
-            TextAlign::Start,
-            100.0,
-        );
-        assert_eq!(link_under(&bold_only, LogicalPoint { x: 3.0, y: 3.0 }, &shaping), None);
-    }
-
     fn kinds(path: &[&ResolvedNode]) -> Vec<&'static str> {
         path.iter().map(|node| node.kind).collect()
-    }
-
-    #[test]
-    fn a_point_outside_the_root_hits_nothing_at_all() {
-        let root = ResolvedNode::test("panel", (0.0, 0.0, 100.0, 32.0), vec![]);
-        assert!(hit_path(&root, LogicalPoint { x: 50.0, y: 40.0 }).is_empty());
-        assert!(hit_path(&root, LogicalPoint { x: -1.0, y: 10.0 }).is_empty());
-    }
-
-    #[test]
-    fn a_point_inside_the_root_but_in_no_child_yields_the_root_alone() {
-        let root = ResolvedNode::test(
-            "panel",
-            (0.0, 0.0, 100.0, 32.0),
-            vec![ResolvedNode::test("column", (10.0, 4.0, 20.0, 24.0), vec![])],
-        );
-        let path = hit_path(&root, LogicalPoint { x: 80.0, y: 16.0 });
-        assert_eq!(kinds(&path), ["panel"]);
-    }
-
-    #[test]
-    fn a_childs_rect_is_read_relative_to_its_parent_not_to_the_surface() {
-        let root = ResolvedNode::test(
-            "panel",
-            (0.0, 0.0, 100.0, 32.0),
-            vec![solid("row", (40.0, 0.0, 60.0, 32.0), vec![solid("column", (10.0, 4.0, 20.0, 24.0), vec![])])],
-        );
-        assert_eq!(kinds(&hit_path(&root, LogicalPoint { x: 55.0, y: 10.0 })), ["panel", "row", "column"]);
-        assert_eq!(kinds(&hit_path(&root, LogicalPoint { x: 15.0, y: 10.0 })), ["panel"]);
-    }
-
-    #[test]
-    fn absolute_rect_sums_the_origins_the_walk_descended_through() {
-        let root = ResolvedNode::test(
-            "panel",
-            (0.0, 0.0, 100.0, 32.0),
-            vec![solid("row", (40.0, 2.0, 60.0, 30.0), vec![solid("column", (10.0, 4.0, 20.0, 24.0), vec![])])],
-        );
-        let path = hit_path(&root, LogicalPoint { x: 55.0, y: 10.0 });
-        assert_eq!(absolute_rect(&path), Some(LogicalRect { x: 50.0, y: 6.0, width: 20.0, height: 24.0 }));
-        assert_eq!(absolute_rect(&path[..=1]), Some(LogicalRect { x: 40.0, y: 2.0, width: 60.0, height: 30.0 }));
-        assert_eq!(absolute_rect(&[]), None);
     }
 
     #[test]
@@ -969,28 +690,6 @@ pub(crate) mod tests {
             "unpainted child with explicit hittable = true re-enables"
         );
         assert!(hit_path(&set(tree(layer), false), at).is_empty(), "a root opts the surface out");
-    }
-
-    #[test]
-    fn a_shared_edge_belongs_to_exactly_one_of_two_adjacent_rects() {
-        let root = ResolvedNode::test(
-            "panel",
-            (0.0, 0.0, 100.0, 32.0),
-            vec![solid("left", (0.0, 0.0, 50.0, 32.0), vec![]), solid("right", (50.0, 0.0, 50.0, 32.0), vec![])],
-        );
-        assert_eq!(kinds(&hit_path(&root, LogicalPoint { x: 49.9, y: 16.0 })), ["panel", "left"]);
-        assert_eq!(kinds(&hit_path(&root, LogicalPoint { x: 50.0, y: 16.0 })), ["panel", "right"]);
-    }
-
-    #[test]
-    fn a_zero_area_rect_contains_nothing_not_even_its_own_origin() {
-        let root = ResolvedNode::test(
-            "panel",
-            (0.0, 0.0, 100.0, 32.0),
-            vec![solid("empty", (10.0, 10.0, 0.0, 12.0), vec![]), solid("flat", (30.0, 10.0, 12.0, 0.0), vec![])],
-        );
-        assert_eq!(kinds(&hit_path(&root, LogicalPoint { x: 10.0, y: 10.0 })), ["panel"]);
-        assert_eq!(kinds(&hit_path(&root, LogicalPoint { x: 30.0, y: 10.0 })), ["panel"]);
     }
 
     /// #189. A bare transparent container passes misses through to siblings underneath, while

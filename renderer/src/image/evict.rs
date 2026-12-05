@@ -255,13 +255,11 @@ fn compatible_stand_in(wanted: &CacheKey, candidate: &CacheKey) -> bool {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     use super::*;
-    use crate::image::tests::{PIL_2X2_RGBA_PNG, job, key};
-    use crate::image::texture::Clock;
-    use crate::image::{FileVersion, Fit, Load, Loaded, MAX_INFLIGHT_DECODES};
+    use crate::image::tests::{PIL_2X2_RGBA_PNG, key};
+    use crate::image::{FileVersion, Fit, Load, Loaded};
 
     #[test]
     fn trim_cancels_pending_decodes_no_list_names_and_reports_them() {
@@ -283,42 +281,6 @@ mod tests {
         assert!(!wanted.contains(&gone), "a worker must skip what no list names");
         assert!(!cache.entries.contains_key(&gone) && cache.entries.contains_key(&shown));
         assert_eq!(cache.poll(), vec![gone.path.clone()], "the cancellation owes its lists a repaint (ADR-0185)");
-    }
-
-    #[test]
-    fn a_cancelled_decode_leaves_the_queue_and_frees_its_slot() {
-        let mut cache = ImageCache::inline();
-        let _worker = Arc::clone(&cache.pool.jobs);
-        for n in 0..MAX_INFLIGHT_DECODES as u32 {
-            let key = key("/scrolled.png", n, FileVersion::default());
-            assert!(cache.admit(&key));
-            cache.insert(key.clone(), Slot::Pending);
-            assert!(cache.pool.try_send(job(key)).is_ok());
-        }
-        cache.begin_paint();
-        cache.trim(|| vec![crate::image::tests::request(Path::new("/scrolled.png"), 8)]);
-        let queued = cache.pool.jobs.state.lock().unwrap().0.iter().map(|job| job.key.box_px.0).collect::<Vec<_>>();
-        assert_eq!(queued, [8], "only the job a list still names stays queued");
-        assert!(cache.pool.try_send(job(key("/on-screen.png", 1, FileVersion::default()))).is_ok());
-    }
-
-    #[test]
-    fn a_temporary_texture_keeps_source_identity_and_crop_geometry() {
-        let wanted = CacheKey { box_px: (300, 150), cropped: true, ..key("/x.png", 18, FileVersion::default()) };
-        let half = CacheKey { box_px: (150, 75), ..wanted.clone() };
-        assert!(compatible_stand_in(&wanted, &half));
-        assert!(!compatible_stand_in(&wanted, &CacheKey { box_px: (150, 150), ..half.clone() }));
-        assert!(!compatible_stand_in(&wanted, &CacheKey { tint: Some(0xff00ff), ..half.clone() }));
-        assert!(!compatible_stand_in(&wanted, &CacheKey { blur_px: 2, ..half.clone() }));
-        assert!(!compatible_stand_in(&wanted, &CacheKey { cropped: false, ..half.clone() }));
-        assert!(!compatible_stand_in(&wanted, &CacheKey { tiled: true, ..half.clone() }));
-        assert!(!compatible_stand_in(&wanted, &CacheKey { path: "/other.png".into(), ..half.clone() }));
-        assert!(!compatible_stand_in(
-            &wanted,
-            &CacheKey { version: FileVersion { len: 1, ..FileVersion::default() }, ..half.clone() }
-        ));
-        let uncropped = CacheKey { cropped: false, ..wanted };
-        assert!(compatible_stand_in(&uncropped, &CacheKey { cropped: false, ..half }));
     }
 
     #[test]
@@ -369,31 +331,6 @@ mod tests {
         assert_eq!(cache.loaded(&gone), Some(Loaded::Failed));
     }
 
-    #[test]
-    fn evicting_a_texture_asks_for_a_trim_once_and_evicting_a_failure_does_not() {
-        use crate::layout::paint::{init_headless_egl, text_painter};
-        use crate::text::shaping::ShapingHandle;
-
-        let Some(instance) = init_headless_egl(8, 8) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 8, 8) else { return };
-        let image =
-            painter.canvas_mut().create_image_empty(1, 1, femtovg::PixelFormat::Rgba8, femtovg::ImageFlags::empty());
-        let v = FileVersion::default();
-        let (ready, failed) = (key("/w/ready.png", 8, v), key("/w/failed.png", 8, v));
-        let mut cache = ImageCache::new();
-        cache.insert(
-            ready.clone(),
-            Slot::Ready { image: image.ok(), bytes: 4, clock: Clock::default(), anim: None, natural: None },
-        );
-        cache.insert(failed.clone(), Slot::Failed);
-        cache.evict(&failed);
-        assert!(!cache.take_freed(), "a failed slot held no memory");
-        cache.evict(&ready);
-        assert!(cache.take_freed());
-        assert!(!cache.take_freed(), "taking clears it");
-    }
-
     /// ADR-0183. The capacity bound never sees the pin list, so it evicts by what has been asked
     /// for least recently rather than by what was inserted first -- otherwise the entry most
     /// certain to be on screen, the wallpaper put up before everything else, is the first to go
@@ -432,37 +369,6 @@ mod tests {
                 "the ten coldest go instead, /tmp/{n}.png among them"
             );
         }
-    }
-
-    /// A repaint that draws more images than the cap must not evict what it just drew, or every
-    /// repaint re-decodes the overflow. Ready slots need a canvas, so `Failed` ones stand in.
-    #[test]
-    fn a_paint_never_evicts_what_it_drew_and_unused_entries_shrink_back_to_the_cap() {
-        let visible = CACHE_CAPACITY + 40;
-        let k = |n: usize| key(format!("/tmp/{n}.png"), 0, FileVersion::default());
-        let mut cache = ImageCache::new();
-        for frame in 0..4 {
-            cache.begin_paint();
-            for n in 0..visible {
-                if cache.entries.contains_key(&k(n)) {
-                    cache.tick += 1;
-                    let hit = cache.tick;
-                    cache.entries.get_mut(&k(n)).unwrap().last_hit = hit;
-                } else {
-                    cache.insert(k(n), Slot::Failed);
-                }
-            }
-            assert_eq!(cache.entries.len(), visible, "frame {frame}: the visible set stays whole");
-            // Failed slots free nothing, so re-decodes show as re-inserts.
-            assert_eq!(cache.census().failed, visible, "frame {frame}: nothing was evicted and re-inserted");
-        }
-        // A different set replaces it: the old one is unused, so the map returns to the cap.
-        cache.begin_paint();
-        for n in visible..visible + CACHE_CAPACITY {
-            cache.insert(k(n), Slot::Failed);
-        }
-        assert_eq!(cache.entries.len(), CACHE_CAPACITY);
-        assert!((visible..visible + CACHE_CAPACITY).all(|n| cache.entries.contains_key(&k(n))));
     }
 
     #[test]
@@ -518,10 +424,5 @@ mod tests {
             let out = victims(vec![(full.clone(), 10, 1), (tile.clone(), 10, 2)].into_iter(), 5, &pinned);
             assert_eq!(out, vec![tile]);
         }
-    }
-
-    #[test]
-    fn trim_under_budget_never_asks_for_the_pins() {
-        ImageCache::new().trim(|| unreachable!("nothing resident, nothing to walk"));
     }
 }

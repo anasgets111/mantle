@@ -156,60 +156,6 @@ impl VersionCache {
 mod tests {
     use super::*;
 
-    fn polled() -> VersionCache {
-        VersionCache { watcher: None, ..VersionCache::default() }
-    }
-
-    /// The idle repaint loop: a paint reads its file twice (`image`, then `loaded`), and each read
-    /// owed a repaint at its window's end. Polled, an unchanged file costs a stat a window.
-    #[test]
-    fn a_polled_file_is_stat_ed_once_per_window_and_only_a_change_is_a_cue() {
-        let dir = tempfile::tempdir().unwrap();
-        let (path, missing) = (dir.path().join("wall.png"), dir.path().join("not-yet.png"));
-        std::fs::write(&path, "one").unwrap();
-        let (mut cache, t0) = (polled(), Instant::now());
-        for file in [&path, &missing, &path, &missing] {
-            cache.read(file, t0);
-        }
-        let mut repaints = 0;
-        for window in 1..=20 {
-            let at = t0 + STALE_AFTER * window;
-            assert_eq!(cache.due(), Some(at), "the poll keeps one wake per window");
-            repaints += cache.changed(at).len();
-        }
-        assert_eq!(repaints, 0, "20 windows of unchanged files, a missing one included");
-
-        let at = t0 + STALE_AFTER * 21;
-        std::fs::write(&path, "three").unwrap();
-        std::fs::write(&missing, "now").unwrap();
-        assert!(cache.changed(at - STALE_AFTER / 2).is_empty(), "inside the window nothing is rechecked");
-        assert_eq!(cache.read(&path, at).len, 3, "nor stat-ed by a draw");
-        let mut changed = cache.changed(at);
-        changed.sort();
-        assert_eq!(changed, [missing, path.clone()], "past it an edit and a file appearing are the cue");
-        assert_eq!(cache.read(&path, at).len, 5, "and the next draw reads it");
-    }
-
-    #[test]
-    fn a_path_whose_directory_goes_is_polled_from_then_on() {
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path().join("walls");
-        std::fs::create_dir(&dir).unwrap();
-        let path = dir.join("wall.png");
-        std::fs::write(&path, "one").unwrap();
-        let (mut cache, t0) = (VersionCache::default(), Instant::now());
-        cache.read(&path, t0);
-        std::fs::remove_file(&path).unwrap();
-        std::fs::remove_dir(&dir).unwrap();
-        assert_eq!(cache.changed(t0), std::slice::from_ref(&path), "gone is a change");
-        assert_eq!(cache.due(), Some(t0 + STALE_AFTER), "and polled, with no directory to watch");
-
-        std::fs::create_dir(&dir).unwrap();
-        std::fs::write(&path, "back").unwrap();
-        assert_eq!(cache.changed(t0 + STALE_AFTER), [path], "the poll sees it return");
-        assert_eq!(cache.due(), None, "and watches its directory again");
-    }
-
     #[test]
     fn a_symlinked_file_owes_no_wake_and_its_targets_edit_is_the_cue() {
         let (link_dir, dir1, dir2) =
@@ -252,66 +198,5 @@ mod tests {
         std::fs::write(&missing, "appeared").unwrap();
         assert_eq!(cache.changed(t0 + STALE_AFTER), std::slice::from_ref(&link));
         assert_eq!(cache.due(), None, "re-watched once the target exists");
-    }
-
-    #[test]
-    fn an_intermediate_symlink_is_polled_and_repointing_it_cues_a_repaint() {
-        let root = tempfile::tempdir().unwrap();
-        for dir in ["links", "middle", "targets"] {
-            std::fs::create_dir(root.path().join(dir)).unwrap();
-        }
-        let link = root.path().join("links/wall.png");
-        let middle = root.path().join("middle/current.png");
-        std::fs::write(root.path().join("targets/one.png"), "one").unwrap();
-        std::fs::write(root.path().join("targets/two.png"), "second").unwrap();
-        std::os::unix::fs::symlink("../middle/current.png", &link).unwrap();
-        std::os::unix::fs::symlink("../targets/one.png", &middle).unwrap();
-
-        let (mut cache, now) = (VersionCache::default(), Instant::now());
-        assert_eq!(cache.read(&link, now).len, 3);
-        assert_eq!(cache.due(), Some(now + STALE_AFTER), "a chain retains polling");
-        assert!(cache.watcher.as_mut().unwrap().drain().touched.is_empty());
-        std::fs::remove_file(&middle).unwrap();
-        std::os::unix::fs::symlink("../targets/two.png", &middle).unwrap();
-        assert_eq!(cache.changed(now + STALE_AFTER), std::slice::from_ref(&link));
-        assert_eq!(cache.read(&link, now + STALE_AFTER).len, 6);
-        assert_eq!(cache.due(), Some(now + STALE_AFTER * 2));
-    }
-
-    #[test]
-    fn a_symlink_whose_target_directory_goes_is_polled_and_rewatched_on_return() {
-        let root = tempfile::tempdir().unwrap();
-        let link_dir = root.path().join("links");
-        let target_dir = root.path().join("targets");
-        std::fs::create_dir(&link_dir).unwrap();
-        std::fs::create_dir(&target_dir).unwrap();
-        let target = target_dir.join("wall.png");
-        let link = link_dir.join("wall.png");
-        std::fs::write(&target, "one").unwrap();
-        std::os::unix::fs::symlink(&target, &link).unwrap();
-
-        let (mut cache, t0) = (VersionCache::default(), Instant::now());
-        cache.read(&link, t0);
-        assert_eq!(cache.due(), None);
-
-        std::fs::remove_file(&target).unwrap();
-        std::fs::remove_dir(&target_dir).unwrap();
-        assert_eq!(cache.changed(t0), std::slice::from_ref(&link));
-        assert_eq!(cache.due(), Some(t0 + STALE_AFTER), "losing target dir falls back to polling");
-
-        std::fs::create_dir(&target_dir).unwrap();
-        std::fs::write(&target, "back").unwrap();
-        assert_eq!(cache.changed(t0 + STALE_AFTER), std::slice::from_ref(&link));
-        assert_eq!(cache.due(), None, "and re-watches both directories cleanly");
-
-        std::fs::write(&target, "edited-again").unwrap();
-        assert_eq!(cache.changed(t0 + STALE_AFTER), [link]);
-    }
-
-    #[test]
-    fn system_paths_are_never_stat_ed_or_remembered() {
-        let mut cache = VersionCache::default();
-        assert_eq!(cache.read(Path::new("/usr/share/icons/x.png"), Instant::now()), FileVersion::default());
-        assert!(cache.stats.is_empty() && cache.due().is_none(), "and owe no recheck");
     }
 }

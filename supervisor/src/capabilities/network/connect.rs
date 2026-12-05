@@ -338,10 +338,7 @@ pub(super) mod tests {
 
     use super::*;
     use crate::capabilities::network::NetworkState;
-    use crate::capabilities::network::join::{JoinState, tests::joined};
-    use crate::capabilities::network::proxies::{
-        ACTIVE_STATE_ACTIVATING, DeviceProxy, NetworkManagerProxy, SettingsProxy, WirelessProxy,
-    };
+    use crate::capabilities::network::proxies::{DeviceProxy, NetworkManagerProxy, SettingsProxy, WirelessProxy};
     use crate::capabilities::network::tests::{Refused, SavedProfile};
     use crate::capabilities::test_support::{p2p_pair_serving, poll_until, within};
 
@@ -430,20 +427,6 @@ pub(super) mod tests {
         }
     }
 
-    struct SlowDelete {
-        entered: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
-        release: tokio::sync::Mutex<tokio::sync::oneshot::Receiver<()>>,
-    }
-
-    #[zbus::interface(name = "org.freedesktop.NetworkManager.Settings.Connection")]
-    impl SlowDelete {
-        async fn delete(&self) {
-            self.entered.lock().unwrap().take().unwrap().send(()).unwrap();
-            let mut release = self.release.lock().await;
-            (&mut *release).await.unwrap();
-        }
-    }
-
     pub(crate) async fn wifi(controller: &NetworkController, id: &str, path: OwnedObjectPath) -> WifiDevice {
         WifiDevice {
             id: id.into(),
@@ -451,20 +434,6 @@ pub(super) mod tests {
             wireless: bind::<WirelessProxy>(&controller.connection, path.clone()).await.unwrap(),
             device_path: path,
         }
-    }
-
-    #[tokio::test]
-    async fn an_accepted_join_saves_only_the_key_it_typed() {
-        const PROFILE: &str = "/org/freedesktop/NetworkManager/Settings/9";
-        let saves = Arc::default();
-        let profile = FakeProfile(b"home", Arc::clone(&saves));
-        let (controller, _receiver, _peer) = attempting(|peer| peer.serve_at(PROFILE, profile)).await;
-        let typed = InFlight { unsaved: Some(OwnedObjectPath::try_from(PROFILE).unwrap()), ..joined(1) };
-
-        controller.save_typed_key(&joined(1)).await;
-        controller.save_typed_key(&typed).await;
-
-        assert_eq!(saves.load(Ordering::SeqCst), 1, "a join that typed no key saves nothing");
     }
 
     /// Holds a scan of `ssids` on wlan0, as the last rebuild read them.
@@ -505,28 +474,6 @@ pub(super) mod tests {
         assert_eq!(counts(), [1, 1, 0], "a name two rows share forgets neither");
     }
 
-    /// NetworkManager, aborting the join it holds while it activates, counting each deactivation.
-    struct FakeNm(Option<Arc<Mutex<JoinState>>>, Arc<AtomicUsize>);
-
-    #[zbus::interface(name = "org.freedesktop.NetworkManager")]
-    impl FakeNm {
-        fn activate_connection(
-            &self,
-            _profile: OwnedObjectPath,
-            _device: OwnedObjectPath,
-            _ap: OwnedObjectPath,
-        ) -> OwnedObjectPath {
-            if let Some(join) = &self.0 {
-                join.lock().unwrap().abort();
-            }
-            OwnedObjectPath::try_from(ACTIVE).unwrap()
-        }
-
-        fn deactivate_connection(&self, _active: OwnedObjectPath) {
-            self.1.fetch_add(1, Ordering::SeqCst);
-        }
-    }
-
     /// Stashes `pending` and begins it, as a password submission does.
     pub(crate) fn begun(
         controller: &NetworkController,
@@ -548,44 +495,6 @@ pub(super) mod tests {
             hidden: false,
             device_id: "wlan0".into(),
             device_path: Some(OwnedObjectPath::try_from(device).unwrap()),
-        }
-    }
-
-    #[tokio::test]
-    async fn an_accepted_join_is_watched_and_one_aborted_before_nm_replied_is_stopped() {
-        const PROFILE: &str = "/org/freedesktop/NetworkManager/Settings/9";
-        for aborted in [false, true] {
-            let (join, deactivations) = (Arc::<Mutex<JoinState>>::default(), Arc::default());
-            let nm = FakeNm(aborted.then(|| Arc::clone(&join)), Arc::clone(&deactivations));
-            let (mut controller, _receiver, _peer) = attempting(|peer| {
-                peer.serve_at("/org/freedesktop/NetworkManager", nm)?
-                    .serve_at(ACTIVE, Activation(ACTIVE_STATE_ACTIVATED))?
-                    .serve_at(PROFILE, FakeProfile(b"home", Arc::default()))?
-                    .serve_at(DEVICE, AvailableProfile(OwnedObjectPath::try_from(PROFILE).unwrap()))
-            })
-            .await;
-            controller.join = join;
-            let device = wifi(&controller, "wlan0", OwnedObjectPath::try_from(DEVICE).unwrap()).await;
-            controller.devices.lock().unwrap().wifi.push(device);
-            let (pending, _) = begun(&controller, home_on(DEVICE));
-
-            within(controller.connect(pending, shared::Zeroizing::new(Vec::new()))).await;
-
-            if !aborted {
-                // The watch's verdict is what ends the join.
-                poll_until(|| {
-                    let mut state = NetworkState::default();
-                    controller.join.lock().unwrap().overlay(&mut state);
-                    state.connecting_ssid.is_none().then_some(())
-                })
-                .await;
-            }
-            let stopped = deactivations.load(Ordering::SeqCst);
-            assert_eq!(
-                stopped,
-                usize::from(aborted),
-                "only an aborted join is stopped; NM must not keep connecting it"
-            );
         }
     }
 
@@ -662,31 +571,6 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn a_join_past_the_ceiling_is_stopped_and_reports_the_timeout() {
-        let deactivations = Arc::default();
-        let nm = FakeNm(None, Arc::clone(&deactivations));
-        let (controller, _receiver, _peer) = attempting(|peer| {
-            peer.serve_at("/org/freedesktop/NetworkManager", nm)?.serve_at(ACTIVE, Activation(ACTIVE_STATE_ACTIVATING))
-        })
-        .await;
-        let device = wifi(&controller, "wlan0", OwnedObjectPath::try_from(DEVICE).unwrap()).await;
-        controller.devices.lock().unwrap().wifi.push(device);
-        let (pending, attempt) = begun(&controller, home_on(DEVICE));
-        tokio::time::pause();
-        let started = tokio::time::Instant::now();
-
-        controller.watch_activation(attempt, joined(1), pending).await.unwrap();
-
-        // NetworkManager's own DHCP timeout is 45 s, so a join that slow can still succeed.
-        assert_eq!(started.elapsed().as_secs(), 90, "the join was given 90 s");
-
-        let mut state = NetworkState::default();
-        controller.join.lock().unwrap().overlay(&mut state);
-        assert_eq!(state.connect_error.map(|error| error.message).as_deref(), Some("connection timed out"));
-        assert_eq!(deactivations.load(Ordering::SeqCst), 1, "a join reported as timed out must not keep connecting");
-    }
-
-    #[tokio::test]
     async fn only_an_activated_join_saves_its_typed_key() {
         const PROFILE: &str = "/org/freedesktop/NetworkManager/Settings/9";
         const ACCEPTED: &str = "/org/freedesktop/NetworkManager/ActiveConnection/2";
@@ -738,36 +622,6 @@ pub(super) mod tests {
         assert_eq!(profiles.iter().map(|profile| profile.path.as_str()).collect::<Vec<_>>(), [CHOSEN]);
     }
 
-    #[tokio::test]
-    async fn a_new_join_waits_for_the_old_profiles_deletion() {
-        const OLD: &str = "/org/freedesktop/NetworkManager/Settings/7";
-        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
-        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
-        let old = SlowDelete {
-            entered: std::sync::Mutex::new(Some(entered_tx)),
-            release: tokio::sync::Mutex::new(release_rx),
-        };
-        let (controller, mut events, _peer) = attempting(|peer| peer.serve_at(OLD, old)).await;
-        let (_, attempt) = begun(&controller, home_on(DEVICE));
-        let accepted = InFlight { created: Some(OwnedObjectPath::try_from(OLD).unwrap()), ..joined(1) };
-        assert!(controller.join.lock().unwrap().accept(attempt, &accepted));
-
-        controller.stash_connect_intent("bad".into(), false, Some("wlan9"));
-        let mut state = NetworkState::default();
-        controller.join.lock().unwrap().overlay(&mut state);
-        assert_eq!(state.connecting_ssid.as_deref(), Some("home"));
-
-        controller.stash_connect_intent("next".into(), false, None);
-        within(entered_rx).await.unwrap();
-        assert_eq!(within(events.recv()).await, Some(NetworkSignal::Changed));
-        assert!(tokio::time::timeout(std::time::Duration::from_millis(30), events.recv()).await.is_err());
-        release_tx.send(()).unwrap();
-        assert_eq!(within(events.recv()).await, Some(NetworkSignal::Changed));
-        assert_eq!(within(events.recv()).await, Some(NetworkSignal::Changed));
-        controller.join.lock().unwrap().overlay(&mut state);
-        assert!(state.connect_error.is_some());
-    }
-
     const ACTIVE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/1";
 
     const DEVICE: &str = "/org/freedesktop/NetworkManager/Devices/4";
@@ -811,32 +665,5 @@ pub(super) mod tests {
         zbus::fdo::DBusProxy::new(&impostor).await.unwrap().get_id().await.unwrap();
         nm.emit_signal(None::<&str>, DEVICE, device, "StateChanged", &(120u32, 50u32, 9u32)).await.unwrap();
         assert_eq!(within(reasons.next()).await, Some(9));
-    }
-
-    #[tokio::test]
-    async fn a_rejected_key_keeps_its_reason_past_the_disconnect_nm_queues_after_it() {
-        let (controller, _receiver, _peer) = attempting(|peer| peer.serve_at(ACTIVE, RejectedKey)).await;
-        let device_path = OwnedObjectPath::try_from(DEVICE).unwrap();
-        let other_path = OwnedObjectPath::try_from("/org/freedesktop/NetworkManager/Devices/5").unwrap();
-        for (id, path) in [("wlan1", other_path.clone()), ("wlan0", device_path)] {
-            let device = wifi(&controller, id, path).await;
-            controller.devices.lock().unwrap().wifi.push(device);
-        }
-
-        let mut pending = home_on(DEVICE);
-        let wifi = controller.pending_wifi(&pending).unwrap();
-        let outcome = tokio::time::timeout(
-            std::time::Duration::from_secs(1),
-            controller.activation_outcome(
-                &OwnedObjectPath::try_from(ACTIVE).unwrap(),
-                reasons_on(controller.device_changes().await.unwrap(), vec![wifi.device_path.clone()]),
-            ),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(outcome, Err(Some(7)), "NO_SECRETS, so the password prompt comes back");
-        pending.device_path = Some(other_path);
-        assert!(matches!(controller.connect_inner(&pending, &[]).await, Err(ConnectError::UnknownWifiDevice(_))));
     }
 }

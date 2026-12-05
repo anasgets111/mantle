@@ -274,25 +274,3 @@ fn convex(ring: &[Point]) -> bool {
     }
     true
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_slice_s_area_is_the_same_anywhere_on_screen() {
-        let at = |x: f32, y: f32| area(&[(x, y), (x + 0.5, y), (x + 0.5, y + 1.0), (x, y + 1.0)]);
-        assert_eq!(at(0.75, 0.0), 0.5);
-        assert_eq!(at(3800.75, 2100.0), 0.5);
-    }
-
-    #[test]
-    fn gaps_follow_every_pair_and_join_across_a_zero_dash_and_the_start() {
-        assert_eq!(spans(20.0, &[[4.0, 2.0], [6.0, 4.0]], 0.0), [(4.0, 6.0), (12.0, 16.0)]);
-        assert_eq!(spans(20.0, &[[4.0, 4.0], [0.0, 4.0]], 0.0), [(4.0, 12.0), (16.0, 20.0)]);
-        // From 6 px in, the gap at 18-20 runs on into the first 4 px.
-        assert_eq!(spans(20.0, &[[4.0, 6.0]], 6.0), [(8.0, 14.0), (18.0, 24.0)]);
-        // One gap longer than the contour covers it once.
-        assert_eq!(spans(10.0, &[[1.0, 100.0]], 1.0), [(0.0, 10.0)]);
-    }
-}

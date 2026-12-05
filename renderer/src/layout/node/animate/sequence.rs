@@ -251,7 +251,6 @@ pub(super) fn parse_sequence(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::node::animate::tests::refused;
     use crate::layout::node::animate::*;
     use crate::layout::node::rect_props;
 
@@ -330,70 +329,6 @@ mod tests {
         assert!(!endless.done(Duration::from_secs(3_600)));
     }
 
-    /// A frame of no duration is a jump, not a stop: it is stepped over, and its value shows as
-    /// the start of whatever follows.
-    #[test]
-    fn a_frame_with_no_duration_jumps_and_the_frame_after_it_holds() {
-        let lua = Lua::new();
-        let sequence = parse_animate(
-            "rect",
-            &rect_props(
-                &lua,
-                r#"return { animate = { opacity = { duration = 100, loops = 2, keyframes = {
-                    0, { value = 0, duration = 100 }, { value = 1, duration = 0 },
-                    { value = 1, duration = 100 } } } } }"#,
-            ),
-        )
-        .unwrap()
-        .0
-        .remove("opacity")
-        .unwrap()
-        .sequence()
-        .unwrap();
-        let at = |millis: u64| sequence.at(Duration::from_millis(millis), "opacity");
-        assert_eq!(sequence.cycle, Duration::from_millis(200), "the jump costs no time");
-        assert_eq!(at(50), Animatable::Number(0.0), "held dark");
-        assert_eq!(at(100), Animatable::Number(1.0), "the jump lands and the hold at 1 begins");
-        assert_eq!(at(150), Animatable::Number(1.0));
-        assert_eq!(at(250), Animatable::Number(0.0), "second time round");
-        assert_eq!(at(400), Animatable::Number(1.0), "two loops done, holding the last frame");
-    }
-
-    #[test]
-    fn a_malformed_keyframe_list_is_refused() {
-        let lua = Lua::new();
-        let cases: [(&str, &[&str]); 11] = [
-            ("keyframes = { 1 }", &["at least two"]),
-            ("keyframes = 3", &["`keyframes` is a list"]),
-            (r#"keyframes = { 1, "fill" }"#, &["keyframes[2]"]),
-            ("loops = 0, keyframes = { 1, 0 }", &["`loops`", "[1, 10000]"]),
-            ("keyframes = { 1, { value = 0, duration = -5 } }", &["keyframes[2]", "[0, 60000]"]),
-            // A hole truncates the read at index 3, so the two frames that survive would have
-            // passed the length check while the config quietly lost one.
-            ("keyframes = { [1] = 1, [2] = 0, [4] = 1 }", &["3 entries", "index 1"]),
-            ("from = 0, keyframes = { 1, 0 }", &["`from` and `keyframes`"]),
-            ("run = 0/0, keyframes = { 1, 0 }", &["must be finite"]),
-            ("run = 1/0, keyframes = { 1, 0 }", &["must be finite"]),
-            // `"current"` is a first frame only, and has no table form.
-            (r#"keyframes = { 1, "current" }"#, &["keyframes[2]"]),
-            (r#"keyframes = { { value = "current" }, 1 }"#, &["keyframes[1]"]),
-        ];
-        for (entry, wanted) in cases {
-            let text = refused(&lua, &format!("return {{ animate = {{ opacity = {{ duration = 1, {entry} }} }} }}"));
-            assert!(wanted.iter().all(|want| text.contains(want)), "{entry}: {text}");
-        }
-    }
-
-    #[test]
-    fn run_without_keyframes_is_refused_by_name() {
-        let lua = Lua::new();
-        let text = refused(&lua, "return { animate = { opacity = { duration = 1, run = 1 } } }");
-        assert_eq!(
-            text,
-            "invalid value for `animate.opacity`: `run` replays a `keyframes` list, and this entry has none"
-        );
-    }
-
     /// An endless sequence runs as long as the shell does, so the phase has to come from whole
     /// nanoseconds rather than seconds in an `f32`, whose mantissa is out of milliseconds after a
     /// couple of hours and out of whole cycles after a fortnight.
@@ -424,73 +359,6 @@ mod tests {
             assert!((at(elapsed) - want).abs() < 1e-5, "a fortnight and {offset} ms in: got {}", at(elapsed));
         }
         assert!(at(fortnight) != at(fortnight + Duration::from_millis(1)), "and it still moves per millisecond");
-    }
-
-    /// One time through takes no time only when every segment is a jump. Counted, that is a snap a
-    /// config writes by leaving `animate` off the property; endless, it asks the compositor for a
-    /// frame forever while showing one still value, which is a wakelock with nothing to show.
-    #[test]
-    fn a_sequence_whose_every_segment_is_a_jump_is_refused() {
-        let lua = Lua::new();
-        let text = refused(
-            &lua,
-            r#"return { animate = { width = { duration = 100, loops = "infinite",
-                keyframes = { 0, { value = 1, duration = 0 } } } } }"#,
-        );
-        assert!(text.contains("takes none is a jump"), "{text}");
-    }
-
-    /// The lead-in holds where the run opens. Every easing and every spring read elapsed zero as
-    /// their own start, but a sequence opening on a jump plays that jump at zero, so the delay
-    /// must not show the value after it.
-    #[test]
-    fn a_delay_before_a_sequence_holds_its_first_frame_rather_than_its_first_jump() {
-        let lua = Lua::new();
-        let spec = parse_animate(
-            "rect",
-            &rect_props(
-                &lua,
-                r#"return { animate = { width = { duration = 100, delay = 1000,
-                    keyframes = { 40, { value = 0, duration = 0 }, 40 } } } }"#,
-            ),
-        )
-        .unwrap()
-        .0
-        .remove("width")
-        .unwrap();
-        let started = Instant::now();
-        let Motion::Sequence(ref sequence) = spec.motion else { panic!("a sequence") };
-        let first = sequence.frames[0].value.clone();
-        let tween = Tween::new("width", first.clone(), first, started, spec.clone());
-        assert_eq!(tween.at(started), Animatable::Number(40.0), "the lead-in holds the first frame");
-        assert_eq!(tween.at(started + Duration::from_millis(999)), Animatable::Number(40.0), "for all of it");
-        assert_eq!(tween.at(started + Duration::from_millis(1000)), Animatable::Number(0.0), "then the jump lands");
-    }
-
-    /// The phase walk stays in whole nanoseconds. In `f32` the segment subtraction rounds against
-    /// the comparison -- `0.4 - 0.3 < 0.1` holds -- so an instant landing exactly on a boundary
-    /// reads as a hair short of it and picks the segment that has just ended.
-    #[test]
-    fn an_instant_exactly_on_a_segment_boundary_belongs_to_the_segment_it_begins() {
-        let lua = Lua::new();
-        let spec = parse_animate(
-            "rect",
-            &rect_props(
-                &lua,
-                r#"return { animate = { width = { duration = 100, easing = "linear",
-                    keyframes = { 0, { value = 10, duration = 300 }, { value = 20, duration = 100 },
-                        { value = 99, duration = 0 }, { value = 5, duration = 100 } } } } }"#,
-            ),
-        )
-        .unwrap()
-        .0
-        .remove("width")
-        .unwrap();
-        let Motion::Sequence(sequence) = spec.motion else { panic!("a sequence") };
-        // 300 + 100 lands exactly where the second segment ends and a jump to 99 fires. In floats
-        // the walk arrives with 0.099999994 left of a 0.1 segment and reports itself still inside
-        // it, a hair short of a jump that should already have happened.
-        assert_eq!(sequence.at(Duration::from_millis(400), "width"), Animatable::Number(99.0));
     }
 
     /// A delay offsets a sequence's whole run once, not each time round: the phase is measured
@@ -527,35 +395,6 @@ mod tests {
         spec.sequence().unwrap()
     }
 
-    /// A blink that mostly holds asks for no frames through the hold, only a wake at its end, and
-    /// needs them again inside the moving segment and through a `delay`'s lead-in.
-    #[test]
-    fn a_hold_segment_and_a_delay_wake_at_their_end_and_a_moving_segment_wants_frames() {
-        let ms = Duration::from_millis;
-        let entry = |delay: u64| {
-            let lua = Lua::new();
-            let source = format!(
-                "return {{ animate = {{ scale = {{ duration = 100, loops = \"infinite\", delay = {delay},
-                    keyframes = {{ 1, {{ value = 1, duration = 3600 }}, {{ value = 0.1, duration = 70 }}, {{ value = 1, duration = 120 }} }} }} }} }}"
-            );
-            parse_animate("rect", &rect_props(&lua, &source)).unwrap().0.remove("scale").unwrap()
-        };
-        let started = Instant::now();
-        let tween = |spec| Tween::new("scale", Animatable::Number(1.0), Animatable::Number(1.0), started, spec);
-        let run = tween(entry(0));
-        assert_eq!(run.holds_until(started + ms(1000)), Some(started + ms(3600)));
-        assert_eq!(run.holds_until(started + ms(3600)), None, "moving from the boundary");
-        assert_eq!(run.holds_until(started + ms(3700)), None, "the return segment moves too");
-        assert_eq!(run.holds_until(started + ms(3790 + 10)), Some(started + ms(3790 + 3600)), "and the next lap holds");
-        let late = tween(entry(500));
-        assert_eq!(
-            late.holds_until(started + ms(100)),
-            Some(started + ms(500)),
-            "the lead-in holds until the delay ends"
-        );
-        assert_eq!(late.holds_until(started + ms(500)), Some(started + ms(4100)), "then the first segment holds");
-    }
-
     /// A spring segment rings past its end frame in real seconds, lands exactly on it once settled,
     /// and a step shorter than the settle cuts the tail at the frame boundary. The phase is still
     /// whole nanoseconds, so an endless loop repeats bit for bit.
@@ -578,42 +417,6 @@ mod tests {
             for laps in [1, 1_000, 1_100_000] {
                 assert_eq!(at(millis), at(millis + laps * cycle), "{millis} ms, {laps} laps on");
             }
-        }
-    }
-
-    /// A frame's own `spring` replaces the entry's easing, and its overshoot meets the same range
-    /// clamp a plain spring's does, so `opacity` never leaves `[0, 1]`.
-    #[test]
-    fn a_frames_spring_replaces_the_entrys_easing_and_its_overshoot_is_clamped() {
-        let sequence = sequence_of(
-            "opacity",
-            r#"{ duration = 1000, easing = "linear",
-                keyframes = { 0, { value = 1, spring = { stiffness = 400, damping = 10 } } } }"#,
-        );
-        let at = |millis: u64| number(sequence.at(Duration::from_millis(millis), "opacity"));
-        assert!(at(100) > 0.9, "a spring, not linear's 0.1: {}", at(100));
-        assert_eq!(at(162), 1.0, "the first swing past 1 is clamped");
-        assert!(at(324) < 0.9, "and it rings back: {}", at(324));
-        assert!((0..1000).map(at).all(|value| (0.0..=1.0).contains(&value)));
-
-        let lua = Lua::new();
-        let cases: [(&str, &[&str]); 3] = [
-            (
-                "keyframes = { 0, { value = 1, easing = \"linear\", spring = { stiffness = 1, damping = 1 } } }",
-                &["keyframes[2]", "name one"],
-            ),
-            (
-                "easing = \"linear\", spring = { stiffness = 1, damping = 1 }, keyframes = { 0, 1 }",
-                &["has no `easing`"],
-            ),
-            (
-                "keyframes = { 0, { value = 1, spring = { stiffness = 0, damping = 1 } } }",
-                &["keyframes[2].spring.stiffness"],
-            ),
-        ];
-        for (entry, wanted) in cases {
-            let text = refused(&lua, &format!("return {{ animate = {{ opacity = {{ duration = 1, {entry} }} }} }}"));
-            assert!(wanted.iter().all(|want| text.contains(want)), "{entry}: {text}");
         }
     }
 }

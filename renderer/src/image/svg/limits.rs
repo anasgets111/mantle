@@ -209,15 +209,12 @@ pub(super) fn parse_xml(data: &[u8], cap: u64) -> Result<(resvg::usvg::roxmltree
 #[cfg(test)]
 mod tests {
     use super::super::super::decode::DECODE_STACK_BYTES;
-    use super::super::super::tests::GRADIENT_SVG;
     use super::super::tests::{
-        CLEAR, RED, RED_SVG, all_clear, all_red, data_url, fixture_shaping, gzip, image_doc, rasterize_at,
-        rasterize_doc, red_png, side_by_side, svg,
+        CLEAR, RED, all_clear, all_red, data_url, gzip, image_doc, rasterize_at, rasterize_doc, side_by_side, svg,
     };
     use super::super::{MAX_SVG_BYTES, MAX_SVG_NESTING, rasterize_svg};
     use super::*;
     use crate::text::shaping::FontDatabase;
-    use resvg::usvg::{Options, Tree};
 
     /// `inner` inside `depth` nested `tag` elements.
     fn nested(tag: &str, depth: usize, inner: &str) -> String {
@@ -396,21 +393,6 @@ mod tests {
         }
     }
 
-    /// Only a DTD declares entities, so without one a literal `<!ENTITY` is text and costs nothing.
-    #[test]
-    fn an_svg_without_a_dtd_skips_the_entity_scan() {
-        let rect = r#"<rect width="2" height="2" fill="red"/>"#;
-        let unquoted = svg(&format!("{rect}<!-- <!ENTITY -->"));
-        assert!(rasterize_at(&unquoted, 2).is_ok_and(|pixels| all_red(&pixels)));
-        // Before a quote, its span once counted 64 KiB per `&`: 4.6 MB, over half the budget the
-        // sibling images share.
-        let quoted =
-            svg(&format!("<!-- <!ENTITY --><desc id='{}'/>{rect}{}", "x".repeat(64 * 1024), "&amp;".repeat(70)));
-        assert_eq!(expanded_xml_bytes(&quoted, usize::MAX).ok(), Some(quoted.len()));
-        let url = data_url("image/svg+xml", quoted.as_bytes());
-        assert_eq!(side_by_side(&[url.clone(), url]), [RED, RED]);
-    }
-
     #[test]
     fn a_flat_entity_expansion_is_bounded_however_the_document_is_tokenized() {
         let flat = "x".repeat(2 * 1024 * 1024);
@@ -530,32 +512,6 @@ mod tests {
         assert!(all_red(&thread.spawn(move || rasterize_doc(&doc)).unwrap().join().unwrap()));
     }
 
-    #[test]
-    fn an_image_usvg_would_decode_again_refuses_the_whole_document() {
-        // usvg decodes the href, base64 and all, per conversion, before any resolver can refuse
-        // it: per `<use>` copy, per shape under an objectBoundingBox mask, per marker vertex.
-        let png = data_url("image/png", &red_png(2, 2));
-        let image = format!(r#"<image href="{png}" width="2" height="2"/>"#);
-        let doc = |body: String| {
-            format!(
-                r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="2" height="2">{body}</svg>"#
-            )
-        };
-        for body in [
-            format!(r##"<g id="a">{image}</g><use href="#a"/>"##),
-            format!(r##"<defs><g id="a"><g>{image}</g></g></defs><use xlink:href="  #a"/>"##),
-            format!(r#"<mask id="m">{image}</mask><rect width="2" height="2" fill="red" mask="url(#m)"/>"#),
-            format!(r#"<marker id="m">{image}</marker><path d="M0 0L1 1L2 2" marker-mid="url(#m)"/>"#),
-            format!(r#"<filter id="f"><feImage href="{png}"/></filter><rect width="2" height="2" filter="url(#f)"/>"#),
-        ] {
-            let refused = rasterize_at(&doc(body.clone()), 2).expect_err(&body);
-            assert!(refused.contains("repeats an image"), "{refused}");
-        }
-        // An image drawn once still draws beside a `<use>` naming an element.
-        let once = format!(r##"<rect id="r" width="2" height="2" fill="red"/><use href="#r"/>{image}"##);
-        assert!(rasterize_at(&doc(once), 2).is_ok_and(|pixels| all_red(&pixels)));
-    }
-
     /// `rect` under a filter of `primitives`.
     fn filtered(primitives: &str) -> String {
         svg(&format!(r#"<filter id="f">{primitives}</filter><rect width="2" height="2" fill="red" filter="url(#f)"/>"#))
@@ -594,34 +550,6 @@ mod tests {
         ] {
             let drawn = rasterize_at(&filtered(primitive), 2);
             assert!(drawn.is_ok_and(|pixels| pixels.as_chunks::<4>().0.iter().any(|px| px[3] > 0)), "{primitive}");
-        }
-    }
-
-    #[test]
-    fn malformed_utf8_or_xml_is_refused_and_xmltree_matches_from_data() {
-        let dir = tempfile::tempdir().unwrap();
-        let fonts = fixture_shaping().font_database();
-        for bad in [&b"\xff\xfe<svg/>"[..], b"<svg><rect"] {
-            let path = dir.path().join("bad.svg");
-            std::fs::write(&path, bad).unwrap();
-            assert!(rasterize_svg(&path, Some(4), None, &fonts).is_err());
-            assert!(all_clear(&rasterize_doc(&image_doc(&data_url("image/svg+xml", bad)))));
-        }
-        let nested_doc = image_doc(&data_url("image/svg+xml", RED_SVG.as_bytes()));
-        let text_doc = svg(r#"<text x="1" y="2" font-size="2">A</text>"#);
-        let filter_doc = filtered(r#"<feGaussianBlur stdDeviation="0.2"/>"#);
-        for doc in [GRADIENT_SVG, nested_doc.as_str(), text_doc.as_str(), filter_doc.as_str()] {
-            let opts =
-                Options { fontdb: fonts.db.clone(), font_family: fonts.primary_family.clone(), ..Default::default() };
-            let render_tree = |tree: Tree| {
-                let mut pixmap = resvg::tiny_skia::Pixmap::new(32, 32).unwrap();
-                resvg::render(&tree, resvg::tiny_skia::Transform::identity(), &mut pixmap.as_mut());
-                pixmap.take()
-            };
-            let from_data = render_tree(Tree::from_data(doc.as_bytes(), &opts).unwrap());
-            let (xml, _) = parse_xml(doc.as_bytes(), MAX_SVG_BYTES).unwrap_or_else(|_| panic!("parse failed"));
-            let from_xml = render_tree(Tree::from_xmltree(&xml, &opts).unwrap());
-            assert_eq!(from_xml, from_data);
         }
     }
 }

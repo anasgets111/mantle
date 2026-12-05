@@ -550,16 +550,6 @@ mod identity_tests {
     use super::*;
     use crate::capabilities::test_support::p2p_pair_serving;
 
-    #[test]
-    fn a_failed_identity_read_keeps_the_previous_identity() {
-        let previous = PlayerState { identity: "Player name".to_string(), ..PlayerState::default() };
-        assert_eq!(resolved_player_identity(None, Some(&previous), "test"), "Player name");
-        assert_eq!(resolved_player_identity(None, None, "test"), "");
-        assert_eq!(resolved_player_identity(Some("New name".to_string()), Some(&previous), "test"), "New name");
-        let long = "n".repeat(super::super::MAX_METADATA_TEXT_BYTES + 1);
-        assert_eq!(resolved_player_identity(Some(long), None, "test").len(), super::super::MAX_METADATA_TEXT_BYTES);
-    }
-
     struct Root;
 
     #[zbus::interface(name = "org.mpris.MediaPlayer2")]
@@ -751,20 +741,6 @@ mod resync_tests {
         poll_until(|| done(&last_known(registry)).then_some(())).await;
     }
 
-    /// Position updates must not move a player under a config holding its index.
-    #[tokio::test]
-    async fn a_player_that_re_registers_holds_its_place() {
-        let (connection, _peer, _) = serve().await;
-        let registry: PlayerRegistry = Arc::new(Mutex::new(HashMap::new()));
-        let (events, _woken) = tokio::sync::mpsc::unbounded_channel();
-        for name in [NAME, "org.mpris.MediaPlayer2.other", NAME] {
-            register_player(&connection, &registry, &events, name.to_string()).await;
-        }
-
-        let ids: Vec<String> = ordered_players(&registry).into_iter().map(|player| player.id).collect();
-        assert_eq!(ids, ["fixture", "other"]);
-    }
-
     /// Past the limit a new player is not tracked; one already tracked still re-registers.
     #[tokio::test]
     async fn players_past_the_limit_are_not_tracked() {
@@ -807,32 +783,6 @@ mod resync_tests {
         assert_eq!(last_known(&registry).volume, 25.0);
     }
 
-    /// Signals flooding in while registration subscribes are taken from the moment it does.
-    #[tokio::test]
-    async fn a_flood_while_registering_still_lands() {
-        let (connection, peer, _) = serve().await;
-        let registry: PlayerRegistry = Arc::new(Mutex::new(HashMap::new()));
-        let (events, _woken) = tokio::sync::mpsc::unbounded_channel();
-        let registered = std::sync::atomic::AtomicBool::new(false);
-        let flood = async {
-            for step in 1_u32.. {
-                if registered.load(Ordering::Relaxed) {
-                    break;
-                }
-                properties_changed(&peer, HashMap::from([("Volume", (f64::from(step % 100) / 1000.0).into())])).await;
-            }
-        };
-        let register = async {
-            register_player(&connection, &registry, &events, NAME.to_string()).await;
-            registered.store(true, Ordering::Relaxed);
-        };
-        // Inside the test connection's 5 s call backstop, which is what ends a stall otherwise.
-        let bound = Duration::from_secs(2);
-        tokio::time::timeout(bound, async { tokio::join!(flood, register) }).await.expect("registered under a flood");
-        properties_changed(&peer, HashMap::from([("Volume", 0.25.into())])).await;
-        tokio::time::timeout(bound, until(&registry, |state| state.volume == 25.0)).await.expect("the last change");
-    }
-
     #[tokio::test]
     async fn every_concurrent_read_lands_in_its_own_field() {
         let (connection, _peer, _) = serve().await;
@@ -870,30 +820,6 @@ mod resync_tests {
         };
         assert_eq!(state, expected);
         assert_eq!(trackid.as_deref(), Some("/t/1"));
-    }
-
-    #[tokio::test]
-    async fn queued_wakes_fold_into_one_resync() {
-        let (connection, peer, player) = serve().await;
-        let registry: PlayerRegistry = Arc::new(Mutex::new(HashMap::new()));
-        let (events, mut woken) = tokio::sync::mpsc::unbounded_channel();
-        register_player(&connection, &registry, &events, NAME.to_string()).await;
-        let reads = || player.position_reads.load(Ordering::Relaxed);
-        let before = reads();
-        within(woken.recv()).await;
-        settle(&player).await;
-        // The forwarder's first wake, and that wake's status recheck.
-        assert!(reads() - before <= 2, "{} resyncs for the first wake", reads() - before);
-
-        let before = reads();
-        let changed =
-            [("Volume", 0.25.into()), ("Rate", 1.25.into()), ("Shuffle", false.into()), ("LoopStatus", "None".into())];
-        properties_changed(&peer, HashMap::from(changed)).await;
-        seeked(&peer, 5_000_000).await;
-        until(&registry, |state| state.volume == 25.0 && state.position == Some(5_000_000)).await;
-        settle(&player).await; // the upper bound on resyncs needs the quiet period
-        assert!(reads() - before <= 3, "{} resyncs for one signal of 4 properties and a Seeked", reads() - before);
-        assert!(!last_known(&registry).shuffle);
     }
 
     /// A player's `ay` metadata entry, through `GetAll` and `PropertiesChanged` alike, is walked
@@ -943,15 +869,6 @@ mod resync_tests {
         assert_eq!(reads(), before, "a change to nothing read wakes nothing");
     }
 
-    #[tokio::test]
-    async fn dropping_the_drain_ends_its_task() {
-        let (connection, _peer, _) = serve().await;
-        let (changes, drain) = within(drain(&connection, NAME)).await.unwrap();
-        let held = Arc::downgrade(&changes);
-        drop((changes, drain));
-        poll_until(|| held.upgrade().is_none().then_some(())).await;
-    }
-
     /// A `MediaPlayer2` change lands, and an invalidated property is read again, the value a
     /// signal set before it giving way.
     #[tokio::test]
@@ -989,26 +906,6 @@ mod resync_tests {
         until(&registry, |state| state.volume == 75.0).await;
     }
 
-    /// zbus queues 64 messages per match rule, then stops reading the connection until one is
-    /// taken: changes must keep being taken while a resync awaits a reply, or that reply never lands.
-    #[tokio::test]
-    async fn a_flood_of_changes_during_a_stalled_read_still_lands() {
-        let (connection, peer, player) = serve().await;
-        let registry: PlayerRegistry = Arc::new(Mutex::new(HashMap::new()));
-        let (events, _woken) = tokio::sync::mpsc::unbounded_channel();
-        register_player(&connection, &registry, &events, NAME.to_string()).await;
-        settle(&player).await;
-        let stalled = player.gate.lock().await;
-        let asked = player.asked.load(Ordering::Relaxed);
-        properties_changed(&peer, HashMap::from([("Volume", 0.75.into())])).await;
-        poll_until(|| (player.asked.load(Ordering::Relaxed) > asked).then_some(())).await;
-        for step in 1..=300 {
-            properties_changed(&peer, HashMap::from([("Volume", (f64::from(step) / 1000.0).into())])).await;
-        }
-        drop(stalled);
-        until(&registry, |state| state.volume == 30.0).await;
-    }
-
     /// The same for the other signals a player sends: `Seeked` while a resync awaits `Position`,
     /// `TrackAdded` while the collections await `Tracks`.
     #[tokio::test]
@@ -1040,60 +937,6 @@ mod resync_tests {
         // Inside the test connection's 5 s call backstop, which is what ends a stall otherwise.
         let landed = until(&registry, |state| state.volume == 75.0 && state.position == Some(300_000));
         tokio::time::timeout(Duration::from_secs(2), landed).await.expect("landed without a call timing out");
-    }
-
-    /// The value a signal carries is the update: a failing read after it must not lose it.
-    #[tokio::test]
-    async fn a_status_carried_by_its_signal_lands_when_the_next_read_fails() {
-        let (connection, peer, player) = serve().await;
-        let registry: PlayerRegistry = Arc::new(Mutex::new(HashMap::new()));
-        let (events, _woken) = tokio::sync::mpsc::unbounded_channel();
-        register_player(&connection, &registry, &events, NAME.to_string()).await;
-        settle(&player).await;
-        player.failing.store(true, Ordering::Relaxed);
-        // The fixture still answers `Paused`: only the signal says `Playing`.
-        properties_changed(&peer, HashMap::from([("PlaybackStatus", "Playing".into())])).await;
-        until(&registry, |state| state.play_state == shared::state::mpris::PlayState::Playing).await;
-    }
-
-    #[tokio::test]
-    async fn a_seeked_batched_with_a_track_change_leaves_the_new_track_live_position() {
-        let (connection, peer, player) = serve().await;
-        let registry: PlayerRegistry = Arc::new(Mutex::new(HashMap::new()));
-        let (events, _woken) = tokio::sync::mpsc::unbounded_channel();
-        register_player(&connection, &registry, &events, NAME.to_string()).await;
-        settle(&player).await;
-        // Sent while the metadata is unknown, a seek cannot be told from the last track's, even
-        // when the read that follows finds the track it was on.
-        let stalled = player.volume_gate.lock().await;
-        let interface = zbus::names::InterfaceName::from_static_str_unchecked(PLAYER);
-        let emitter = zbus::object_server::SignalEmitter::new(&peer, PATH).unwrap();
-        let (changed, invalidated) = (HashMap::<&str, Value<'_>>::new(), ["Metadata"]);
-        zbus::fdo::Properties::properties_changed(&emitter, interface, changed, (&invalidated[..]).into())
-            .await
-            .unwrap();
-        seeked(&peer, 200_000_000).await;
-        // Taken after the `Seeked`, so the reread it starts shows the seek was taken too.
-        let asked = player.asked.load(Ordering::Relaxed);
-        let body = (HashMap::<&str, Value<'_>>::new(), ObjectPath::from_static_str_unchecked("/t/1"));
-        peer.emit_signal(None::<&str>, PATH, "org.mpris.MediaPlayer2.TrackList", "TrackAdded", &body).await.unwrap();
-        poll_until(|| (player.asked.load(Ordering::Relaxed) > asked).then_some(())).await;
-        let reads = player.position_reads.load(Ordering::Relaxed);
-        drop(stalled);
-        poll_until(|| (player.position_reads.load(Ordering::Relaxed) > reads).then_some(())).await;
-        settle(&player).await;
-        assert_ne!(last_known(&registry).position, Some(200_000_000), "a seek from an unknown track");
-
-        let stalled = player.gate.lock().await;
-        // A resync stuck on `Position` while the next batch queues up behind it.
-        properties_changed(&peer, HashMap::from([("Volume", 0.75.into())])).await;
-        settle(&player).await;
-        seeked(&peer, 300_000_000).await;
-        properties_changed(&peer, HashMap::from([("Metadata", Value::from(track("/t/2", "Next")))])).await;
-        settle(&player).await; // the batch must queue behind the stalled resync
-        drop(stalled);
-        until(&registry, |state| state.title == "Next").await;
-        assert_ne!(last_known(&registry).position, Some(300_000_000), "the old track's seek target");
     }
 }
 

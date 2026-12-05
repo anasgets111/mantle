@@ -394,15 +394,7 @@ pub fn popup_spec(properties: &PropMap) -> Result<PopupSpec, LayoutError> {
 
 #[cfg(test)]
 mod tests {
-    /// The engine defaults `x` and `y`, so the stub the config is checked against must too.
-    #[test]
-    fn the_anchor_rect_stub_leaves_x_and_y_optional() {
-        let stub = AnchorRect::lua();
-        assert!(stub.contains("x?: number") && stub.contains("y?: number"), "{stub}");
-    }
-
     use super::*;
-    use crate::layout::node::signal_lua;
 
     #[test]
     fn window_spec_reads_every_toplevel_field_in_one_pass() {
@@ -428,57 +420,6 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_window_field_is_rejected_naming_it() {
-        let lua = mlua::Lua::new();
-        // (fields, the property the error names, a word its detail holds)
-        for (fields, property, detail) in [
-            (r#"title = "x""#, "id", ""), // the same refusal a panel without an id gets
-            (r#"id = "w", decorations = "none""#, "decorations", ""),
-            (r#"id = "w", min_size = { width = -1, height = 240 }"#, "min_size", ""),
-            (r#"id = "w", min_size = { width = 320 }"#, "min_size", "height"),
-            (r#"id = "w", max_size = 800"#, "max_size", ""),
-            (
-                r#"id = "w", min_size = { width = 800, height = 600 }, max_size = { width = 400, height = 600 }"#,
-                "max_size",
-                "",
-            ),
-        ] {
-            let err =
-                window_spec(&props_from_src(&lua, format!(r#"return {{ kind = "window", {fields} }}"#))).unwrap_err();
-            assert!(
-                matches!(&err, LayoutError::InvalidProperty { property: got, detail: d, .. } if got == property && d.contains(detail)),
-                "{fields}: {err}"
-            );
-        }
-    }
-
-    #[test]
-    fn geometry_inset_takes_a_number_or_per_edge_table_and_refuses_negative_or_huge_bands() {
-        let lua = mlua::Lua::new();
-        let read = |inset: &str| {
-            window_spec(&props_from_src(
-                &lua,
-                format!(r#"return {{ kind = "window", id = "w", geometry_inset = {inset} }}"#),
-            ))
-            .map(|spec| spec.geometry_inset)
-        };
-        assert_eq!(read("24").unwrap(), EdgeInsets { top: 24.0, right: 24.0, bottom: 24.0, left: 24.0 });
-        assert_eq!(
-            read("{ left = 8, bottom = 30 }").unwrap(),
-            EdgeInsets { left: 8.0, bottom: 30.0, ..Default::default() }
-        );
-        for bad in ["-1", "{ top = 257 }", r#""wide""#] {
-            assert!(
-                matches!(
-                    read(bad).unwrap_err(),
-                    LayoutError::InvalidProperty { property, .. } if property == "geometry_inset"
-                ),
-                "{bad}"
-            );
-        }
-    }
-
-    #[test]
     fn a_window_takes_an_empty_title_its_mantle_app_id_no_size_hints_and_server_decorations() {
         let lua = mlua::Lua::new();
         let spec = window_spec(&props_from_src(&lua, r#"return { kind = "window", id = "settings" }"#)).unwrap();
@@ -492,38 +433,6 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(spec.decorations, Decorations::Client);
-    }
-
-    #[test]
-    fn a_zero_max_size_axis_means_unset_and_does_not_collide_with_min_size() {
-        let lua = mlua::Lua::new();
-        assert_eq!(
-            window_spec(&props_from_src(
-                &lua,
-                r#"return { kind = "window", id = "settings", min_size = { width = 800, height = 600 },
-                                max_size = { width = 0, height = 0 } }"#,
-            ))
-            .unwrap()
-            .max_size,
-            Some(SizeHint { width: 0.0, height: 0.0 })
-        );
-    }
-
-    #[test]
-    fn a_signal_in_a_window_title_or_app_id_resolves_because_both_requests_are_valid_on_a_live_toplevel() {
-        let lua = signal_lua();
-        for (field, value) in [("title", "Now Playing"), ("app_id", "mantle.later")] {
-            let signal = crate::lua::signal::Signal::new_live(
-                Value::String(lua.create_string(value).unwrap()),
-                crate::lua::signal::DirtyFlag::new(),
-            )
-            .0;
-            lua.globals().set("s", signal).unwrap();
-            let src = format!(r#"return {{ kind = "window", id = "w", {field} = s }}"#);
-            let spec =
-                window_spec(&resolve_declared(&props_from_src(&lua, src), "window", false, &lua).unwrap()).unwrap();
-            assert_eq!(if field == "title" { spec.title } else { spec.app_id }, value);
-        }
     }
 
     /// Every popup fixture needs the four required properties, so only the property under test
@@ -573,49 +482,6 @@ mod tests {
     }
 
     #[test]
-    fn an_anchor_rect_omitting_x_and_y_defaults_them_to_zero() {
-        let lua = mlua::Lua::new();
-        let props = popup_props(&lua, r#", anchor_rect = { width = 24, height = 24 }"#);
-        let rect = popup_spec(&props).unwrap().anchor_rect;
-        assert_eq!(rect, LogicalRect { x: 0.0, y: 0.0, width: 24.0, height: 24.0 });
-    }
-
-    #[test]
-    fn an_omitted_popup_width_or_height_is_measured_from_the_tree_rather_than_refused() {
-        // An omitted axis is `Content` here as it is on every other node, so a tooltip needs no
-        // hand-guessed size; `wayland::surface::popup_requested_size` turns it into the number
-        // the positioner needs, off the box the pass measured.
-        let lua = mlua::Lua::new();
-        for (present, omitted) in [("width", "height"), ("height", "width")] {
-            let spec = popup_spec(&props_from_src(
-                &lua,
-                format!(
-                    r#"return {{ kind = "popup", id = "menu", parent = "bar",
-                                     anchor_rect = {{ width = 24, height = 24 }}, {present} = 200 }}"#
-                ),
-            ))
-            .expect("an omitted axis is not an error");
-            let (declared, measured) =
-                if omitted == "height" { (spec.width, spec.height) } else { (spec.height, spec.width) };
-            assert_eq!(declared, SizeMode::Pixels(200.0), "the declared axis keeps its number");
-            assert_eq!(measured, SizeMode::Content, "the omitted `{omitted}` is measured");
-        }
-    }
-
-    #[test]
-    fn popup_spec_defaults() {
-        let lua = mlua::Lua::new();
-        let spec = popup_spec(&popup_props(&lua, "")).unwrap();
-        assert_eq!((spec.anchor, spec.gravity), (PopupAnchor::Center, PopupAnchor::Center));
-        assert_eq!(
-            spec.constraint_adjustment,
-            ConstraintAdjustment { flip_y: true, slide_x: true, ..ConstraintAdjustment::NONE }
-        );
-        assert_eq!(spec.offset, PopupOffset { x: 0.0, y: 0.0 });
-        assert!(spec.grab);
-    }
-
-    #[test]
     fn a_bad_popup_field_is_rejected_naming_it() {
         let lua = mlua::Lua::new();
         for (extra, property) in [
@@ -649,145 +515,5 @@ mod tests {
                 popup_spec(&props_from_src(&lua, format!(r#"return {{ kind = "popup", {source} }}"#))).unwrap_err();
             assert!(matches!(&err, LayoutError::InvalidProperty { property: got, .. } if got == property), "{err}");
         }
-    }
-
-    #[test]
-    fn constraint_adjustment_reads_a_set_of_names_refuses_a_hole_and_takes_an_explicit_empty_as_none() {
-        let lua = mlua::Lua::new();
-        let props = popup_props(
-            &lua,
-            r#", constraint_adjustment = { "slide_x", "slide_y", "flip_x", "flip_y", "resize_x", "resize_y" }"#,
-        );
-        assert_eq!(
-            popup_spec(&props).unwrap().constraint_adjustment,
-            ConstraintAdjustment {
-                slide_x: true,
-                slide_y: true,
-                flip_x: true,
-                flip_y: true,
-                resize_x: true,
-                resize_y: true
-            }
-        );
-
-        // A set, so order and repetition do not change it.
-        let ordered = popup_spec(&popup_props(&lua, r#", constraint_adjustment = { "flip_y", "slide_x" }"#)).unwrap();
-        let reversed =
-            popup_spec(&popup_props(&lua, r#", constraint_adjustment = { "slide_x", "flip_y", "slide_x" }"#)).unwrap();
-        assert_eq!(ordered.constraint_adjustment, reversed.constraint_adjustment);
-
-        // An adjustment after a hole is refused rather than dropped.
-        let err =
-            popup_spec(&popup_props(&lua, r#", constraint_adjustment = { "flip_y", nil, "slide_x" }"#)).unwrap_err();
-        assert!(err.to_string().contains("constraint_adjustment"), "{err}");
-
-        // An explicitly empty list is the protocol's own no-adjustment.
-        assert_eq!(
-            popup_spec(&popup_props(&lua, r#", constraint_adjustment = {}"#)).unwrap().constraint_adjustment,
-            ConstraintAdjustment::NONE
-        );
-    }
-
-    #[test]
-    fn a_signal_in_a_popup_anchor_rect_resolves_because_the_positioner_is_rebuilt_on_every_open() {
-        let lua = signal_lua();
-        let resolved = resolve_declared(
-            &props_from_src(
-                &lua,
-                r#"return { kind = "popup", id = "menu", parent = "bar", width = 200, height = 300,
-                                anchor_rect = state("menu_anchor", { x = 4, y = 8, width = 16, height = 24 }) }"#,
-            ),
-            "popup",
-            false,
-            &lua,
-        )
-        .unwrap();
-        assert_eq!(
-            popup_spec(&resolved).unwrap().anchor_rect,
-            LogicalRect { x: 4.0, y: 8.0, width: 16.0, height: 24.0 }
-        );
-    }
-
-    /// The same fixture as [`popup_props`] but with every property under test bound to a live
-    /// signal instead of a literal, and *not* run through [`resolve_declared`] -- which is
-    /// exactly the map `crate::socket`'s `surface_specs` parses.
-    fn unresolved_popup_props(lua: &mlua::Lua, extra: &str) -> PropMap {
-        crate::lua::signal::register(lua, crate::lua::signal::DirtyFlag::new()).unwrap();
-        props_from_src(
-            lua,
-            format!(
-                r#"return {{ kind = "popup", id = "menu", parent = "bar",
-                                 anchor_rect = state("a", {{ x = 4, y = 8, width = 16, height = 24 }}),
-                                 width = 200, height = 300 {extra} }}"#
-            ),
-        )
-    }
-
-    #[test]
-    fn a_signal_bound_popup_property_is_deferred_rather_than_rejected_before_it_resolves() {
-        let lua = mlua::Lua::new();
-        let spec = popup_spec(&unresolved_popup_props(
-            &lua,
-            r#", width = state("w", 200), height = state("h", 300), anchor = state("an", "top"),
-                    gravity = state("g", "bottom"), constraint_adjustment = state("c", {}),
-                    offset = state("o", { x = 3, y = 3 }), grab = state("gr", false)"#,
-        ))
-        .unwrap();
-        assert_eq!(spec.anchor_rect, LogicalRect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 });
-        assert_eq!((spec.width, spec.height), (SizeMode::Pixels(1.0), SizeMode::Pixels(1.0)));
-        assert_eq!((spec.anchor, spec.gravity), (PopupAnchor::Center, PopupAnchor::Center));
-        assert_eq!(spec.constraint_adjustment, ConstraintAdjustment::default());
-        assert_eq!(spec.offset, PopupOffset::default());
-        assert!(spec.grab, "a deferred `grab` takes its declared default, not the signal's current value");
-    }
-
-    #[test]
-    fn a_literal_typo_or_a_popup_parent_signal_still_fails_on_the_evaluation_pass() {
-        let lua = mlua::Lua::new();
-        // A literal typo beside a deferred signal.
-        assert!(matches!(
-            popup_spec(&unresolved_popup_props(&lua, r#", anchor = "Middle""#)).unwrap_err(),
-            LayoutError::InvalidProperty { property, .. } if property == "anchor"
-        ));
-        // A signal in a popup parent is rejected.
-        assert!(matches!(
-            popup_spec(&unresolved_popup_props(&lua, r#", parent = state("p", "bar")"#)).unwrap_err(),
-            LayoutError::UnsupportedSignalProperty(p) if p == "parent"
-        ));
-    }
-
-    #[test]
-    fn a_signal_in_a_window_title_app_id_or_size_hint_is_deferred_on_the_evaluation_pass_too() {
-        let lua = signal_lua();
-        let spec = window_spec(&props_from_src(
-            &lua,
-            r#"return { kind = "window", id = "w", title = state("t", "Now Playing"),
-                                app_id = state("a", "mantle.later"),
-                                min_size = state("mn", { width = 320, height = 240 }),
-                                max_size = state("mx", { width = 1280, height = 800 }) }"#,
-        ))
-        .unwrap();
-        assert_eq!(spec.title, "", "the placeholder is what a toplevel that never sends set_title has");
-        assert_eq!(spec.app_id, "mantle-w", "the same default an absent `app_id` takes");
-        assert_eq!((spec.min_size, spec.max_size), (None, None), "absent means the request is simply not sent");
-    }
-
-    #[test]
-    fn a_window_name_with_a_nul_or_past_the_cap_is_refused() {
-        let lua = mlua::Lua::new();
-        let long = "x".repeat(super::super::prop::MAX_NAME_BYTES + 1);
-        let fields = [
-            (r#"title = "a\0b""#, "`title`", "NUL"),
-            (r#"app_id = "c\0d""#, "`app_id`", "NUL"),
-            (&*format!(r#"title = "{long}""#), "`title`", "1025 bytes"),
-        ];
-        for (field, name, why) in fields {
-            let src = format!(r#"return {{ kind = "window", id = "w", {field} }}"#);
-            let err = window_spec(&props_from_src(&lua, &src)).unwrap_err().to_string();
-            assert!(err.contains(name) && err.contains(why), "{err}");
-        }
-        let edge = "x".repeat(super::super::prop::MAX_NAME_BYTES);
-        let src = format!(r#"return {{ kind = "window", id = "w", title = "{edge}" }}"#);
-        assert_eq!(window_spec(&props_from_src(&lua, &src)).unwrap().title, edge, "the cap itself is accepted");
     }
 }

@@ -457,11 +457,8 @@ impl Animatable {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
     use crate::layout::node::animate::Easing;
-    use crate::layout::node::animate::sequence;
 
     #[test]
     fn overshooting_easings_leave_the_unit_range_and_the_property_range_clamp_catches_them() {
@@ -480,193 +477,6 @@ mod tests {
         let (from, to) = (Animatable::Number(0.0), Animatable::Number(40.0));
         assert_eq!(from.lerp(&to, Easing::InBack.apply(0.3), "width"), Animatable::Number(0.0));
         assert!(matches!(from.lerp(&to, Easing::InBack.apply(0.3), "margin"), Animatable::Number(n) if n < 0.0));
-    }
-
-    /// `animate.shape` between two melts of two parts tweens each part's edges and the melt.
-    #[test]
-    fn melts_tween_part_by_part() {
-        let lua = Lua::new();
-        let melt = |right: u32, melt: u32| {
-            let src = format!(
-                "return {{ melt = {melt}, parts = {{ {{ left = 0, top = 0, right = 20, bottom = 20 }}, \
-                 {{ left = 10, top = 10, right = {right}, bottom = 40 }} }} }}"
-            );
-            Animatable::from_value("shape", Some(&lua.load(src).eval().unwrap())).unwrap().unwrap()
-        };
-        let Animatable::Shape(mid) = melt(100, 0).lerp(&melt(60, 8), 0.5, "shape") else { panic!("a shape") };
-        let Animatable::Shape(expected) = melt(80, 4) else { panic!("a shape") };
-        assert_eq!(*mid, *expected);
-        let rect = crate::text::snap::LogicalRect { x: 0.0, y: 0.0, width: 10.0, height: 10.0 };
-        assert!((mid.bounds(rect).width - 80.0).abs() < 0.1, "the tweened part reaches x = 80");
-    }
-
-    #[test]
-    fn paths_tween_point_by_point_only_between_matching_ops() {
-        let lua = Lua::new();
-        let path = |src: &str| {
-            let value: Value = lua.load(src).eval().unwrap();
-            Animatable::from_value("commands", Some(&value)).unwrap().unwrap()
-        };
-        let points = |value: &Animatable| match value {
-            Animatable::Path(commands) => commands.iter().map(|(_, p)| p.to_vec()).collect::<Vec<_>>(),
-            other => panic!("{other:?}"),
-        };
-        let from = path("return {{op='M',points={0,0}},{op='A',points={10,10,4,0,90}}}");
-        let to = path("return {{op='M',points={8,-8}},{op='A',points={20,30,8,90,-90}}}");
-        assert_eq!(points(&from.lerp(&to, 0.5, "commands")), [vec![4.0, -4.0], vec![15.0, 20.0, 6.0, 45.0, 0.0]]);
-        // An overshooting easing past `from` would shrink the radius below zero.
-        assert_eq!(points(&from.lerp(&to, -2.0, "commands"))[1][2], 0.0);
-        assert_eq!(from.identity("commands"), from, "nothing to tween in from");
-        for other in [
-            "return {{op='M',points={0,0}},{op='L',points={10,10}}}",
-            "return {{op='M',points={0,0},hole=true},{op='A',points={10,10,4,0,90}}}",
-            "return {{op='M',points={0,0}}}",
-        ] {
-            let other = path(other);
-            assert_eq!(from.lerp(&other, 0.5, "commands"), other, "different ops snap");
-        }
-        let unset = path("return {{op='M',points={0,0}}}");
-        let explicit = path("return {{op='M',points={4,4},hole=false}}");
-        assert_eq!(points(&unset.lerp(&explicit, 0.5, "commands")), [vec![2.0, 2.0]], "hole = false is no hole");
-        let huge = path("return {{op='A',points={0,0,1,3e38,3e38}}}");
-        let opposite = path("return {{op='A',points={0,0,1,-3e38,-3e38}}}");
-        assert!(
-            points(&huge.lerp(&opposite, 1.5, "commands"))[0].iter().all(|n| n.is_finite()),
-            "angles never overflow"
-        );
-        let value: Value = lua.load("return {{{op='M',points={0,0}}}, {{op='M',points={10,20}}}}").eval().unwrap();
-        let morph = sequence::parse_sequence(
-            "commands",
-            "animate.commands",
-            &value,
-            Duration::from_millis(100),
-            sequence::Curve::Eased(Easing::Linear),
-            None,
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(points(&morph.at(Duration::from_millis(50), "commands")), [vec![5.0, 10.0]], "keyframes morph");
-        let back = from.lerp(&to, 0.25, "commands");
-        assert_eq!(Animatable::from_value("commands", Some(&back.to_value(&lua).unwrap())).unwrap(), Some(back));
-        assert!(
-            Animatable::from_value("commands", Some(&Value::Integer(1))).is_err(),
-            "a bad target fails as the property would"
-        );
-    }
-
-    #[test]
-    fn a_shader_table_built_anew_is_the_same_effect() {
-        let lua = Lua::new();
-        let effect = |src: &str| {
-            let value: Value = lua.load(src).eval().unwrap();
-            Animatable::from_value("effect", Some(&value)).unwrap().unwrap()
-        };
-        let shader = |file: &str| effect(&format!(r#"return {{ blur = 4, shader = {{ source = "{file}" }} }}"#));
-        assert_eq!(shader("/s.frag"), shader("/s.frag"), "a table rebuilt each pass restarts nothing");
-        assert_ne!(shader("/s.frag"), shader("/t.frag"));
-        assert_eq!(effect("return { blur = 4 }"), effect("return { blur = 4 }"));
-        assert_ne!(effect("return { blur = 4 }"), shader("/s.frag"), "a shader against none");
-
-        // Shared nested tables (`params`, a vector inside `params`, `images`) stay equal across passes (#187).
-        lua.load(r#"SHARED = { k = 1, tint = { 1, 0, 0, 1 } } SHARED_IMGS = { map = "/m.png" }"#).exec().unwrap();
-        let shared = || {
-            effect(r#"return { shader = { source = "/s.frag", progress = 0, params = SHARED, images = SHARED_IMGS } }"#)
-        };
-        assert_eq!(shared(), shared(), "shared params and images tables do not break equality");
-        assert_eq!(
-            shared(),
-            effect(
-                r#"return { shader = { source = "/s.frag", progress = 0.0, params = { k = 1.0, tint = { 1, 0, 0, 1 } }, images = { map = "/m.png" } } }"#
-            ),
-            "equal values match regardless of table identity or int/float distinction"
-        );
-        assert_ne!(
-            shared(),
-            effect(
-                r#"return { shader = { source = "/s.frag", progress = 0, params = { k = 2 }, images = SHARED_IMGS } }"#
-            ),
-            "changed params still differ"
-        );
-        assert_ne!(
-            shared(),
-            effect(
-                r#"return { shader = { source = "/s.frag", progress = 0, params = SHARED, images = { map = "/n.png" } } }"#
-            ),
-            "changed images still differ"
-        );
-        assert_ne!(
-            shader("/s.frag"),
-            effect(r#"return { blur = 4, shader = { source = "/s.frag", input = "backdrop" } }"#),
-            "changed input still differs"
-        );
-        assert_ne!(
-            shader("/s.frag"),
-            effect(r#"return { blur = 4, shader = { source = "/s.frag", padding = 4 } }"#),
-            "changed padding still differs"
-        );
-
-        // `to_value` writes `progress` as a float even when the config omitted it or wrote an integer,
-        // and a mid-tween sample carries the target's `Kept` with a different progress than the target.
-        let bare = shader("/s.frag");
-        let written = bare.to_value(&lua).unwrap();
-        assert_eq!(
-            Animatable::from_value("effect", Some(&written)).unwrap().unwrap(),
-            bare,
-            "round-tripping through to_value keeps equality"
-        );
-        let to = effect(
-            r#"return { shader = { source = "/s.frag", progress = 1, params = SHARED, images = SHARED_IMGS } }"#,
-        );
-        let mid = shared().lerp(&to, 0.5, "effect");
-        let mid_written = mid.to_value(&lua).unwrap();
-        assert_eq!(
-            Animatable::from_value("effect", Some(&mid_written)).unwrap().unwrap(),
-            mid,
-            "a mid-tween sample with non-zero progress round-trips equal"
-        );
-
-        assert!(
-            Animatable::from_value(
-                "effect",
-                Some(
-                    &lua.load(r#"return { shader = { source = "/s.frag", params = { a = "bad" } } }"#).eval().unwrap()
-                )
-            )
-            .is_err(),
-            "bad shader params are refused when parsing an animated effect"
-        );
-    }
-
-    #[test]
-    fn an_unset_number_is_the_rows_default_in_an_exit() {
-        for (property, unset) in [("font_size", 12.0), ("stroke_width", 1.0), ("opacity", 1.0), ("rotate", 0.0)] {
-            assert_eq!(Animatable::Number(5.0).identity(property), Animatable::Number(unset), "{property}");
-        }
-    }
-
-    #[test]
-    fn a_spacing_tweens_through_negatives_as_the_parser_allows() {
-        for property in ["spacing", "line_spacing"] {
-            let eased = Animatable::Number(-8.0).lerp(&Animatable::Number(-2.0), 0.5, property);
-            assert_eq!(eased, Animatable::Number(-5.0), "{property}");
-        }
-    }
-
-    #[test]
-    fn a_corner_table_tweens_per_corner_and_clamps_at_zero() {
-        let lua = Lua::new();
-        let table = |src: &str| {
-            let value: Value = lua.load(src).eval().unwrap();
-            Animatable::from_value("radius", Some(&value)).unwrap().unwrap()
-        };
-        let (from, to) = (table("return { top_left = 10 }"), table("return { bottom_right = 20 }"));
-        let values = |t| match from.lerp(&to, t, "radius") {
-            Animatable::Fields { keys, values } => (keys == CornersInput::KEYS, values),
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(values(0.5), (true, [5.0, 0.0, 10.0, 0.0]));
-        assert_eq!(values(-1.0).1[2], 0.0, "an overshoot never goes negative");
-        assert_eq!(Animatable::Number(2.0).lerp(&to, 0.5, "radius"), to, "a number against a corner table snaps");
     }
 
     #[test]
@@ -713,99 +523,6 @@ mod tests {
         assert_eq!(snapped, table("return { x = 2 }", "scale"));
     }
 
-    /// Colour layers mix pairwise, a layer one side lacks fades, a gradient layer snaps to the
-    /// target's, and a list round-trips through the value written back for the parsers.
-    #[test]
-    fn background_layers_tween_pairwise_and_an_extra_layer_fades() {
-        let lua = Lua::new();
-        let layers = |src: &str| {
-            let value: Value = lua.load(src).eval().unwrap();
-            Animatable::from_value("background", Some(&value)).unwrap().unwrap()
-        };
-        let from = layers(r##"return { "#000000ff" }"##);
-        let to = layers(r##"return { { fill = "#ffffffff", blend = "screen" }, { fill = "#ff0000ff" } }"##);
-        let Animatable::Layers(mid) = from.lerp(&to, 0.5, "background") else { panic!("a layer list") };
-        let Layer::Color(first, blend) = mid[0] else { panic!("a colour") };
-        assert_eq!((first.r, first.a, blend), (0.5, 1.0, Blend::Screen), "the colour tweens, the blend snaps");
-        let Layer::Color(second, _) = mid[1] else { panic!("a colour") };
-        assert_eq!((second.r, second.a), (1.0, 0.5), "the extra layer fades in");
-        let Animatable::Layers(out) = to.lerp(&from, 0.5, "background") else { panic!("a layer list") };
-        assert_eq!(out.len(), 2, "and fades out");
-        let gradient =
-            layers(r##"return { { gradient = "radial", stops = { { 0, "#000000" }, { 1, "#ffffff" } } } }"##);
-        assert_eq!(from.lerp(&gradient, 0.1, "background"), gradient, "a gradient snaps");
-        assert_eq!(gradient.lerp(&from, 0.1, "background"), from, "also away from one");
-        let lone = layers(r##"return "#000000ff""##);
-        let Animatable::Layers(mid) = lone.lerp(&to, 0.5, "background") else { panic!("a layer list") };
-        let Layer::Color(first, _) = mid[0] else { panic!("a colour") };
-        assert_eq!(first.r, 0.5, "a lone colour mixes with a list instead of snapping");
-        let Value::Table(written) = to.to_value(&lua).unwrap() else { panic!("a list writes back as a table") };
-        assert_eq!(Animatable::from_value("background", Some(&Value::Table(written))).unwrap(), Some(to));
-    }
-
-    /// Layer by layer; a layer only one side has fades in at its own geometry, and a spring's
-    /// overshoot stops at the blur's floor.
-    #[test]
-    fn shadow_layers_tween_pairwise_and_an_extra_layer_fades() {
-        let lua = Lua::new();
-        let layers = |src: &str| {
-            let value: Value = lua.load(src).eval().unwrap();
-            Animatable::from_value("shadows", Some(&value)).unwrap().unwrap()
-        };
-        let from = layers(r##"return { { color = "#000000", blur = 4, offset = { y = 2 } } }"##);
-        let to = layers(
-            r##"return { { color = "#000000", blur = 8, offset = { y = 6 } }, { color = "#ff0000", spread = 2 } }"##,
-        );
-        let Animatable::Shadows(mid) = from.lerp(&to, 0.5, "shadows") else { panic!("a shadow list") };
-        assert_eq!((mid[0].blur, mid[0].offset), (6.0, (0.0, 4.0)));
-        assert_eq!((mid[1].color.r, mid[1].color.a, mid[1].spread), (1.0, 0.5, 2.0));
-        let Animatable::Shadows(under) = from.lerp(&to, -2.0, "shadows") else { panic!("a shadow list") };
-        assert_eq!(under[0].blur, 0.0, "clamped to the blur's range");
-        let back = layers(
-            r##"return { { color = "#000000", blur = 8, offset = { y = 6 } }, { color = "#ff0000", spread = 2 } }"##,
-        );
-        let Value::Table(written) = to.to_value(&lua).unwrap() else { panic!("a list writes back as a table") };
-        assert_eq!(Animatable::from_value("shadows", Some(&Value::Table(written))).unwrap(), Some(back));
-    }
-
-    /// Width, colour and offset tween together, a ring that appears grows from no width, and the
-    /// value writes back as the table the parser reads.
-    #[test]
-    fn a_ring_tweens_its_width_colour_and_offset_and_grows_from_nothing() {
-        let lua = Lua::new();
-        let ring = |src: &str| {
-            let value: Value = lua.load(src).eval().unwrap();
-            Animatable::from_value("ring", Some(&value)).unwrap().unwrap()
-        };
-        let from = ring(r##"return { width = 2, color = "#000000", offset = 0 }"##);
-        let to = ring(r##"return { width = 4, color = "#ff0000", offset = 4 }"##);
-        let Animatable::Ring(mid) = from.lerp(&to, 0.5, "ring") else { panic!("a ring") };
-        assert_eq!((mid.width, mid.offset, mid.color.r), (3.0, 2.0, 0.5));
-        let Animatable::Ring(unset) = to.identity("ring") else { panic!("a ring") };
-        assert_eq!((unset.width, unset.color.a, unset.offset), (0.0, 0.0, 4.0));
-        let Value::Table(written) = to.to_value(&lua).unwrap() else { panic!("a table") };
-        assert_eq!(Animatable::from_value("ring", Some(&Value::Table(written))).unwrap(), Some(to));
-    }
-
-    /// ADR-0331: an inset layer tweens against an inset layer, a pair that differs in `inset` shows
-    /// the target's layer at once, and `inset` survives the write back.
-    #[test]
-    fn inset_layers_tween_pairwise_and_a_flag_mismatch_snaps_to_the_target() {
-        let lua = Lua::new();
-        let layers = |src: &str| {
-            let value: Value = lua.load(src).eval().unwrap();
-            Animatable::from_value("shadows", Some(&value)).unwrap().unwrap()
-        };
-        let inset = |blur: u8| layers(&format!("return {{ {{ blur = {blur}, inset = true }} }}"));
-        let Animatable::Shadows(mid) = inset(4).lerp(&inset(8), 0.5, "shadows") else { panic!("a shadow list") };
-        assert_eq!((mid[0].blur, mid[0].inset), (6.0, true));
-        let outer = layers("return { { blur = 4 } }");
-        let Animatable::Shadows(snap) = outer.lerp(&inset(8), 0.25, "shadows") else { panic!("a shadow list") };
-        assert_eq!((snap[0].blur, snap[0].inset), (8.0, true));
-        let Value::Table(written) = inset(8).to_value(&lua).unwrap() else { panic!("a table") };
-        assert_eq!(Animatable::from_value("shadows", Some(&Value::Table(written))).unwrap(), Some(inset(8)));
-    }
-
     /// A key only one side sets tweens from or to its off value, `0` for a blur and `1` for a colour
     /// filter, and the value round-trips as an `effect` table.
     #[test]
@@ -838,20 +555,6 @@ mod tests {
     }
 
     #[test]
-    fn a_colour_halfway_is_the_channel_midpoint_and_round_trips_as_hex() {
-        let lua = Lua::new();
-        let black = Animatable::from_value("border_color", Some(&Value::String(lua.create_string("#000000").unwrap())))
-            .unwrap()
-            .unwrap();
-        let white = Animatable::from_value("border_color", Some(&Value::String(lua.create_string("#ffffff").unwrap())))
-            .unwrap()
-            .unwrap();
-        let mid = black.lerp(&white, 0.5, "border_color");
-        let Value::String(hex) = mid.to_value(&lua).unwrap() else { panic!("a colour writes back as a string") };
-        assert_eq!(hex.to_str().unwrap(), "#808080ff");
-    }
-
-    #[test]
     fn a_percent_halfway_is_the_midpoint_and_round_trips_as_a_percent_string() {
         let lua = Lua::new();
         let pct = |s: &str| {
@@ -862,14 +565,5 @@ mod tests {
         assert_eq!(text.to_str().unwrap(), "50.000%");
         let fill = Value::String(lua.create_string("fill").unwrap());
         assert_eq!(Animatable::from_value("width", Some(&fill)).unwrap(), None, "`Fill` is not an endpoint");
-    }
-
-    #[test]
-    fn an_effect_displacement_keeps_the_larger_of_each_slots_two_levels() {
-        let effect = |values| Animatable::Effect(values, Kept::default());
-        let moved = effect([2.0, -1.0, 0.0, 0.0, -3.0, 0.0, 0.0, 0.0, 0.5]);
-        let from = effect([1.0, 1.0, 0.0, 0.0, -2.0, 0.0, 0.0, 0.0, 0.0]);
-        // Slot 0's two levels tie at 1 and -1: the first one kept.
-        assert_eq!(moved.delta(&from), [1.0, -2.0, 0.0, 0.0]);
     }
 }

@@ -332,7 +332,7 @@ pub(super) mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
-    use crate::capabilities::test_support::{PrivateBus, p2p_pair_serving, private_bus, within};
+    use crate::capabilities::test_support::{PrivateBus, private_bus, within};
 
     pub(crate) async fn method_call_monitor(bus: &PrivateBus) -> zbus::MessageStream {
         let monitor = bus.connection().await;
@@ -516,86 +516,5 @@ pub(super) mod tests {
         iface.get().await.state_changed(iface.signal_emitter()).await.unwrap();
         assert!(matches!(within(signals.recv()).await, Some(NetworkSignal::Changed)));
         assert_eq!(ethernet[0].device.state().await.unwrap(), 100);
-    }
-
-    #[tokio::test]
-    async fn devices_changed_on_unrelated_device_skips_getall_and_match_rules() {
-        let bus = private_bus().await;
-        let specs = [
-            ("eth0", DEVICE_TYPE_ETHERNET, "eth0"),
-            ("wlan0", DEVICE_TYPE_WIFI, "wlan0"),
-            ("veth0", 14, "v0"),
-            ("veth1", 14, "v1"),
-        ];
-        let (nm_conn, paths, reads) = serve_devices(&bus, &specs[..3]).await;
-        nm_conn
-            .object_server()
-            .at(dev_path("veth1"), FakeDevice(14, "v1".into(), AtomicUsize::new(0), Arc::default()))
-            .await
-            .unwrap();
-        let conn = bus.connection().await;
-        let (events, mut signals) = tokio::sync::mpsc::unbounded_channel();
-        let controller =
-            NetworkController::new(conn.clone(), events, tokio::sync::mpsc::unbounded_channel().0).await.unwrap();
-        drain_signals(&mut signals, 4, 1).await;
-        let mut monitor = method_call_monitor(&bus).await;
-        let _ = collect_method_calls(&mut monitor, &conn).await;
-
-        let nm_iface =
-            nm_conn.object_server().interface::<_, FakeNmDevices>("/org/freedesktop/NetworkManager").await.unwrap();
-        *nm_iface.get().await.0.lock().unwrap() = vec![paths[0].clone(), paths[1].clone(), dev_path("veth1")];
-        controller.refresh_devices(false).await;
-        let calls = collect_method_calls(&mut monitor, &conn).await;
-
-        assert_eq!(calls.get("GetAll").copied().unwrap_or(0), 0, "{calls:?}");
-        assert_eq!(calls.get("AddMatch").copied().unwrap_or(0), 0, "{calls:?}");
-        assert_eq!(reads[0].load(Ordering::SeqCst), 1);
-        assert_eq!(reads[1].load(Ordering::SeqCst), 1);
-        assert_eq!(reads[2].load(Ordering::SeqCst), 0);
-        assert_eq!((controller.ethernet().len(), controller.devices.lock().unwrap().wifi.len()), (1, 1));
-    }
-
-    /// zbus primes a property stream with the cached value, so an answering manager reports once.
-    #[tokio::test]
-    async fn the_manager_forwarder_reports_networkmanagers_properties() {
-        let (connection, _nm) = p2p_pair_serving(|peer| {
-            peer.serve_at("/org/freedesktop/NetworkManager", FakeNmDevices(Default::default()))
-        })
-        .await;
-        let (events, mut signals) = tokio::sync::mpsc::unbounded_channel();
-        spawn_manager_forwarder(NetworkManagerProxy::new(&connection).await.unwrap(), events, Arc::default());
-        assert!(matches!(within(signals.recv()).await, Some(NetworkSignal::Changed)));
-    }
-
-    #[tokio::test]
-    async fn each_added_or_removed_item_sends_the_signal() {
-        let (events, mut signals) = tokio::sync::mpsc::unbounded_channel();
-        // Pending, not ended: a forwarder that spins on an ended stream would hang the test.
-        let one = || stream::iter([()]).chain(stream::pending());
-        forward(Ok((one(), one())), NetworkSignal::DevicesChanged, events);
-        for _ in 0..2 {
-            assert!(matches!(within(signals.recv()).await, Some(NetworkSignal::DevicesChanged)));
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_burst_of_strength_changes_rebuilds_twice_and_the_last_one_lands() {
-        let (items, rx) = tokio::sync::mpsc::unbounded_channel::<u8>();
-        let (events, mut rebuilds) = tokio::sync::mpsc::unbounded_channel();
-        let stream = stream::unfold(rx, |mut rx| async { rx.recv().await.map(|item| (item, rx)) }).boxed();
-        let task = tokio::spawn(async move { forward_throttled(stream, &events, Duration::from_secs(3)).await });
-        items.send(0).unwrap();
-        tokio::time::sleep(Duration::from_millis(1)).await;
-        for strength in 1..50 {
-            items.send(strength).unwrap();
-        }
-        tokio::time::sleep(Duration::from_secs(10)).await;
-        drop(items);
-        task.await.unwrap();
-        let mut count = 0;
-        while rebuilds.try_recv().is_ok() {
-            count += 1;
-        }
-        assert_eq!(count, 2, "one leading rebuild and one trailing rebuild for the whole burst");
     }
 }

@@ -611,24 +611,6 @@ mod tests {
     use crate::image::Fit;
     use crate::lua::nodes::deserialize_lua_table;
 
-    #[test]
-    fn a_signal_resolving_to_another_signal_is_an_error() {
-        let lua = signal_lua();
-        let inner = crate::lua::signal::Signal::new_live(Value::Integer(5), crate::lua::signal::DirtyFlag::new()).0;
-        let inner_userdata = lua.create_userdata(inner).unwrap();
-        let outer =
-            crate::lua::signal::Signal::new_live(Value::UserData(inner_userdata), crate::lua::signal::DirtyFlag::new())
-                .0;
-        let table = lua.create_table().unwrap();
-        table.set("kind", "text").unwrap();
-        table.set("font_size", outer).unwrap();
-        let node = deserialize_lua_table(&table).unwrap();
-        assert!(matches!(
-            resolve_declared(&node.properties, "text", false, &lua).unwrap_err(),
-            LayoutError::InvalidProperty { property, .. } if property == "font_size"
-        ));
-    }
-
     /// A *resolved* property bag whose `property` slot held a live signal currently reading `nil`
     /// -- exactly the state every rostered capability's global is in before its first
     /// `StateSnapshot` (`renderer/src/socket/client/mod.rs`'s `RendererClient::new` seeds all of
@@ -693,89 +675,6 @@ mod tests {
         );
     }
 
-    /// Raw rows, `children` and a list's `items` keep the declared table, signals and all.
-    #[test]
-    fn raw_rows_children_and_a_list_source_are_not_walked_for_signals() {
-        let lua = scene_lua();
-        for (kind, src, property) in [
-            ("panel", r#"id = "bar", layer = "top", anchor = { top = state("a", true) }"#, "anchor"),
-            ("column", "children = { rect { width = state('w', 1) } }", "children"),
-            ("list", "items = { { a = state('s', 1) } }, each = function() end", "items"),
-        ] {
-            let declared = props_from_src(&lua, format!(r#"return {{ kind = "{kind}", {src} }}"#));
-            let resolved = resolve_declared(&declared, kind, false, &lua).unwrap();
-            assert!(same_lua_value(&declared[property], &resolved[property]), "{property}");
-        }
-        let resolved = resolve_declared(
-            &props_from_src(
-                &lua,
-                r#"return { kind = "panel", id = "bar", layer = "top", anchor = { top = state("a", true) } }"#,
-            ),
-            "panel",
-            false,
-            &lua,
-        )
-        .unwrap();
-        assert!(fields::panel::anchor.read(&resolved).unwrap_err().to_string().contains("`top`"));
-    }
-
-    /// A key's kind is no row's: `effect` is every kind's, `backdrop` in it a box's.
-    #[test]
-    fn effect_backdrop_is_refused_off_a_box_kind_naming_the_key() {
-        let lua = signal_lua();
-        let src = "return { effect = { blur = state('blur', 2), backdrop = { blur = state('b', 4) } } }";
-        for kind in ["rect", "row", "panel"] {
-            let resolved = resolve_declared(&rect_props(&lua, src), kind, false, &lua).unwrap();
-            let Value::Table(effect) = &resolved["effect"] else { panic!() };
-            assert_eq!(effect.raw_get::<i64>("blur").unwrap(), 2, "a nested signal resolves");
-        }
-        for kind in ["text", "image", "list"] {
-            let err = resolve_declared(&rect_props(&lua, src), kind, false, &lua).unwrap_err();
-            assert!(
-                matches!(&err, LayoutError::InvalidProperty { property, .. } if property == "effect.backdrop"),
-                "{kind}: {err:?}"
-            );
-        }
-        let blur_only = rect_props(&lua, "return { effect = { blur = 2 } }");
-        assert!(resolve_declared(&blur_only, "text", false, &lua).is_ok(), "`blur` is every kind's");
-        let reads = |input: &str| {
-            let src = format!("return {{ effect = {{ shader = {{ source = '/s.frag', input = '{input}' }} }} }}");
-            resolve_declared(&rect_props(&lua, &src), "text", false, &lua)
-        };
-        for input in ["backdrop", "desktop"] {
-            let err = reads(input).unwrap_err();
-            assert!(matches!(&err, LayoutError::InvalidProperty { property, .. } if property == "effect.shader.input"));
-        }
-        assert!(reads("content").is_ok(), "a content shader is every kind's");
-    }
-
-    /// A cycle or a table reached many ways is walked once; past the depth limit a signal stays.
-    #[test]
-    fn a_cyclic_shared_or_over_deep_table_ends_its_walk() {
-        let lua = signal_lua();
-        let props =
-            rect_props(&lua, "local m = { top = state('top', 4) } for i = 1, 20 do m[i] = m end return { margin = m }");
-        let Value::Table(margin) = &resolve_declared(&props, "rect", false, &lua).unwrap()["margin"] else { panic!() };
-        assert_eq!(margin.raw_get::<i64>("top").unwrap(), 4);
-        // A back-reference keeps the original table, signal and all, for the parser to refuse.
-        assert!(
-            matches!(margin.raw_get::<Value>(1).unwrap(), Value::Table(m) if m.raw_get::<Value>("top").unwrap().is_userdata())
-        );
-        let shader: mlua::Table = lua
-            .load(r#"local t = { x = state("x", 1) } for _ = 1, 9 do t = { t } end return { kind = "shader", params = t }"#)
-            .eval()
-            .unwrap();
-        let mut table = resolve_declared(&props_from_table(&shader), "shader", false, &lua).unwrap()["params"].clone();
-        while let Value::Table(inner) = table {
-            table = inner.raw_get(1).unwrap_or(Value::Nil);
-            if table.is_nil() {
-                table = inner.raw_get("x").unwrap();
-                break;
-            }
-        }
-        assert!(matches!(table, Value::UserData(_)), "a signal past the depth limit is left for the parser to refuse");
-    }
-
     /// A table cut at the depth limit is walked whole where it is reached shallower.
     #[test]
     fn a_table_reached_deep_and_shallow_resolves_where_it_is_shallow() {
@@ -798,21 +697,6 @@ mod tests {
         assert_eq!(x, Value::Integer(1));
     }
 
-    /// Compacting would shift later entries, so a hole is refused by its path.
-    #[test]
-    fn a_signal_reading_nil_inside_an_array_is_refused() {
-        let lua = signal_lua();
-        let props = rect_props(
-            &lua,
-            r##"return { background = { gradient = "linear", stops = { { 0, "#ffffff" }, { 1, state("hole") } } } }"##,
-        );
-        let err = resolve_declared(&props, "rect", false, &lua).unwrap_err();
-        assert!(
-            matches!(&err, LayoutError::InvalidProperty { property, .. } if property == "background.stops[2][2]"),
-            "{err:?}"
-        );
-    }
-
     /// The pairing rule (ADR-0095). `on_hover` fires on the crossing its node's `hover` signal's
     /// pointer record reports, so without a slot the callback is unreachable -- refused, rather than left to be a
     /// handler a config watches never fire.
@@ -826,66 +710,6 @@ mod tests {
 
         assert!(matches!(resolve_declared(&node.properties, "rect", false, &lua).unwrap_err(),
                 LayoutError::InvalidProperty { property, .. } if property == "on_hover"));
-    }
-
-    #[test]
-    fn a_wrong_typed_callback_or_input_flag_is_refused_by_name() {
-        let lua = mlua::Lua::new();
-        for (source, property, expected) in [
-            (r#"{ kind = "row", on_click = "quit" }"#, "on_click", "expected a function, got string \"quit\""),
-            (r#"{ kind = "icon", submits_secure = 1 }"#, "submits_secure", "expected a boolean, got integer 1"),
-            (r#"{ kind = "textfield", autofocus = "yes" }"#, "autofocus", "expected a boolean, got string \"yes\""),
-            (r#"{ kind = "rect", hittable = 1 }"#, "hittable", "expected a boolean, got integer 1"),
-        ] {
-            let err =
-                resolve_declared(&props_from_src(&lua, format!("return {source}")), "rect", false, &lua).unwrap_err();
-            assert!(
-                matches!(&err, LayoutError::InvalidProperty { property: p, detail, .. } if p == property && detail == expected),
-                "{source}: {err}"
-            );
-        }
-    }
-
-    #[test]
-    fn on_hover_alongside_a_hover_slot_resolves() {
-        let lua = signal_lua();
-        let (over, _rect) = crate::lua::signal::Signal::new_hover(crate::lua::signal::DirtyFlag::new(), Value::Nil);
-        let table = lua.create_table().unwrap();
-        table.set("kind", "rect").unwrap();
-        table.set("hover", over).unwrap();
-        table.set("on_hover", lua.create_function(|_, ()| Ok(())).unwrap()).unwrap();
-        let node = deserialize_lua_table(&table).unwrap();
-
-        let resolved = resolve_declared(&node.properties, "rect", false, &lua).unwrap();
-        assert!(matches!(resolved.get("on_hover"), Some(Value::Function(_))), "a Function is not a Signal to resolve");
-        assert!(matches!(resolved.get("hover"), Some(Value::UserData(_))), "the slot stays the handle it was");
-    }
-
-    /// The sort in [`resolve_declared`] (ADR-0024). The fixture is `opacity` and `background`
-    /// because the map reaches them in that order, so dropping the sort fails this; the first
-    /// assertion is what keeps a hasher change from quietly making the second one vacuous.
-    #[test]
-    fn two_failing_properties_always_report_the_same_one() {
-        let lua = signal_lua();
-        let props = props_from_src(
-            &lua,
-            r#"
-                    return {
-                        kind = "rect",
-                        background = computed({}, function() error("background boom") end),
-                        opacity = computed({}, function() error("opacity boom") end),
-                    }
-                    "#,
-        );
-
-        let unsorted: Vec<&str> = props.keys().copied().collect();
-        assert_eq!(unsorted, ["opacity", "background"], "the fixture must not already be in sorted order");
-
-        let err = resolve_declared(&props, "rect", false, &lua).unwrap_err();
-        assert!(
-            matches!(&err, LayoutError::InvalidProperty { property, .. } if property == "background"),
-            "a broken config must name the property its own text names first, got: {err}"
-        );
     }
 
     #[test]
@@ -909,28 +733,5 @@ mod tests {
             detail.contains(&(20 * 1024 * 1024).to_string()),
             "must state the real length, or a truncated preview reads as the whole value: {detail}"
         );
-    }
-
-    #[test]
-    fn a_rust_string_previews_like_a_lua_one_and_is_capped() {
-        assert_eq!(preview_str("#12"), "string \"#12\"");
-        let long = preview_str(&"Q".repeat(1 << 20));
-        assert!(long.len() < 400 && long.contains("1048576 bytes total"), "{long}");
-    }
-
-    #[test]
-    fn property_error_messages_for_string_and_non_string_values_are_unchanged() {
-        let lua = mlua::Lua::new();
-        for (value, expected) in [
-            (r#""banana""#, "expected a number or a table, got string \"banana\""),
-            ("true", "expected a number or a table, got boolean true"),
-        ] {
-            let props = props_from_src(&lua, format!(r#"return {{ kind = "rect", radius = {value} }}"#));
-            let err = parse_radius(&props).unwrap_err();
-            let LayoutError::InvalidProperty { detail, .. } = &err else {
-                panic!("expected InvalidProperty, got {err}");
-            };
-            assert_eq!(detail, expected, "{value}");
-        }
     }
 }

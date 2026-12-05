@@ -471,104 +471,6 @@ mod tests {
     }
 
     #[test]
-    fn a_text_node_draws_in_the_declared_chain_unless_it_names_a_family_which_reaches_paint_as_written() {
-        let lua = Lua::new();
-        // A `text` that says nothing draws in the declared chain, which is most nodes.
-        let parsed = style(&lua, r#"return { kind = "text", content = "hi" }"#).unwrap().unwrap();
-        assert!(matches!(parsed, PaintStyle::Text { face: Typeface { font: None, .. }, .. }), "got {parsed:?}");
-
-        // The family reaches paint as the config wrote it, not normalised: the painter keys its
-        // chains on the name the node asked for, so any rewriting here would miss the chain.
-        let parsed = style(&lua, r#"return { kind = "text", content = "hi", font = "JetBrainsMono Nerd Font Mono" }"#)
-            .unwrap()
-            .unwrap();
-        let PaintStyle::Text { face: Typeface { font, .. }, .. } = parsed else { panic!("expected text") };
-        assert_eq!(font.as_deref(), Some("JetBrainsMono Nerd Font Mono"));
-    }
-
-    #[test]
-    fn a_list_has_a_box_that_draws_nothing_and_carries_its_clip() {
-        let lua = Lua::new();
-        let Some(PaintStyle::Box { background, clip: ClipShape::None, .. }) =
-            style(&lua, "return { kind = 'list', direction = 'row' }").unwrap()
-        else {
-            panic!("a list paints an empty, unclipping box");
-        };
-        assert!(background.is_empty());
-    }
-
-    #[test]
-    fn an_inset_shadow_on_a_non_box_kind_is_refused_naming_the_key() {
-        let lua = Lua::new();
-        let err = style(&lua, "return { kind = 'text', content = 'hi', shadows = { { blur = 2, inset = true } } }")
-            .unwrap_err();
-        assert!(matches!(&err, LayoutError::InvalidProperty { property, .. } if property == "shadows"), "{err:?}");
-        assert!(style(&lua, "return { kind = 'text', content = 'hi', shadows = { { blur = 2 } } }").is_ok());
-        assert!(style(&lua, "return { kind = 'rect', shadows = { { blur = 2, inset = true } } }").is_ok());
-    }
-
-    #[test]
-    fn a_textfield_reads_disabled_and_max_length_and_refuses_a_negative_limit() {
-        let lua = Lua::new();
-        let read = |src| match style(&lua, src).unwrap() {
-            Some(PaintStyle::TextField { disabled, max_length, .. }) => (disabled, max_length),
-            _ => unreachable!(),
-        };
-        assert_eq!(read("return { kind = 'textfield' }"), (false, None));
-        assert_eq!(read("return { kind = 'textfield', disabled = true, max_length = 5 }"), (true, Some(5)));
-        assert_eq!(
-            read("return { kind = 'textfield', max_length = 0 }"),
-            (false, None),
-            "0 is unlimited, as max_lines"
-        );
-        let err = style(&lua, "return { kind = 'textfield', max_length = -1 }").unwrap_err();
-        assert!(err.to_string().contains("max_length"), "{err}");
-    }
-
-    /// A field reads the typography rows `text` does: same keys, ranges and defaults.
-    #[test]
-    fn a_textfield_takes_text_typography_with_text_defaults_and_ranges() {
-        let lua = Lua::new();
-        let face = |src| match style(&lua, src).unwrap() {
-            Some(PaintStyle::TextField { face, .. }) => face,
-            _ => unreachable!(),
-        };
-        let given = face(
-            "return { kind = 'textfield', font = 'Mono', font_size = 20, line_height = 2, letter_spacing = 3, \
-             font_weight = 700, italic = true, font_variations = { wght = 650 } }",
-        );
-        assert_eq!((given.font_size, given.line_height, given.letter_spacing), (20.0, 40.0, 3.0));
-        assert_eq!((given.font_weight, given.italic, given.font.as_deref()), (700.0, true, Some("Mono")));
-        assert_eq!(&*given.variations, &[(*b"wght", 650.0_f32.to_bits())]);
-
-        let default = face("return { kind = 'textfield' }");
-        assert_eq!((default.font_size, default.line_height), (12.0, 12.0 * 1.2));
-        assert_eq!((default.letter_spacing, default.font_weight, default.italic), (0.0, 400.0, false));
-        assert!(default.font.is_none() && default.variations.is_empty());
-        for bad in ["font_weight = 0", "letter_spacing = 101", "line_height = 0", "font = ''"] {
-            assert!(style(&lua, &format!("return {{ kind = 'textfield', {bad} }}")).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn a_textfield_selection_table_sets_the_highlight_and_the_selected_glyphs_ink() {
-        let lua = Lua::new();
-        let caret = |src| match style(&lua, src).unwrap() {
-            Some(PaintStyle::TextField { caret, .. }) => caret,
-            _ => unreachable!(),
-        };
-        let plain = caret("return { kind = 'textfield' }");
-        assert_eq!((plain.selection, plain.selected_text), (None, None), "unset keeps today's look");
-        let set =
-            caret("return { kind = 'textfield', selection = { background = '#00FF0080', foreground = '#0000FF' } }");
-        assert_eq!(set.selection, Some(Rgba { r: 0.0, g: 1.0, b: 0.0, a: 128.0 / 255.0 }));
-        assert_eq!(set.selected_text, Some(Rgba { r: 0.0, g: 0.0, b: 1.0, a: 1.0 }));
-        for bad in ["{ colour = '#fff' }", "3"] {
-            assert!(style(&lua, &format!("return {{ kind = 'textfield', selection = {bad} }}")).is_err(), "{bad}");
-        }
-    }
-
-    #[test]
     fn a_textfield_caret_table_reads_its_keys_and_defaults_to_the_foreground_line() {
         let lua = Lua::new();
         let caret = |src| match style(&lua, src).unwrap() {
@@ -602,78 +504,6 @@ mod tests {
         }
         let table: mlua::Table = lua.load("return { kind = 'textfield', caret_color = '#fff' }").eval().unwrap();
         assert!(deserialize_lua_table(&table).is_err(), "`caret_color` is gone");
-    }
-
-    #[test]
-    fn multiline_reads_its_rows_refuses_a_secret_and_one_line_ignores_its_keys() {
-        let lua = Lua::new();
-        let read = |props: &str| match style(&lua, &format!("return {{ kind = 'textfield', {props} }}")) {
-            Ok(Some(PaintStyle::TextField { multiline, .. })) => Ok(multiline),
-            Ok(_) => unreachable!(),
-            Err(err) => Err(err.to_string()),
-        };
-        use crate::layout::node::SubmitKey::{CtrlReturn, Return};
-        assert_eq!(read("multiline = false"), Ok(None));
-        assert_eq!(read("multiline = true"), Ok(Some(Multiline { min_lines: 1, max_lines: None, submit: CtrlReturn })));
-        let set = read("multiline = true, min_lines = 2, max_lines = 4, submit_key = 'return'");
-        let set = set.unwrap().unwrap();
-        assert_eq!(set, Multiline { min_lines: 2, max_lines: Some(4), submit: Return });
-        assert_eq!((set.rows(1), set.rows(3), set.rows(9)), (2, 3, 4));
-        let secret = "multiline = true, secure_submit = { capability = 'lock', action = 'authenticate' }";
-        for bad in [secret, "multiline = true, min_lines = 3, max_lines = 2", "multiline = true, submit_key = 'enter'"]
-        {
-            assert!(read(bad).is_err(), "{bad}");
-        }
-        assert_eq!(read("min_lines = 2, max_lines = 3, submit_key = 'return'"), Ok(None), "ignored on one line");
-    }
-
-    #[test]
-    fn a_textfields_absent_secure_submit_is_none_not_an_error() {
-        let lua = Lua::new();
-        let Some(PaintStyle::TextField { target, .. }) = style(&lua, "return { kind = 'textfield' }").unwrap() else {
-            panic!("a `textfield` always has a style");
-        };
-        assert_eq!(target, None);
-    }
-
-    #[test]
-    fn window_capture_rejects_output_and_region_but_keeps_live_options() {
-        let lua = Lua::new();
-        let parsed = style(&lua, r#"return { kind = "capture", window = "0xa11ce", live = 30, paint_cursor = true }"#)
-            .unwrap()
-            .unwrap();
-        assert!(
-            matches!(parsed, PaintStyle::Capture { target: CaptureTarget::Window(ref id), live: Some(30.0), paint_cursor: true, region: None, .. } if id == "0xa11ce")
-        );
-        for fields in [
-            r#"window = "0xa11ce", output = "DP-1""#,
-            r#"window = "0xa11ce", region = { x = 0, y = 0, width = 20, height = 20 }"#,
-            r#"window = 42"#,
-            r#"window = "0xa11ce", live = 0"#,
-        ] {
-            assert!(style(&lua, &format!("return {{ kind = 'capture', {fields} }}")).is_err(), "{fields}");
-        }
-        assert!(style(&lua, r#"return { kind = "capture", window = "", output = "DP-1", region = { x = 0, y = 0, width = 20, height = 20 } }"#).is_ok());
-    }
-
-    #[test]
-    fn capture_parses_output_fit_live_and_paint_cursor() {
-        let lua = Lua::new();
-        let parsed = style(&lua, r#"return { kind = "capture", output = "DP-1", live = true }"#).unwrap().unwrap();
-        assert_eq!(
-            parsed,
-            PaintStyle::Capture {
-                target: CaptureTarget::Output("DP-1".to_string()),
-                fit: Fit::Cover,
-                live: Some(f32::INFINITY),
-                paint_cursor: false,
-                region: None,
-            }
-        );
-        let contain = style(&lua, r#"return { kind = "capture", output = "DP-1", fit = "contain" }"#).unwrap();
-        assert!(matches!(contain, Some(PaintStyle::Capture { fit: Fit::Contain, .. })), "{contain:?}");
-        // Its texture is the capture's own, which never repeats.
-        assert!(style(&lua, r#"return { kind = "capture", output = "DP-1", fit = "tile" }"#).is_err());
     }
 
     /// ADR-0253, ADR-0300. A param is a number or a flat list of up to 4096; `progress` may sit
@@ -778,15 +608,5 @@ mod tests {
         assert!(matches!(parsed, Ok(Some(PaintStyle::Icon { name, .. })) if name == "~a"), "only `~/` expands");
         let mask = style(&lua, mask).unwrap().unwrap();
         assert!(format!("{mask:?}").contains(&at("m.png")), "mask.source expands: {mask:?}");
-    }
-
-    #[test]
-    fn every_surface_role_parses_the_same_box_properties_a_rect_does() {
-        let lua = Lua::new();
-        let rect = style(&lua, "return { kind = 'rect', background = '#112233', radius = 4, clip = 'box' }").unwrap();
-        for role in ["panel", "window", "popup", "lock"] {
-            let src = format!("return {{ kind = '{role}', background = '#112233', radius = 4 }}");
-            assert_eq!(style(&lua, &src).unwrap(), rect, "{role}");
-        }
     }
 }

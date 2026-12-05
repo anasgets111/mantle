@@ -437,9 +437,7 @@ impl<E: Keyword> Prop for OneOf<E> {
     fn read(row: &Property, value: Option<&Value>) -> Result<E, LayoutError> {
         let Some(value) = value else {
             return match row.absent {
-                Absent::Choice(name) => {
-                    Ok(E::find(name.as_bytes()).expect("`every_choice_default_is_one_of_its_choices`"))
-                }
+                Absent::Choice(name) => Ok(E::find(name.as_bytes()).expect("a choice default is one of its choices")),
                 _ => Err(invalid(row.name, format!("surface node requires `{}`", row.name))),
             };
         };

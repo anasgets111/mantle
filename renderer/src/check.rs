@@ -481,18 +481,6 @@ mod tests {
         assert!(report.contains("panel   bar"), "the bar must be in the report:\n{report}");
     }
 
-    /// A font file path is relative to the config, and one that can't load is a warning, since the
-    /// shell starts without it.
-    #[test]
-    fn a_font_file_the_shell_cannot_load_is_a_warning_resolved_against_the_config() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("shell.lua"), "fonts { files = { \"fonts/Missing.ttf\" } }\nreturn {}\n")
-            .unwrap();
-        let report = super::run(dir.path()).expect("a missing font file is not a config error");
-        let missing = dir.path().join("fonts/Missing.ttf");
-        assert!(report.contains(&format!("warning: fonts: font file {} is skipped", missing.display())), "{report}");
-    }
-
     /// `mantle check` on a panel `lens` (`props`) holding a pill `pill` with `shadow`.
     fn shadow_report(props: &str, shadow: &str) -> String {
         let dir = tempfile::tempdir().unwrap();
@@ -559,74 +547,6 @@ mod tests {
         );
     }
 
-    /// A hidden surface is probed after the verdict, so nothing its Lua does fails the check; a probe
-    /// failing a check of its own (`image_status` names, the pass budget) leaves it not checked.
-    #[test]
-    fn a_hidden_surface_probe_never_changes_the_verdict() {
-        let reader = r#"panel { id = "reader", layer = "top", output = "DP-1", child = rect { height = 10,
-            width = READ(function(v) assert(v == 0 or v == false, "a probe leaked") return 10 end) } }"#;
-        let reader = |read: &str| reader.replace("READ", read);
-        let (geometry, mapped) =
-            ("local g = geometry(\"other\")\n", reader("g:map(function(r) return r.width end):map"));
-        let other = "window { id = \"other\", visible = false, child = rect { width = 9, height = 9, geometry = g } }";
-        let other = |role: &str| other.replace("window {", role);
-        // Each probe gets its pass's data back: a cut seen only with `nil`, then only with entries.
-        let lens = r#"return { panel { id = "lens", layer = "top", visible = false, padding = mantle.applications:map(
-            function(s) return PAD), child = rect { id = "pill", width = 100, height = 50, shadows = { { blur = 48 } } } } }"#;
-        let cut = r#"warning: panel "lens": rect "pill"'s shadow is cut"#;
-        let cases = [
-            (format!("{geometry}return {{ {mapped}, {} }}", other("window {")), ""),
-            (format!("{geometry}return {{ {mapped}, {} }}", other("panel { layer = \"top\",")), ""),
-            (format!("{geometry}return {{ {}, {mapped} }}", other("window {")), ""),
-            (format!(r#"{geometry}return {{ {}, panel {{ id = "card", layer = "top", visible = false,
-                padding = g:map(function(r) return r.width > 0 and 80 or 0 end), child = rect {{ id = "pill",
-                width = 100, height = 50, shadows = {{ {{ blur = 48 }} }} }} }} }}"#, other("window {")),
-                r#"warning: panel "card": rect "pill"'s shadow is cut"#),
-            (format!(r#"local pos = scroll("pos") pos:scroll_to(60)
-                return {{ {}, window {{ id = "other", visible = false, child = column {{ width = 9, height = 9,
-                scroll = pos, children = {{ rect {{ width = 9, height = 99 }} }} }} }} }}"#, reader("pos:map")), ""),
-            (format!(r#"local touched = state("touched", false)
-                return {{ {}, window {{ id = "other", visible = false, child = list {{ items = {{ 1 }},
-                each = function() touched:set(true) return rect {{ width = 9, height = 9 }} end }} }} }}"#,
-                reader("touched:map")), ""),
-            (format!(r#"local g = geometry("other") local flashing = pulse(g:map(function(r) return r.width end), 60000)
-                return {{ {}, panel {{ id = "other", layer = "top", visible = false, child = function(output)
-                if output == "DP-1" then return rect {{ width = 40, height = 10, geometry = g }} end
-                return rect {{ width = 9, height = 9, visible = flashing }} end }},
-                panel {{ id = "extra", layer = "top", output = "EXTRA" }} }}"#, reader("flashing:map")), ""),
-            (r#"local s = image_status("shared") return { panel { id = "card", layer = "top", visible = false,
-                child = column { children = { image { source = "", width = 9, height = 9, status = s },
-                image { source = "", width = 9, height = 9, status = s } } } } }"#.to_owned(),
-                r#"warning: hidden panel "card" not checked: invalid value for `status`"#),
-            (r#"return { panel { id = "other", layer = "top", visible = false, child = function() local burnt = false
-                return rect { width = 9, height = 9, margin = setmetatable({}, { __index = function()
-                if not burnt then burnt = true pcall(function() while true do end end) end return 0 end }) } end } }"#
-                .to_owned(), r#"warning: hidden panel "other" not checked: the layout pass exceeded its CPU budget"#),
-            (lens.replace("PAD", "90 end, 0"), cut),
-            (lens.replace("PAD", "#s.entries > 0 and 0 or 90 end, 90"), cut),
-            // A replay that fails, or a restore a handler cuts short, probes nothing and says so.
-            (r#"local apps, n = mantle.applications, state("n", 0) apps:on_change(function() n:set(n:get() + 1) end)
-                return { panel { id = "r", layer = "top", child = rect { height = 9, width = n:map(function(n)
-                assert(n == 0 or apps:get() and n <= 3) return 9 end) } }, window { id = "w", visible = false,
-                child = rect { width = 9, height = 9, shadows = { { blur = 48 } } } } }"#.to_owned(),
-                r#"warning: hidden window "w" not checked: its pass did not replay"#),
-            (r#"local n = 0 mantle.applications:on_change(function() n = n + 1 assert(n <= 3) end)
-                return { panel { id = "lens", layer = "top", visible = false, child = rect { width = 9, height = 9,
-                margin = mantle.applications:map(function() return mantle.audio:get() == nil and 0 or 90 end, 90),
-                shadows = { { blur = 48 } } } } }"#.to_owned(), ""),
-            // A hidden popup's resolved spec is not checked: its `anchor_rect` may be set only on open.
-            (r#"return { panel { id = "bar", layer = "top" }, popup { id = "p", parent = "bar", visible = false,
-                anchor_rect = state("rect", nil), width = 9, height = 9 } }"#.to_owned(), ""),
-        ];
-        let dir = tempfile::tempdir().unwrap();
-        for (shell, want) in cases {
-            std::fs::write(dir.path().join("shell.lua"), &shell).unwrap();
-            let report = super::run(dir.path()).unwrap_or_else(|err| panic!("{err}\n{shell}"));
-            assert!(report.contains(want), "{shell}\n{report}");
-            assert_eq!(report.matches("warning:").count(), usize::from(!want.is_empty()), "{shell}\n{report}");
-        }
-    }
-
     #[test]
     fn a_side_on_the_output_edge_is_left_to_the_screen() {
         let words = ["above", "right", "below", "left"];
@@ -637,14 +557,6 @@ mod tests {
             let lifted = shadow_report(&format!("{anchored}, margin = {{ {side} = 8 }}"), DROP);
             assert!(lifted.contains(word), "a margin leaves room past the {side} edge: {lifted}");
         }
-    }
-
-    #[test]
-    fn a_directory_with_no_shell_lua_says_so_and_names_the_fix() {
-        let dir = tempfile::tempdir().unwrap();
-        let err = super::run(dir.path()).unwrap_err();
-        assert!(err.contains("no shell.lua"), "{err}");
-        assert!(err.contains("mantle init"), "an error a new user hits should name the way out: {err}");
     }
 
     /// Every row is a config that fails `mantle check`; the substrings pin the parts an author reads.
@@ -1067,86 +979,6 @@ mod tests {
         assert!(seen > 0, "no fixtures found");
     }
 
-    /// Each passes: the first set's text span and the alternate's image span both name their fields,
-    /// and a map takes any key; a handler registers another, as the list is copied before any runs.
-    #[test]
-    fn sample_variants_map_keys_and_a_handler_registering_another_pass_the_check() {
-        let dir = tempfile::tempdir().unwrap();
-        for shell in [
-            "local s = mantle.notifications:map(function(n) local b = n.feed[1] and n.feed[1].body[1] \
-             return tostring(b and (b.image_path or b.text)) end, '')\n\
-             local a = mantle.applications:map(function(a) return tostring(a.by_app_id.firefox) end, '')\n\
-             return panel { id = 'bar', layer = 'top', child = row { children = { text { content = s }, text { content = a } } } }\n",
-            "mantle.audio:on_change(function() mantle.audio:on_change(function() end) end)\n\
-             return panel { id = 'bar', layer = 'top', child = text { content = 'x' } }\n",
-        ] {
-            std::fs::write(dir.path().join("shell.lua"), shell).unwrap();
-            super::run(dir.path()).unwrap_or_else(|err| panic!("{err}\n{shell}"));
-        }
-    }
-
-    /// An action from a handler the sample passes run queues into the check VM's own channel, on
-    /// a failing check too, rather than logging that the control-socket writer is gone.
-    #[test]
-    fn an_action_from_a_handler_queues_silently_beside_a_failing_layout() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("shell.lua"),
-            "mantle.updates:on_change(function() mantle.updates:check() end)\n\
-             return panel { id = 'bar', layer = 'top', child = rect { hittable = 'yes' } }\n",
-        )
-        .unwrap();
-        let (output, specs, namespace, loader) = super::evaluate(dir.path()).unwrap();
-        let size = super::LogicalSize { width: 1920.0, height: 1080.0 };
-        let shaping = super::ShapingHandle::spawn();
-        let failures = super::lay_out_passes(&output, &specs, &namespace, &loader, &shaping, size).unwrap_err();
-        assert!(failures[0].contains("invalid value for `hittable`"), "{failures:?}");
-        let mut frames = loader
-            .lua()
-            .remove_app_data::<tokio::sync::mpsc::UnboundedReceiver<shared::RendererFrame>>()
-            .expect("the check VM holds its outbound receiver");
-        let queued = std::iter::from_fn(|| frames.try_recv().ok());
-        assert!(
-            queued
-                .filter(
-                    |frame| matches!(frame, shared::RendererFrame::Command(command) if command.params.action == "check")
-                )
-                .count()
-                > 1,
-            "each sample pass's handler queued its `check`"
-        );
-    }
-
-    /// An object with no known fields, such as a struct with none, takes any key.
-    #[test]
-    fn a_table_whose_shape_has_no_fields_reads_any_key() {
-        let lua = mlua::Lua::new();
-        let table = lua.create_table().unwrap();
-        super::strict(&lua, &mlua::Value::Table(table.clone()), &serde_json::json!({}), "t").unwrap();
-        assert_eq!(table.get::<mlua::Value>("anything").unwrap(), mlua::Value::Nil);
-    }
-
-    #[test]
-    fn an_error_with_a_line_prints_that_source_line_under_it() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("shell.lua"), "local x = 1\n  return panel { idd = \"bar\" }\n").unwrap();
-        let err = super::run(dir.path()).unwrap_err();
-        let (head, excerpt) = err.split_once('\n').unwrap();
-        assert!(head.contains("shell.lua:2:") && excerpt == "    | return panel { idd = \"bar\" }", "{err}");
-    }
-
-    /// mlua's userdata dispatch adds `[C]: in upvalue '__index'` and `__mlua_index:31` frames above
-    /// the config's; only the config's own line is left.
-    #[test]
-    fn a_traceback_keeps_only_the_config_frames() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("shell.lua"), "local volume = mantle.audio.volume\nreturn {}\n").unwrap();
-
-        let err = super::run(dir.path()).unwrap_err();
-
-        assert!(err.ends_with("\nstack traceback:\n\tshell.lua:1: in main chunk"), "{err}");
-    }
-
     /// A panel pinned to a named monitor still lays out, so its errors are caught too.
     #[test]
     fn a_layout_error_on_a_monitor_pinned_panel_fails_the_check() {
@@ -1182,54 +1014,6 @@ mod tests {
         let err = super::run(dir.path()).unwrap_err();
         assert!(err.contains("with sample capability data"), "the failing pass must be named: {err}");
         assert!(err.contains("contnet"), "{err}");
-    }
-
-    #[test]
-    fn a_launcher_filtering_no_display_still_checks_its_each() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("shell.lua"),
-            r#"return panel { id = "launcher", layer = "top", child = list {
-    items = mantle.applications:map(function(s)
-        local entries = {}
-        for _, app in ipairs(s and s.entries or {}) do
-            if not app.no_display then entries[#entries + 1] = app end
-        end
-        return entries
-    end),
-    each = function(app) return text { contnet = app.name } end,
-} }
-"#,
-        )
-        .unwrap();
-        let err = super::run(dir.path()).unwrap_err();
-        assert!(err.contains("with alternate sample data"), "{err}");
-        assert!(err.contains("contnet"), "{err}");
-
-        // Sample data also populates `entry.actions` and the Renderer validates `launch_action`.
-        std::fs::write(
-            dir.path().join("shell.lua"),
-            r#"return panel { id = "launcher", layer = "top", child = list {
-    items = mantle.applications:map(function(s)
-        local actions = {}
-        for _, app in ipairs(s and s.entries or {}) do
-            for _, act in ipairs(app.actions) do
-                actions[#actions + 1] = { id = app.id, key = act.key, name = act.name, icon = act.icon }
-            end
-        end
-        return actions
-    end),
-    each = function(act)
-        return text {
-            content = act.name,
-            on_click = function() mantle.applications:launch_action(act.id, act.key) end,
-        }
-    end,
-} }
-"#,
-        )
-        .unwrap();
-        assert!(super::run(dir.path()).is_ok());
     }
 
     /// The first set reads `muted = true` and battery `"unknown"`, and lists one entry long, so

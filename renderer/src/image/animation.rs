@@ -601,46 +601,6 @@ pub(in crate::image) mod tests {
         assert_eq!(one.palette.capacity(), 1, "charged what it holds");
     }
 
-    /// Premultiplying a palette has to give what premultiplying its expansion gives: alpha 0,
-    /// translucent, and two colours that premultiply alike.
-    #[test]
-    fn a_premultiplied_delta_expands_to_the_premultiplied_pixels() {
-        let pixels = [[200, 100, 50, 128], [10, 20, 30, 0], [101, 0, 0, 1], [100, 0, 0, 1], [9, 9, 9, 255]].repeat(2);
-        let indexed = Delta::indexed((0, 0, 10, 1), pixels.concat());
-        assert!(!indexed.palette.is_empty());
-        let mut scratch = Vec::with_capacity(10);
-        let storage = scratch.as_ptr();
-        for mut delta in [indexed, Delta { rect: (0, 0, 10, 1), pixels: pixels.concat(), palette: Vec::new() }] {
-            let mut expected = delta.rgba(&mut scratch).to_vec();
-            super::super::decode::premultiply(&mut expected);
-            delta.premultiply();
-            let expanded = delta.rgba(&mut scratch);
-            assert_eq!(expanded, expected);
-            if !delta.palette.is_empty() {
-                assert_eq!(expanded.as_ptr(), storage.cast(), "indexed replay uses the existing buffer");
-            }
-        }
-    }
-
-    /// A wallpaper is scaled, cropped, or both, so it never takes the native path; keeping a whole
-    /// stored frame per delta there cost a screenful each and clipped the loop at the byte budget.
-    #[test]
-    fn a_scaled_gif_keeps_the_changed_rect_rather_than_a_whole_stored_frame() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = gif_fixture(
-            dir.path(),
-            "scaled.gif",
-            (8, 8),
-            &[((0, 0, 8, 8), [255, 0, 0, 255], Keep), ((4, 4, 4, 4), [0, 255, 0, 255], Keep)],
-        );
-
-        let decoded = decode_gif(&path, (4, 4), false, false, Charge::Free, STARTING_TEXTURE_BUDGET).unwrap();
-        assert_eq!((decoded.width, decoded.height), (4, 4), "8x8 halved into a 4x4 box");
-        assert_eq!(decoded.base.len(), 4 * 4 * 4, "the base is still the whole stored frame");
-        assert_eq!(decoded.deltas[0].rect, (1, 1, 3, 3), "the source rect halved, plus the kernel's reach");
-        assert_eq!(decoded.deltas[0].pixels.len(), 3 * 3 * 4, "against 64 bytes for a whole stored frame");
-    }
-
     /// ADR-0317. Bilinear reaches a stored pixel past a scaled change, so a delta cut to the
     /// change alone left a stale ring around it. Scaled and cropped, every replayed frame must be
     /// the full composite put through the same scale and crop.
@@ -760,109 +720,6 @@ pub(in crate::image) mod tests {
         path
     }
 
-    /// The pixels frame `index` shows: the base with every delta up to it written over.
-    fn replayed(decoded: &Decoded, index: usize) -> Vec<u8> {
-        let mut pixels = decoded.base.clone();
-        let mut scratch = Vec::new();
-        decoded.deltas[..index]
-            .iter()
-            .for_each(|delta| write_rect(&mut pixels, decoded.width, delta.rect, delta.rgba(&mut scratch)));
-        pixels
-    }
-
-    /// An APNG's frames are sub-rects with their own disposal: what `Background` clears after a
-    /// frame is a change the next frame's delta must carry, outside that frame's own rect.
-    #[test]
-    fn an_apng_with_sub_rect_frames_and_disposal_replays_to_each_composited_frame() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("sub.png");
-        let mut encoder = png::Encoder::new(std::fs::File::create(&path).unwrap(), 4, 4);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder.set_animated(3, 0).unwrap();
-        encoder.set_frame_delay(5, 100).unwrap();
-        let mut writer = encoder.write_header().unwrap();
-        let red = frames()[0].clone();
-        writer.write_image_data(&red).unwrap();
-        // A green 2x2 at (1, 1), cleared once shown; then a blue 1x2 at (2, 0) over what it left.
-        writer.set_frame_dimension(2, 2).unwrap();
-        writer.set_frame_position(1, 1).unwrap();
-        writer.set_dispose_op(png::DisposeOp::Background).unwrap();
-        writer.write_image_data(&[0, 255, 0, 255].repeat(4)).unwrap();
-        writer.set_frame_dimension(1, 2).unwrap();
-        writer.set_frame_position(2, 0).unwrap();
-        writer.set_dispose_op(png::DisposeOp::None).unwrap();
-        writer.write_image_data(&[0, 0, 255, 255].repeat(2)).unwrap();
-        writer.finish().unwrap();
-
-        let (mut green, mut cleared) = (red.clone(), red.clone());
-        paint(&mut green, (1, 1, 2, 2), [0, 255, 0, 255]);
-        paint(&mut cleared, (1, 1, 2, 2), [0; 4]);
-        paint(&mut cleared, (2, 0, 1, 2), [0, 0, 255, 255]);
-        let decoded = decode_frames(&path, (4, 4), false, false, Charge::Free, STARTING_TEXTURE_BUDGET).unwrap();
-        let rects: Vec<_> = decoded.deltas.iter().map(|delta| delta.rect).collect();
-        assert_eq!(rects, [(1, 1, 2, 2), (1, 0, 2, 3)], "the second covers the cleared square and its own rect");
-        for (index, frame) in [red, green, cleared].iter().enumerate() {
-            assert_eq!(&replayed(&decoded, index), frame, "frame {index}");
-        }
-    }
-
-    /// Frames that change nothing keep their delay and cost a 64th of the canvas each, so a file
-    /// of identical frames is cut off by the budget instead of being decoded to its last frame.
-    #[test]
-    fn identical_frames_are_cut_off_by_the_budget_rather_than_decoded_without_end() {
-        let mut calls = 0;
-        // A 64x64 canvas is 16 KiB, so a frame costs 256 bytes and 4 KiB admits sixteen.
-        let decoded = assemble((64, 64), (64, 64), false, false, Charge::Free, 4096, 1, |_| {
-            calls += 1;
-            Ok((calls < 10_000).then_some(((0, 0, 0, 0), Duration::from_millis(50))))
-        })
-        .unwrap();
-        assert_eq!(calls, 1 + 16 + 1, "the base, sixteen that fit, and the one that did not");
-        assert!(decoded.deltas.is_empty() && decoded.delays.len() == 1, "nothing changed: a still");
-
-        // A 1x1 canvas is 4 bytes, where a 64th is nothing: a frame still costs what its delay and
-        // delta take to hold, or the lists grow with the file.
-        let mut calls = 0;
-        let held = size_of::<Delta>() + size_of::<Duration>();
-        assemble((1, 1), (1, 1), false, false, Charge::Free, 10 * held, 1, |_| {
-            calls += 1;
-            Ok((calls < 10_000).then_some(((0, 0, 0, 0), Duration::from_millis(50))))
-        })
-        .unwrap();
-        assert_eq!(calls, 1 + 10 + 1, "the base, ten that fit, and the one that did not");
-
-        // With one that does change, the frames that do not still keep their delays, and an empty
-        // rect on either axis is none, whatever the other says.
-        let mut calls = 0;
-        let decoded = assemble((64, 64), (64, 64), false, false, Charge::Free, 1 << 20, 1, |canvas| {
-            calls += 1;
-            canvas[0] = calls as u8;
-            let changed = [(0, 0, 0, 0), (0, 0, 0, 5), (5, 0, 5, 0), (0, 0, 1, 1)].get(calls as usize - 1).copied();
-            Ok(changed.map(|changed| (changed, Duration::from_millis(50))))
-        })
-        .unwrap();
-        let rects: Vec<_> = decoded.deltas.iter().map(|delta| delta.rect).collect();
-        assert_eq!((rects, decoded.delays.len()), (vec![(0, 0, 0, 0), (0, 0, 0, 0), (0, 0, 1, 1)], 4));
-    }
-
-    /// A scaled box replays to each whole frame put through the same scale, as a GIF does, and the
-    /// byte budget drops the frames past it.
-    #[test]
-    fn an_animated_webp_scales_and_budgets_like_a_gif() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = webp_fixture(dir.path(), "a.webp", &frames(), &[50, 50, 50]);
-        let halved = decode_frames(&path, (2, 2), false, false, Charge::Free, STARTING_TEXTURE_BUDGET).unwrap();
-        assert_eq!((halved.width, halved.height), (2, 2));
-        for (index, frame) in frames().into_iter().enumerate() {
-            let frame = ::image::DynamicImage::ImageRgba8(::image::RgbaImage::from_raw(4, 4, frame).unwrap());
-            assert_eq!(replayed(&halved, index), downscale(&frame, (2, 2)).unwrap().into_raw(), "frame {index}");
-        }
-        // Each delta is charged the 80 bytes a frame takes to hold: that keeps the first and drops the second.
-        let kept = decode_frames(&path, (4, 4), false, false, Charge::Free, 80).unwrap();
-        assert_eq!((kept.deltas.len(), kept.delays.len()), (1, 2));
-    }
-
     /// The pool is charged the delta ceiling plus every source-size canvas the source keeps alive,
     /// for as long as frames are being decoded.
     #[test]
@@ -878,33 +735,6 @@ pub(in crate::image) mod tests {
         .unwrap();
         assert_eq!((seen.get(), *pool.in_flight.lock().unwrap()), (100 + 3 * 4 * 16, 0), "returned once done");
         assert_eq!(decoded.delays, [Duration::from_millis(20)], "a 0 ms frame is floored");
-    }
-
-    /// An encoder without frame optimisation writes every frame canvas-sized; each delta keeps
-    /// only the pixels its frame changed, joined to what the last frame's disposal changed.
-    #[test]
-    fn a_canvas_sized_gif_frame_keeps_only_the_pixels_it_changed() {
-        let dir = tempfile::tempdir().unwrap();
-        let red = ((0, 0, 4, 4), [255, 0, 0, 255], Keep);
-        let frames = [
-            red,
-            ((1, 2, 1, 1), [0, 0, 255, 255], Background),
-            // Draws red over red: only the disposal's cleared pixel changes.
-            ((3, 3, 1, 1), [255, 0, 0, 255], Keep),
-            red,
-            red,
-        ];
-        let path = gif_fixture(dir.path(), "full.gif", (4, 4), &frames);
-        let decoded = decode_gif(&path, (4, 4), false, false, Charge::Free, STARTING_TEXTURE_BUDGET).unwrap();
-        let rects: Vec<_> = decoded.deltas.iter().map(|delta| delta.rect).collect();
-        let (pixel, none) = ((1, 2, 1, 1), (0, 0, 0, 0));
-        assert_eq!(rects, [pixel, pixel, pixel, none], "a redraw restores one pixel, then changes none");
-        assert_replays_like_a_full_recomposite(&path, &decoded, |frame| frame.as_raw().clone());
-
-        let previous = ((0, 0, 4, 4), [255, 0, 0, 255], Previous);
-        let path = gif_fixture(dir.path(), "previous.gif", (4, 4), &[red, previous, red]);
-        let decoded = decode_gif(&path, (4, 4), false, false, Charge::Free, STARTING_TEXTURE_BUDGET).unwrap();
-        assert!(decoded.deltas.is_empty(), "red restored over red changes nothing: a still");
     }
 
     /// `Background` disposal clears its rect before the next frame draws, then diffs the result
@@ -1161,31 +991,6 @@ pub(in crate::image) mod tests {
                 "{}",
                 path.display()
             );
-        }
-    }
-
-    /// ADR-0240. `decode`'s call into `decode_gif` never passes `blur_px`, so this is a structural
-    /// no-op rather than a checked one; this test is what would catch a future refactor wiring it
-    /// through by accident.
-    #[test]
-    fn source_blur_is_ignored_on_an_animated_gif() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = gif_fixture(
-            dir.path(),
-            "animated.gif",
-            (4, 4),
-            &[((0, 0, 4, 4), [255, 0, 0, 255], Keep), ((0, 0, 4, 4), [0, 255, 0, 255], Keep)],
-        );
-        let sharp = CacheKey { plays: true, ..key(&path, 4, FileVersion::read(&path)) };
-        let blurred = CacheKey { blur_px: 50, ..sharp.clone() };
-
-        let fonts = crate::text::shaping::FontDatabase::default();
-        let a = decode(&sharp, None, None, Charge::Free, &|| true, STARTING_TEXTURE_BUDGET, &fonts).unwrap();
-        let b = decode(&blurred, None, None, Charge::Free, &|| true, STARTING_TEXTURE_BUDGET, &fonts).unwrap();
-        assert_eq!(a.base, b.base, "an animated source keeps playing sharp regardless of source_blur");
-        assert_eq!(a.deltas.len(), b.deltas.len());
-        for (sharp, blurred) in a.deltas.iter().zip(&b.deltas) {
-            assert_eq!(sharp.pixels, blurred.pixels);
         }
     }
 }

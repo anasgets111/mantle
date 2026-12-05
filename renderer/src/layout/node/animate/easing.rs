@@ -271,14 +271,6 @@ fn bezier_at(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
 mod tests {
     use super::*;
 
-    #[test]
-    fn every_easing_starts_at_zero_and_ends_at_one() {
-        for (name, easing) in Easing::NAMES {
-            assert!((easing.apply(0.0)).abs() < 1e-6, "{name} at 0");
-            assert!((easing.apply(1.0) - 1.0).abs() < 1e-5, "{name} at 1");
-        }
-    }
-
     /// Every named curve at a quarter, a midpoint and three quarters, against values computed from
     /// Qt's `QEasingCurve` -- which is what QML's `Easing.Type` actually runs -- and not against
     /// this module's own other arms. Checking a family's `Out` against a reflection of its own

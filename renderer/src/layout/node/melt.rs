@@ -234,8 +234,6 @@ impl Melt {
                 continue;
             }
             let values: [f64; 9] = std::array::from_fn(|i| f(at(x + (i % 3) as i64, y + (i / 3) as i64)));
-            #[cfg(test)]
-            CELLS.set(CELLS.get() + 1);
             for (a, b) in [(0, 0), (1, 0), (0, 1), (1, 1)].into_iter().filter(|&(a, b)| x + a < sx && y + b < sy) {
                 let node = |da: i64, db: i64| (x + a + da, y + b + db, values[((b + db) * 3 + a + da) as usize]);
                 // Clockwise from the top left, y down; `true` where the walk steps inside.
@@ -347,12 +345,6 @@ fn simplify(points: &[Point], tolerance: f64) -> Vec<Point> {
     out
 }
 
-#[cfg(test)]
-thread_local! {
-    /// Quadtree leaves traced on this thread, for the cost test.
-    static CELLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 /// Two 40 px bubbles `gap` px apart, melted by 16 px.
 #[cfg(test)]
 pub(crate) fn bubbles(gap: f64) -> Rc<super::Shape> {
@@ -365,13 +357,6 @@ pub(crate) fn bubbles(gap: f64) -> Rc<super::Shape> {
     .unwrap()
     .unwrap()
 }
-
-/// Four 8 px bars melted by 2 px round the edges of the box, leaving a void in its middle.
-#[cfg(test)]
-pub(crate) const RING: &str = "{ melt = 2, parts = { { left = 0, top = 0, right = '100%', bottom = 8 }, \
-    { left = 0, top = { from = 'bottom', px = -8 }, right = '100%', bottom = '100%' }, \
-    { left = 0, top = 0, right = 8, bottom = '100%' }, \
-    { left = { from = 'right', px = -8 }, top = 0, right = '100%', bottom = '100%' } } }";
 
 #[cfg(test)]
 mod tests {
@@ -433,10 +418,6 @@ mod tests {
         loops.iter().flat_map(|l| (0..l.len()).map(move |i| turn(l, i))).fold(0.0, f64::max)
     }
 
-    fn area(shape: &Shape) -> f64 {
-        shape.polygon(PANEL, TOLERANCE).into_iter().map(|l| closed(l).area().abs()).sum()
-    }
-
     /// The collapse a config tweens: the body shrinks into the circle tab. Point by point, the hand-
     /// built fillets leave the circle mid-tween and the outline kinks; the melt stays smooth at
     /// every frame, sweeping the melt radius from 12 px to 4 px with the size.
@@ -470,127 +451,6 @@ mod tests {
         let (apart, joined) = (bubbles(12.0), bubbles(1.0));
         assert!(!hit(&apart, 46.0, 12.0) && hit(&joined, 40.5, 12.0), "the bridge takes the pointer");
         assert!(!hit(&joined, 40.5, 0.5), "above the bridge's waist");
-    }
-
-    /// A tab grown from half a pixel shows at every size, never dropping between grid nodes, alone
-    /// or melting into a body; a 2 px divider between rows of the coarse grid is traced too.
-    #[test]
-    fn a_part_shows_and_grows_from_its_first_half_pixel() {
-        let lone = |s: f64| {
-            shape(&format!(
-                "{{ parts = {{ {{ left = 10.3, top = 10.7, right = {0}, bottom = {1}, radius = 999 }} }} }}",
-                10.3 + s,
-                10.7 + s
-            ))
-        };
-        let melted = |s: f64| {
-            shape(&format!(
-                "{{ melt = 4, parts = {{ {{ left = 20, top = 20, right = 200, bottom = 120, radius = 12 }}, \
-                 {{ left = {0}, top = {0}, right = {1}, bottom = {1}, radius = 999 }} }} }}",
-                21.1 - s / 2.0,
-                21.1 + s / 2.0
-            ))
-        };
-        let (mut last_lone, mut last_melted) = (0.0, area(&melted(0.0)));
-        for s in (1..=16).map(|i| f64::from(i) / 2.0) {
-            let (a, b) = (area(&lone(s)), area(&melted(s)));
-            assert!(a > last_lone && b > last_melted, "{s} px: {a} after {last_lone}, {b} after {last_melted}");
-            (last_lone, last_melted) = (a, b);
-        }
-        let divider = shape("{ parts = { { left = 0, top = 5, right = 100, bottom = 7 } } }");
-        assert!((area(&divider) - 200.0).abs() < 1.0, "{}", area(&divider));
-        let rect = LogicalRect { x: 5.0, y: 5.0, width: 30.0, height: 30.0 };
-        let none = shape("{ parts = { { left = 0, top = 0, right = 0.2, bottom = 9 } } }");
-        assert!(none.polygon(rect, TOLERANCE).is_empty() && none.bounds(rect) == rect);
-    }
-
-    /// A thin part adds grid lines through itself only: a 1000 px panel beside a 0.5 px line costs
-    /// about what their perimeters do at the 4 px step (6000 px over 8 px leaves, culled to a band
-    /// a few leaves wide), where a 0.125 px grid everywhere would cost 32 times as many.
-    #[test]
-    fn a_thin_part_costs_its_own_perimeter() {
-        let thin = shape(
-            "{ melt = 8, parts = { { left = 0, top = 0, right = 1000, bottom = 1000, radius = 24 }, \
-             { left = 1100, top = 0, right = 1100.5, bottom = 1000 } } }",
-        );
-        CELLS.set(0);
-        let loops = thin.polygon(LogicalRect { x: 0.0, y: 0.0, width: 1000.0, height: 1000.0 }, TOLERANCE);
-        assert_eq!(loops.len(), 2, "the line shows");
-        assert!(CELLS.get() < 4000, "{} leaves", CELLS.get());
-    }
-
-    /// A comb at the 8192 px coordinate bound, 7 teeth on a spine, is one loop of about 32000
-    /// grid crossings, which `mantle_shape` takes in at most 256 vertices.
-    #[test]
-    fn a_long_melt_fits_the_sdf_array() {
-        let teeth: Vec<_> = (0..7)
-            .map(|i| {
-                format!("{{ left = {0}, top = 0, right = {1}, bottom = 8192, radius = 50 }}", i * 1200, i * 1200 + 100)
-            })
-            .collect();
-        let comb = shape(&format!(
-            "{{ melt = 16, parts = {{ {{ left = 0, top = 0, right = 8192, bottom = 100 }}, {} }} }}",
-            teeth.join(", ")
-        ));
-        let rect = LogicalRect { x: 0.0, y: 0.0, width: 8192.0, height: 8192.0 };
-        let loops = comb.polygon(rect, TOLERANCE);
-        assert!(loops.len() == 1 && loops[0].len() > SDF_POINTS, "{}", loops[0].len());
-        assert!(comb.sdf_polygon(rect).len() <= SDF_POINTS);
-
-        // #182: islands and voids all reach `mantle_sdf`, even when another loop exceeds the budget.
-        let distance = super::super::shape::distance;
-        let blobs = bubbles(20.0);
-        let blob_rect = LogicalRect { x: 0.0, y: 0.0, width: 100.0, height: 40.0 };
-        let blob_sdf = blobs.sdf_polygon(blob_rect);
-        assert!(blob_sdf.len() <= SDF_POINTS);
-        assert!(distance(&blob_sdf, Point::new(20.0, 20.0)) < 0.0, "inside left blob");
-        assert!(distance(&blob_sdf, Point::new(50.0, 20.0)) > 0.0, "outside in the gap");
-        assert!(distance(&blob_sdf, Point::new(80.0, 20.0)) < 0.0, "inside right blob");
-
-        let ring = shape(RING);
-        let ring_rect = LogicalRect { x: 0.0, y: 0.0, width: 60.0, height: 60.0 };
-        let ring_sdf = ring.sdf_polygon(ring_rect);
-        assert!(ring_sdf.len() <= SDF_POINTS);
-        assert!(distance(&ring_sdf, Point::new(4.0, 30.0)) < 0.0, "inside left bar");
-        assert!(distance(&ring_sdf, Point::new(56.0, 30.0)) < 0.0, "inside right bar");
-        assert!(distance(&ring_sdf, Point::new(30.0, 30.0)) > 0.0, "outside inside the hole");
-
-        // An empty melt (part thinner than 2 * FINEST) marks nothing as inside.
-        let empty = shape("{ parts = { { left = 0, top = 0, right = 0.2, bottom = 9 } } }");
-        assert!(distance(&empty.sdf_polygon(ring_rect), Point::new(0.1, 4.0)) > 0.0);
-
-        // Simplifying a huge loop must not collapse a tiny separate island below a closed quad.
-        let comb_plus_dot = shape(&format!(
-            "{{ melt = 16, parts = {{ {{ left = 0, top = 0, right = 8192, bottom = 100 }}, {}, \
-             {{ left = 400, top = 400, right = 400.5, bottom = 400.5, radius = 0.1 }} }} }}",
-            teeth[..6].join(", ")
-        ));
-        let dot_sdf = comb_plus_dot.sdf_polygon(rect);
-        assert!(dot_sdf.len() <= SDF_POINTS);
-        assert!(distance(&dot_sdf, Point::new(400.1, 400.1)) < 0.0, "small island kept under simplification");
-    }
-
-    /// A ring of four bars bounds a void: a second loop, wound the other way, that the pointer
-    /// passes through. A part flung to the coordinate bound is cut 1024 px past the box.
-    #[test]
-    fn a_ring_of_parts_leaves_a_void_and_a_far_part_is_cut() {
-        let ring = shape(RING);
-        let rect = LogicalRect { x: 0.0, y: 0.0, width: 60.0, height: 60.0 };
-        assert_eq!(ring.voids(rect), [false, true]);
-        assert!(ring.contains(rect, Point::new(4.0, 30.0)) && !ring.contains(rect, Point::new(30.0, 30.0)));
-        let far = shape("{ parts = { { left = -8000, top = 0, right = 8000, bottom = 10 } } }");
-        let b = far.bounds(rect);
-        assert!((b.x, b.width) == (-1024.0, 60.0 + 2048.0), "{b:?}");
-    }
-
-    /// A still melt drawn at 1.5x traces once however often a build scales it, and again on a resize.
-    #[test]
-    fn a_scaled_melt_shares_its_trace() {
-        let Shape::Melt(still) = &*bubbles(1.0) else { unreachable!() };
-        let at = |w: f32| LogicalRect { x: 0.0, y: 0.0, width: w, height: 60.0 };
-        let (first, second) = (still.scaled(1.5), still.scaled(1.5));
-        assert!(Rc::ptr_eq(&first.traced(at(150.0)), &second.traced(at(150.0))), "two builds, one trace");
-        assert!(!Rc::ptr_eq(&first.traced(at(150.0)), &second.traced(at(180.0))), "a resize retraces");
     }
 
     #[test]

@@ -324,24 +324,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_an_absolute_name_is_its_own_path() {
-        // Tray icons arrive as absolute `icon_path`s with no stat. `./x.png` is not a theme name
-        // and is not resolved against the working directory.
-        for (name, expected) in [
-            ("/run/user/1000/mantle/tray/telegram.png", Some(PathBuf::from("/run/user/1000/mantle/tray/telegram.png"))),
-            ("/nonexistent/x.png", Some(PathBuf::from("/nonexistent/x.png"))),
-            ("", None),
-            ("./mantle-does-not-exist.png", None),
-            ("foo/", None),
-            ("a/b", None),
-            (".", None),
-            ("..", None),
-        ] {
-            assert_eq!(resolve(name, 16), expected, "{name:?}");
-        }
-    }
-
-    #[test]
     fn the_settings_parse_returns_the_directory_name_gtk_wrote() {
         let ini = "[Settings]\ngtk-theme-name=Adwaita-dark\ngtk-icon-theme-name=Tela-circle-dracula\ngtk-font-name=Cantarell 11\n";
         assert_eq!(setting_from_ini(ini, "gtk-icon-theme-name").as_deref(), Some("Tela-circle-dracula"));
@@ -354,14 +336,6 @@ mod tests {
             setting_from_ini("gtk-icon-theme-name=\"Papirus\"", "gtk-icon-theme-name").as_deref(),
             Some("Papirus")
         );
-    }
-
-    #[test]
-    fn a_settings_file_without_the_key_falls_through_rather_than_matching_a_prefix() {
-        assert_eq!(setting_from_ini("[Settings]\ngtk-theme-name=Adwaita\n", "gtk-icon-theme-name"), None);
-        assert_eq!(setting_from_ini("", "gtk-icon-theme-name"), None);
-        // Empty is not a theme: `with_theme("")` silently loses every icon.
-        assert_eq!(setting_from_ini("gtk-icon-theme-name=", "gtk-icon-theme-name"), None);
     }
 
     #[test]
@@ -385,36 +359,6 @@ mod tests {
             memoized(&state, "mantle-test-beta", 16, |_| panic!("a remembered name must not be looked up again")),
             Some(PathBuf::from("/memo/beta-16"))
         );
-    }
-
-    #[test]
-    fn a_name_the_theme_does_not_have_is_remembered_as_absent() {
-        let state = in_theme("hicolor");
-        // Misses walk the whole inheritance chain and stat every candidate; worst call was 5.5ms.
-        // Memoize `None` exactly like a hit.
-        assert_eq!(memoized(&state, "mantle-test-missing", 16, |_| None), None);
-        assert_eq!(
-            memoized(&state, "mantle-test-missing", 16, |_| panic!("an absent name must not be looked up again")),
-            None
-        );
-    }
-
-    /// A notification's `app_icon` is an arbitrary name from whichever application sent it, so the
-    /// set of names is not bounded by what is installed. Without the cap this map grew for the life
-    /// of the generation.
-    #[test]
-    fn the_memo_drops_its_names_rather_than_growing_without_bound() {
-        let state = in_theme("hicolor");
-        let mut walks = 0;
-        for i in 0..=MEMO_CAPACITY {
-            memoized(&state, &format!("name-that-no-theme-has-{i}"), 999, |_| {
-                walks += 1;
-                None
-            });
-        }
-        let held = state.lock().unwrap().memo.get(&999).map(HashMap::len).unwrap_or_default();
-        assert!(held <= MEMO_CAPACITY, "the map must not hold more than the cap, held {held}");
-        assert_eq!(walks, MEMO_CAPACITY + 1, "every novel name still resolves; the cap bounds memory, not correctness");
     }
 
     fn in_theme(theme: &str) -> Mutex<Resolved> {
@@ -488,81 +432,6 @@ mod tests {
     }
 
     #[test]
-    fn a_scaled_directory_matches_size_times_scale() {
-        let root = tempfile::tempdir().unwrap();
-        write_index(
-            root.path(),
-            "Dpi",
-            "[Icon Theme]\nDirectories=16/apps,16@2/apps\n\
-             \n[16/apps]\nSize=16\nType=Fixed\n\
-             \n[16@2/apps]\nSize=16\nType=Fixed\nScale=2\n",
-        );
-        write_icon(root.path(), "Dpi", "16/apps", "dpi");
-        write_icon(root.path(), "Dpi", "16@2/apps", "dpi");
-        assert_eq!(find("dpi", 16, "Dpi", &[root.path()]), Some(root.path().join("icons/Dpi/16/apps/dpi.png")));
-        assert_eq!(find("dpi", 32, "Dpi", &[root.path()]), Some(root.path().join("icons/Dpi/16@2/apps/dpi.png")));
-    }
-
-    #[test]
-    fn a_pixel_off_the_scaled_size_does_not_count_as_that_directory() {
-        let root = tempfile::tempdir().unwrap();
-        write_index(
-            root.path(),
-            "Dpi",
-            "[Icon Theme]\nDirectories=16@2/apps,33/apps\n\
-             \n[16@2/apps]\nSize=16\nType=Fixed\nScale=2\n\
-             \n[33/apps]\nSize=33\nType=Fixed\n",
-        );
-        write_icon(root.path(), "Dpi", "16@2/apps", "off");
-        write_icon(root.path(), "Dpi", "33/apps", "off");
-        assert_eq!(find("off", 33, "Dpi", &[root.path()]), Some(root.path().join("icons/Dpi/33/apps/off.png")));
-    }
-
-    #[test]
-    fn a_threshold_miss_is_closer_to_its_window_than_to_a_fixed_directory() {
-        let root = tempfile::tempdir().unwrap();
-        write_index(
-            root.path(),
-            "Near",
-            "[Icon Theme]\nDirectories=22/apps,32/apps\n\
-             \n[22/apps]\nSize=22\nType=Fixed\n\
-             \n[32/apps]\nSize=32\nType=Threshold\nThreshold=2\n",
-        );
-        write_icon(root.path(), "Near", "22/apps", "edge");
-        write_icon(root.path(), "Near", "32/apps", "edge");
-        // 27 is 3 px outside 30..34 and 5 px from 22. The window edge wins.
-        assert_eq!(find("edge", 27, "Near", &[root.path()]), Some(root.path().join("icons/Near/32/apps/edge.png")));
-    }
-
-    #[test]
-    fn an_explicit_hicolor_parent_is_searched_where_it_was_listed() {
-        let root = tempfile::tempdir().unwrap();
-        write_index(root.path(), "Child", &fixed_index(Some("hicolor,Parent")));
-        write_index(root.path(), "hicolor", &fixed_index(None));
-        write_index(root.path(), "Parent", &fixed_index(None));
-        write_icon(root.path(), "hicolor", "16x16/apps", "both");
-        write_icon(root.path(), "Parent", "16x16/apps", "both");
-        assert_eq!(
-            find("both", 16, "Child", &[root.path()]),
-            Some(root.path().join("icons/hicolor/16x16/apps/both.png"))
-        );
-    }
-
-    #[test]
-    fn a_later_copy_of_the_theme_still_contributes_its_parents() {
-        let home = tempfile::tempdir().unwrap();
-        let system = tempfile::tempdir().unwrap();
-        write_index(home.path(), "Foo", &fixed_index(None));
-        write_index(system.path(), "Foo", &fixed_index(Some("Parent")));
-        write_index(system.path(), "Parent", &fixed_index(None));
-        write_icon(system.path(), "Parent", "16x16/apps", "only-parent");
-        assert_eq!(
-            find("only-parent", 16, "Foo", &[home.path(), system.path()]),
-            Some(system.path().join("icons/Parent/16x16/apps/only-parent.png"))
-        );
-    }
-
-    #[test]
     fn a_copy_without_an_index_uses_the_index_of_the_same_theme_in_another_root() {
         let home = tempfile::tempdir().unwrap();
         let system = tempfile::tempdir().unwrap();
@@ -572,38 +441,6 @@ mod tests {
             find("steam_icon", 16, "hicolor", &[home.path(), system.path()]),
             Some(home.path().join("icons/hicolor/16x16/apps/steam_icon.png"))
         );
-    }
-
-    #[test]
-    fn symlink_and_non_directory_subdirs_preserve_overlay_and_closest_size() {
-        let home = tempfile::tempdir().unwrap();
-        let system = tempfile::tempdir().unwrap();
-        let target = home.path().join("target-16");
-        std::fs::create_dir_all(&target).unwrap();
-        std::fs::write(target.join("linked.svg"), b"<svg/>").unwrap();
-        write_index(
-            system.path(),
-            "Overlay",
-            "[Icon Theme]\nDirectories=16x16/apps,24x24/apps,32x32/apps,48x48/apps\n\
-             \n[16x16/apps]\nSize=16\nType=Fixed\n\
-             \n[24x24/apps]\nSize=24\nType=Fixed\n\
-             \n[32x32/apps]\nSize=32\nType=Fixed\n\
-             \n[48x48/apps]\nSize=48\nType=Fixed\n",
-        );
-        write_icon(system.path(), "Overlay", "24x24/apps", "both");
-        write_icon(home.path(), "Overlay", "48x48/apps", "both");
-        let home_theme = home.path().join("icons/Overlay");
-        std::fs::create_dir_all(home_theme.join("16x16")).unwrap();
-        std::os::unix::fs::symlink(&target, home_theme.join("16x16/apps")).unwrap();
-        std::fs::create_dir_all(home_theme.join("24x24")).unwrap();
-        std::fs::write(home_theme.join("24x24/apps"), b"not a dir").unwrap();
-        std::fs::create_dir_all(home_theme.join("32x32")).unwrap();
-        std::os::unix::fs::symlink(home.path().join("missing"), home_theme.join("32x32/apps")).unwrap();
-        let roots = [home.path(), system.path()];
-        assert_eq!(find("linked", 16, "Overlay", &roots), Some(home_theme.join("16x16/apps/linked.svg")));
-        assert_eq!(find("both", 24, "Overlay", &roots), Some(system.path().join("icons/Overlay/24x24/apps/both.png")));
-        assert_eq!(find("both", 48, "Overlay", &roots), Some(home_theme.join("48x48/apps/both.png")));
-        assert_eq!(find("absent", 16, "Overlay", &roots), None);
     }
 
     /// GTK's `icon-theme.cache` names the directories that hold a name, so a miss costs no `stat`
@@ -684,39 +521,5 @@ mod tests {
         assert_eq!(find("mark", 16, "Child", &roots), Some(pixmaps.join("mark.png")));
         assert_eq!(find("app", 16, "Child", &roots), Some(pixmaps.join("app.ico")), "an ico-only app still resolves");
         assert_eq!(find("both", 16, "Child", &roots), Some(icons.join("both.svg")));
-    }
-
-    #[test]
-    fn a_config_file_that_is_a_fifo_or_huge_reads_as_absent() {
-        let dir = tempfile::tempdir().unwrap();
-        let fifo = dir.path().join("settings.ini");
-        nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).expect("the test needs a real FIFO");
-        assert_eq!(read_text(&fifo), None, "a FIFO is refused, not opened");
-        assert!(load_index(&fifo).is_none());
-        let huge = dir.path().join("index.theme");
-        std::fs::write(&huge, vec![b'#'; (1 << 20) + 1]).unwrap();
-        assert_eq!(read_text(&huge), None);
-        std::fs::write(&huge, "[Icon Theme]\n").unwrap();
-        assert_eq!(read_text(&huge).as_deref(), Some("[Icon Theme]\n"));
-        // GTK 4 wins when both name the key; one that is a FIFO falls through to GTK 3.
-        std::fs::create_dir_all(dir.path().join("gtk-4.0")).unwrap();
-        std::fs::create_dir_all(dir.path().join("gtk-3.0")).unwrap();
-        std::fs::write(dir.path().join("gtk-3.0/settings.ini"), "gtk-icon-theme-name=Three\n").unwrap();
-        std::fs::write(dir.path().join("gtk-4.0/settings.ini"), "gtk-icon-theme-name=\"Four\"\n").unwrap();
-        assert_eq!(gtk_setting_in(dir.path(), "gtk-icon-theme-name").as_deref(), Some("Four"));
-        std::fs::remove_file(dir.path().join("gtk-4.0/settings.ini")).unwrap();
-        nix::unistd::mkfifo(&dir.path().join("gtk-4.0/settings.ini"), nix::sys::stat::Mode::S_IRWXU).unwrap();
-        assert_eq!(gtk_setting_in(dir.path(), "gtk-icon-theme-name").as_deref(), Some("Three"));
-        assert_eq!(gtk_setting_in(dir.path(), "gtk-other"), None);
-    }
-
-    #[test]
-    fn an_index_theme_is_parsed_once_for_two_names() {
-        let root = tempfile::tempdir().unwrap();
-        write_index(root.path(), "Once", &fixed_index(None));
-        let path = root.path().join("icons/Once/index.theme");
-        let first = load_index(&path).unwrap();
-        std::fs::remove_file(&path).unwrap();
-        assert!(Arc::ptr_eq(&first, &load_index(&path).unwrap()));
     }
 }

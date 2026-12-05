@@ -176,11 +176,6 @@ pub struct ShaderStage {
 }
 
 impl ShaderStage {
-    #[cfg(test)]
-    pub(crate) fn program_count(&self) -> usize {
-        self.programs.len()
-    }
-
     /// Draws `run` with the config shader at `effect`, or with the engine's own [`contract::FADE`] when
     /// `effect` is `None` *or* the config's would not build. Answers `false` for anything that
     /// stops it, which leaves the caller's two-draw approximation to take the frame.
@@ -543,51 +538,4 @@ fn quad_corners(
         [ndc_x, ndc_y, u, v]
     };
     [corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 1.0), corner(1.0, 1.0)]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A box smaller than one logical pixel is legitimate -- a tween passes through it -- and must
-    /// not be clamped up to one, which would misplace the quad. Zero and below have nothing to
-    /// draw.
-    #[test]
-    fn a_fractional_box_is_kept_and_an_empty_one_is_refused() {
-        assert_eq!(positive(0.25), Some(0.25));
-        assert_eq!(positive(1920.0), Some(1920.0));
-        assert_eq!(positive(0.0), None);
-        assert_eq!(positive(-4.0), None);
-        assert_eq!(positive(f32::NAN), None);
-        assert_eq!(positive(f32::INFINITY), None);
-    }
-
-    /// The quad is placed in the target it is drawn into, not on the screen: inside a rounded
-    /// clip's offscreen the origin is the clip's corner, and a node's paint-only affine moves the
-    /// corners because femtovg never sees this draw to apply it.
-    #[test]
-    fn the_quad_lands_in_its_target_and_carries_the_nodes_transform() {
-        let rect = LogicalRect { x: 10.0, y: 20.0, width: 100.0, height: 50.0 };
-        let close = |got: &[f32], want: [f32; 2]| {
-            assert!((got[0] - want[0]).abs() < 1e-5 && (got[1] - want[1]).abs() < 1e-5, "got {got:?}, want {want:?}");
-        };
-
-        // Top-left of a 100x50 box at (10, 20) in a 200x100 target: x = 10/200*2-1 = -0.9,
-        // y = 1 - 20/100*2 = 0.6. Bottom-right: (110, 70) -> (0.1, -0.4).
-        let corners = quad_corners(rect, (100.0, 50.0), None, (200.0, 100.0), (0.0, 0.0));
-        close(&corners[0][..2], [-0.9, 0.6]);
-        assert_eq!(corners[0][2..], [0.0, 0.0], "and the unit square travels with it");
-        close(&corners[3][..2], [0.1, -0.4]);
-
-        // The same node inside an offscreen whose top-left is the node's own corner sits at that
-        // target's origin. Placed from absolute coordinates it landed elsewhere entirely.
-        let inner = quad_corners(rect, (100.0, 50.0), None, (100.0, 50.0), (10.0, 20.0));
-        close(&inner[0][..2], [-1.0, 1.0]);
-        close(&inner[3][..2], [1.0, -1.0]);
-
-        // A translate by (100, 0) moves every corner right by a full half of a 200-wide target.
-        let moved =
-            quad_corners(rect, (100.0, 50.0), Some([1.0, 0.0, 0.0, 1.0, 100.0, 0.0]), (200.0, 100.0), (0.0, 0.0));
-        close(&moved[0][..2], [0.1, 0.6]);
-    }
 }

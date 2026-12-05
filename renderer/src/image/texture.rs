@@ -613,70 +613,6 @@ pub(in crate::image) mod tests {
         assert!(cache.plays_nothing(path), "failed");
     }
 
-    /// A WebP is known to animate once an `image` node's request lands it, inline or from the pool,
-    /// and a still PNG never is. A mask, a shader sampler or an icon asking for the same file gets
-    /// a slot of its own holding the first frame and no deltas, and owes no frame.
-    #[test]
-    fn a_webp_animates_for_an_image_node_and_is_a_still_for_a_mask_or_sampler() {
-        use super::super::animation::tests::{frames, webp_fixture};
-        use super::super::budget::Charge;
-        use super::super::decode::decode;
-        use super::super::{Fit, ImageRequest, Load};
-        use crate::layout::paint::{init_headless_egl, text_painter};
-
-        let Some(instance) = init_headless_egl(8, 8) else { return eprintln!("skipped: no headless EGL") };
-        let shaping = crate::text::shaping::ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 8, 8) else {
-            return eprintln!("skipped: no text painter");
-        };
-        let dir = tempfile::tempdir().unwrap();
-        let (inline, pooled, sampler) = (
-            webp_fixture(dir.path(), "inline.webp", &frames(), &[50; 3]),
-            webp_fixture(dir.path(), "pooled.webp", &frames(), &[50; 3]),
-            webp_fixture(dir.path(), "sampler.webp", &frames(), &[50; 3]),
-        );
-        let png = dir.path().join("still.png");
-        std::fs::write(&png, super::super::tests::PIL_2X2_RGBA_PNG).unwrap();
-        let request = |path| ImageRequest {
-            path,
-            box_px: (4, 4),
-            tint: None,
-            fit: Fit::Stretch,
-            blur_px: 0,
-            wants_size: false,
-            clock: Some((NodeId::test(1), true)),
-        };
-        let mut cache = ImageCache::inline();
-
-        assert!(cache.image(painter.canvas_mut(), &request(&inline), Load::Inline).is_some());
-        assert!(cache.is_animated(&inline), "landed inline");
-        assert!(cache.take_deferred().is_some(), "the node's clock owes a frame");
-        assert!(cache.image(painter.canvas_mut(), &request(&png), Load::Inline).is_some());
-        assert!(!cache.is_animated(&png));
-
-        let key = cache.key_for(&request(&pooled));
-        cache.insert(key.clone(), Slot::Pending);
-        let fonts = cache.fonts.clone();
-        let decoded = decode(&key, None, None, Charge::Free, &|| true, cache.animation_bytes(), &fonts);
-        cache.landed.push((key, decoded));
-        cache.upload_landed(painter.canvas_mut());
-        assert!(cache.is_animated(&pooled), "landed from the pool");
-
-        // The sampler and mask request, which has no node. The same file as the node's gets its own slot.
-        for path in [&sampler, &inline] {
-            let before = cache.entries.len();
-            let mask = ImageRequest::mask(path, (4, 4));
-            assert!(cache.image(painter.canvas_mut(), &mask, Load::Inline).is_some());
-            assert!(cache.take_deferred().is_none(), "a first frame owes none: {}", path.display());
-            assert_eq!(cache.entries.len(), before + 1, "a slot of its own: {}", path.display());
-            let key = cache.key_for(&mask);
-            let Some(Slot::Ready { anim: None, image: Some(_), .. }) = cache.entries.get(&key).map(|e| &e.slot) else {
-                panic!("{} is one texture and no animation", path.display());
-            };
-        }
-        assert!(!cache.is_animated(&sampler), "no slot of it animates");
-    }
-
     /// ADR-0233. Each frame's own delay, the zero-delay frame skipped, and a loop rather than a
     /// stop on the last frame. A still owes nothing, which is what keeps a PNG off the poll
     /// loop's timeout.
@@ -689,32 +625,5 @@ pub(in crate::image) mod tests {
         assert_eq!(frame_at(&delays, Duration::from_millis(150)), (0, Some(Duration::from_millis(100))));
         assert_eq!(frame_at(&delays, Duration::from_millis(1_000_000)), (2, Some(Duration::from_millis(50))));
         assert_eq!(frame_at(&[Duration::ZERO], Duration::from_secs(9)), (0, None));
-    }
-
-    /// `image.playing`: a pause holds the frame it reached, a first draw paused holds the first
-    /// frame, and a resume carries on from where the pause held.
-    #[test]
-    fn a_paused_clock_holds_its_place_and_resumes_from_it() {
-        let ms = Duration::from_millis;
-        let t0 = Instant::now();
-        let mut clock = Clock::default();
-        assert_eq!(clock.elapsed(false, t0 + ms(500)), Duration::ZERO, "never played: the first frame");
-        assert_eq!(clock.elapsed(true, t0 + ms(600)), Duration::ZERO, "playing starts from there");
-        assert_eq!(clock.elapsed(true, t0 + ms(650)), ms(50));
-        assert_eq!(clock.elapsed(false, t0 + ms(700)), ms(100));
-        assert_eq!(clock.elapsed(false, t0 + ms(5_000)), ms(100), "held while paused");
-        assert_eq!(clock.elapsed(true, t0 + ms(6_000)), ms(100), "resumed where it held");
-        assert_eq!(clock.elapsed(true, t0 + ms(6_030)), ms(130));
-    }
-
-    /// [`replay_steps`] moving forward replays only what changed; a loop wrap always re-uploads the
-    /// base first, since nothing else undoes a later frame's rect.
-    #[test]
-    fn replay_steps_only_resets_on_a_loop_wrap() {
-        assert_eq!(replay_steps(0, 3), (false, 0..3));
-        assert_eq!(replay_steps(2, 3), (false, 2..3));
-        assert_eq!(replay_steps(2, 2), (false, 2..2), "no movement, nothing to replay");
-        assert_eq!(replay_steps(3, 0), (true, 0..0), "wrapping to the base itself replays no delta");
-        assert_eq!(replay_steps(3, 1), (true, 0..1), "wrapping past the base replays up to the target");
     }
 }

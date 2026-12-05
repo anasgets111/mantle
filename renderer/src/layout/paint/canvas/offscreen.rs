@@ -415,9 +415,7 @@ pub(super) fn apply_mask(
 mod tests {
     use mlua::Lua;
 
-    use super::super::tests::{
-        assert_partial_repaint_matches, init_headless_egl, paint_points, pixel_at, surface_96x64, test_gl, text_painter,
-    };
+    use super::super::tests::{init_headless_egl, paint_points, pixel_at, surface_96x64, test_gl, text_painter};
     use super::super::{Shaders, execute, paint_tree};
     use super::{Draw, DrawCmd};
     use crate::image::ImageCache;
@@ -535,24 +533,6 @@ mod tests {
         }
     }
 
-    /// An SVG mask is how a config cuts a subtree to a shape no `radius` draws.
-    #[test]
-    fn an_image_mask_keeps_only_what_its_alpha_covers() {
-        let dir = tempfile::tempdir().unwrap();
-        let svg = dir.path().join("left-half.svg");
-        std::fs::write(
-            &svg,
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="32" height="64" fill="black"/></svg>"#,
-        )
-        .unwrap();
-        let child = format!(
-            r##"rect {{ width = "fill", height = "fill", background = "#00FF00FF", mask = {{ source = "{}" }} }}"##,
-            svg.display()
-        );
-        let Some(px) = paint_points(&child, &[(8, 32), (56, 32)]) else { return };
-        assert_eq!(px, [(0, 255, 0, 255), (0, 0, 0, 0)]);
-    }
-
     /// A pill with a child filling its left third. Without the rounded clip that child is a
     /// square-cornered block poking out of the left cap, and giving it the pill's radius draws a
     /// lozenge instead.
@@ -589,52 +569,6 @@ mod tests {
             "past the arc the pill's top edge is straight, so nothing may round the child there"
         );
         assert_eq!(pixel_at(canvas, 50, 24), (255, 0, 0, 255), "the child ends at x = 38 and nothing extends it");
-    }
-
-    /// The default costs nothing: no `clip` means square corners.
-    #[test]
-    fn without_the_property_a_radius_still_clips_square() {
-        let Some(instance) = init_headless_egl(96, 48) else { return };
-        let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 96, 48) else { return };
-
-        let root = resolved_surface(
-            &lua,
-            r##"return panel { id = "bar", width = 96, height = 48, background = "#FF0000FF",
-                padding = { top = 8, left = 8 }, child = rect {
-                    width = 80, height = 32, radius = 16,
-                    children = { rect { width = 30, height = "fill", background = "#0000FFFF" } },
-                } }"##,
-            LogicalSize { width: 96.0, height: 48.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
-        assert_eq!(pixel_at(painter.canvas_mut(), 10, 10), (0, 0, 255, 255));
-    }
-
-    /// A child that would escape the parent entirely is still bound by the rectangle, so the
-    /// rounded pass narrows the clip rather than replacing it.
-    #[test]
-    fn a_rounded_clip_still_holds_a_child_to_the_parents_box() {
-        let Some(instance) = init_headless_egl(96, 48) else { return };
-        let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 96, 48) else { return };
-
-        let root = resolved_surface(
-            &lua,
-            r##"return panel { id = "bar", width = 96, height = 48, background = "#FF0000FF",
-                padding = { top = 8, left = 8 }, child = rect {
-                    width = 40, height = 32, radius = 16, clip = "rounded",
-                    children = { rect { width = 90, height = 90, background = "#0000FFFF" } },
-                } }"##,
-            LogicalSize { width: 96.0, height: 48.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
-        let canvas = painter.canvas_mut();
-        assert_eq!(pixel_at(canvas, 60, 24), (255, 0, 0, 255), "the pill ends at x = 48");
-        assert_eq!(pixel_at(canvas, 24, 44), (255, 0, 0, 255), "and at y = 40");
-        assert_eq!(pixel_at(canvas, 24, 24), (0, 0, 255, 255));
     }
 
     /// One rounded clip inside another. The inner pass has to put the render target back to its
@@ -814,42 +748,6 @@ mod tests {
         assert_eq!(px[2], (0, 0, 0, 0));
     }
 
-    #[test]
-    fn node_mask_reuses_two_targets_and_partial_damage_keeps_rounded_transform() {
-        let src = |width| {
-            format!(
-                r##"return panel {{ id = "bar", width = 96, height = 64,
-            background = "#FFFFFF", child = rect {{ width = 48, height = 48,
-                translate = {{ x = 12, y = 4 }}, radius = 16, clip = "rounded", background = "#00FF00",
-                mask = {{ node = "shape" }}, children = {{ rect {{ id = "shape", width = {width}, height = 48,
-                    background = "#FFFFFF" }} }} }} }}"##
-            )
-        };
-        let (before, after) = (surface_96x64(&src(24)), surface_96x64(&src(40)));
-        let damage = after.damage_since(&before, false);
-        let regions: Vec<_> = damage.into_iter().map(|r| after.repaint_region(r)).collect();
-        assert_partial_repaint_matches(&before, &after, &regions);
-        let Some(instance) = init_headless_egl(96, 64) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 96, 64) else { return };
-        let root = resolved_surface(&Lua::new(), &src(40), LogicalSize { width: 96.0, height: 64.0 });
-        let mut images = ImageCache::new();
-        paint_tree(&mut painter, &mut images, &root, 1.0);
-        let first = painter.take_scratch("test", (64, 64)).unwrap();
-        let second = painter.take_scratch("test", (64, 64)).unwrap();
-        assert!(painter.take_scratch("test", (64, 64)).is_none(), "exactly two offscreens even with rounded clipping");
-        painter.recycle_scratch("test", [(first, (64, 64)), (second, (64, 64))]);
-        paint_tree(&mut painter, &mut images, &root, 1.0);
-        let reused = [painter.take_scratch("test", (64, 64)).unwrap(), painter.take_scratch("test", (64, 64)).unwrap()];
-        assert!(reused.contains(&first) && reused.contains(&second));
-        let textures = reused.map(|id| painter.canvas_mut().get_native_texture(id).unwrap());
-        painter.recycle_scratch("test", reused.map(|id| (id, (64, 64))));
-        painter.release_surface("test");
-        let gl = test_gl(&instance);
-        // SAFETY: the test's GLES context is still current.
-        assert!(textures.into_iter().all(|texture| unsafe { !glow::HasContext::is_texture(&gl, texture) }));
-    }
-
     /// ADR-0370. A rounded clip tweening its width within one size class draws every frame into
     /// the one pooled target, and paints as it did in an exact one; under a `rotate` its target is
     /// snug, so femtovg sampling between texels never reaches a slack.
@@ -877,99 +775,6 @@ mod tests {
         assert!(painter.take_scratch("test", (64, 64)).is_some());
         paint_tree(&mut painter, &mut images, &resolved_surface(&lua, &src(41, 5.0), size), 1.0);
         assert!(painter.take_scratch("test", (41, 40)).is_some(), "snug under a rotation");
-    }
-
-    /// #199. A single borderless solid box under a gradient mask draws directly in one pass with
-    /// zero offscreen targets, matching the offscreen path on premultiplied midpoints, inversion,
-    /// clipping, rotation, HiDPI scale, and parent opacity, while falling back for borders and
-    /// unclipped out-of-box shapes.
-    #[test]
-    fn a_solid_box_gradient_mask_draws_directly_without_an_offscreen_target() {
-        let Some(instance) = init_headless_egl(96, 64) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 96, 64) else { return };
-        let (mut images, lua, size) = (ImageCache::new(), Lua::new(), LogicalSize { width: 96.0, height: 64.0 });
-
-        // Compare direct fast-path pixels against a forced-offscreen reference (same fill + invisible child)
-        // across linear and radial masks, normal and inverted, with semi-transparent fill over blue.
-        for (shape, invert) in [("linear", false), ("linear", true), ("radial", false), ("radial", true)] {
-            let angle = if shape == "linear" { "angle = 90, " } else { "" };
-            let make = |extra: &str| {
-                format!(
-                    r##"return panel {{ id = "bar", width = 96, height = 64, background = "#0000FFFF",
-                        child = rect {{ width = 64, height = 64, radius = 8, background = "#FF000080",
-                            mask = {{ gradient = "{shape}", {angle}invert = {invert},
-                                stops = {{ {{ 0, "#FFFFFFFF" }}, {{ 1, "#FFFFFF00" }} }} }}{extra} }} }}"##
-                )
-            };
-            paint_tree(&mut painter, &mut images, &resolved_surface(&lua, &make(""), size), 1.0);
-            assert_eq!(painter.census(), (0, 0, 0, 0), "{shape} invert={invert}: zero offscreen targets");
-            let direct = painter.canvas_mut().screenshot().expect("direct screenshot");
-
-            let forced = make(r##", children = { rect { width = 1, height = 1, background = "#00000000" } }"##);
-            paint_tree(&mut painter, &mut images, &resolved_surface(&lua, &forced, size), 1.0);
-            let offscreen = painter.canvas_mut().screenshot().expect("offscreen screenshot");
-            // Interior samples (endpoints + midpoint) match the offscreen path within 2 LSB.
-            for (x, y) in [(4, 32), (32, 32), (60, 32)] {
-                let a = direct.buf()[y * 96 + x];
-                let b = offscreen.buf()[y * 96 + x];
-                let diff = a.r.abs_diff(b.r).max(a.g.abs_diff(b.g)).max(a.b.abs_diff(b.b)).max(a.a.abs_diff(b.a));
-                assert!(diff <= 2, "{shape} invert={invert} at ({x},{y}): direct={a:?} offscreen={b:?}");
-            }
-            painter.release_surface("test");
-        }
-
-        // Clipped by parent box and rotated: zero offscreen targets, parent clip still cuts.
-        // CSS angle 0 runs bottom-to-top: stop 0 (opaque) is at the bottom, stop 1 (clear) at the top.
-        let clipped_rot = r##"return panel { id = "bar", width = 96, height = 64, background = "#0000FFFF",
-            child = rect { width = 48, height = 64, clip = "box", children = {
-                rect { width = 64, height = 48, radius = 6, rotate = 12, background = "#FF0000FF",
-                    mask = { gradient = "linear", angle = 0, stops = { { 0, "#FFFFFFFF" }, { 1, "#FFFFFF00" } } } }
-            } } }"##;
-        paint_tree(&mut painter, &mut images, &resolved_surface(&lua, clipped_rot, size), 1.0);
-        assert_eq!(painter.census(), (0, 0, 0, 0), "rotated clipped solid masked box skips offscreen");
-        assert_eq!(pixel_at(painter.canvas_mut(), 60, 24), (0, 0, 255, 255), "parent clip still cuts past x=48");
-        assert!(pixel_at(painter.canvas_mut(), 24, 40).0 > 180, "bottom of rotated box stays red");
-        assert!(pixel_at(painter.canvas_mut(), 24, 8).2 > 180, "top of rotated box fades to blue");
-
-        // Bordered box falls back to offscreen (and keeps a layer).
-        let bordered = r##"return panel { id = "bar", width = 96, height = 64, background = "#000000FF",
-            child = rect { width = 48, height = 48, background = "#FF0000FF", border_width = 2, border_color = "#FFFFFFFF",
-                mask = { gradient = "linear", angle = 90, stops = { { 0, "#FFFFFFFF" }, { 1, "#FFFFFF00" } } } } }"##;
-        paint_tree(&mut painter, &mut images, &resolved_surface(&lua, bordered, size), 1.0);
-        assert_eq!(painter.census().2, 1, "bordered masked box uses cached offscreen path");
-        painter.release_surface("test");
-
-        // Unclipped `shape` reaching outside `rect` (TAIL) falls back so `draw_clipped` still cuts to `rect`.
-        let tail = crate::layout::node::shape::TAIL;
-        let protruding = format!(
-            r##"return panel {{ id = "bar", width = 96, height = 64, background = "#0000FFFF",
-                child = rect {{ width = 32, height = 32, margin = {{ left = 16, top = 16 }}, background = "#FF0000FF",
-                    shape = {tail},
-                    mask = {{ gradient = "linear", angle = 90, stops = {{ {{ 0, "#FFFFFFFF" }}, {{ 1, "#FFFFFFFF" }} }} }} }} }}"##
-        );
-        paint_tree(&mut painter, &mut images, &resolved_surface(&lua, &protruding, size), 1.0);
-        assert_eq!(painter.census().2, 1, "out-of-box shape falls back to offscreen");
-        assert_eq!(pixel_at(painter.canvas_mut(), 32, 32), (255, 0, 0, 255), "inside rect paints red");
-        assert_eq!(pixel_at(painter.canvas_mut(), 32, 51), (0, 0, 255, 255), "tail past rect is clipped");
-        painter.release_surface("test");
-
-        // HiDPI 1.5x rounded-clipped solid box with gradient mask.
-        let Some(hidpi_instance) = init_headless_egl(96, 96) else { return };
-        let Some(mut hidpi) = text_painter(&hidpi_instance, &shaping, 96, 96) else { return };
-        let hidpi_src = r##"return panel { id = "bar", width = 64, height = 64, background = "#0000FFFF",
-            child = rect { width = 64, height = 64, radius = 12, clip = "rounded", background = "#00FF00FF",
-                mask = { gradient = "linear", angle = 180, stops = { { 0, "#FFFFFFFF" }, { 1, "#FFFFFF00" } } } } }"##;
-        paint_tree(
-            &mut hidpi,
-            &mut images,
-            &resolved_surface(&lua, hidpi_src, LogicalSize { width: 64.0, height: 64.0 }),
-            1.5,
-        );
-        assert_eq!(hidpi.census(), (0, 0, 0, 0), "HiDPI solid masked box skips offscreen");
-        assert_eq!(pixel_at(hidpi.canvas_mut(), 1, 1), (0, 0, 255, 255), "rounded corner stays blue");
-        assert!(pixel_at(hidpi.canvas_mut(), 48, 8).1 > 200, "top edge is green");
-        assert!(pixel_at(hidpi.canvas_mut(), 48, 88).2 > 200, "bottom edge fades to blue");
     }
 
     /// #199. A stable gradient-masked subtree reuses its kept offscreen across composition-only

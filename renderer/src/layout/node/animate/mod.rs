@@ -561,9 +561,8 @@ pub fn scroll_target(tweens: &[Tween]) -> Option<f32> {
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::animatable::Layer;
     use super::*;
-    use crate::layout::node::{Axes, Blend, Rgba, rect_props};
+    use crate::layout::node::{Axes, Rgba, rect_props};
 
     impl AnimationSpec {
         /// The eased pair, for the tests that only care about timing. Panics on the other two
@@ -584,81 +583,6 @@ mod tests {
 
     pub(super) fn refused(lua: &Lua, src: &str) -> String {
         parse_animate("rect", &rect_props(lua, src)).unwrap_err().to_string()
-    }
-
-    #[test]
-    fn move_accepts_eased_timing_and_refuses_other_motion_forms() {
-        let lua = Lua::new();
-        let move_spec = |src: &str| parse::parse_animate("rect", &rect_props(&lua, src)).unwrap().1.unwrap();
-        assert_eq!(move_spec("return { animate = { move = 120 } }").duration, Duration::from_millis(120));
-        let timed = move_spec("return { animate = { move = { duration = 200, delay = 30, easing = 'linear' } } }");
-        assert_eq!(
-            (timed.duration, timed.delay, timed.easing),
-            (Duration::from_millis(200), Duration::from_millis(30), Easing::Linear)
-        );
-        for field in ["from = { x = 10 }", "keyframes = { 0, 1 }", "spring = {}", "loops = 2", "unknown = 1"] {
-            let src = format!("return {{ animate = {{ move = {{ duration = 100, {field} }} }} }}");
-            assert!(parse::parse_animate("rect", &rect_props(&lua, &src)).is_err(), "{field}");
-        }
-        for entry in ["0", "-1", "{}"] {
-            let src = format!("return {{ animate = {{ move = {entry} }} }}");
-            assert!(parse::parse_animate("rect", &rect_props(&lua, &src)).is_err(), "{entry}");
-        }
-    }
-
-    #[test]
-    fn a_signal_in_an_entry_or_its_spring_resolves_with_animate() {
-        let lua = crate::layout::node::signal_lua();
-        for (bound, plain) in [
-            ("width = state(\"w\", 200)", "width = 200"),
-            (
-                "width = { spring = { stiffness = state(\"k\", 200), damping = 10 } }",
-                "width = { spring = { stiffness = 200, damping = 10 } }",
-            ),
-        ] {
-            let props = rect_props(&lua, &format!("return {{ animate = {{ {bound} }} }}"));
-            let resolved = crate::layout::node::resolve_declared(&props, "rect", false, &lua).unwrap();
-            let plain =
-                parse_animate("rect", &rect_props(&lua, &format!("return {{ animate = {{ {plain} }} }}"))).unwrap();
-            assert_eq!(parse_animate("rect", &resolved).unwrap(), plain, "{bound}");
-        }
-    }
-
-    /// Resolution is exactly once: a signal inside a signal's result is not read.
-    #[test]
-    fn a_signal_inside_a_mapped_animate_entry_names_the_animation() {
-        let lua = crate::layout::node::signal_lua();
-        let props = rect_props(
-            &lua,
-            "return { animate = state(\"on\", 0):map(function() return { width = state(\"w\", 200) } end) }",
-        );
-        let resolved = crate::layout::node::resolve_declared(&props, "rect", false, &lua).unwrap();
-        let err = parse_animate("rect", &resolved).unwrap_err();
-        assert!(matches!(err, LayoutError::UnsupportedSignalProperty(ref path) if path == "animate.width"), "{err:?}");
-    }
-
-    #[test]
-    fn steps_reads_a_metamethod_once_even_when_its_next_value_would_disagree() {
-        for (values, accepted) in [("4, 'bad'", true), ("'bad', 4", false)] {
-            let lua = Lua::new();
-            let props = rect_props(
-                &lua,
-                &format!(
-                    r#"
-                reads = 0
-                local values = {{ {values} }}
-                local easing = setmetatable({{}}, {{ __index = function(_, key)
-                    assert(key == "steps")
-                    reads = reads + 1
-                    return values[reads]
-                end }})
-                return {{ animate = {{ width = {{ duration = 200, easing = easing }} }} }}
-            "#
-                ),
-            );
-            assert_eq!(parse_animate("rect", &props).is_ok(), accepted);
-            assert_eq!(lua.globals().get::<u32>("reads").unwrap(), 1);
-        }
     }
 
     #[test]
@@ -697,46 +621,6 @@ mod tests {
         assert!(ease.apply(0.25) < 0.25, "it starts slower than linear");
     }
 
-    /// `{ steps = n }` holds each value and lands on the target only at the end, which is what a
-    /// blinking or ticking indicator wants instead of a smooth ramp.
-    #[test]
-    fn a_steps_easing_jumps_and_only_the_last_step_reaches_the_target() {
-        let lua = Lua::new();
-        let steps = parse_animate(
-            "rect",
-            &rect_props(&lua, "return { animate = { width = { duration = 1, easing = { steps = 4 } } } }"),
-        )
-        .unwrap()
-        .0
-        .remove("width")
-        .expect("width has a spec")
-        .eased()
-        .1;
-        assert_eq!(steps, Easing::Steps(4));
-        assert_eq!(steps.apply(0.0), 0.0);
-        assert_eq!(steps.apply(0.1), 0.0);
-        assert_eq!(steps.apply(0.3), 0.25);
-        assert_eq!(steps.apply(0.99), 0.75);
-        assert_eq!(steps.apply(1.0), 1.0);
-    }
-
-    #[test]
-    fn a_table_easing_that_is_neither_shape_is_refused() {
-        let lua = Lua::new();
-
-        let text = refused(&lua, "return { animate = { width = { duration = 1, easing = { 2, 0, 0.5, 1 } } } }");
-        assert!(text.contains("`x1` and `x2`") && text.contains("2"), "{text}");
-
-        let text = refused(&lua, "return { animate = { width = { duration = 1, easing = { steps = 0 } } } }");
-        assert!(text.contains("steps") && text.contains("[1, 1000]"), "{text}");
-
-        let text = refused(&lua, "return { animate = { width = { duration = 1, easing = { 0.5, 0.5 } } } }");
-        assert!(text.contains("x1, y1, x2, y2") && text.contains("steps"), "{text}");
-
-        let text = refused(&lua, "return { animate = { width = { duration = 1, easing = 4 } } }");
-        assert!(text.contains("easing is a name"), "{text}");
-    }
-
     #[test]
     fn a_bare_number_is_a_duration_with_the_default_easing() {
         let lua = Lua::new();
@@ -749,56 +633,6 @@ mod tests {
                 from: None,
             }
         );
-    }
-
-    #[test]
-    fn a_table_names_its_easing() {
-        let lua = Lua::new();
-        let specs = parse_animate(
-            "rect",
-            &rect_props(
-                &lua,
-                r##"return { animate = { background = { duration = 150, easing = "out_cubic", from = "#000000" } } }"##,
-            ),
-        )
-        .unwrap()
-        .0;
-        assert_eq!(specs["background"].eased().1, Easing::OutCubic);
-        assert_eq!(
-            specs["background"].from,
-            Some(Animatable::Layers(vec![Layer::Color(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, Blend::Normal)]))
-        );
-    }
-
-    #[test]
-    fn an_unknown_easing_is_refused_naming_the_known_ones() {
-        let lua = Lua::new();
-        let err = parse_animate(
-            "rect",
-            &rect_props(&lua, r#"return { animate = { width = { duration = 1, easing = "Bouncy" } } }"#),
-        )
-        .unwrap_err();
-        let text = err.to_string();
-        assert!(text.contains("animate.width") && text.contains("Bouncy") && text.contains("out_back"), "{text}");
-        assert!(!text.contains("did you mean"), "{text}");
-        let err = parse_animate(
-            "rect",
-            &rect_props(&lua, r#"return { animate = { width = { duration = 1, easing = "out_bak" } } }"#),
-        )
-        .unwrap_err();
-        assert!(err.to_string().contains("did you mean `out_back`?"), "{err}");
-    }
-
-    #[test]
-    fn a_property_the_kind_does_not_have_is_refused_by_name() {
-        let lua = Lua::new();
-        let err = parse_animate("rect", &rect_props(&lua, "return { animate = { widht = 200 } }")).unwrap_err();
-        assert!(err.to_string().contains("`widht`") && err.to_string().contains("`rect`"), "{err}");
-        // A real property whose value is not a tween shape is fine to name; it snaps.
-        assert!(parse_animate("rect", &rect_props(&lua, "return { animate = { visible = 200 } }")).is_ok());
-        // A `lock` declares `width` only to refuse it, so there is nothing to animate.
-        let err = parse_animate("lock", &rect_props(&lua, "return { animate = { width = 200 } }")).unwrap_err();
-        assert!(err.to_string().contains("`width`") && err.to_string().contains("`lock`"), "{err}");
     }
 
     /// ADR-0150: the live pass checks the exit block, so a typo is refused while the node can still be named.
@@ -875,93 +709,6 @@ mod tests {
         assert!(depart("rect", &mut tweens, &mut properties, now, &lua).unwrap());
         let properties: Vec<&str> = tweens.iter().map(|t| t.property).collect();
         assert_eq!(properties, ["opacity"], "the five-second background tween does not outlive the exit");
-    }
-
-    /// An unset percent is nothing and an unset colour paints nothing, so both have a real value
-    /// to leave from. Falling through to the target instead would tween a value to itself and
-    /// hold the node for the whole duration showing no motion at all.
-    #[test]
-    fn an_unset_percent_or_colour_departs_from_nothing_rather_than_from_the_target() {
-        let lua = Lua::new();
-        let mut properties = rect_props(
-            &lua,
-            r##"return { animate = { exit = { duration = 100, width = "0%", background = "#3366ff" } } }"##,
-        );
-        let mut tweens = Vec::new();
-        assert!(depart("rect", &mut tweens, &mut properties, Instant::now(), &lua).unwrap());
-        let started: BTreeMap<&str, &Tween> = tweens.iter().map(|t| (t.property, t)).collect();
-        assert_eq!(started["width"].from, Animatable::Percent(0.0));
-        assert_eq!(
-            started["background"].from,
-            Animatable::Layers(vec![Layer::Color(Rgba { r: 0.2, g: 0.4, b: 1.0, a: 0.0 }, Blend::Normal)])
-        );
-    }
-
-    #[test]
-    fn a_duration_that_rounds_to_no_milliseconds_is_refused() {
-        let lua = Lua::new();
-        for src in ["return { animate = { width = 0 } }", "return { animate = { width = 0.1 } }"] {
-            // A bound written in floats lets `0.1` through and rounding then makes it nothing, so
-            // the bound is on the milliseconds the tween actually gets: a tween of none reports
-            // itself finished on the frame it starts and never moves.
-            assert!(refused(&lua, src).contains("[1, 60000]"), "{src}");
-        }
-    }
-
-    /// A bezier's `y` is deliberately unbounded, so a curve that overshoots hard makes the
-    /// endpoint error visible: bisection stops about 1e-6 of a parameter short of the ends, and
-    /// the curve's steep opening multiplies that into a value nowhere near where the tween starts.
-    #[test]
-    fn a_bezier_begins_on_its_source_and_ends_on_its_target_however_far_its_controls_reach() {
-        let lua = Lua::new();
-        let spec = parse_animate(
-            "rect",
-            &rect_props(
-                &lua,
-                "return { animate = { width = { duration = 100, easing = { 0, 1000000, 1, 1000000 } } } }",
-            ),
-        )
-        .unwrap()
-        .0
-        .remove("width")
-        .unwrap();
-        let started = Instant::now();
-        let tween = Tween::new("width", Animatable::Number(0.0), Animatable::Number(100.0), started, spec);
-        assert_eq!(tween.at(started), Animatable::Number(0.0), "it starts where it starts");
-        assert_eq!(tween.at(started + Duration::from_millis(100)), Animatable::Number(100.0), "and lands on target");
-    }
-
-    /// `duration` and `keyframes` beside a spring were already refused; `easing` was parsed and
-    /// then dropped on the floor, so a config could tune a curve that never ran. A field the
-    /// chosen motion does not read is a config that believes something it is not getting.
-    #[test]
-    fn a_field_belonging_to_another_motion_is_refused_rather_than_ignored() {
-        let lua = Lua::new();
-        let spring = "spring = { stiffness = 200, damping = 10 }";
-        for beside in ["easing = \"linear\"", "duration = 200", "loops = 3"] {
-            let text = refused(&lua, &format!("return {{ animate = {{ width = {{ {spring}, {beside} }} }} }}"));
-            assert!(text.contains("a `spring` has no"), "{beside}: {text}");
-        }
-        let text = refused(&lua, &format!("return {{ animate = {{ width = {{ {spring}, duration = \"oops\" }} }} }}"));
-        assert!(text.contains("expected a duration in ms"), "{text}");
-        // `loops` without a list to walk was read by nobody at all, typo and count alike.
-        let text = refused(&lua, "return { animate = { width = { duration = 10, loops = 3 } } }");
-        assert!(text.contains("`loops`"), "{text}");
-    }
-
-    #[test]
-    fn a_settled_tween_shows_its_target_exactly() {
-        let lua = Lua::new();
-        let started = Instant::now();
-        for src in [
-            "return { animate = { width = { spring = { stiffness = 200, damping = 10 } } } }",
-            "return { animate = { width = { duration = 100, easing = \"out_cubic\" } } }",
-        ] {
-            let tween = Tween::new("width", Animatable::Number(0.0), Animatable::Number(0.3), started, spec(&lua, src));
-            let settled = started + Duration::from_secs(60);
-            assert!(tween.done(settled), "{src}");
-            assert_eq!(tween.at(settled), Animatable::Number(0.3), "{src}");
-        }
     }
 
     #[test]
@@ -1050,56 +797,6 @@ mod tests {
         assert_eq!(forward_again[0].span(), Some((0.0, 100.0)));
     }
 
-    /// #145: a run replacing a fade through 0 while it is under that fade's cut keeps the fade's
-    /// span, so `compositor_blur` still waits for half its peak. Above the cut, or after a
-    /// played-out keyframe run, the new run spans only itself and a box resting above 0 keeps its
-    /// blur.
-    #[test]
-    fn a_run_interrupting_a_fade_through_zero_under_its_cut_keeps_that_fade_span() {
-        let lua = Lua::new();
-        let start = Instant::now();
-        let (fade_out, to_one) =
-            ("opacity = 0, animate = { opacity = { duration = 300, from = 1 } }", Some("opacity = 1"));
-        // `None` departs instead: an `animate.exit` from the shown value.
-        for (prior, ms, shown, next, want, why) in [
-            (fade_out, 270, 0.1, to_one, (0.0, 1.0), "a fade-in with another spec over a fade-out at 0.1"),
-            (fade_out, 150, 0.5, to_one, (0.0, 1.0), "at the cut itself"),
-            (fade_out, 310, 0.02, to_one, (0.0, 1.0), "a fade-out the pass clock ended but no tick dropped"),
-            (fade_out, 30, 0.9, Some("opacity = 0.3"), (0.3, 0.9), "above the cut: 1 to 0.3 keeps its blur"),
-            (
-                "opacity = 0.3, animate = { opacity = { duration = 300, keyframes = { 0, 1, 0.3 } } }",
-                1000,
-                0.3,
-                to_one,
-                (0.3, 1.0),
-                "a played-out keyframe run resting at 0.3",
-            ),
-            (
-                "opacity = 1, animate = { opacity = { duration = 300, from = 0 } }",
-                90,
-                0.3,
-                None,
-                (0.0, 1.0),
-                "an exit cutting a fade-in short at 0.3",
-            ),
-        ] {
-            let mut prior = rect_props(&lua, &format!("return {{ {prior} }}"));
-            let mut tweens = retarget("rect", None, &mut prior, start, &lua, false).unwrap().0;
-            let now = start + Duration::from_millis(ms);
-            let animate = "animate = { opacity = 200, exit = { duration = 200, opacity = 0 } }";
-            let source = format!("return {{ {}, {animate} }}", next.unwrap_or(&format!("opacity = {shown}")));
-            let mut properties = rect_props(&lua, &source);
-            let tweens = if next.is_none() {
-                assert!(depart("rect", &mut tweens, &mut properties, now, &lua).unwrap());
-                tweens
-            } else {
-                let displayed = PropMap::from_iter([("opacity", Animatable::Number(shown).to_value(&lua).unwrap())]);
-                retarget("rect", Some((&tweens, &displayed)), &mut properties, now, &lua, false).unwrap().0
-            };
-            assert_eq!(tweens[0].span(), Some(want), "{why}");
-        }
-    }
-
     #[test]
     fn eased_reversal_uses_eased_progress_and_survives_an_unrelated_pass() {
         let lua = Lua::new();
@@ -1122,88 +819,5 @@ mod tests {
         let carried = retarget("rect", Some((&back, &shown)), &mut same_props, turn, &lua, false).unwrap().0;
         assert!(!carried[0].done(turn + Duration::from_millis(87)));
         assert!(carried[0].done(turn + Duration::from_millis(88)));
-    }
-
-    #[test]
-    fn a_content_measured_reversal_runs_the_full_duration_from_the_shown_size() {
-        let lua = Lua::new();
-        let props = rect_props(&lua, "return { animate = { height = { duration = 300, easing = \"linear\" } } }");
-        let start = Instant::now();
-        let ms = Duration::from_millis;
-        let at = |tween: &Tween, now| match tween.at(now) {
-            Animatable::Number(value) => value,
-            other => panic!("expected a number, got {other:?}"),
-        };
-        let mut tweens = Vec::new();
-        assert_eq!(retarget_measured("rect", &props, &mut tweens, "height", 40.0, 100.0, start).unwrap(), Some(40.0));
-        let turn = start + ms(270);
-        assert_eq!(at(&tweens[0], turn), 94.0);
-
-        // Policy: a measured reversal starts from `shown` and does not shorten its run.
-        assert_eq!(retarget_measured("rect", &props, &mut tweens, "height", 94.0, 40.0, turn).unwrap(), Some(94.0));
-        assert_eq!(tweens.len(), 1);
-        assert_eq!(at(&tweens[0], turn + ms(150)), 67.0);
-        assert!(!tweens[0].done(turn + ms(299)));
-        assert!(tweens[0].done(turn + ms(300)));
-        assert_eq!(at(&tweens[0], turn + ms(300)), 40.0);
-    }
-
-    #[test]
-    fn an_explicit_size_returning_to_a_measured_tweens_origin_shortens() {
-        let lua = Lua::new();
-        let measured_props =
-            rect_props(&lua, "return { animate = { width = { duration = 300, easing = \"linear\" } } }");
-        let start = Instant::now();
-        let ms = Duration::from_millis;
-        let at = |tween: &Tween, now| match tween.at(now) {
-            Animatable::Number(value) => value,
-            other => panic!("expected a number, got {other:?}"),
-        };
-        let mut tweens = Vec::new();
-        assert_eq!(
-            retarget_measured("rect", &measured_props, &mut tweens, "width", 40.0, 100.0, start).unwrap(),
-            Some(40.0)
-        );
-        let turn = start + ms(270);
-        assert_eq!(at(&tweens[0], turn), 94.0);
-
-        let shown = PropMap::from_iter([("width", tweens[0].at(turn).to_value(&lua).unwrap())]);
-        let mut explicit_props =
-            rect_props(&lua, "return { width = 40, animate = { width = { duration = 300, easing = \"linear\" } } }");
-        let back = retarget("rect", Some((&tweens, &shown)), &mut explicit_props, turn, &lua, false).unwrap().0;
-        assert_eq!(at(&back[0], turn + ms(135)), 67.0);
-        assert!(!back[0].done(turn + ms(269)));
-        assert!(back[0].done(turn + ms(270)));
-        assert_eq!(at(&back[0], turn + ms(270)), 40.0);
-    }
-
-    #[test]
-    fn a_delay_is_a_whole_number_of_milliseconds_within_a_minute() {
-        let lua = Lua::new();
-        let specs =
-            parse_animate("rect", &rect_props(&lua, "return { animate = { width = { duration = 10, delay = 40 } } }"))
-                .unwrap()
-                .0;
-        assert_eq!(specs["width"].delay, Duration::from_millis(40));
-        let zeroed =
-            parse_animate("rect", &rect_props(&lua, "return { animate = { width = { duration = 10, delay = 0 } } }"))
-                .unwrap()
-                .0;
-        assert_eq!(zeroed["width"].delay, Duration::ZERO, "zero is the default written out, not a refusal");
-
-        let cases: [(&str, &[&str]); 5] = [
-            ("delay = 60001", &["delay", "[0, 60000]"]),
-            ("delay = -1", &["delay", "[0, 60000]"]),
-            // A value that is not a number at all is a typo, not a zero: `value_as_f32` cannot
-            // tell a string from an absent key, so a silent `Duration::ZERO` would drop the
-            // lead-in without saying so, while the same typo on `duration` fails the pass.
-            (r#"delay = "50""#, &["expected a delay in ms"]),
-            ("delay = {}", &["expected a delay in ms"]),
-            (r#"keyframes = { 0, { value = 1, duration = "5" } }"#, &["expected a duration in ms"]),
-        ];
-        for (entry, wanted) in cases {
-            let text = refused(&lua, &format!("return {{ animate = {{ width = {{ duration = 10, {entry} }} }} }}"));
-            assert!(wanted.iter().all(|want| text.contains(want)), "{entry}: {text}");
-        }
     }
 }

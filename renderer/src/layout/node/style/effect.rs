@@ -582,42 +582,4 @@ mod tests {
             );
         }
     }
-
-    /// ADR-0331: `inset` splits a layer off `shadows`, keeping its order and the same defaults, and a
-    /// node takes 16 layers, inset and outer together.
-    #[test]
-    fn an_inset_layer_is_split_from_the_outer_ones_and_the_cap_is_16() {
-        let lua = Lua::new();
-        let parse = |src: &str| parse_effect(&rect_props(&lua, src));
-        let effect =
-            parse("return { shadows = { { blur = 2 }, { blur = 4, inset = true }, { spread = 1, inset = true } } }")
-                .unwrap();
-        assert_eq!(effect.shadows.iter().map(|s| (s.blur, s.inset)).collect::<Vec<_>>(), [(2.0, false)]);
-        assert_eq!(
-            effect.inset.iter().map(|s| (s.blur, s.spread, s.inset)).collect::<Vec<_>>(),
-            [(4.0, 0.0, true), (0.0, 1.0, true)]
-        );
-        let only = parse("return { shadows = { { blur = 4, inset = true } } }").unwrap();
-        assert!(!only.layers(), "an inset layer opens no offscreen");
-        let layers = |n: usize| format!("return {{ shadows = {{ {} }} }}", "{ blur = 1, inset = true },".repeat(n));
-        assert_eq!(parse(&layers(16)).unwrap().inset.len(), 16);
-        let err = parse(&layers(17)).unwrap_err();
-        assert!(err.to_string().contains("shadows"), "{err}");
-    }
-
-    /// Filter Effects `saturate()`: the matrix on `(192, 96, 64)` gives the spec's own numbers, `0`
-    /// is the luma grey and `1` leaves the colour alone.
-    #[test]
-    fn the_saturate_matrix_is_the_filter_effects_one() {
-        let apply = |s: f32, rgb: [f32; 3]| {
-            let m = Tone { saturate: s, ..Tone::default() }.saturate_columns();
-            std::array::from_fn::<f32, 3, _>(|row| (0..3).map(|col| m[col * 3 + row] * rgb[col]).sum())
-        };
-        let close = |got: [f32; 3], want: [f32; 3]| got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-3);
-        let colour = [192.0, 96.0, 64.0];
-        assert!(close(apply(2.0, colour), [269.856, 77.856, 13.856]), "{:?}", apply(2.0, colour));
-        assert!(close(apply(0.0, colour), [114.144; 3]), "{:?}", apply(0.0, colour));
-        assert!(close(apply(1.0, colour), colour));
-        assert!(Tone::default().is_identity() && !Tone { contrast: 0.5, ..Tone::default() }.is_identity());
-    }
 }

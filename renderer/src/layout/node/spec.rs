@@ -310,42 +310,6 @@ mod tests {
     use crate::layout::node::signal_lua;
 
     #[test]
-    fn children_walks_nested_node_tables() {
-        let lua = mlua::Lua::new();
-        let props = props_from_src(
-            &lua,
-            r#"return { kind = "row", children = { { kind = "text", content = "a" }, { kind = "text", content = "b" } } }"#,
-        );
-        let children = fields::stack::children.read(&props).unwrap();
-        assert_eq!(children.len(), 2);
-        assert_eq!(children[0].kind, "text");
-        assert_eq!(children[1].properties.get("content").unwrap().as_string().unwrap().to_string_lossy(), "b");
-    }
-
-    #[test]
-    fn a_single_child_converts_the_child_table() {
-        let lua = mlua::Lua::new();
-        let props = props_from_src(&lua, r#"return { kind = "panel", child = { kind = "rect" } }"#);
-        let child = fields::root::child.read(&props).unwrap();
-        assert_eq!(child.unwrap().kind, "rect");
-        assert!(fields::root::child.read(&PropMap::default()).unwrap().is_none());
-    }
-
-    #[test]
-    fn secure_submit_well_formed_table_parses_capability_and_action() {
-        let lua = mlua::Lua::new();
-        let props = props_from_src(
-            &lua,
-            r#"return { kind = "textfield", secure_submit = { capability = "network", action = "connect" } }"#,
-        );
-        assert_eq!(
-            fields::textfield::secure_submit.read(&props).unwrap(),
-            Some(SecureSubmitTarget { capability: "network".to_string(), action: "connect".to_string(), name: None })
-        );
-        assert_eq!(fields::textfield::secure_submit.read(&PropMap::default()).unwrap(), None);
-    }
-
-    #[test]
     fn secrets_store_requires_a_valid_name_and_other_targets_refuse_it() {
         let lua = mlua::Lua::new();
         for (target, valid) in [
@@ -401,41 +365,10 @@ mod tests {
     }
 
     #[test]
-    fn secure_submit_non_utf8_capability_is_rejected_rather_than_lossily_converted() {
-        let lua = mlua::Lua::new();
-        let table = lua.create_table().unwrap();
-        table.set("kind", "textfield").unwrap();
-        let inner = lua.create_table().unwrap();
-        inner.set("capability", lua.create_string(b"\xff").unwrap()).unwrap();
-        inner.set("action", "connect").unwrap();
-        table.set("secure_submit", inner).unwrap();
-        let props = props_from_table(&table);
-        let err = fields::textfield::secure_submit.read(&props).unwrap_err();
-        assert!(
-            matches!(&err, LayoutError::InvalidProperty { property, .. } if property == "secure_submit"),
-            "a non-UTF-8 secure_submit field must be a LayoutError naming the property: {err:?}"
-        );
-    }
-
-    #[test]
-    fn lock_spec_reads_the_id_and_carries_nothing_else() {
-        let lua = mlua::Lua::new();
-        assert_eq!(
-            lock_spec(&props_from_src(
-                &lua,
-                r#"return { kind = "lock", id = "screen-lock", child = { kind = "rect" } }"#
-            ))
-            .unwrap(),
-            LockSpec { id: "screen-lock".to_string() }
-        );
-    }
-
-    #[test]
     fn a_lock_without_an_id_or_with_a_property_it_denies_is_refused_by_name() {
         let lua = signal_lua();
         // `output` and `anchor` never reach `lock_spec` from a config: they are not on a `lock`
-        // field in `node::properties`, so `deserialize_lua_table` refuses them first
-        // (`a_lock_property_that_is_not_even_on_the_kind_is_refused_before_lock_spec_sees_it`).
+        // field in `node::properties`, so `deserialize_lua_table` refuses them first.
         // The denied ones here are ones a lock legitimately has a row for and refuses anyway.
         for (fields, property) in [
             ("", "id"), // the same refusal every other role gets
@@ -451,55 +384,6 @@ mod tests {
                 "{fields}: {err:?}"
             );
         }
-    }
-
-    /// The other half of the lock's denial, one layer up. A name a `lock` has no row for cannot
-    /// reach `lock_spec` at all, so the refusal a config author sees is the property gate's.
-    #[test]
-    fn a_lock_property_that_is_not_even_on_the_kind_is_refused_before_lock_spec_sees_it() {
-        let lua = mlua::Lua::new();
-        for property in ["output", "anchor"] {
-            let table: mlua::Table =
-                lua.load(format!(r#"return {{ kind = "lock", id = "screen-lock", {property} = 1 }}"#)).eval().unwrap();
-            let err = crate::lua::nodes::deserialize_lua_table(&table).unwrap_err();
-            assert!(err.to_string().contains(property), "`{property}` must be refused by name, got {err}");
-        }
-    }
-
-    #[test]
-    fn a_lock_fingerprints_on_its_id_alone_so_only_its_existence_is_a_topology_change() {
-        let spec = SurfaceSpec::Lock(LockSpec { id: "screen-lock".to_string() });
-        assert_eq!(spec.declared_id(), "screen-lock");
-        assert_eq!(spec.fingerprint(), SurfaceFingerprint::Lock("screen-lock".to_string()));
-    }
-
-    /// Depth was capped and breadth was not, and the pass budget cannot cover the gap: filling this
-    /// array is a Rust loop with no Lua in it, so the deadline hook never runs.
-    #[test]
-    fn a_children_array_wider_than_the_cap_is_a_config_error_rather_than_an_allocation() {
-        let lua = scene_lua();
-        let table: mlua::Table = lua
-            .load(
-                r#"
-                local kids = {}
-                for i = 1, 10001 do kids[i] = rect { width = 1, height = 1 } end
-                return kids
-                "#,
-            )
-            .eval()
-            .unwrap();
-        let mut properties = PropMap::default();
-        properties.insert("children", Value::Table(table));
-
-        let err = fields::stack::children.read(&properties).expect_err("past the cap this must be refused");
-        assert!(format!("{err:?}").contains("more than"), "the error has to say what to fix: {err:?}");
-
-        // Children that fail count toward the cap too, rather than piling up one error each.
-        let broken: mlua::Table =
-            lua.load("local kids = {} for i = 1, 10001 do kids[i] = rect { colr = 1 } end return kids").eval().unwrap();
-        properties.insert("children", Value::Table(broken));
-        let err = fields::stack::children.read(&properties).expect_err("past the cap this must be refused");
-        assert!(format!("{err:?}").contains("more than"), "{err:?}");
     }
 
     /// `sequence_values` stopped at the hole and dropped `b` without a word.

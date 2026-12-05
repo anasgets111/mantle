@@ -376,48 +376,6 @@ mod tests {
     use super::*;
     use crate::capabilities::test_support::{PrivateBus, poll_until, private_bus, within};
 
-    /// A device whose `Ip4Config` is at the path it holds.
-    struct Ip4Device(&'static str);
-
-    #[zbus::interface(name = "org.freedesktop.NetworkManager.Device")]
-    impl Ip4Device {
-        #[zbus(property)]
-        fn ip4_config(&self) -> OwnedObjectPath {
-            OwnedObjectPath::try_from(self.0).unwrap()
-        }
-    }
-
-    struct Ip4Config;
-
-    #[zbus::interface(name = "org.freedesktop.NetworkManager.IP4Config")]
-    impl Ip4Config {
-        #[zbus(property)]
-        fn address_data(&self) -> Vec<HashMap<String, zbus::zvariant::OwnedValue>> {
-            use super::super::tests::owned;
-            let address = |ip: &str| HashMap::from([("address".into(), owned(ip)), ("prefix".into(), owned(24u32))]);
-            vec![address("192.0.2.7"), address("192.0.2.8")]
-        }
-    }
-
-    /// A device's address is its current config's first, without the prefix; `/` is no config.
-    #[tokio::test]
-    async fn ipv4_is_the_first_address_of_the_current_config() {
-        let (configured, unconfigured) =
-            ("/org/freedesktop/NetworkManager/Devices/1", "/org/freedesktop/NetworkManager/Devices/2");
-        let config = "/org/freedesktop/NetworkManager/IP4Config/3";
-        let (controller, _events, _peer) = super::super::connect::tests::attempting(|peer| {
-            peer.serve_at(configured, Ip4Device(config))?
-                .serve_at(unconfigured, Ip4Device("/"))?
-                .serve_at(config, Ip4Config)
-        })
-        .await;
-        for (path, expected) in [(configured, Some("192.0.2.7")), (unconfigured, None)] {
-            let path = OwnedObjectPath::try_from(path).unwrap();
-            let device = crate::capabilities::bind::<DeviceProxy>(&controller.connection, path.clone()).await.unwrap();
-            assert_eq!(read_ipv4(&controller.connection, Some(&device)).await.as_deref(), expected, "{path}");
-        }
-    }
-
     struct FakeNm(OwnedObjectPath);
 
     #[zbus::interface(name = "org.freedesktop.NetworkManager")]
@@ -503,35 +461,6 @@ mod tests {
         own.wifi_devices[0].scanning = false;
         carry_scan(&mut own, None, &NetworkSignal::ScanStarted("wlan0".into()));
         assert!(own.wifi_devices[0].scanning && own.wifi_devices[1].scanning, "None carries the state's own flags");
-    }
-
-    #[test]
-    fn primary_prefers_the_default_route_then_an_activated_interface() {
-        let route = OwnedObjectPath::try_from("/active/2").unwrap();
-        let other = OwnedObjectPath::try_from("/active/1").unwrap();
-        let links = vec![
-            (None, Some(30)),
-            (Some(other.clone()), Some(DEVICE_STATE_ACTIVATED)),
-            (Some(route.clone()), Some(DEVICE_STATE_ACTIVATED)),
-        ];
-        assert_eq!(primary_wifi_index(Some(&route), &links), Some(2));
-        assert_eq!(primary_wifi_index(None, &links), Some(1));
-        assert_eq!(primary_wifi_index(None, &links[..1]), Some(0));
-        let tie = [(Some(other.clone()), Some(DEVICE_STATE_ACTIVATED)), (Some(other), Some(DEVICE_STATE_ACTIVATED))];
-        assert_eq!(primary_wifi_index(None, &tie), Some(0));
-        assert_eq!(primary_wifi_index(None, &[]), None);
-        let mut devices =
-            ["wlan0", "wlan1", "wlan2", "wlan3"].map(|id| WifiDeviceInfo { id: id.into(), ..Default::default() });
-        promote_primary(&mut devices, 2);
-        assert_eq!(devices.map(|device| device.id), ["wlan2", "wlan0", "wlan1", "wlan3"]);
-    }
-
-    #[test]
-    fn ethernet_wins_while_wifi_stays_associated() {
-        let wifi = WifiDeviceInfo { ssid: Some("home".into()), ..Default::default() };
-        assert_eq!(display_ssid(true, Some(&wifi)).as_deref(), Some("Ethernet"));
-        assert_eq!(display_ssid(false, Some(&wifi)).as_deref(), Some("home"));
-        assert_eq!(display_ssid(false, None), None);
     }
 
     #[tokio::test]

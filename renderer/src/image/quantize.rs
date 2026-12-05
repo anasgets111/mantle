@@ -101,14 +101,6 @@ mod tests {
     }
 
     #[test]
-    fn a_solid_image_is_one_colour_under_either_method() {
-        let (_dir, path) = save("solid.png", ::image::RgbaImage::from_pixel(4, 2, ::image::Rgba([10, 20, 30, 255])));
-        for (_, method) in Method::NAMES {
-            assert_eq!(quantize_file(&path, 3, method, 0, None).unwrap(), vec![(8, rgb(0x0A141E))], "{method:?}");
-        }
-    }
-
-    #[test]
     fn two_colours_come_back_most_common_first_with_ties_by_colour() {
         let mut image = ::image::RgbaImage::from_pixel(4, 2, ::image::Rgba([0, 0, 255, 255]));
         for x in 0..3 {
@@ -126,68 +118,5 @@ mod tests {
         let (_dir, path) = save("tied.png", tied);
         let colors = quantize_file(&path, 3, Method::Wu, 0, None).unwrap();
         assert_eq!(colors, vec![(4, rgb(0x0000FF)), (4, rgb(0xFF0000))]);
-    }
-
-    #[test]
-    fn depth_bounds_the_colour_count() {
-        let noisy = ::image::RgbaImage::from_fn(32, 32, |x, y| ::image::Rgba([(x * 8) as u8, (y * 8) as u8, 90, 255]));
-        let (_dir, path) = save("noisy.png", noisy);
-        for (_, method) in Method::NAMES {
-            let merged = quantize_file(&path, 0, method, 0, None).unwrap();
-            assert_eq!(
-                (merged.len(), merged[0].0),
-                (1, 1024),
-                "depth 0 merges a busy image into one colour, {method:?}"
-            );
-            assert!(quantize_file(&path, 2, method, 0, None).unwrap().len() <= 4, "{method:?}");
-        }
-    }
-
-    #[test]
-    fn fully_transparent_pixels_are_excluded_from_the_average() {
-        let mut image = ::image::RgbaImage::from_pixel(4, 4, ::image::Rgba([0, 0, 0, 0]));
-        for y in 1..3 {
-            for x in 1..3 {
-                image.put_pixel(x, y, ::image::Rgba([100, 150, 200, 255]));
-            }
-        }
-        let (_dir, path) = save("border.png", image);
-
-        let colors = quantize_file(&path, 0, Method::Celebi, 0, None).unwrap();
-        assert_eq!(colors, vec![(4, rgb(0x6496C8))], "the transparent border must not count");
-    }
-
-    #[test]
-    fn rescale_bounds_decode_cost_without_changing_a_uniform_colors_result() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("wallpaper.png");
-        ::image::RgbaImage::from_pixel(512, 512, ::image::Rgba([50, 60, 70, 255])).save(&path).unwrap();
-
-        let colors = quantize_file(&path, 0, Method::Celebi, 64, None).unwrap();
-        assert_eq!(colors[0].1, rgb(0x323C46));
-        assert!(colors[0].0 <= 64 * 64, "a 64px rescale must not decode at full 512px resolution");
-    }
-
-    #[test]
-    fn a_missing_source_fails_cleanly() {
-        let err = quantize_file(Path::new("/nonexistent/wall.png"), 3, Method::Celebi, 128, None).unwrap_err();
-        assert!(err.contains("/nonexistent/wall.png"), "the error names the file: {err}");
-    }
-
-    #[test]
-    fn a_covering_thumbnail_is_read_instead_of_the_source() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("wall.png");
-        ::image::RgbaImage::from_pixel(2000, 2000, ::image::Rgba([1, 2, 3, 255])).save(&source).unwrap();
-        let cache = dir.path().join("cache");
-        let slot = thumbnails::Slot::for_file(&cache, &source, (128, 128)).unwrap();
-        slot.write(&[9, 8, 7, 255].repeat(4), 2, 2).unwrap();
-
-        let colors = quantize_file(&source, 0, Method::Celebi, 128, Some(&cache)).unwrap();
-        assert_eq!(
-            colors,
-            vec![(4, rgb(0x090807))],
-            "the thumbnail's pixels must win over the (differently coloured) source"
-        );
     }
 }

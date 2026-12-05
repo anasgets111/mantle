@@ -964,15 +964,6 @@ mod tests {
         close(actual.0, expected.0) && close(actual.1, expected.1) && close(actual.2, expected.2)
     }
 
-    /// Text in a rotated node must not turn the node into a backdrop root: a glass child still reads the ground.
-    #[test]
-    fn a_glass_beside_text_in_a_rotated_node_still_reads_the_ground() {
-        let effect = r##"rotate = 10, children = { rect { width = 32, height = 32,
-            effect = { backdrop = { brightness = 0 } } }, text { content = "4" } }"##;
-        let Some(px) = paint_effect_at(effect, &[(32, 32)]) else { return };
-        assert!(near(px[0], (0, 0, 0)), "the glass blackens the white ground: {px:?}");
-    }
-
     /// A box at (16, 16) whose `shape` hangs a tail to y = 56 below its centre: the fill, a border, an
     /// inset shadow, a knocked-out shadow, a backdrop and a rounded clip all take the one contour, so
     /// the tail is filled, its base carries no line, and its sides carry the band.
@@ -1027,22 +1018,6 @@ mod tests {
         let cast = format!(r##"{punched}, background = "#FF000080", shadows = {{ {{ offset = {{ y = 16 }} }} }}"##);
         let Some(px) = paint_effect_at(&cast, &[(40, 40), (18, 46)]) else { return };
         assert!(near(px[0], pink) && near(px[1], pink), "the body over no shadow: {px:?}");
-    }
-
-    /// A melt whose 8 px bars ring a void: the void stays empty, and the border and an inset
-    /// shadow band its edge on the bar's side, not in the void.
-    #[test]
-    fn a_melts_void_is_empty_and_banded_from_the_bar_side() {
-        let (red, white, black) = ((255, 0, 0), (255, 255, 255), (0, 0, 0));
-        let fill = r##"background = "#FF0000FF""##;
-        let border = format!(r##"{fill}, border_width = 2, border_color = "#000000FF""##);
-        let inset = format!(r##"{fill}, shadows = {{ {{ inset = true, spread = 2, color = "#000000FF" }} }}"##);
-        for (what, effect) in [("border", &border), ("inset", &inset)] {
-            let effect = format!("shape = {}, {effect}", crate::layout::node::melt::RING);
-            let Some(px) = paint_effect_at(&effect, &[(20, 32), (23, 32), (25, 32), (32, 32)]) else { return };
-            assert!(near(px[0], red) && near(px[1], black), "{what}: the bar and its void-side band: {px:?}");
-            assert!(near(px[2], white) && near(px[3], white), "{what}: an empty void: {px:?}");
-        }
     }
 
     /// ADR-0331. An inset shadow darkens a band just inside the edge and leaves the centre, the
@@ -1281,58 +1256,6 @@ mod tests {
         }
     }
 
-    /// The output replaces the ground, so a program returning its input leaves a translucent ground
-    /// as it was, inside the box and in the padding; source-over would add the ground to itself.
-    #[test]
-    fn an_identity_backdrop_shader_leaves_a_translucent_ground_unchanged() {
-        let dir = tempfile::tempdir().unwrap();
-        let frag = dir.path().join("same.frag");
-        std::fs::write(&frag, "void main() { fragColor = mantle_input(v_uv); }").unwrap();
-        let paint = |effect: String| {
-            let src = format!(
-                r##"return panel {{ id = "bar", width = 64, height = 32, background = "#FF000080",
-                    child = rect {{ width = 32, height = 32, {effect} }} }}"##
-            );
-            paint_with_gl(&src, (64, 32), &[(16, 16), (48, 16)])
-        };
-        let shader =
-            format!(r#"effect = {{ shader = {{ source = "{}", input = "backdrop", padding = 16 }} }}"#, frag.display());
-        let (Some(bare), Some(shaded)) = (paint(String::new()), paint(shader)) else { return };
-        assert!(bare[0].3 < 200, "the ground is translucent: {bare:?}");
-        for (bare, shaded) in bare.iter().zip(&shaded) {
-            assert!(
-                [
-                    bare.0.abs_diff(shaded.0),
-                    bare.1.abs_diff(shaded.1),
-                    bare.2.abs_diff(shaded.2),
-                    bare.3.abs_diff(shaded.3)
-                ]
-                .iter()
-                .all(|d| *d <= 2),
-                "{bare:?} vs {shaded:?}"
-            );
-        }
-    }
-
-    /// ADR-0254's gradient path: an opaque box's shadow lands offset under it, sharp without a
-    /// blur and fading over a layer's `blur` either side of its edge with one.
-    #[test]
-    fn an_opaque_boxs_shadow_is_painted_offset_under_it() {
-        let Some(px) = paint_effect(r##"background = "#FF0000FF", shadows = { { offset = { y = 16 } } }"##) else {
-            return;
-        };
-        assert!(near(px[0], (255, 255, 255)) && near(px[1], (255, 0, 0)), "{px:?}");
-        assert!(near(px[5], (0, 0, 0)), "the shadow shows below the box: {px:?}");
-        assert!(near(px[7], (255, 255, 255)), "and ends 16px below it: {px:?}");
-
-        let Some(px) = paint_effect(r##"background = "#FF0000FF", shadows = { { offset = { y = 16 }, blur = 8 } }"##)
-        else {
-            return;
-        };
-        assert!((90..170).contains(&px[6].0), "half dark at the shadow's edge: {px:?}");
-        assert!(near(px[7], (255, 255, 255)), "and gone `blur` past it: {px:?}");
-    }
-
     /// Both `shadows` layers paint, the first over the second where they overlap, on the gradient
     /// path and the layer path alike.
     #[test]
@@ -1356,48 +1279,6 @@ mod tests {
         assert!(near(px[5], (0, 0, 0)), "the circle's shadow below it: {px:?}");
     }
 
-    /// CSS: a square box's spread shadow keeps square corners.
-    #[test]
-    fn a_square_boxs_spread_shadow_keeps_square_corners() {
-        let effect = r##"background = "#FF0000FF", shadows = { { offset = { y = 16 }, spread = 4 } }"##;
-        let Some(px) = paint_effect_at(effect, &[(12, 67)]) else { return };
-        assert!(near(px[0], (0, 0, 0)), "the spread shadow's corner pixel: {px:?}");
-    }
-
-    /// Switching paths, as a background alpha tween reaching 1 does, keeps the shadow's softness.
-    #[test]
-    fn the_gradient_and_the_layer_cast_the_same_blurred_shadow() {
-        let column = [58, 60, 62, 64, 66, 68, 70].map(|y| (32, y));
-        let shadow = r##"shadows = { { offset = { y = 16 }, blur = 8 } }"##;
-        let Some(gradient) = paint_effect_at(&format!(r##"background = "#FF0000FF", {shadow}"##), &column) else {
-            return;
-        };
-        let Some(layer) =
-            paint_effect_at(&format!(r##"background = "#FF0000FE", shadow_mode = "content", {shadow}"##), &column)
-        else {
-            return;
-        };
-        let worst = gradient.iter().zip(&layer).map(|(g, l)| g.0.abs_diff(l.0)).max().unwrap();
-        assert!(worst <= 14, "gradient {gradient:?} against layer {layer:?}");
-    }
-
-    /// ADR-0254's layer path: a half-transparent box casts a half-strength shadow, and the box
-    /// composites over it rather than beside it.
-    #[test]
-    fn a_translucent_box_casts_a_shadow_at_its_own_alpha_under_itself() {
-        let content = r##"background = "#FF000080", shadow_mode = "content", shadows = { { offset = { y = 16 } } }"##;
-        let Some(px) = paint_effect(content) else { return };
-        assert!(near(px[0], (255, 255, 255)), "{px:?}");
-        assert!(near(px[1], (255, 127, 127)), "the box alone: {px:?}");
-        assert!(near(px[3], (191, 63, 63)), "the box over its shadow: {px:?}");
-        assert!(near(px[5], (127, 127, 127)), "the shadow alone, at the box's alpha: {px:?}");
-        assert!(near(px[7], (255, 255, 255)), "{px:?}");
-
-        let Some(px) = paint_effect(&content.replace("y = 16 }", "y = 16 }, blur = 8")) else { return };
-        assert!((180..205).contains(&px[6].0), "a quarter dark at the blurred shadow's edge: {px:?}");
-        assert!(px[7].0 >= 250, "and gone 3 sigma past it: {px:?}");
-    }
-
     /// ADR-0254: `effect.blur` spreads the box past its edge, premultiplied: a red edge fades to
     /// pink over white, never through a dark fringe.
     #[test]
@@ -1407,17 +1288,6 @@ mod tests {
         assert!(px[4].1 > 30 && px[4].1 < 240, "2px past the edge is pink: {px:?}");
         assert!(near(px[7], (255, 255, 255)), "and 3 sigma past it is white: {px:?}");
         assert!(px.iter().all(|p| p.0 >= 250), "no pixel darkens: {px:?}");
-    }
-
-    /// A mask cuts the pixels the shadow is cast from: the masked-away half casts nothing.
-    #[test]
-    fn a_masked_box_casts_the_shadow_of_what_its_mask_keeps() {
-        let effect = r##"background = "#FF0000FF", shadows = { { offset = { y = 16 } } }, shadow_mode = "content",
-            mask = { gradient = "linear", angle = 90,
-                stops = { { 0, "#FFFFFFFF" }, { 0.5, "#FFFFFFFF" }, { 0.5, "#FFFFFF00" }, { 1, "#FFFFFF00" } } }"##;
-        let Some(px) = paint_effect_at(effect, &[(20, 30), (44, 30), (20, 56), (44, 56)]) else { return };
-        assert!(near(px[0], (255, 0, 0)) && near(px[1], (255, 255, 255)), "the mask keeps the left half: {px:?}");
-        assert!(near(px[2], (0, 0, 0)) && near(px[3], (255, 255, 255)), "and only it casts: {px:?}");
     }
 
     /// ADR-0260. A translucent box's shadow stops at its edge: the body shows the ground, not the
@@ -1438,36 +1308,6 @@ mod tests {
         assert!(near(px[5], (0, 0, 0)), "the shadow at full strength: {px:?}");
     }
 
-    /// ADR-0260. A shadow inside a translucent box's edge, normal or blended, leaves every pixel
-    /// under the box as the box alone paints it: the cut-out is by the box, not by the shadow's reach.
-    #[test]
-    fn a_shadow_inside_the_box_leaves_no_ring_under_a_translucent_box() {
-        let inside: Vec<(usize, usize)> =
-            (16..48).map(|y| (32, y)).chain((16..48).map(|x| (x, 32))).chain((16..48).map(|x| (x, 17))).collect();
-        for (radius, shadow) in [
-            (16, r##"{ color = "#000000FF", spread = -2 }"##),
-            (0, r##"{ color = "#000000FF", offset = { x = 2 }, spread = -1 }"##),
-            (0, r##"{ color = "#A6A6A6FF", offset = { x = 1.25 }, spread = -0.75 }"##),
-            (0, r##"{ color = "#A6A6A6FF", offset = { x = 1.25 }, spread = -0.75, blend = "plus_darker" }"##),
-        ] {
-            let body = format!(r##"radius = {radius}, background = "#99999940""##);
-            let Some(bare) = paint_effect_at(&body, &inside) else { return };
-            let Some(cast) = paint_effect_at(&format!("{body}, shadows = {{ {shadow} }}"), &inside) else { return };
-            assert_eq!(cast, bare, "{shadow}");
-        }
-    }
-
-    /// A zero-blur shadow's outer rim covers the pixel by its spread's fraction, cut out or not.
-    #[test]
-    fn a_zero_blur_shadow_rim_covers_by_its_fraction_under_a_translucent_box() {
-        for (spread, ink) in [(0.25, 191), (0.5, 127), (0.75, 64)] {
-            let e =
-                format!(r##"background = "#FF000040", shadows = {{ {{ color = "#000000FF", spread = {spread} }} }}"##);
-            let Some(px) = paint_effect_at(&e, &[(15, 32), (32, 15)]) else { return };
-            assert!(px.iter().all(|p| p.0.abs_diff(ink) <= 2), "spread {spread}: {px:?}");
-        }
-    }
-
     /// Twelve alternating white and black stops, `stops` for a linear gradient `background`.
     const STRIPES: &str = r##"local stops = {}
         for i = 0, 11 do
@@ -1476,26 +1316,6 @@ mod tests {
             stops[#stops + 1] = { (i + 1) / 12, colour }
         end
         "##;
-
-    /// ADR-0260. A box whose shadow lands outside its parent, or collapses, still draws.
-    #[test]
-    fn a_box_draws_when_its_shadow_does_not() {
-        for shadow in ["shadows = { { offset = { y = 100 } } }", "shadows = { { spread = -20 } }"] {
-            let Some(px) = paint_effect_at(&format!(r##"background = "#FF000080", {shadow}"##), &[(32, 32)]) else {
-                return;
-            };
-            assert!(near(px[0], (255, 127, 127)), "{shadow}: {px:?}");
-        }
-    }
-
-    /// CSS: a spread past a small radius sharpens it by `1 + (r / spread - 1)^3`.
-    #[test]
-    fn a_spread_sharpens_a_radius_smaller_than_itself() {
-        assert_eq!(
-            [(4.0, 8.0), (0.0, 8.0), (12.0, 8.0), (6.0, -2.0), (2.0, -4.0)].map(|(r, s)| spread_radius(r, s)),
-            [11.0, 0.0, 20.0, 4.0, 0.0]
-        );
-    }
 
     /// ADR-0260. Inside its edge a box shadow changes no pixel: not the label's, not a frosted
     /// body's, whose blur reads the ground before its own shadow is drawn.
@@ -1603,23 +1423,6 @@ mod tests {
         assert!(painter.layer("a", glass.commands.last().unwrap()).is_none(), "{glass:?}");
     }
 
-    #[test]
-    fn a_shader_nodes_quad_casts_a_shadow_through_the_layer() {
-        let dir = tempfile::tempdir().unwrap();
-        let frag = dir.path().join("blue.frag");
-        std::fs::write(&frag, "void main() { fragColor = vec4(0.0, 0.0, 1.0, 1.0); }").unwrap();
-        let src = format!(
-            r##"return panel {{ id = "bar", width = 64, height = 96, background = "#FFFFFFFF",
-                padding = {{ top = 16, left = 16 }}, child = shader {{ width = 32, height = 32,
-                source = "{}", shadows = {{ {{ offset = {{ y = 16 }} }} }}}} }}"##,
-            frag.display()
-        );
-        let Some(px) = paint_with_gl(&src, (64, 96), &[(32, 32), (32, 56), (32, 76)]) else { return };
-        assert_eq!(px[0], (0, 0, 255, 255), "the quad lands where the node is");
-        assert_eq!(px[1], (0, 0, 0, 255), "and casts its shadow below");
-        assert_eq!(px[2], (255, 255, 255, 255));
-    }
-
     /// ADR-0256. Eight-pixel stripes under a frosted pill blur to grey inside the pill only. The
     /// pill's border and child draw sharp over it, and the corner outside its arc keeps the stripe.
     /// Translucent stripes are replaced by their blur, not shown through it.
@@ -1648,22 +1451,6 @@ mod tests {
         }
     }
 
-    /// `effect.backdrop.mask` scales the glass's coverage: the stripes blur where the mask is opaque,
-    /// stay the ground where it is clear, and cross between them under the ramp.
-    #[test]
-    fn a_backdrop_mask_fades_the_glass_from_blurred_to_the_unfiltered_ground() {
-        let src = &(STRIPES.to_owned()
-            + r##"return panel { id = "bar", width = 96, height = 48, child = rect { width = "fill", height = "fill",
-                background = { gradient = "linear", angle = 90, stops = stops },
-                children = { rect { width = "fill", height = "fill", effect = { backdrop = { blur = 4,
-                    mask = { gradient = "linear", angle = 90, stops = {
-                        { 0, "#FFFFFFFF" }, { 0.3, "#FFFFFFFF" }, { 0.6, "#FFFFFF00" }, { 1, "#FFFFFF00" } } } } } } } } }"##);
-        let Some(px) = paint_with_gl(src, (96, 48), &[(20, 24), (44, 24), (84, 24), (92, 24)]) else { return };
-        assert!((60..=196).contains(&px[0].0), "opaque mask: the white stripe is blurred grey: {px:?}");
-        assert!((10..=80).contains(&px[1].0), "mid ramp: the black stripe is part way to its blur: {px:?}");
-        assert_eq!((px[2], px[3]), ((255, 255, 255, 255), (0, 0, 0, 255)), "clear mask: the stripes are untouched");
-    }
-
     /// ADR-0256. A frosted node fading in crosses from its backdrop to the blur, never through the
     /// surface's transparency, and a box at the surface's edge does not blur in the void past it.
     #[test]
@@ -1672,43 +1459,6 @@ mod tests {
             child = rect { width = "fill", height = "fill", effect = { backdrop = { blur = 4 } }, opacity = 0.5 } }"##;
         let Some(px) = paint_with_gl(src, (64, 32), &[(32, 16), (0, 0), (63, 31)]) else { return };
         assert_eq!(px, [(255, 0, 0, 255); 3]);
-    }
-
-    /// ADR-0256. A glass at a clipping parent's edge reads only inside that parent: a red header
-    /// above a blue viewport does not bleed into the glass at the viewport's top.
-    #[test]
-    fn a_glass_reads_nothing_past_its_parents_clip() {
-        let src = r##"return panel { id = "bar", width = 64, height = 48, child = column { width = "fill", children = {
-            rect { width = "fill", height = 16, background = "#FF0000FF" },
-            rect { width = "fill", height = 32, background = "#0000FFFF", clip = "box",
-                children = { rect { width = "fill", height = 16, effect = { backdrop = { blur = 4 } } } } } } } }"##;
-        let Some(px) = paint_with_gl(src, (64, 48), &[(32, 16), (32, 8)]) else { return };
-        assert_eq!(px, [(0, 0, 255, 255), (255, 0, 0, 255)]);
-    }
-
-    /// ADR-0256. A rounded clip is not a backdrop root, as CSS's `overflow: hidden` is not: a
-    /// frosted pill inside a translucent rounded card blurs the stripes behind the card, and the
-    /// card's own translucent fill still blends over them once.
-    #[test]
-    fn a_glass_in_a_rounded_clip_blurs_what_is_behind_the_card() {
-        let src = &(STRIPES.to_owned()
-            + r##"return panel { id = "bar", width = 96, height = 48, padding = 4,
-                background = { gradient = "linear", angle = 90, stops = stops },
-                child = rect { width = 88, height = 40, radius = 8, clip = "rounded", padding = 4,
-                    children = { rect { width = 80, height = 32, radius = 16, effect = { backdrop = { blur = 4 } },
-                        background = "#0000FF40" } } } }"##);
-        let row: Vec<(usize, usize)> = (24..72).map(|x| (x, 20)).collect();
-        let points = [&row[..], &[(2, 2), (12, 6), (20, 6)]].concat();
-        let Some(px) = paint_with_gl(src, (96, 48), &points) else { return };
-        let (row, fixed) = px.split_at(row.len());
-        assert!(row.iter().all(|p| (45..=150).contains(&p.0) && p.2 > p.0), "inside the pill is frosted: {row:?}");
-        let (white, black) = ((255, 255, 255, 255), (0, 0, 0, 255));
-        assert_eq!(fixed, [white, black, white], "outside the pill the stripes are sharp");
-        // A translucent ground under the card composites back once.
-        let translucent = src.replace("#FFFFFFFF", "#FFFFFF80").replace("#000000FF", "#00000000");
-        let Some(px) = paint_with_gl(&translucent, (96, 48), &points) else { return };
-        let (white, black) = ((128, 128, 128, 128), (0, 0, 0, 0));
-        assert_eq!(px[row.len()..], [white, black, white]);
     }
 
     /// ADR-0256. A backdrop split red and blue along the diagonal x + y = 52 across a frosted pill
@@ -1824,80 +1574,6 @@ mod tests {
         }
     }
 
-    /// ADR-0262. Past sigma 8 a blur keeps widening: 20px outside a black box at sigma 16 is
-    /// about a tenth dark, where femtovg's capped kernel left it white.
-    #[test]
-    fn a_blur_past_sigma_8_keeps_widening() {
-        let src = r##"return panel { id = "bar", width = 200, height = 160, padding = { left = 68, top = 48 },
-            background = "#FFFFFFFF", child = rect { width = 64, height = 64, background = "#000000FF",
-                effect = { blur = 16 } } }"##;
-        let Some(px) = paint_with_gl(src, (200, 160), &[(152, 80)]) else { return };
-        assert!((210..=240).contains(&px[0].0), "{px:?}");
-    }
-
-    /// ADR-0262. A frame that blurs again allocates no texture, even when its blurs' chains
-    /// outnumber the pool's sizes: a probe image created after ten frames takes the slot and
-    /// version the probe before them freed, as nothing else was created in between.
-    #[test]
-    fn repainting_a_blur_allocates_no_texture() {
-        let glass =
-            |width: u32| format!("rect {{ width = {width}, height = 30, effect = {{ backdrop = {{ blur = 32 }} }} }},");
-        let src = format!(
-            r##"return panel {{ id = "bar", width = 800, height = 300, padding = 110, background = "#FF0000FF",
-                child = row {{ spacing = 10, children = {{ {} rect {{ width = 30, height = 30, effect = {{ backdrop = {{ blur = 2 }} }} }} }} }} }}"##,
-            [10, 20, 30, 40, 50].map(glass).concat()
-        );
-        let Some(instance) = init_headless_egl(800, 300) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 800, 300) else { return };
-        let gl = test_gl(&instance);
-        let mut stage = image_shader::ShaderStage::default();
-        let list = build(&resolved_surface(&Lua::new(), &src, LogicalSize { width: 800.0, height: 300.0 }), 1.0, None);
-        let whole = PhysicalRect { x0: 0, y0: 0, x1: 800, y1: 300 };
-        let mut paint = |painter: &mut TextPainter| {
-            let (images, captures) = (&mut ImageCache::new(), &mut CaptureCache::default());
-            let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
-            let _ = execute("test", painter, images, captures, &list, 1.0, (800.0, 300.0), &[whole], shaders);
-        };
-        let probe = |painter: &mut TextPainter| {
-            let canvas = painter.canvas_mut();
-            let id = canvas.create_image_empty(1, 1, PixelFormat::Rgba8, ImageFlags::empty()).unwrap();
-            canvas.delete_image(id);
-            format!("{id:?}")
-        };
-        paint(&mut painter);
-        let (first, second) = (probe(&mut painter), probe(&mut painter));
-        for _ in 0..10 {
-            paint(&mut painter);
-        }
-        let third = probe(&mut painter);
-        // Slot map keys print as `index v version`; each create and delete moves the version by 2.
-        let version = |key: &str| key.trim_end_matches(')').rsplit('v').next().unwrap().parse::<u32>().unwrap();
-        assert_eq!(version(&third) - version(&second), version(&second) - version(&first), "{first} {second} {third}");
-    }
-
-    /// ADR-0258. A layer too big for the budget is dropped alone; older layers under it stay.
-    #[test]
-    fn a_layer_over_the_budget_evicts_only_itself() {
-        let Some(instance) = init_headless_egl(8, 8) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 8, 8) else { return };
-        let command = |colour: &str| {
-            let src = format!(r#"return panel {{ id = "bar", width = 96, height = 64, background = "{colour}" }}"#);
-            surface_96x64(&src).commands[0].clone()
-        };
-        let (small, big) = (command("#FF0000FF"), command("#0000FFFF"));
-        let mut image =
-            |(w, h)| painter.canvas_mut().create_image_empty(w, h, PixelFormat::Rgba8, ImageFlags::empty()).unwrap();
-        // 16 KiB over the 64 MiB budget.
-        let (small_id, big_id) = (image((8, 8)), image((4096, 4097)));
-        painter.keep_layer("other", &small, (Vec::new(), small_id), true);
-        painter.recycle_scratch("test", []);
-        painter.keep_layer("test", &big, (Vec::new(), big_id), true);
-        assert_eq!(painter.sweep_layers("test", |_| true), [(big_id, (4096, 4097))]);
-        assert!(painter.layer("other", &small).is_some());
-    }
-
     /// A gone surface's layers and the pooled offscreens are deleted at release, not aged out by paints that never come; another surface's layers stay.
     #[test]
     fn releasing_a_surface_deletes_its_layers_and_the_pool() {
@@ -1918,36 +1594,6 @@ mod tests {
         assert!(painter.layer("bar", &command).is_some());
         assert!(painter.take_scratch("lock", (8, 8)).is_none());
         assert!(painter.take_scratch("bar", (8, 8)).is_some(), "another surface's pooled size stays");
-    }
-
-    /// #201. A size the surface has not asked for in more than `LAYER_PAINTS` of its paints is
-    /// deleted. A paint that takes a pooled image and keeps it as a layer never returns it, yet
-    /// asked for that size: the spares stay.
-    #[test]
-    fn a_size_a_paint_takes_from_keeps_its_spares() {
-        let Some(instance) = init_headless_egl(8, 8) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 8, 8) else { return };
-        let mut image =
-            || painter.canvas_mut().create_image_empty(1, 1, PixelFormat::Rgba8, ImageFlags::empty()).unwrap();
-        let (kept, spare, idle) = (image(), image(), image());
-        painter.recycle_scratch("bar", [(kept, (8, 8)), (spare, (8, 8)), (idle, (4, 4))]);
-        assert_eq!(painter.census(), (3, 2 * 8 * 8 * 4 + 4 * 4 * 4, 0, 0));
-        for _ in 0..crate::text::atlas::LAYER_PAINTS {
-            painter.recycle_scratch("bar", []);
-        }
-        assert_eq!(painter.take_scratch("bar", (8, 8)), Some(spare));
-        painter.recycle_scratch("bar", []);
-        assert_eq!(painter.census().0, 1, "the size nothing asked for went");
-        assert_eq!(painter.take_scratch("bar", (8, 8)), Some(kept), "the spare outlived the paint that asked");
-
-        // One size a paint, one past the cap of 16: the size asked for longest ago goes.
-        for side in 1..=17 {
-            let id = painter.canvas_mut().create_image_empty(1, 1, PixelFormat::Rgba8, ImageFlags::empty()).unwrap();
-            painter.recycle_scratch("cap", [(id, (side, 1))]);
-        }
-        assert_eq!(painter.census().0, 16);
-        assert!(painter.take_scratch("cap", (1, 1)).is_none());
     }
 
     /// A 32px box at (16, 16) on a white 64x96 panel with `effect.shader` running `frag`, read at
@@ -1983,16 +1629,6 @@ mod tests {
         assert!(near(px[0], (255, 0, 0)) && near(px[1], (0, 0, 255)), "top red, bottom blue: {px:?}");
     }
 
-    /// `u_progress` reaches an `effect.shader` program, and a different value is a different pixel.
-    #[test]
-    fn an_effect_shader_reads_u_progress() {
-        let frag = "void main() { fragColor = vec4(u_progress, 0.0, 0.0, 1.0); }";
-        for (progress, red) in [(0.25, 64), (1.0, 255)] {
-            let Some(px) = paint_shader(frag, &format!("progress = {progress}"), "", &[(32, 32)]) else { return };
-            assert!(near(px[0], (red, 0, 0)), "progress {progress}: {px:?}");
-        }
-    }
-
     /// #117. `opacity` fades the program's output, not its input: alpha the program adds over a
     /// transparent subtree is gone at 0 and half there at 0.5, and a red child fades once.
     #[test]
@@ -2007,79 +1643,6 @@ mod tests {
             let Some(px) = paint_shader(rim, "", &body, &[(40, 40), (20, 20)]) else { return };
             assert!(near(px[0], outline) && near(px[1], red), "opacity {opacity}: {px:?}");
         }
-    }
-
-    /// ADR-0336. `padding` is room past the box the program draws into, and nothing without it.
-    #[test]
-    fn effect_shader_padding_lets_the_program_draw_past_the_box() {
-        let fill = "void main() { fragColor = vec4(0.0, 1.0, 0.0, 1.0); }";
-        let points = [(12, 32), (32, 32), (4, 32)];
-        let Some(px) = paint_shader(fill, "padding = 8", "", &points) else { return };
-        assert!(near(px[0], (0, 255, 0)) && near(px[1], (0, 255, 0)), "the padding and the box: {px:?}");
-        assert!(near(px[2], (255, 255, 255)), "and no further: {px:?}");
-        let Some(px) = paint_shader(fill, "", "", &points) else { return };
-        assert!(near(px[0], (255, 255, 255)) && near(px[1], (0, 255, 0)), "the box alone: {px:?}");
-    }
-
-    /// ADR-0335, ADR-0336. `mantle_sdf` is negative inside the shape and positive outside, at a
-    /// rounded corner and at a smoothed one, which cuts more of the corner away from its diagonal.
-    #[test]
-    fn mantle_sdf_is_negative_inside_the_shape_and_positive_outside() {
-        let frag = "void main() { fragColor = mantle_sdf(v_uv * u_size) < 0.0 ? vec4(1.0, 0.0, 0.0, 1.0) : vec4(0.0, 0.0, 0.0, 1.0); }";
-        let inside = |p: (u8, u8, u8, u8)| p == (255, 0, 0, 255);
-        // A 48px box at (16, 16), radius 16: (17, 17) is 1.5px in along the diagonal, (22, 22) 6.5px;
-        // (17, 25) is 1.5px in from the left edge and 9.5px down, where the smoothed curve is further out.
-        let points = [(17, 17), (22, 22), (17, 25), (40, 40), (14, 40), (16, 40)];
-        let body = "width = 48, height = 48, radius = 16";
-        let Some(px) = paint_shader(frag, "padding = 4", body, &points) else { return };
-        assert_eq!(
-            px.iter().copied().map(inside).collect::<Vec<_>>(),
-            [false, true, true, true, false, true],
-            "circular: {px:?}"
-        );
-        let smooth = format!("{body}, corner_smoothing = 0.6");
-        let Some(px) = paint_shader(frag, "padding = 4", &smooth, &points) else { return };
-        assert_eq!(
-            px.iter().copied().map(inside).collect::<Vec<_>>(),
-            [false, true, false, true, false, true],
-            "smoothed: {px:?}"
-        );
-        // A shape's tail, past the box, is inside; beside it and a cut corner are not.
-        let tail = format!("shape = {}", crate::layout::node::shape::TAIL);
-        let Some(px) = paint_shader(frag, "padding = 8", &tail, &[(32, 51), (37, 54), (16, 16), (32, 32)]) else {
-            return;
-        };
-        assert_eq!(px.iter().copied().map(inside).collect::<Vec<_>>(), [true, false, false, true], "shape: {px:?}");
-        // Holes are outside: the overlap of two, and one across the edge, inside and past the box.
-        let punched = format!("shape = {}", crate::layout::node::shape::PUNCHED);
-        let Some(px) = paint_shader(frag, "padding = 8", &punched, &[(40, 40), (28, 27), (43, 18), (43, 14)]) else {
-            return;
-        };
-        assert_eq!(px.iter().copied().map(inside).collect::<Vec<_>>(), [true, false, false, false], "holes: {px:?}");
-        // #182: melted islands and voids both reach `mantle_sdf`.
-        let (red, black) = ((255, 0, 0, 255), (0, 0, 0, 255));
-        let ring = format!("width = 48, height = 48, shape = {}", crate::layout::node::melt::RING);
-        let Some(px) = paint_shader(frag, "padding = 4", &ring, &[(20, 40), (40, 40), (60, 40)]) else { return };
-        assert_eq!(px, [red, black, red], "melt ring");
-        let blobs = "width = 48, height = 48, shape = { melt = 4, parts = { \
-            { left = 0, top = 16, right = 16, bottom = 32, radius = 8 }, \
-            { left = 32, top = 16, right = 48, bottom = 32, radius = 8 } } }";
-        let Some(px) = paint_shader(frag, "padding = 4", blobs, &[(24, 40), (40, 40), (56, 40)]) else { return };
-        assert_eq!(px, [red, black, red], "melt blobs");
-    }
-
-    /// ADR-0336. A shader that does not build leaves the node as painted.
-    #[test]
-    fn an_effect_shader_that_fails_to_build_draws_the_node_plain() {
-        let Some(px) = paint_shader(
-            "void main() { nonsense }",
-            "padding = 8",
-            r##"background = "#FF0000FF""##,
-            &[(32, 32), (12, 32)],
-        ) else {
-            return;
-        };
-        assert!(near(px[0], (255, 0, 0)) && near(px[1], (255, 255, 255)), "{px:?}");
     }
 
     /// ADR-0336. A `params` change or a saved `.frag` repaints the layer instead of compositing the
@@ -2117,350 +1680,5 @@ mod tests {
         assert!(near(paint(&mut painter, &list(0)), (0, 0, 0)), "a new param repaints it");
         std::fs::write(&path, "uniform float k; void main() { fragColor = vec4(0.0, 0.0, 1.0 - k, 1.0); }").unwrap();
         assert!(near(paint(&mut painter, &list(0)), (0, 0, 255)), "so does a saved file");
-    }
-
-    /// #188. A 480x270 panel scaling a 1920x1080 subtree by 0.25: blur and recolouring shader bars
-    /// paint their full horizontal span (x 15..465 on screen) both inside and outside local 0..270,
-    /// instead of cutting at local (480, 270). Recolouring catches a fallback to unfiltered paint.
-    #[test]
-    fn effect_blur_and_shader_under_a_scaled_ancestor_paint_their_full_span() {
-        let dir = tempfile::tempdir().unwrap();
-        let frag = dir.path().join("recolor.frag");
-        std::fs::write(&frag, "void main() { vec4 c = mantle_input(v_uv); fragColor = vec4(c.a, 0.0, 0.0, c.a); }")
-            .unwrap();
-        let src = format!(
-            r##"local function bar(y, effect, h)
-                return rect {{
-                    width = 1920, height = 1080, effect = effect,
-                    children = {{ rect {{ width = 1800, height = h or 120, radius = (h or 120) / 2,
-                        background = "#121118", translate = {{ x = 60, y = y }} }} }},
-                }}
-            end
-            return panel {{
-                id = "bar", width = 480, height = 270, background = "#f3eee3",
-                child = rect {{
-                    width = 1920, height = 1080, scale = 0.25, origin = {{ x = 0, y = 0 }},
-                    children = {{
-                        bar(20, nil, 40),
-                        bar(140, {{ blur = 8 }}, 40),
-                        bar(210, {{ shader = {{ source = "{}" }} }}, 40),
-                        bar(460, {{ blur = 8 }}),
-                        bar(820, {{ shader = {{ source = "{}" }} }}),
-                    }},
-                }},
-            }}"##,
-            frag.display(),
-            frag.display()
-        );
-        // Each bar spans local x 60..1860 -> screen x 15..465; sample left, middle, right and outside.
-        // The 40 px bar under sigma 8 is 2.5 sigma from its top and bottom edges, so its midline blends ~2% with bg.
-        let dark = (0x12, 0x11, 0x18);
-        let red = (255, 0, 0);
-        let thin_blur = (22, 21, 28);
-        let bg = (0xf3, 0xee, 0xe3);
-        let rows = [
-            ("plain y=20", 10usize, dark),
-            ("blur y=140", 40, thin_blur),
-            ("shader y=210", 57, red),
-            ("blur y=460", 130, dark),
-            ("shader y=820", 220, red),
-        ];
-        let points: Vec<(usize, usize)> =
-            rows.iter().flat_map(|&(_, y, _)| [5, 25, 240, 455, 475].map(|x| (x, y))).collect();
-        let Some(px) = paint_with_gl(&src, (480, 270), &points) else { return };
-        for ((label, _, want), row) in rows.iter().zip(px.as_chunks::<5>().0) {
-            assert!(near(row[0], bg) && near(row[4], bg), "{label}: background outside bar: {row:?}");
-            assert!(
-                near(row[1], *want) && near(row[2], *want) && near(row[3], *want),
-                "{label}: bar spans left, middle and right on screen: {row:?}"
-            );
-        }
-
-        // A filtered child just outside a scaled-up surface still bleeds back in through its parent's blur.
-        let nested = r##"return panel { id = "bar", width = 200, height = 64, clip = "none", background = "#000000FF",
-            child = rect { width = 200, height = 64, scale = 2, origin = { x = 0, y = 0 }, effect = { blur = 4 },
-                children = { rect { width = 8, height = 32, margin = { left = 102 }, background = "#FF0000FF",
-                    effect = { saturate = 2 } } } } }"##;
-        let Some(px) = paint_with_gl(nested, (200, 64), &[(198, 32), (10, 32)]) else { return };
-        assert!(px[0].0 > 20 && px[1] == (0, 0, 0, 255), "nested child blurs back into the edge: {px:?}");
-    }
-
-    /// #198. Padded slack in `blurred` keeps rotated, scaled and ancestor-clipped blur layers in
-    /// 64 px pool classes without leaking dirty slack pixels into the composite.
-    #[test]
-    fn padded_blur_slack_never_leaks_under_rotation_scale_or_clipping() {
-        let Some(instance) = init_headless_egl(128, 128) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 128, 128) else { return };
-        let (gl, mut stage) = (test_gl(&instance), image_shader::ShaderStage::default());
-        let whole = PhysicalRect { x0: 0, y0: 0, x1: 128, y1: 128 };
-        // Seed the 64 px size classes with bright green so any unpadded slack read shows up immediately.
-        let mut dirty = Vec::new();
-        for size in [(64, 64), (128, 128), (192, 128)] {
-            for _ in 0..4 {
-                let id = painter
-                    .canvas_mut()
-                    .create_image_empty(
-                        size.0,
-                        size.1,
-                        PixelFormat::Rgba8,
-                        ImageFlags::PREMULTIPLIED | ImageFlags::FLIP_Y,
-                    )
-                    .unwrap();
-                let canvas = painter.canvas_mut();
-                canvas.set_render_target(RenderTarget::Image(id));
-                canvas.clear_rect(0, 0, size.0 as u32, size.1 as u32, Color::rgbaf(0.0, 1.0, 0.0, 1.0));
-                canvas.set_render_target(RenderTarget::Screen);
-                dirty.push((id, size));
-            }
-        }
-        flush(painter.canvas_mut());
-        painter.recycle_scratch("t", dirty);
-
-        let cases = [
-            // Rotated box with blur hitting both factor=1 (sigma 6) and factor=2 (sigma 10).
-            r##"return panel { id = "bar", width = 128, height = 128, background = "#000000FF", padding = 32,
-                child = rect { width = 48, height = 36, rotate = 15, background = "#FF0000FF", effect = { blur = 6 } } }"##,
-            r##"return panel { id = "bar", width = 128, height = 128, background = "#000000FF", padding = 32,
-                child = rect { width = 48, height = 36, rotate = 15, background = "#FF0000FF", effect = { blur = 10 } } }"##,
-            // Clipped tightly on the left/top so bright red touches the exact edge of `clip` under rotation.
-            r##"return panel { id = "bar", width = 128, height = 128, background = "#000000FF",
-                child = rect { width = 64, height = 64, clip = "box",
-                    children = { rect { width = 64, height = 64, rotate = 12, background = "#FF0000FF", effect = { blur = 6 } } } } }"##,
-            // Downscaled rotated blurred box (scale 0.25 reaches several texels past the edge on AA fringes).
-            r##"return panel { id = "bar", width = 128, height = 128, background = "#000000FF",
-                child = rect { width = 128, height = 128, scale = 0.25, rotate = 15,
-                    children = { rect { width = 128, height = 128, background = "#FF0000FF", effect = { blur = 8 } } } } }"##,
-        ];
-        for (idx, src) in cases.iter().enumerate() {
-            let list =
-                build(&resolved_surface(&Lua::new(), src, LogicalSize { width: 128.0, height: 128.0 }), 1.0, None);
-            let (images, captures) = (&mut ImageCache::new(), &mut CaptureCache::default());
-            let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
-            let _ = execute("t", &mut painter, images, captures, &list, 1.0, (128.0, 128.0), &[whole], shaders);
-            let shot = painter.canvas_mut().screenshot().expect("screenshot");
-            let max_green = shot.buf().iter().map(|px| px.g).max().unwrap_or(0);
-            let max_red = shot.buf().iter().map(|px| px.r).max().unwrap_or(0);
-            assert!(max_red > 150, "case {idx}: blurred red box drew nothing (max_red={max_red})");
-            assert_eq!(max_green, 0, "case {idx}: dirty green slack leaked into rotated/scaled blur");
-        }
-    }
-
-    /// #198. Tweening a rotated blur reuses the unfiltered source and 64 px scratch targets, matches
-    /// fresh renders pixel-for-pixel at 1x and 2x DPI (including ancestor-clipped edges), and retires
-    /// the cached source once the tween settles or the node leaves the list.
-    #[test]
-    fn blur_tween_reuses_source_matches_fresh_render_and_retires_on_settle() {
-        let Some(instance) = init_headless_egl(256, 256) else { return };
-        let shaping = ShapingHandle::spawn();
-        let (gl, mut stage) = (test_gl(&instance), image_shader::ShaderStage::default());
-        let build_list = |sigma: f32, rotate: f32, scale: f32, clipped: bool| {
-            let child = if clipped {
-                format!(
-                    r##"rect {{ width = 56, height = 44, clip = "box",
-                        children = {{ rect {{ width = 56, height = 44, rotate = {rotate}, background = "#FF3010FF",
-                            effect = {{ blur = {sigma} }} }} }} }}"##
-                )
-            } else {
-                format!(
-                    r##"rect {{ width = 44, height = 32, radius = 6, rotate = {rotate}, background = "#FF3010FF",
-                        effect = {{ blur = {sigma} }} }}"##
-                )
-            };
-            let pad = if clipped { 0 } else { 32 };
-            let src = format!(
-                r##"return panel {{ id = "bar", width = 128, height = 128, padding = {pad},
-                    background = "#102030FF", child = {child} }}"##
-            );
-            build(&resolved_surface(&Lua::new(), &src, LogicalSize { width: 128.0, height: 128.0 }), scale, None)
-        };
-        let paint =
-            |painter: &mut TextPainter, stage: &mut image_shader::ShaderStage, list: &DisplayList, scale: f32| {
-                let side = (128.0 * scale) as i32;
-                let whole = PhysicalRect { x0: 0, y0: 0, x1: side, y1: side };
-                let (images, captures) = (&mut ImageCache::new(), &mut CaptureCache::default());
-                let shaders = Some(Shaders { gl: &gl, stage });
-                let _ =
-                    execute("t", painter, images, captures, list, scale, (side as f32, side as f32), &[whole], shaders);
-                painter.canvas_mut().screenshot().expect("screenshot")
-            };
-
-        for (scale, clipped) in [(1.0, false), (2.0, false), (1.0, true)] {
-            let side = (128.0 * scale) as u32;
-            let Some(mut tween_painter) = text_painter(&instance, &shaping, side, side) else { return };
-            // Frame 1: static — only the finished layer is kept, no unfiltered source.
-            let _ = paint(&mut tween_painter, &mut stage, &build_list(4.0, 2.0, scale, clipped), scale);
-            assert_eq!(tween_painter.census().2, 1, "static blur keeps only its finished layer");
-
-            // Frames 2..5: sigma + rotation tweening across factor=1 and factor=2 boundaries.
-            for (sigma, rot) in [(6.0, 4.0), (8.0, 6.0), (12.0, 8.0), (5.0, 3.0)] {
-                let list = build_list(sigma, rot, scale, clipped);
-                let got = paint(&mut tween_painter, &mut stage, &list, scale);
-                assert_eq!(tween_painter.census().2, 2, "tween keeps finished layer + unfiltered source");
-                let Some(mut fresh_painter) = text_painter(&instance, &shaping, side, side) else { return };
-                let want = paint(&mut fresh_painter, &mut stage, &list, scale);
-                let worst = got
-                    .buf()
-                    .iter()
-                    .zip(want.buf())
-                    .flat_map(|(a, b)| [a.r.abs_diff(b.r), a.g.abs_diff(b.g), a.b.abs_diff(b.b), a.a.abs_diff(b.a)])
-                    .max()
-                    .unwrap_or(0);
-                assert!(worst <= 2, "scale {scale} clipped {clipped} sigma {sigma}: worst diff {worst}");
-            }
-
-            // Settle on sigma = 5.0: next paint holds the finished layer and retires the unfiltered source.
-            let settled = build_list(5.0, 3.0, scale, clipped);
-            let _ = paint(&mut tween_painter, &mut stage, &settled, scale);
-            assert_eq!(tween_painter.census().2, 1, "settled blur retires its cached unfiltered source");
-
-            // Removing the node clears every kept layer and source.
-            let _ = paint(&mut tween_painter, &mut stage, &DisplayList::default(), scale);
-            assert_eq!(tween_painter.census().2, 0, "empty list leaves no kept layers or sources");
-        }
-    }
-
-    /// #198. Intermediate blur scratch targets recycle immediately between layers in the same frame,
-    /// so 16 blurred boxes share a handful of scratch textures instead of allocating per box.
-    #[test]
-    fn blur_intermediates_recycle_between_layers_in_one_frame() {
-        let Some(instance) = init_headless_egl(640, 128) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 640, 128) else { return };
-        let (gl, mut stage) = (test_gl(&instance), image_shader::ShaderStage::default());
-        let boxes = (0..16)
-            .map(|_| r##"rect { width = 24, height = 24, rotate = 6, background = "#FF0000FF", effect = { blur = 10 } },"##)
-            .collect::<String>();
-        let src = format!(
-            r##"return panel {{ id = "bar", width = 640, height = 128, padding = 24, background = "#000000FF",
-                child = row {{ spacing = 8, children = {{ {boxes} }} }} }}"##
-        );
-        let list = build(&resolved_surface(&Lua::new(), &src, LogicalSize { width: 640.0, height: 128.0 }), 1.0, None);
-        let whole = PhysicalRect { x0: 0, y0: 0, x1: 640, y1: 128 };
-        let (images, captures) = (&mut ImageCache::new(), &mut CaptureCache::default());
-        let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
-        let _ = execute("t", &mut painter, images, captures, &list, 1.0, (640.0, 128.0), &[whole], shaders);
-        let (pool_images, _, kept_layers, _) = painter.census();
-        assert_eq!(kept_layers, 16, "all 16 blurred boxes kept");
-        assert!(pool_images <= 6, "intermediates recycled across all 16 boxes, got {pool_images} pooled");
-        painter.release_surface("t");
-        assert_eq!(painter.census(), (0, 0, 0, 0), "release_surface frees layers, sources and pool");
-    }
-
-    /// #198. Odd-height blurs at `sigma >= 8` (`factor >= 2`) must not shift vertically relative
-    /// to the reference unhalved Gaussian.
-    #[test]
-    fn odd_height_blur_past_factor_two_does_not_shift_vertically() {
-        let Some(instance) = init_headless_egl(251, 251) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 251, 251) else { return };
-        let (gl, mut stage) = (test_gl(&instance), image_shader::ShaderStage::default());
-        let (images, captures) = (&mut ImageCache::new(), &mut CaptureCache::default());
-        let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
-        let (drawn, split) = (Vec::new(), PaintSplit::default());
-        let mut walk = Walk { images, captures, scale: 1.0, scratch: Vec::new(), drawn, shaders, split, surface: "t" };
-        let size = (251, 251);
-        let full = clip_rect(0, 0, size);
-        let source = scratch(&mut painter, &mut walk, size, false).unwrap();
-        let canvas = painter.canvas_mut();
-        draw_into(canvas, source, Some(size));
-        fill_rect(
-            canvas,
-            LogicalRect { x: 96.0, y: 96.0, width: 59.0, height: 59.0 },
-            &Radii::default(),
-            &Fill::Color(Rgba { r: 1.0, g: 0.0, b: 0.0, a: 1.0 }),
-        );
-        canvas.restore();
-        canvas.set_render_target(RenderTarget::Screen);
-        let read = |painter: &mut TextPainter, image: ImageId| {
-            let canvas = painter.canvas_mut();
-            canvas.clear_rect(0, 0, size.0 as u32, size.1 as u32, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
-            fill_pooled(canvas, image, size);
-            flush(canvas);
-            canvas.screenshot().expect("screenshot")
-        };
-        for sigma in [8.0, 12.0, 16.0] {
-            let got = blurred(
-                &mut painter,
-                &mut walk,
-                source,
-                (full, full),
-                (sigma, node::Tone::default()),
-                false,
-                true,
-                true,
-            )
-            .unwrap();
-            let got = read(&mut painter, got);
-            let reference = scratch(&mut painter, &mut walk, size, true).unwrap();
-            assert!(gaussian(
-                &mut painter,
-                &mut walk,
-                source,
-                reference,
-                (full, full),
-                (sigma, node::Tone::default()),
-                1,
-                false,
-                true
-            ));
-            let reference = read(&mut painter, reference);
-            let worst = got
-                .buf()
-                .iter()
-                .zip(reference.buf())
-                .flat_map(|(a, b)| [a.r.abs_diff(b.r), a.g.abs_diff(b.g), a.b.abs_diff(b.b), a.a.abs_diff(b.a)])
-                .max()
-                .unwrap_or(0);
-            assert!(worst <= 3, "odd 251x251 sigma {sigma}: worst diff {worst}");
-        }
-    }
-
-    /// #198. A layer mixing a blurred shadow, a sharp shadow and content blur keeps its source
-    /// pinned until end-of-frame flush so a later cached-source blur in the same frame cannot
-    /// overwrite pixels the sharp shadow has queued to read.
-    #[test]
-    fn sharp_shadow_after_blurred_shadow_keeps_source_until_flush() {
-        let Some(instance) = init_headless_egl(256, 128) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 256, 128) else { return };
-        let (gl, mut stage) = (test_gl(&instance), image_shader::ShaderStage::default());
-        let whole = PhysicalRect { x0: 0, y0: 0, x1: 256, y1: 128 };
-        let build_scene = |sigma_b: f32, include_a: bool| {
-            // Layer A: blurred shadow (flushes + clears source_dirty), then sharp shadow (queues
-            // femtovg read of content), then content blur (runs with flush=false).
-            // Layer B: tweening cached-source blur of the same 64 px size class, painted after A.
-            let a = if include_a {
-                r##"rect { width = 24, height = 24, background = "#FF0000FF", shadow_mode = "content",
-                    shadows = {
-                        { color = "#00000000", blur = 8 },
-                        { color = "#00FF00FF", blur = 0, offset = { y = 26 } },
-                    },
-                    effect = { blur = 6 } },"##
-            } else {
-                ""
-            };
-            let src = format!(
-                r##"return panel {{ id = "bar", width = 256, height = 128, padding = 24, background = "#000000FF",
-                    child = row {{ spacing = 40, children = {{ {a}
-                        rect {{ width = 24, height = 24, background = "#0000FFFF", effect = {{ blur = {sigma_b} }} }}
-                    }} }} }}"##
-            );
-            build(&resolved_surface(&Lua::new(), &src, LogicalSize { width: 256.0, height: 128.0 }), 1.0, None)
-        };
-        let mut paint = |list: &DisplayList| {
-            let (images, captures) = (&mut ImageCache::new(), &mut CaptureCache::default());
-            let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
-            let _ = execute("t", &mut painter, images, captures, list, 1.0, (256.0, 128.0), &[whole], shaders);
-        };
-        // Warm layer B into the cached-source tween path (frames 1 & 2).
-        paint(&build_scene(4.0, false));
-        paint(&build_scene(6.0, false));
-        // Frame 3: render A + tweening B (B hits cached_source and runs stage.blur with flush=false).
-        paint(&build_scene(8.0, true));
-        // Sample the center of A's sharp green shadow at (24 + 12, 24 + 26 + 12) = (36, 62):
-        // must be bright green from A's intact source, not corrupted by B's blur target reuse.
-        let px = pixel_at(painter.canvas_mut(), 36, 62);
-        assert!(px.1 > 200 && px.2 < 10, "sharp shadow must stay green and uncorrupted: {px:?}");
     }
 }

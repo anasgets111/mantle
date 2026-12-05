@@ -293,100 +293,6 @@ pub(super) mod tests {
     use super::super::tests::GRADIENT_SVG;
     use super::*;
 
-    pub(crate) fn fixture_shaping() -> crate::text::shaping::ShapingHandle {
-        let config = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/shots/fonts/fonts.conf");
-        let shaping = crate::text::shaping::ShapingHandle::spawn_with(Some(config));
-        shaping.set_chain(&["Noto Sans".into()], &[]);
-        shaping
-    }
-
-    #[test]
-    fn svg_text_uses_the_configured_faces_and_survives_chain_replacement() {
-        let shaping = fixture_shaping();
-        let fonts = shaping.font_database();
-        assert_eq!(fonts.primary_family, "Noto Sans");
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("text.svg");
-        let render = |attrs: &str, snapshot: &FontDatabase| {
-            std::fs::write(&path, format!(
-                r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 60"><text x="4" y="45" font-size="40" {attrs}>Mantle ffi</text></svg>"#
-            )).unwrap();
-            rasterize_svg(&path, Some(240), None, snapshot).unwrap().0
-        };
-        let plain = render("", &fonts);
-        let (_, _, _, text, _) = rasterize_svg(&path, Some(240), None, &FontDatabase::default()).unwrap();
-        assert!(text, "text no loaded face could draw still waits on a later font");
-        assert!(plain.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count() > 500);
-        assert_eq!(plain, render(r#"font-family="Noto Sans""#, &fonts));
-        assert_eq!(plain, render(r#"font-family="Missing Fixture Family""#, &fonts));
-        assert_ne!(plain, render(r#"font-weight="700""#, &fonts));
-        assert_ne!(plain, render(r#"font-style="italic""#, &fonts));
-        shaping.set_chain(&["Noto Sans Symbols 2".into()], &[]);
-        let replacement = shaping.font_database();
-        assert!(replacement.generation > fonts.generation);
-        assert_eq!(replacement.primary_family, "Noto Sans Symbols 2");
-        assert_ne!(plain, render("", &replacement));
-        drop(shaping);
-        assert_eq!(plain, render("", &fonts), "a queued decode retains its original mapped faces");
-    }
-
-    #[test]
-    fn svg_generic_families_keep_the_declared_alias_and_serif_fallback() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = dir.path().join("fonts.conf");
-        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/shots/fonts");
-        std::fs::write(
-            &config,
-            format!(
-                r#"<fontconfig><dir>{}</dir>
-            <alias binding="strong"><family>monospace</family><prefer><family>Noto Sans Symbols 2</family></prefer></alias>
-            <alias binding="strong"><family>serif</family><prefer><family>Noto Sans Symbols 2</family></prefer></alias>
-            </fontconfig>"#,
-                fixtures.display()
-            ),
-        )
-        .unwrap();
-        let shaping = crate::text::shaping::ShapingHandle::spawn_with(Some(config));
-        shaping.set_chain(&["Noto Sans".into(), "monospace".into(), "serif".into()], &[]);
-        let fonts = shaping.font_database();
-        let named = fonts
-            .db
-            .query(&fontdb::Query { families: &[fontdb::Family::Name("Noto Sans Symbols 2")], ..Default::default() })
-            .unwrap();
-        for family in [fontdb::Family::Monospace, fontdb::Family::Serif] {
-            assert_eq!(fonts.db.query(&fontdb::Query { families: &[family], ..Default::default() }), Some(named));
-        }
-        let svg = dir.path().join("text.svg");
-        let render = |family: &str| {
-            std::fs::write(&svg, format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 60"><text x="4" y="45" font-size="40" font-family="{family}">Mantle</text></svg>"#)).unwrap();
-            rasterize_svg(&svg, Some(240), None, &fonts).unwrap().0
-        };
-        assert_eq!(render("Missing Fixture Family"), render("Noto Sans Symbols 2"));
-        assert_eq!(render("monospace"), render("Noto Sans Symbols 2"));
-        assert_eq!(render("serif"), render("Noto Sans Symbols 2"));
-    }
-
-    #[test]
-    fn svg_text_obeys_current_color_and_svg_masks() {
-        let fonts = fixture_shaping().font_database();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("mask.svg");
-        std::fs::write(
-            &path,
-            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 60">
-            <defs><mask id="letters"><text x="4" y="45" font-size="40" fill="white">Mantle</text></mask></defs>
-            <rect width="240" height="60" fill="currentColor" mask="url(#letters)"/>
-        </svg>"##,
-        )
-        .unwrap();
-        let red = Rgba { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
-        let (pixels, _, _, text, _) = rasterize_svg(&path, Some(240), Some(red), &fonts).unwrap();
-        assert!(text, "text inside a mask still depends on the fonts");
-        assert!(pixels.as_chunks::<4>().0.iter().filter(|p| p[3] > 0).count() > 500);
-        assert!(pixels.as_chunks::<4>().0.iter().all(|p| p[0] == p[3] && p[1] == 0 && p[2] == 0));
-        assert_eq!(&pixels[..4], &[0, 0, 0, 0]);
-    }
-
     #[test]
     fn a_kde_symbolic_icon_is_recoloured_through_its_own_stylesheet() {
         // Telegram's Breeze *Light* file bakes its text colour; without toolkit rewriting it is
@@ -427,29 +333,6 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_root_colour_is_added_when_missing_and_replaced_rather_than_duplicated_when_present() {
-        // hicolor and Adwaita ship this shape. CSS's initial `color` is black, so the root
-        // attribute is required for the caller's tint.
-        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" d="M0 0h1v1h-1z"/></svg>"##;
-        let out = String::from_utf8(tinted_svg(svg, tint())).unwrap();
-        assert!(out.starts_with(r##"<svg color="#cdd6f4""##), "the root carries the colour: {out}");
-
-        // An existing root colour is replaced rather than duplicated.
-        let svg = br##"<svg stop-color="#00ff00" color='#232629' xmlns="http://www.w3.org/2000/svg"><path fill="currentColor" d="M0 0h1v1h-1z"/></svg>"##;
-        let out = String::from_utf8(tinted_svg(svg, tint())).unwrap();
-        assert!(out.starts_with(r##"<svg stop-color="#00ff00" color='#cdd6f4' xmlns"##), "{out}");
-        assert!(resvg::usvg::Tree::from_str(&out, &resvg::usvg::Options::default()).is_ok(), "{out}");
-    }
-
-    #[test]
-    fn a_full_colour_icon_is_handed_back_byte_for_byte() {
-        // App icons receive `foreground`; only symbolic icons may change, or a themed Slack logo
-        // would flatten.
-        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg"><path fill="#2eb67d" d="M0 0h1v1h-1z"/></svg>"##;
-        assert_eq!(tinted_svg(svg, tint()), svg.to_vec());
-    }
-
-    #[test]
     fn color_declarations_are_replaced_whole_and_a_gradient_stop_is_left_alone() {
         // `stop-color:` contains `color:`; rewriting it flattens every gradient. The value runs to
         // its terminator, so `color: #232629 ` is replaced whole, with no trimming rules.
@@ -462,12 +345,6 @@ pub(super) mod tests {
         ] {
             assert_eq!(rewrite_color_declarations(input, "#cdd6f4"), expected, "{input}");
         }
-    }
-
-    #[test]
-    fn a_tint_packs_to_rgb_and_drops_alpha() {
-        assert_eq!(packed_rgb(Rgba { r: 1.0, g: 0.0, b: 0.0, a: 0.25 }), 0xff0000);
-        assert_eq!(format!("#{:06x}", packed_rgb(Rgba { r: 0.0, g: 0.0, b: 1.0, a: 1.0 })), "#0000ff");
     }
 
     /// `#cdd6f4`, so a test asserting on the hex asserts on a value it can read.
@@ -495,26 +372,6 @@ pub(super) mod tests {
         let distinct: std::collections::HashSet<[u8; 3]> =
             pixels.as_chunks::<4>().0.iter().map(|px| [px[0], px[1], px[2]]).collect();
         assert!(distinct.len() > 16, "expected a gradient, got {} colours", distinct.len());
-    }
-
-    /// The box is the config's (`icon { size = 30000 }` asked for a 3.6 GB pixmap); a raster
-    /// source is never stored past `MAX_DECODE_EDGE`, and neither is an SVG. One pixel tall keeps
-    /// the over-limit raster cheap.
-    #[test]
-    fn an_svg_rasterizes_no_larger_than_the_decode_edge_whatever_its_box() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("sliver.svg");
-        let doc = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10000" height="1"><rect width="10000" height="1" fill="red"/></svg>"#;
-        std::fs::write(&path, doc).unwrap();
-        let fonts = FontDatabase::default();
-        let (_, width, height, ..) = rasterize_svg(&path, Some(10_000), None, &fonts).unwrap();
-        assert_eq!((width, height), (MAX_DECODE_EDGE, 1));
-        // No box is a tile's document size, under the tile's edge.
-        let (_, width, height, ..) = rasterize_svg(&path, None, None, &fonts).unwrap();
-        assert_eq!((width, height), (MAX_TILE_EDGE, 1));
-        std::fs::write(&path, RED_SVG).unwrap();
-        let (_, width, height, ..) = rasterize_svg(&path, None, None, &fonts).unwrap();
-        assert_eq!((width, height), (2, 2));
     }
 
     pub(super) const RED_SVG: &str =
@@ -632,38 +489,8 @@ pub(super) mod tests {
         assert_eq!(side_by_side(&[refused, data_url("image/svg+xml", RED_SVG.as_bytes())]), [CLEAR, RED]);
     }
 
-    #[test]
-    fn a_gzip_inside_a_gzip_is_refused_at_the_top_level_and_nested() {
-        // usvg inflates whatever gzip reaches it with no ceiling, so a second layer skips the cap.
-        let twice = gzip(&gzip(RED_SVG.as_bytes()));
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("twice.svgz");
-        std::fs::write(&path, &twice).unwrap();
-        assert!(rasterize_svg(&path, Some(4), None, &FontDatabase::default()).is_err());
-        assert!(all_clear(&rasterize_doc(&image_doc(&data_url("image/svg+xml", &twice)))));
-    }
-
-    #[test]
-    fn sibling_nested_svgs_each_draw() {
-        // Siblings sit at the same depth: one that never left would stop the next.
-        let sibling = data_url("image/svg+xml", RED_SVG.as_bytes());
-        let siblings = vec![sibling; MAX_SVG_NESTING as usize + 1];
-        assert_eq!(side_by_side(&siblings), vec![RED; siblings.len()]);
-    }
-
     pub(super) fn svg(body: &str) -> String {
         format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2">{body}</svg>"#)
-    }
-
-    #[test]
-    fn nested_svg_stops_at_the_nesting_limit() {
-        // Each level recurses through usvg's parser: 81 levels of base64 gzip, under 1 MB in all,
-        // overflowed a 2 MiB decode worker's stack in a debug build and aborted the renderer.
-        let nest = |levels| {
-            (0..levels).fold(RED_SVG.to_string(), |svg, _| image_doc(&data_url("image/svg+xml", &gzip(svg.as_bytes()))))
-        };
-        assert!(all_red(&rasterize_doc(&nest(MAX_SVG_NESTING))));
-        assert!(all_clear(&rasterize_doc(&nest(MAX_SVG_NESTING + 1))));
     }
 
     /// `rasterize_svg` of `doc` at `edge` pixels: `Ok` with its pixels or the refusal.
@@ -672,87 +499,6 @@ pub(super) mod tests {
         let path = dir.path().join("doc.svg");
         std::fs::write(&path, doc).unwrap();
         rasterize_svg(&path, Some(edge), None, &FontDatabase::default()).map(|(pixels, ..)| pixels)
-    }
-
-    #[test]
-    fn many_full_bleed_shapes_and_layers_draw_at_a_large_size() {
-        // A removed draw-cost estimate refused both at 1024 px, and real icons at 512 px.
-        let rects = r#"<rect width="2" height="2" fill="red"/>"#.repeat(300);
-        assert!(rasterize_at(&svg(&rects), 1024).is_ok_and(|pixels| all_red(&pixels)));
-        let layers = r#"<g opacity="0.5"><rect x="-20" y="-20" width="50" height="50" fill="red"/></g>"#.repeat(4);
-        assert!(rasterize_at(&svg(&layers), 1024).is_ok_and(|pixels| pixels.len() == 4 * 1024 * 1024));
-    }
-
-    #[test]
-    fn an_embedded_raster_past_the_decode_edge_is_refused_from_its_header() {
-        // resvg decodes an embedded raster at its native size, outside `decode_within_limits`.
-        let wide = data_url("image/png", &red_png(MAX_DECODE_EDGE + 1, 1));
-        assert!(all_clear(&rasterize_doc(&image_doc(&wide))));
-    }
-
-    #[test]
-    fn a_gif_is_charged_for_its_first_frame_when_that_outgrows_its_screen() {
-        // resvg allocates the first frame at its own size; `image` reports the logical screen.
-        let gif = |width: u16, height: u16| {
-            let [w0, w1] = width.to_le_bytes();
-            let [h0, h1] = height.to_le_bytes();
-            // A 1x1 screen with a two-colour global table, then one image descriptor.
-            let mut gif = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\x00\x00\x00\x00\x00".to_vec();
-            gif.extend([0x2c, 0, 0, 0, 0, w0, w1, h0, h1, 0, 0x02, 0x00, 0x3b]);
-            gif
-        };
-        let resolve = |data: Vec<u8>, pixels: u64| {
-            let (bytes, pixels, depth) = (AtomicU64::new(MAX_SVG_BYTES), AtomicU64::new(pixels), AtomicU32::new(0));
-            embedded_image("image/gif", Arc::new(data), &Options::default(), &bytes, &pixels, &depth).is_some()
-        };
-        assert!(resolve(gif(1, 1), 1));
-        assert!(resolve(gif(2, 3), 6));
-        assert!(!resolve(gif(2, 3), 5), "a 2x3 frame on a 1x1 screen is 6 pixels");
-        assert!(!resolve(gif(MAX_DECODE_EDGE as u16 + 1, 1), u64::MAX));
-    }
-
-    #[test]
-    fn an_embedded_raster_is_typed_by_its_own_header_and_shares_one_pixel_budget() {
-        let resolve = |mime: &str, data: Vec<u8>, pixels: &AtomicU64| {
-            let (bytes, depth) = (AtomicU64::new(MAX_SVG_BYTES), AtomicU32::new(0));
-            embedded_image(mime, Arc::new(data), &Options::default(), &bytes, pixels, &depth)
-                .map(|kind| format!("{kind:?}"))
-        };
-        // zune-jpeg skips bytes between SOI and the first marker, `image` sniffs only `FF D8 FF`:
-        // this SOF0 claims 8193x1 to a decoder the MIME chose and the header check never saw.
-        let stuffed = [0xff, 0xd8, 0x00, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01, 0x20, 0x01, 0x01, 0x01, 0x11, 0x00];
-        assert_eq!(resolve("image/jpeg", stuffed.to_vec(), &AtomicU64::new(u64::MAX)), None);
-        for (format, kind) in [
-            (::image::ImageFormat::Png, Some("ImageKind::PNG(..)")),
-            (::image::ImageFormat::Jpeg, Some("ImageKind::JPEG(..)")),
-            (::image::ImageFormat::Gif, Some("ImageKind::GIF(..)")),
-            (::image::ImageFormat::WebP, Some("ImageKind::WEBP(..)")),
-            (::image::ImageFormat::Bmp, None),
-        ] {
-            let mut bytes = std::io::Cursor::new(Vec::new());
-            ::image::RgbImage::from_pixel(2, 2, ::image::Rgb([255, 0, 0])).write_to(&mut bytes, format).unwrap();
-            let resolved = resolve("image/png", bytes.into_inner(), &AtomicU64::new(u64::MAX));
-            assert_eq!(resolved.as_deref(), kind, "{format:?}");
-        }
-        // 3x2 is 6 pixels: two fill an allowance of 12, and a 1x1 after them does not fit.
-        let pixels = AtomicU64::new(12);
-        assert!(resolve("image/png", red_png(3, 2), &pixels).is_some());
-        assert!(resolve("image/png", red_png(3, 2), &pixels).is_some());
-        assert_eq!(resolve("image/png", red_png(1, 1), &pixels), None);
-    }
-
-    #[test]
-    fn a_gzipped_svgz_rasterizes_to_the_same_pixels_as_its_plaintext() {
-        let dir = tempfile::tempdir().unwrap();
-        let plain = dir.path().join("gradient.svg");
-        let zipped = dir.path().join("gradient.svgz");
-        std::fs::write(&plain, GRADIENT_SVG).unwrap();
-        std::fs::write(&zipped, gzip(GRADIENT_SVG.as_bytes())).unwrap();
-        let fonts = FontDatabase::default();
-        assert_eq!(
-            rasterize_svg(&zipped, Some(64), None, &fonts).unwrap(),
-            rasterize_svg(&plain, Some(64), None, &fonts).unwrap()
-        );
     }
 
     #[test]

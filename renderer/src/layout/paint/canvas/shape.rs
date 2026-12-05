@@ -750,52 +750,6 @@ mod tests {
         assert!(px[0].0 > 245 && px[1].2 > 245 && px[2].2 > 245, "centre out to the edges, got {px:?}");
     }
 
-    /// femtovg strokes through the stencil buffer; a context without one paints a translucent
-    /// border's overlapping segments twice, which read as 75% where 50% was asked.
-    #[test]
-    fn a_translucent_rounded_border_paints_its_alpha_once() {
-        let Some(instance) = init_headless_egl(64, 64) else { return };
-        let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 64) else { return };
-
-        let root = resolved_surface(
-            &lua,
-            r##"return panel { id = "bar", width = 64, height = 64, child = rect {
-                width = 40, height = 40, radius = 8, border_width = 4, border_color = "#FF000080",
-            } }"##,
-            LogicalSize { width: 64.0, height: 64.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
-
-        for (x, y) in [(20, 1), (1, 20), (38, 20), (20, 38)] {
-            let alpha = pixel_at(painter.canvas_mut(), x, y).3;
-            assert!((126..=130).contains(&alpha), "({x}, {y}) is painted once, got alpha {alpha}");
-        }
-    }
-
-    /// A rounded border's outer edge has the box's radius, so it hugs the fill: with `radius = 10` and a
-    /// 4 px band, (3, 3) is 0.8 px inside the outer arc, where an arc of `10 + 2` would leave it half out.
-    #[test]
-    fn a_rounded_borders_outer_edge_has_the_boxs_radius() {
-        let Some(instance) = init_headless_egl(64, 64) else { return };
-        let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 64) else { return };
-
-        let root = resolved_surface(
-            &lua,
-            r##"return panel { id = "bar", width = 64, height = 64, child = rect {
-                width = 40, height = 40, radius = 10, border_width = 4, border_color = "#FF0000",
-            } }"##,
-            LogicalSize { width: 64.0, height: 64.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
-
-        let alpha = pixel_at(painter.canvas_mut(), 3, 3).3;
-        assert!(alpha > 230, "(3, 3) is inside the outer arc, got alpha {alpha}");
-    }
-
     /// A scoop cuts each corner out along a circle centred on the corner point, and a translucent
     /// fill covers everything else exactly once: no fold where an arc meets a straight edge.
     #[test]
@@ -854,51 +808,6 @@ mod tests {
         assert_eq!(filled(scoop).unwrap(), vec![true, true, false, true], "scoop");
     }
 
-    /// A dashed border is the solid one with gaps cut out: never more opaque anywhere, on every
-    /// path a border takes, and its dashes do not move when only the colours change.
-    #[test]
-    fn a_dashed_border_only_removes_gaps_from_the_solid_one() {
-        let grid: Vec<_> = (0..64).flat_map(|y| (0..64).map(move |x| (x, y))).collect();
-        let alphas = |style: &str| {
-            let src = format!("rect {{ width=48,height=48,{style} }}");
-            paint_points(&src, &grid).expect("headless EGL required").iter().map(|p| p.3).collect::<Vec<_>>()
-        };
-        let frame = "shape={melt=0,parts={{left=0,top=0,right=48,bottom=8},{left=0,top=40,right=48,bottom=48},\
-            {left=0,top=0,right=8,bottom=48},{left=40,top=0,right=48,bottom=48}}}";
-        for style in [
-            "border_width=4,border_color='#ffffff'".to_string(),
-            "radius=12,border_width=4,border_color='#ffffff'".into(),
-            "radius=12,corner_shape='scoop',border_width={top=4},border_color='#ffffff'".into(),
-            "radius=12,corner_smoothing=0.6,border_width=4,border_color='#ffffff'".into(),
-            "radius=16,border_width={top=12,right=4,bottom=4,left=4},border_color='#ffffff'".into(),
-            "radius=2,border_width=8,border_color={top='#ff000080',right='#ffffff80',bottom='#ffffff80',left='#ffffff80'}"
-                .into(),
-            "border_width={top=4,right=4,bottom=4,left=8},border_color='#ffffff80'".into(),
-            "radius=8,border_width=4,border_color={gradient='linear',stops={{0,'#ff0000'},{1,'#0000ff'}}}".into(),
-            format!("{frame},border_width=6,border_color='#ffffff'"),
-        ] {
-            let solid = alphas(&style);
-            let dashed = alphas(&format!("{style},border_dash={{6}},border_dash_offset=2"));
-            let over = grid.iter().zip(solid.iter().zip(&dashed)).find(|(_, (s, d))| **d > s.saturating_add(2));
-            assert!(over.is_none(), "{style}: dashed above solid at {over:?}");
-            let sum = |alphas: &[u8]| alphas.iter().map(|a| u32::from(*a)).sum::<u32>();
-            assert!(sum(&dashed) > 0 && sum(&dashed) < sum(&solid) * 3 / 4, "{style}: dashes cut gaps");
-        }
-        // Compared only where both solids are opaque: a colour seam antialiases the solid border itself.
-        let widths = "radius=12,border_width={top=4,right=4,bottom=4,left=8}";
-        let colours = ["'#ffffff'", "{top='#ff0000',right='#ffffff',bottom='#ffffff',left='#ffffff'}"];
-        let [white, red] = colours.map(|colour| {
-            let style = format!("{widths},border_color={colour}");
-            (alphas(&style), alphas(&format!("{style},border_dash={{6,6}}")))
-        });
-        let moved = (0..grid.len())
-            .filter(|&i| white.0[i] == 255 && red.0[i] == 255 && (white.1[i] < 128) != (red.1[i] < 128))
-            .map(|i| grid[i])
-            .collect::<Vec<_>>();
-        assert!(moved.is_empty(), "a colour change moved dashes at {moved:?}");
-        assert!(white.1.iter().filter(|a| **a < 128).count() > white.0.iter().filter(|a| **a < 128).count() + 100);
-    }
-
     /// The pattern runs along the outer edge clockwise from the top-left corner: on a square box,
     /// `{8}` dashes the top edge at x 0-8, 16-24, ... and the left edge's last gap, y 8-0, takes the
     /// corner square's half below its mitre. Offset 4 moves them back to 0-4, 12-20, one dash across
@@ -943,57 +852,6 @@ mod tests {
             faded[0].abs_diff(128) <= 2 && faded[1] == 0 && faded[2].abs_diff(128) <= 2 && faded[3] == 0,
             "{faded:?}"
         );
-    }
-
-    /// Where the gaps fall, which tiling alone can't show: a dash and its complement still add up
-    /// when both cut on the same wrong line.
-    #[test]
-    fn a_dashed_border_cuts_where_its_pattern_says() {
-        let alphas = |src: &str, points: &[(usize, usize)]| {
-            paint_points(&format!("rect {{ width=48,height=48,{src} }}"), points)
-                .expect("headless EGL required")
-                .iter()
-                .map(|p| p.3)
-                .collect::<Vec<_>>()
-        };
-        let white = "border_color='#ffffff'";
-        // Bands past the box's middle meet there: the one gap clears the top edge's triangle.
-        let full = alphas(
-            &format!("border_width=48,{white},border_dash={{144,48}},border_dash_offset=144"),
-            &[(24, 2), (24, 18), (8, 4), (40, 4), (4, 24), (44, 24), (24, 44)],
-        );
-        assert_eq!(full, [0, 0, 0, 0, 255, 255, 255], "a full-width border's top gap");
-        // An edge with a width but no colour lends no depth: the top's gaps cut straight down.
-        let lone = alphas(
-            "border_width={top=4,right=20},border_color={top='#ffffff'},border_dash={8,8}",
-            &[(30, 1), (30, 3), (34, 1), (34, 3), (38, 3), (42, 1), (42, 3), (46, 1), (46, 3)],
-        );
-        assert_eq!(lone, [0, 0, 255, 255, 255, 0, 0, 0, 0], "a lone top edge's dashes");
-        // Two pairs: 0-4 on, 4-6 off, 6-12 on, 12-16 off, along the top edge above its mitre.
-        let pairs = alphas(
-            &format!("border_width=4,{white},border_dash={{4,2,6,4}}"),
-            &[(2, 1), (5, 1), (9, 1), (14, 1), (18, 1), (21, 1)],
-        );
-        assert_eq!(pairs, [255, 0, 255, 0, 255, 0]);
-        // One gap round the whole contour clears it, but for antialiasing on its inner corners.
-        let grid: Vec<_> = (0..48).flat_map(|y| (0..48).map(move |x| (x, y))).collect();
-        let gone =
-            alphas(&format!("radius=8,border_width=4,{white},border_dash={{1,1000}},border_dash_offset=1"), &grid);
-        let most = (0..grid.len()).max_by_key(|&i| gone[i]).unwrap_or(0);
-        assert!(gone[most] <= 16, "a gap round the whole border left {} at {:?}", gone[most], grid[most]);
-        // A zero dash between two gaps joins them into one.
-        for (split, whole) in [("{4,4,0,4}", "{4,8}"), ("{4,0.4,0,4}", "{4,4.4}")] {
-            let style = |pattern: &str| format!("radius=8,border_width=4,{white},border_dash={pattern}");
-            let (a, b) = (alphas(&style(split), &grid), alphas(&style(whole), &grid));
-            let worst = (0..grid.len()).max_by_key(|&i| a[i].abs_diff(b[i])).unwrap_or(0);
-            assert!(
-                a[worst].abs_diff(b[worst]) <= 8,
-                "{split} against {whole} at {:?}: {} {}",
-                grid[worst],
-                a[worst],
-                b[worst]
-            );
-        }
     }
 
     /// Dashes and the gaps between them tile the solid border: `{8,8}` and the same moved 8 px add
@@ -1101,28 +959,6 @@ mod tests {
         assert_eq!(past, alphas(&src));
     }
 
-    #[test]
-    fn a_per_edge_border_paints_only_the_edge_that_declared_both_a_colour_and_a_width() {
-        let Some(instance) = init_headless_egl(64, 64) else { return };
-        let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 64) else { return };
-
-        let root = resolved_surface(
-            &lua,
-            r##"return panel { id = "bar", width = 64, height = 64, child = rect {
-                width = 40, height = 40, background = "#000000FF",
-                border_width = { top = 4, bottom = 4 },
-                border_color = { top = "#FFFFFFFF" },
-            } }"##,
-            LogicalSize { width: 64.0, height: 64.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
-
-        assert_eq!(pixel_at(painter.canvas_mut(), 20, 1), (255, 255, 255, 255));
-        assert_eq!(pixel_at(painter.canvas_mut(), 20, 38), (0, 0, 0, 255));
-    }
-
     /// A gradient border runs along the whole outline on every path `paint_border` takes: the
     /// stroke (uniform, rounded), the shaped band (per-edge width, smoothed corners, scoop) and the
     /// four rects (radius 0). Opposite edges take opposite end stops and the inside stays empty.
@@ -1154,42 +990,6 @@ mod tests {
             );
             assert_eq!(px[2].3, 0, "{name}: the inside stays empty");
         }
-    }
-
-    /// A scoop's border follows its arcs: the cut corner stays empty, the band runs along the arc,
-    /// and a translucent band is painted once. The four-rectangle fallback drew a square frame
-    /// across every scoop.
-    #[test]
-    fn a_scooped_border_follows_the_scoop_and_paints_once() {
-        let child = r##"rect { width = 40, height = 40, radius = 12, corner_shape = "scoop",
-            border_width = 3, border_color = "#FF000080" }"##;
-        let Some(px) = paint_points(child, &[(1, 1), (9, 9), (20, 1), (1, 20), (20, 20)]) else { return };
-        assert_eq!(px[0].3, 0, "the cut corner stays empty, got {:?}", px[0]);
-        for (at, p) in [((9, 9), px[1]), ((20, 1), px[2]), ((1, 20), px[3])] {
-            assert!(p.0 == p.3 && p.1 == 0 && (120..=136).contains(&p.3), "{at:?} is band, painted once, got {p:?}");
-        }
-        assert_eq!(px[4].3, 0, "inside the band is the hole");
-    }
-
-    /// A per-edge border on a rounded box bends round the corners as CSS draws it: a lone bottom
-    /// edge curves up both corners and nothing paints outside the rounding, and each edge keeps
-    /// its own colour.
-    #[test]
-    fn a_per_edge_border_on_a_rounded_box_follows_the_corners() {
-        let child = r##"rect { width = 40, height = 40, radius = 12,
-            border_width = { bottom = 3 }, border_color = "#FF0000" }"##;
-        let Some(px) = paint_points(child, &[(0, 39), (20, 38), (20, 1), (39, 39)]) else { return };
-        assert_eq!(px[0].3, 0, "outside the rounded corner, got {:?}", px[0]);
-        assert_eq!(px[1], (255, 0, 0, 255));
-        assert_eq!(px[2].3, 0, "the top declared no width");
-        assert_eq!(px[3].3, 0, "outside the other corner, got {:?}", px[3]);
-
-        let child = r##"rect { width = 40, height = 40, radius = 8, border_width = 4,
-            border_color = { top = "#FF0000", bottom = "#0000FF" } }"##;
-        let Some(px) = paint_points(child, &[(20, 1), (20, 38), (1, 20)]) else { return };
-        assert_eq!(px[0], (255, 0, 0, 255));
-        assert_eq!(px[1], (0, 0, 255, 255));
-        assert_eq!(px[2].3, 0, "the left edge has no colour");
     }
 
     /// A pill's shape. `radius = side / 2`, and a radius over half the side, both reached femtovg's

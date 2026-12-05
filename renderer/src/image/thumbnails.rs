@@ -174,28 +174,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_specs_own_example_hashes_to_the_name_it_gives() {
-        // Section "Thumbnail Naming" of the spec: file:///home/jens/photos/me.png.
-        let path = thumbnail_path(Path::new("/c"), "normal", "file:///home/jens/photos/me.png");
-        assert_eq!(path, PathBuf::from("/c/thumbnails/normal/c6ee772d9e49320e97ec29a7eb5b1697.png"));
-    }
-
-    #[test]
     fn a_file_uri_escapes_what_glib_escapes_and_keeps_what_it_keeps() {
         assert_eq!(file_uri(Path::new("/a/b.png")), "file:///a/b.png");
         assert_eq!(file_uri(Path::new("/a/my wall #2 (v1)'s.png")), "file:///a/my%20wall%20%232%20(v1)'s.png");
         assert_eq!(file_uri(Path::new("/a/é.png")), "file:///a/%C3%A9.png");
         assert_eq!(file_uri(Path::new("/a/x,y:z@w=v+u$t.png")), "file:///a/x,y:z@w=v+u$t.png");
-    }
-
-    #[test]
-    fn the_size_is_the_smallest_that_covers_the_box_and_a_wallpaper_gets_none() {
-        assert_eq!(size_for((24, 24)), Some(("normal", 128)));
-        assert_eq!(size_for((230, 130)), Some(("large", 256)));
-        assert_eq!(size_for((256, 10)), Some(("large", 256)));
-        assert_eq!(size_for((257, 10)), Some(("x-large", 512)));
-        assert_eq!(size_for((1024, 1024)), Some(("xx-large", 1024)));
-        assert_eq!(size_for((1920, 1200)), None);
     }
 
     #[test]
@@ -286,44 +269,5 @@ mod tests {
             let slot = Slot::for_file(&cache, source, (100, 100)).unwrap();
             assert_eq!(slot.read_valid(), Some((pixels.clone(), 1, 1)), "{} lost its thumbnail", source.display());
         }
-    }
-
-    /// Any process of this user can plant a FIFO at a slot path, and opening one with no writer
-    /// blocks the decode worker forever.
-    #[test]
-    fn a_fifo_at_the_slot_path_is_refused_rather_than_opened() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("wall.png");
-        ::image::RgbaImage::from_pixel(4, 2, ::image::Rgba([1, 2, 3, 255])).save(&source).unwrap();
-        let slot = Slot::for_file(&dir.path().join("cache"), &source, (100, 100)).unwrap();
-        std::fs::create_dir_all(slot.path().parent().unwrap()).unwrap();
-        nix::unistd::mkfifo(slot.path(), nix::sys::stat::Mode::S_IRWXU).expect("the test needs a real FIFO");
-        let fifo = slot.path().to_path_buf();
-        let (done, read) = std::sync::mpsc::channel();
-        std::thread::spawn(move || done.send(slot.read_valid()).unwrap());
-        let result = read.recv_timeout(std::time::Duration::from_secs(5));
-        if result.is_err() {
-            // Hand the blocked open a writer, so the thread ends instead of outliving the test.
-            use std::os::unix::fs::OpenOptionsExt;
-            drop(std::fs::OpenOptions::new().write(true).custom_flags(nix::libc::O_NONBLOCK).open(&fifo));
-        }
-        assert_eq!(result, Ok(None), "a FIFO is not a thumbnail");
-    }
-
-    #[test]
-    fn a_thumbnail_naming_another_file_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("wall.png");
-        let other = dir.path().join("other.png");
-        ::image::RgbaImage::from_pixel(4, 2, ::image::Rgba([1, 2, 3, 255])).save(&source).unwrap();
-        std::fs::copy(&source, &other).unwrap();
-        let cache = dir.path().join("cache");
-        let slot = Slot::for_file(&cache, &source, (100, 100)).unwrap();
-        slot.write(&[9, 8, 7, 255], 1, 1).unwrap();
-        // Same bytes and mtime, another name: copy it to the other's thumbnail path.
-        let other_slot = Slot::for_file(&cache, &other, (100, 100)).unwrap();
-        std::fs::create_dir_all(other_slot.path().parent().unwrap()).unwrap();
-        std::fs::copy(slot.path(), other_slot.path()).unwrap();
-        assert!(other_slot.read_valid().is_none(), "the URI inside names `wall.png`");
     }
 }

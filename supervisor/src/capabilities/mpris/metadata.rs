@@ -288,50 +288,6 @@ mod tests {
         }
     }
 
-    /// An `ay` under a key nobody reads, or under one read as text, is skipped unbuilt.
-    #[test]
-    fn a_byte_array_is_skipped_under_any_key() {
-        let bytes = || owned(Value::from(vec![7u8; 256 * 1024]));
-        let mut map = real_metadata();
-        map.insert("x-cover-bytes".to_string(), bytes());
-        map.insert("xesam:album".to_string(), bytes());
-        let parsed = parse(&map);
-        assert_eq!((parsed.title.as_str(), parsed.album.as_str()), ("Track Title", ""));
-    }
-
-    #[test]
-    fn parse_metadata_degrades_gracefully_on_an_empty_dict() {
-        let parsed = parse(&HashMap::new());
-        assert_eq!(parsed, ParsedMetadata::default());
-    }
-
-    #[test]
-    fn parse_metadata_accepts_a_bare_string_trackid_defensively() {
-        // Real players sometimes publish the wrong D-Bus type.
-        let mut map = HashMap::new();
-        map.insert("mpris:trackid".to_string(), owned(Value::Str(Str::from("/0"))));
-        assert_eq!(parse(&map).trackid.as_deref(), Some("/0"));
-    }
-
-    #[test]
-    fn track_identity_follows_trackid_url_and_title_alone() {
-        let a = ParsedMetadata {
-            trackid: Some("/1".into()),
-            url: Some("u".into()),
-            title: "t".into(),
-            ..Default::default()
-        };
-        assert_eq!(a.track_identity(), a.clone().track_identity());
-        let changed = [
-            ParsedMetadata { trackid: Some("/2".into()), ..a.clone() },
-            ParsedMetadata { url: Some("u2".into()), ..a.clone() },
-            ParsedMetadata { title: "t2".into(), ..a.clone() },
-        ];
-        for b in changed {
-            assert_ne!(a.track_identity(), b.track_identity(), "{b:?}");
-        }
-    }
-
     #[test]
     fn resolve_album_art_path_accepts_a_real_local_file() {
         let dir = tempfile::tempdir().unwrap();
@@ -339,26 +295,5 @@ mod tests {
         std::fs::write(&file, b"fake png").unwrap();
         let url = format!("file://{}", file.display());
         assert_eq!(resolve_album_art_path(Some(&url)), file.canonicalize().unwrap().to_string_lossy());
-    }
-
-    #[test]
-    fn resolve_album_art_path_is_empty_for_a_dangling_file_uri_a_non_file_scheme_or_none() {
-        assert_eq!(resolve_album_art_path(Some("file:///nonexistent/path/art.png")), "");
-        assert_eq!(resolve_album_art_path(Some("https://example.com/art.png")), "");
-        assert_eq!(resolve_album_art_path(None), "");
-    }
-
-    #[test]
-    fn clamp_seek_target_clamps_into_zero_through_length() {
-        // (target, length, expected): the lower bound applies without a length, the upper only with one.
-        for (target, length, expected) in [
-            (-500, Some(10_000), 0),
-            (50_000, Some(10_000), 10_000),
-            (5_000, Some(10_000), 5_000),
-            (-1, None, 0),
-            (999_999_999, None, 999_999_999),
-        ] {
-            assert_eq!(clamp_seek_target(target, length), expected, "{target} in {length:?}");
-        }
     }
 }

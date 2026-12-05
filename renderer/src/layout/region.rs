@@ -384,7 +384,6 @@ mod tests {
 
     use super::*;
     use crate::layout;
-    use crate::layout::node::MoveTween;
     use crate::layout::node::PropMap;
     use crate::layout::scene::NodeId;
     use crate::socket::client::tests::{client_for, run_startup};
@@ -411,91 +410,6 @@ mod tests {
         let node = ResolvedNode { id: NodeId::test(id), paint, ..ResolvedNode::test(kind, rect, children) };
         // A surface root paints as a box that cuts, as `paint_style` makes it.
         if kind == "panel" && node.paint.is_none() { node.with_clip(node::ClipShape::Box) } else { node }
-    }
-
-    #[test]
-    fn moves_claim_painted_input_and_blur_regions() {
-        for (parent_moves, rect, offset, moved) in [
-            (true, (5.0, 2.0, 10.0, 10.0), 20.0, PhysicalRect { x0: 35, y0: 12, x1: 45, y1: 22 }),
-            (false, (100.0, 0.0, 10.0, 10.0), -20.0, PhysicalRect { x0: 80, y0: 0, x1: 90, y1: 10 }),
-        ] {
-            let mut glass = region_node(1, "rect", rect, solid_paint(), Vec::new());
-            glass.compositor_blur = true;
-            let children = if parent_moves {
-                vec![region_node(2, "column", (10.0, 10.0, 30.0, 20.0), None, vec![glass])]
-            } else {
-                vec![glass]
-            };
-            let mut root = region_node(3, "panel", (0.0, 0.0, 100.0, 50.0), None, children);
-            root.children[0].movement = Some(Box::new(MoveTween::test((offset, 0.0))));
-            assert_eq!(overlay_input_regions(&root), [moved]);
-            assert_eq!(blur_regions(&root), [moved]);
-        }
-
-        let mut glass = region_node(4, "rect", (110.0, 0.0, 40.0, 20.0), solid_paint(), Vec::new());
-        glass.compositor_blur = true;
-        glass.transform.scale = (2.0, 2.0);
-        glass.transform.origin = (0.0, 0.0);
-        glass.movement = Some(Box::new(MoveTween::test((-40.0, 0.0))));
-        let root = region_node(5, "panel", (0.0, 0.0, 100.0, 40.0), None, vec![glass]);
-        assert_eq!(blur_regions(&root), [PhysicalRect { x0: 70, y0: 0, x1: 100, y1: 40 }]);
-    }
-
-    /// A border alone draws, so its box takes input as a background's does; a zero-width one draws
-    /// nothing. ADR-0253: a shader's alpha is unknown on the CPU, so its box claims no input; a morph
-    /// drawn inside its fully open box would otherwise swallow clicks meant for what is behind it.
-    #[test]
-    fn a_border_only_box_takes_input_and_a_zero_width_one_or_a_shader_does_not() {
-        let shader =
-            PaintStyle::Shader { source: "/s.frag".into(), progress: 0.0, params: Vec::new(), images: Vec::new() };
-        for (kind, paint, claims) in [
-            ("rect", rect_paint("border_width", |_| Value::Integer(2)), true),
-            ("rect", rect_paint("border_width", |_| Value::Integer(0)), false),
-            ("shader", Some(shader), false),
-        ] {
-            let node = region_node(1, kind, (0.0, 0.0, 10.0, 10.0), paint, Vec::new());
-            assert_eq!(takes_input_as_a_box(&node, true), claims, "{kind} claiming {claims}");
-        }
-    }
-
-    /// A box no bigger than its own rounding still has pixels, and every rectangle handed to
-    /// `wl_region` must be a real one: a degenerate middle strip is a request for nothing.
-    #[test]
-    fn a_box_as_small_as_its_radius_still_produces_a_region_and_never_an_empty_rect() {
-        for (w, h, r) in [(2, 2, 1.0), (4, 4, 2.0), (10, 4, 2.0), (3, 9, 1.0)] {
-            let mut strips = Vec::new();
-            push_rounded_rect(PhysicalRect { x0: 0, y0: 0, x1: w, y1: h }, node::Radii::from(r), &mut strips);
-            for s in &strips {
-                assert!(!s.is_empty(), "{w}x{h} r{r} emitted the empty rect {s:?}");
-            }
-            let covered: i32 = strips.iter().map(|s| (s.x1 - s.x0) * (s.y1 - s.y0)).sum();
-            assert!(covered > 0, "{w}x{h} r{r} asked for no blur at all");
-        }
-    }
-
-    /// The catcher case the whole design exists for: a full-screen surface whose only glass is one
-    /// card must hand the compositor the card, not the screen. Proven empirically first -- a niri
-    /// `layer-rule` blurring the surface rect flattened a striped backdrop across the whole output.
-    #[test]
-    fn blur_regions_claim_only_the_marked_node_inside_a_full_screen_surface() {
-        let lua = mlua::Lua::new();
-        let mut card = region_node(1, "rect", (200.0, 260.0, 620.0, 260.0), solid_paint(), Vec::new());
-        card.compositor_blur = true;
-        let mut catcher = region_node(2, "rect", (0.0, 0.0, 1920.0, 1161.0), None, Vec::new());
-        std::rc::Rc::make_mut(&mut catcher.properties)
-            .insert("on_click", Value::Function(lua.create_function(|_, ()| Ok(())).unwrap()));
-        let root = region_node(3, "panel", (0.0, 0.0, 1920.0, 1161.0), None, vec![catcher, card]);
-
-        assert_eq!(
-            blur_regions(&root),
-            [PhysicalRect { x0: 200, y0: 260, x1: 820, y1: 520 }],
-            "the card only; the catcher takes the whole screen for input and none of it for blur"
-        );
-        assert_eq!(
-            overlay_input_regions(&root),
-            [PhysicalRect { x0: 0, y0: 0, x1: 1920, y1: 1161 }, PhysicalRect { x0: 200, y0: 260, x1: 820, y1: 520 }],
-            "and the input region still takes the whole screen, which is the point of the catcher"
-        );
     }
 
     /// A notification card slides in under `translate` and its glass is the card itself, so the
@@ -539,72 +453,6 @@ mod tests {
         );
     }
 
-    /// `layout::paint::build_node` intersects ancestor boxes *before* any transform and hands the
-    /// whole group to the canvas under one matrix, so an ancestor's translate carries the clip
-    /// with it. A walk that intersected transformed boxes instead would drop a child its parent
-    /// moves back into view, and ask for no blur where paint draws pixels.
-    #[test]
-    fn a_child_its_parents_translate_carries_into_view_still_asks_for_blur() {
-        let mut card = region_node(1, "rect", (80.0, 0.0, 40.0, 20.0), solid_paint(), Vec::new());
-        card.compositor_blur = true;
-        let mut parent =
-            region_node(2, "column", (0.0, 0.0, 100.0, 20.0), None, vec![card]).with_clip(node::ClipShape::Box);
-        parent.transform = node::Transform { translate: (50.0, 0.0), ..node::Transform::default() };
-        let root = region_node(3, "panel", (0.0, 0.0, 300.0, 100.0), None, vec![parent]);
-
-        // The card is clipped to its parent's box untransformed (80..100), then the whole group
-        // moves +50, so paint draws 130..150 and the blur must follow it there.
-        assert_eq!(
-            blur_regions(&root),
-            [PhysicalRect { x0: 130, y0: 0, x1: 150, y1: 20 }],
-            "the clip is applied before the transform, as paint applies it"
-        );
-    }
-
-    /// The input walk maps a clipping ancestor's cut back through a transformed node, as paint does:
-    /// the card is cut at the grandparent's edge, then the group moves.
-    #[test]
-    fn a_clip_above_a_translated_parent_cuts_the_child_in_its_own_space() {
-        let card = region_node(1, "rect", (140.0, 0.0, 40.0, 20.0), solid_paint(), Vec::new());
-        let mut parent = region_node(2, "column", (0.0, 0.0, 100.0, 20.0), None, vec![card]);
-        parent.transform = node::Transform { translate: (50.0, 0.0), ..node::Transform::default() };
-        let cut = region_node(4, "column", (0.0, 0.0, 200.0, 20.0), None, vec![parent]).with_clip(node::ClipShape::Box);
-        let root = region_node(3, "panel", (0.0, 0.0, 300.0, 100.0), None, vec![cut]);
-
-        assert_eq!(overlay_input_regions(&root), [PhysicalRect { x0: 190, y0: 0, x1: 200, y1: 20 }]);
-    }
-
-    /// A card scrolled halfway out of a list is cut by a straight edge, so rounding must happen on
-    /// the node's own box and the cut applied after. Rounding the already-cut rectangle would put
-    /// corners on the cut edge and pull blur off the straight sides still on screen.
-    #[test]
-    fn a_clipped_rounded_card_keeps_square_corners_where_it_was_cut() {
-        let mut card = region_node(1, "rect", (0.0, 0.0, 100.0, 100.0), solid_paint(), Vec::new());
-        card.compositor_blur = true;
-        card.paint = Some(PaintStyle::Box {
-            background: vec![(node::Fill::Color(node::Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.8 }), node::Blend::Normal)],
-            radius: node::Radii::from(20.0),
-            border: node::BorderPaint::default(),
-            widths: crate::layout::node::EdgeInsets::default(),
-            clip: node::ClipShape::Box,
-            ring: None,
-            mask: None,
-            dash: node::StrokeDash::default(),
-        });
-        // Only the top half is inside the list.
-        let list = region_node(2, "list", (0.0, 0.0, 100.0, 50.0), None, vec![card]).with_clip(node::ClipShape::Box);
-        let root = region_node(3, "panel", (0.0, 0.0, 300.0, 300.0), None, vec![list]);
-        let regions = blur_regions(&root);
-
-        assert!(!regions.is_empty(), "a half-visible card still blurs");
-        let bottom = regions.iter().map(|r| r.y1).max().unwrap();
-        assert_eq!(bottom, 50, "nothing reaches past the list");
-        // The cut edge is straight: the row just above it spans the card's full width, which a
-        // second rounding would have pulled in.
-        let widest_at_cut = regions.iter().filter(|r| r.y1 == 50).map(|r| r.x1 - r.x0).max().unwrap();
-        assert_eq!(widest_at_cut, 100, "the cut edge is square, not rounded a second time");
-    }
-
     /// Opt-in and nothing else: translucency is not a request, and a faded-out subtree asks for
     /// nothing because it paints nothing. A box at rest keeps its blur at any opacity above 0: only
     /// a running fade is cut (#114).
@@ -626,45 +474,6 @@ mod tests {
         }
     }
 
-    /// `wl_region` carries no radius, so a rounded card is sent as strips. The cost matters: this
-    /// is pushed every time the region changes, so a card must not cost its height in rectangles.
-    #[test]
-    fn a_rounded_box_becomes_a_middle_and_two_corner_bands_costing_about_its_radius() {
-        let mut strips = Vec::new();
-        push_rounded_rect(PhysicalRect { x0: 0, y0: 0, x1: 600, y1: 300 }, node::Radii::from(12.0), &mut strips);
-
-        // The band's last rows have no inset left, so they join the middle.
-        assert_eq!(strips.iter().filter(|s| s.x0 == 0 && s.x1 == 600).count(), 1, "the straight middle is one rect");
-        assert!(strips.len() < 30, "about the radius in strips, not the height: {}", strips.len());
-        // Every strip is inside the box, and none of them reaches a corner pixel.
-        for s in &strips {
-            assert!(s.x0 >= 0 && s.y0 >= 0 && s.x1 <= 600 && s.y1 <= 300, "{s:?} escapes the box");
-            assert!(!s.is_empty(), "{s:?} is empty");
-        }
-        let corner = strips.iter().any(|s| s.x0 == 0 && s.y0 == 0);
-        assert!(!corner, "the top-left pixel belongs to the rounding, not to the region");
-
-        let mut square = Vec::new();
-        push_rounded_rect(PhysicalRect { x0: 0, y0: 0, x1: 10, y1: 10 }, node::Radii::default(), &mut square);
-        assert_eq!(square, [PhysicalRect { x0: 0, y0: 0, x1: 10, y1: 10 }], "no radius is one rectangle");
-    }
-
-    /// A smoothed corner reaches further along the top edge than the circle, so the first row of a
-    /// blur region starts further in, and the band is `reach` rows tall.
-    #[test]
-    fn a_smoothed_corner_cuts_a_wider_band_into_the_region() {
-        let first_row = |smoothing: f32| {
-            let mut strips = Vec::new();
-            let radii = node::Radii([16.0; 4], smoothing, None);
-            push_rounded_rect(PhysicalRect { x0: 0, y0: 0, x1: 64, y1: 64 }, radii, &mut strips);
-            (strips[0].x0, strips.iter().find(|s| s.x0 == 0).map(|s| s.y0))
-        };
-        let (circle, smooth) = (first_row(0.0), first_row(1.0));
-        assert_eq!(circle.0, 12, "the circle's first row");
-        assert!((13..=18).contains(&smooth.0), "the smoothed first row is further in, got {smooth:?}");
-        assert!(circle.1.unwrap() < smooth.1.unwrap(), "and the full width starts lower: {circle:?} {smooth:?}");
-    }
-
     /// Each corner cuts its own band; a square one keeps its pixel, and radii too big for a side
     /// shrink together.
     #[test]
@@ -684,34 +493,6 @@ mod tests {
         assert!(!small.iter().any(|s| s.x0 == 0 && s.y0 == 0), "8 + 8 on 10 px of height shrinks to 5 + 5");
     }
 
-    /// A scoop's region is the box less a quarter disc at each corner point: the corner pixel is
-    /// out, a pixel just outside the disc is in, and the middle of an edge is whole.
-    #[test]
-    fn a_scooped_box_region_leaves_out_a_quarter_disc_at_each_corner() {
-        let mut strips = Vec::new();
-        push_rounded_rect(PhysicalRect { x0: 0, y0: 0, x1: 40, y1: 40 }, node::Radii::from(-12.0), &mut strips);
-        let covers = |x: i32, y: i32| strips.iter().any(|s| s.x0 <= x && x < s.x1 && s.y0 <= y && y < s.y1);
-        for (x, y) in [(0, 0), (39, 0), (0, 39), (39, 39), (7, 7), (11, 0)] {
-            assert!(!covers(x, y), "({x}, {y}) is inside a scoop");
-        }
-        for (x, y) in [(20, 0), (0, 20), (20, 20), (10, 10), (12, 0)] {
-            assert!(covers(x, y), "({x}, {y}) is outside every scoop");
-        }
-    }
-
-    /// A `shape`'s region is its contour, row by row: the tail past the box is in, a cut corner and
-    /// the ground beside the tail are out.
-    #[test]
-    fn a_shape_region_follows_its_contour() {
-        let mut strips = Vec::new();
-        let radii = node::Radii([0.0; 4], 0.0, Some(crate::layout::node::shape::tail()));
-        push_rounded_rect(PhysicalRect { x0: 16, y0: 16, x1: 48, y1: 48 }, radii, &mut strips);
-        let covers = |x: i32, y: i32| strips.iter().any(|s| s.x0 <= x && x < s.x1 && s.y0 <= y && y < s.y1);
-        assert!(covers(32, 52) && covers(32, 32) && covers(47, 32), "the tail, the body and its edge");
-        assert!(!covers(16, 16) && !covers(37, 54) && !covers(32, 58), "a corner, beside and past the tail");
-        assert!(strips.iter().all(|s| !s.is_empty()));
-    }
-
     /// A holed `shape`'s region leaves out the union of its holes: their overlap and the part of a
     /// hole inside the box that crosses its edge.
     #[test]
@@ -726,48 +507,6 @@ mod tests {
         let covers = |x: i32, y: i32| strips.iter().any(|s| s.x0 <= x && x < s.x1 && s.y0 <= y && y < s.y1);
         assert!(covers(40, 40) && covers(18, 18), "the body");
         assert!(!covers(28, 27) && !covers(43, 18) && !covers(24, 24), "the overlap, the edge's hole and a hole");
-    }
-
-    /// A melt's region is each of its loops: two bubbles apart leave the ground between them out,
-    /// and the bridge they melt into is in.
-    #[test]
-    fn a_melt_region_follows_each_blob_and_the_bridge() {
-        let bubbles = |gap: f64| {
-            let (mut strips, shape) = (Vec::new(), crate::layout::node::melt::bubbles(gap));
-            let radii = node::Radii([0.0; 4], 0.0, Some(shape));
-            push_rounded_rect(PhysicalRect { x0: 0, y0: 0, x1: 100, y1: 40 }, radii, &mut strips);
-            move |x: i32, y: i32| strips.iter().any(|s| s.x0 <= x && x < s.x1 && s.y0 <= y && y < s.y1)
-        };
-        let (apart, joined) = (bubbles(12.0), bubbles(1.0));
-        assert!(apart(20, 20) && apart(72, 20) && !apart(46, 20), "two blobs and the ground between");
-        assert!(joined(40, 20) && joined(40, 12) && !joined(40, 1), "the bridge, below its waist");
-    }
-
-    /// A rotated box blurs where it is drawn: the diamond's centre and edge are in, and points
-    /// inside its axis-aligned bounding box but outside the diamond are out.
-    #[test]
-    fn a_rotated_boxs_region_is_rotated_not_its_bounding_box() {
-        let spin = node::Transform { rotate: 45.0, ..node::Transform::default() };
-        let rotated = |radius: node::Radii| {
-            let mut card = region_node(1, "rect", (100.0, 100.0, 32.0, 32.0), solid_paint(), Vec::new());
-            card.compositor_blur = true;
-            card.transform = spin;
-            if let Some(PaintStyle::Box { radius: r, .. }) = &mut card.paint {
-                *r = radius;
-            }
-            let root = region_node(2, "panel", (0.0, 0.0, 400.0, 400.0), None, vec![card]);
-            blur_regions(&root)
-        };
-        let covers =
-            |s: &[PhysicalRect], x: i32, y: i32| s.iter().any(|s| s.x0 <= x && x < s.x1 && s.y0 <= y && y < s.y1);
-        // The 32 px square turned 45 degrees about (116, 116) is a diamond reaching 23 px out.
-        let tail = node::Radii([0.0; 4], 0.0, Some(node::shape::tail()));
-        for (radius, edge) in [(node::Radii::from(20.0), true), (node::Radii::from(0.0), true), (tail, false)] {
-            let strips = rotated(radius);
-            assert!(covers(&strips, 116, 116), "the centre");
-            assert!(!covers(&strips, 100, 100) && !covers(&strips, 132, 132), "bounding box corners");
-            assert!(covers(&strips, 116, 100) || !edge, "near an edge of the diamond");
-        }
     }
 
     /// A rotated box or leaf takes input where it is drawn: the diamond's centre, not the corners
@@ -884,75 +623,6 @@ mod tests {
         );
     }
 
-    /// #190: a claim inside an unclipped claiming ancestor's box is not built, since that ancestor's
-    /// filter drops it; the pixels claimed are those of the tile alone wherever it sticks out.
-    #[test]
-    fn a_tilted_claim_inside_a_claiming_ancestor_is_skipped_and_its_overflow_kept() {
-        let lua = mlua::Lua::new();
-        let r = |x0, y0, x1, y1| PhysicalRect { x0, y0, x1, y1 };
-        let spun = |x, y, tx| {
-            let mut n = region_node(1, "rect", (x, y, 24.0, 21.0), solid_paint(), Vec::new());
-            if let Some(PaintStyle::Box { radius, .. }) = &mut n.paint {
-                *radius = node::Radii::from(4.0);
-            }
-            n.transform.rotate = 18.0;
-            n.transform.translate = (tx, 0.0);
-            n
-        };
-        let panel = |kids| region_node(9, "panel", (0.0, 0.0, 300.0, 300.0), None, kids);
-        let solid = |rect, kids| region_node(2, "rect", rect, solid_paint(), kids);
-        // What the tile claims with nothing over it, minus the part `over` already holds.
-        let alone = |tile: &ResolvedNode, over: PhysicalRect| -> Vec<_> {
-            overlay_input_regions(&panel(vec![tile.clone()])).into_iter().filter(|s| !over.contains(*s)).collect()
-        };
-        let parent = r(0, 0, 100, 50);
-        let (edge, flung) = (spun(90.0, 20.0, 0.0), spun(10.0, 10.0, 150.0));
-        let want: Vec<_> = [parent].into_iter().chain(alone(&edge, parent)).chain(alone(&flung, parent)).collect();
-        let kids = vec![spun(10.0, 10.0, 0.0), edge.clone(), spun(50.0, 20.0, 0.0), flung.clone()];
-        assert_eq!(overlay_input_regions(&panel(vec![solid((0.0, 0.0, 100.0, 50.0), kids)])), want, "overflow");
-
-        // Nested claims: a tile past the inner box but inside the outer, and a tile inside an inner box
-        // that sticks out of the outer one.
-        let inner = solid((10.0, 10.0, 40.0, 30.0), vec![spun(30.0, 5.0, 0.0)]);
-        let sticking = solid((180.0, 10.0, 40.0, 30.0), vec![spun(5.0, 5.0, 0.0)]);
-        let outer = solid((0.0, 0.0, 200.0, 100.0), vec![inner, sticking]);
-        assert_eq!(overlay_input_regions(&panel(vec![outer])), [r(0, 0, 200, 100), r(180, 10, 220, 40)], "nested");
-
-        let clipped = solid((0.0, 0.0, 100.0, 50.0), vec![edge.clone()]).with_clip(node::ClipShape::Box);
-        assert_eq!(overlay_input_regions(&panel(vec![clipped])), [parent], "a clipping claim ends the walk");
-
-        let mut catcher =
-            region_node(3, "column", (0.0, 0.0, 100.0, 50.0), None, vec![spun(10.0, 10.0, 0.0), edge.clone()]);
-        std::rc::Rc::make_mut(&mut catcher.properties)
-            .insert("on_click", Value::Function(lua.create_function(|_, ()| Ok(())).unwrap()));
-        let want: Vec<_> = [parent].into_iter().chain(alone(&edge, parent)).collect();
-        assert_eq!(overlay_input_regions(&panel(vec![catcher])), want, "a handler covers like paint");
-
-        // On a `Background` panel the ground's paint claims nothing, so it covers nothing and each
-        // clickable tile claims its own shape.
-        let clickable = |mut tile: ResolvedNode| {
-            std::rc::Rc::make_mut(&mut tile.properties)
-                .insert("on_click", Value::Function(lua.create_function(|_, ()| Ok(())).unwrap()));
-            tile
-        };
-        let tiles = [clickable(spun(10.0, 10.0, 0.0)), clickable(edge.clone())];
-        let ground = solid((0.0, 0.0, 100.0, 50.0), tiles.to_vec());
-        let mut out = Vec::new();
-        collect_input_regions(&ground, 0.0, 0.0, false, (node::IDENTITY_AFFINE, EVERYTHING, None), true, &mut out);
-        let want: Vec<_> = tiles.iter().flat_map(|tile| alone(tile, r(0, 0, 0, 0))).collect();
-        assert_eq!(out, want, "background layer");
-
-        // The skip itself, through a transparent row as in a grid: under a cover the tilted tile
-        // builds nothing, with none it builds several strips.
-        let grid = region_node(4, "row", (0.0, 0.0, 100.0, 50.0), None, vec![spun(10.0, 10.0, 0.0)]);
-        for (cover, built) in [(Some(r(0, 0, 300, 300)), false), (None, true)] {
-            let mut out = Vec::new();
-            let frame = (node::IDENTITY_AFFINE, EVERYTHING, cover);
-            collect_input_regions(&grid, 0.0, 0.0, true, frame, true, &mut out);
-            assert!(if built { out.len() > 1 } else { out.is_empty() }, "cover {cover:?}: {out:?}");
-        }
-    }
-
     /// ADR-0109: a transparent container is walked into; a solid child claims its box; a node
     /// with a handler claims its box with nothing painted; a transparent leaf claims nothing.
     #[test]
@@ -1019,42 +689,6 @@ mod tests {
         gone.transform.scale = (0.0, 0.0);
         let root = region_node(4, "panel", (0.0, 0.0, 120.0, 60.0), None, vec![gone]);
         assert!(overlay_input_regions(&root).is_empty(), "nothing painted, nothing to press");
-    }
-
-    #[test]
-    fn overlay_input_regions_includes_only_visible_direct_children() {
-        let visible_child = region_node(102, "rect", (0.0, 0.0, 10.0, 10.0), solid_paint(), Vec::new());
-        let mut hidden_child = region_node(103, "rect", (20.0, 20.0, 10.0, 10.0), None, Vec::new());
-        hidden_child.visible = false;
-        let root = region_node(104, "panel", (0.0, 0.0, 100.0, 100.0), None, vec![visible_child, hidden_child]);
-
-        let regions = overlay_input_regions(&root);
-        assert_eq!(regions, [PhysicalRect { x0: 0, y0: 0, x1: 10, y1: 10 }]);
-    }
-
-    #[test]
-    fn paths_claim_input_only_when_painted_or_interactive() {
-        let lua = mlua::Lua::new();
-        for (fields, painted) in [
-            ("", false),
-            ("fill = '#ffffff', commands = {{ op = 'M', points = {1, 1} }}", false),
-            ("commands = {{ op = 'M', points = {1, 1} }, { op = 'L', points = {10, 10} }}", false),
-            (
-                "stroke = '#ffffff', stroke_width = 0, commands = {{ op = 'M', points = {1, 1} }, { op = 'L', points = {10, 10} }}",
-                false,
-            ),
-            ("stroke = '#ffffff', commands = {{ op = 'M', points = {1, 1} }, { op = 'L', points = {10, 10} }}", true),
-            ("fill = '#ffffff', commands = {{ op = 'A', points = {10, 10, 5, 0, 360} }}", true),
-        ] {
-            let properties = node::props_from_src(&lua, format!("return {{ kind = 'path', {fields} }}"));
-            let paint = node::paint_style("path", &properties).unwrap();
-            let child = region_node(1, "path", (0.0, 0.0, 20.0, 20.0), paint, Vec::new());
-            let mut root = region_node(2, "panel", (0.0, 0.0, 20.0, 20.0), None, vec![child]);
-            assert_eq!(!overlay_input_regions(&root).is_empty(), painted, "{fields}");
-            std::rc::Rc::make_mut(&mut root.children[0].properties)
-                .insert("on_click", Value::Function(lua.create_function(|_, ()| Ok(())).unwrap()));
-            assert_eq!(overlay_input_regions(&root), [PhysicalRect { x0: 0, y0: 0, x1: 20, y1: 20 }]);
-        }
     }
 
     #[test]

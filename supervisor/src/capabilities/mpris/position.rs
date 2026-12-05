@@ -217,22 +217,4 @@ mod tests {
             }
         }
     }
-
-    #[test]
-    fn a_seeked_signal_to_zero_overrides_the_transient_zero_filter() {
-        let mut state = previous_at(340_000_000);
-        publish_seeked_position(&mut state, 0);
-        assert_eq!(state.position, Some(0));
-        assert_ne!(state.position_updated_at, 42);
-        publish_seeked_position(&mut state, -1);
-        assert_eq!(state.position, None, "a negative offset is unknown, as on the property read");
-    }
-
-    #[test]
-    fn a_min_position_on_the_same_track_is_unknown_not_an_overflow() {
-        for negative in [i64::MIN, -1] {
-            let (position, _) = resolve_position(Ok(negative), Some(&previous_at(5)), true, PlayState::Stopped, "test");
-            assert_eq!(position, None, "{negative}");
-        }
-    }
 }

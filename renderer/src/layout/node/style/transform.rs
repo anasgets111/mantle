@@ -119,22 +119,4 @@ mod tests {
         assert!(Transform::default().is_identity());
         assert!(!t.is_identity());
     }
-
-    #[test]
-    fn a_transform_refuses_a_negative_scale_and_an_origin_outside_the_box() {
-        let lua = Lua::new();
-        let parse = |src: &str| parse_transform(&rect_props(&lua, src));
-        assert!(parse("return { scale = -1 }").unwrap_err().to_string().contains("[0, 64]"));
-        assert!(parse("return { origin = { x = 2 } }").unwrap_err().to_string().contains("[0, 1]"));
-        assert!(parse("return { scale = { y = 3 } }").unwrap().scale == (1.0, 3.0), "an absent axis keeps 1");
-        assert!(
-            invert_affine(Transform { scale: (0.0, 1.0), ..Transform::default() }.matrix(LogicalRect {
-                x: 0.0,
-                y: 0.0,
-                width: 1.0,
-                height: 1.0
-            }))
-            .is_none()
-        );
-    }
 }

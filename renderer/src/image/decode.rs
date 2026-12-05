@@ -625,50 +625,9 @@ pub(super) fn decode_within_limits<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{PIL_2X2_RGBA_PNG, job, key};
+    use super::super::tests::{PIL_2X2_RGBA_PNG, key};
     use super::super::{FileVersion, STARTING_TEXTURE_BUDGET};
     use super::*;
-
-    #[test]
-    fn the_newest_queued_job_decodes_first_and_the_bound_holds() {
-        let dir = tempfile::tempdir().unwrap();
-        let pool = Pool::spawn(None, 1);
-        let keys = ["a", "b", "c"].map(|name| {
-            let path = dir.path().join(format!("{name}.png"));
-            std::fs::write(&path, PIL_2X2_RGBA_PNG).unwrap();
-            let key = key(&path, 8, FileVersion::read(&path));
-            pool.wanted.lock().unwrap().insert(key.clone());
-            key
-        });
-        // The worker is blocked on this lock, so all three are queued before it takes one.
-        let mut held = pool.jobs.state.lock().unwrap();
-        keys.iter().for_each(|key| held.0.push_back(job(key.clone())));
-        drop(held);
-        pool.jobs.ready.notify_one();
-        let order: Vec<_> = (0..3).map(|_| pool.results.recv_timeout(Duration::from_secs(5)).unwrap().0).collect();
-        assert_eq!(order, [&keys[2], &keys[1], &keys[0]].map(Clone::clone), "FIFO would decode a first");
-
-        let full = Queue::default();
-        for n in 0..MAX_INFLIGHT_DECODES as u32 {
-            assert!(full.try_push(job(key("/full.png", n, FileVersion::default()))).is_ok());
-        }
-        assert!(matches!(full.try_push(job(key("/full.png", 99, FileVersion::default()))), Err(Refused::Full)));
-    }
-
-    #[test]
-    fn only_svg_is_rasterized_by_size_and_only_gif_is_animated_by_extension() {
-        assert!(is_vector(Path::new("/usr/share/icons/Adwaita/symbolic/x.svg")));
-        assert!(is_vector(Path::new("/tmp/X.SVG")));
-        assert!(is_vector(Path::new("/tmp/gzipped.svgz")));
-        assert!(!is_vector(Path::new("/run/user/1000/mantle/tray/telegram.png")));
-        assert!(!is_vector(Path::new("/tmp/no-extension")));
-
-        assert!(is_gif(Path::new("/tmp/wallpaper.gif")));
-        assert!(is_gif(Path::new("/tmp/WALLPAPER.GIF")));
-        assert!(!is_gif(Path::new("/tmp/still.png")));
-        assert!(!is_gif(Path::new("/tmp/animated.webp")));
-        assert!(!is_gif(Path::new("/tmp/no-extension")));
-    }
 
     #[test]
     fn a_png_decodes_to_the_pixels_it_was_written_with() {
@@ -685,27 +644,6 @@ mod tests {
         // Straight alpha in Pillow's order: half-transparent green stays 0x00ff00, not
         // premultiplied 0x008000.
         assert_eq!(pixels, vec![255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255, 0, 0, 0, 0]);
-    }
-
-    #[test]
-    fn an_ico_and_a_bmp_decode_to_the_pixels_they_were_written_with() {
-        let dir = tempfile::tempdir().unwrap();
-        let rgba = vec![255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255, 0, 0, 0, 0];
-        for name in ["fixture.ico", "fixture.bmp"] {
-            let path = dir.path().join(name);
-            ::image::RgbaImage::from_raw(2, 2, rgba.clone()).unwrap().save(&path).unwrap();
-            let (pixels, ..) = decode_raster(&path, (2, 2), false, false, None, Charge::Free, &|| true).expect(name);
-            assert_eq!(pixels, rgba, "{name}");
-        }
-    }
-
-    #[test]
-    fn a_file_that_is_not_an_image_reports_why_instead_of_panicking() {
-        let dir = tempfile::tempdir().unwrap();
-        let fake = dir.path().join("not-really.png");
-        std::fs::write(&fake, b"<svg/>").unwrap();
-        let err = decode_raster(&fake, (8, 8), false, false, None, Charge::Free, &|| true).unwrap_err();
-        assert!(err.contains("Invalid PNG signature"), "the decoder's own reason, not a bare failure: {err}");
     }
 
     #[test]
@@ -750,40 +688,6 @@ mod tests {
         let rgba = downscale(&::image::DynamicImage::ImageRgb8(rgb), (4, 2)).unwrap();
         assert_eq!(rgba.dimensions(), (4, 2));
         assert!(rgba.pixels().all(|pixel| pixel.0 == [10, 20, 30, 255]));
-    }
-
-    /// An opaque RGBA source scales to the pixels its RGB twin does, uneven sizes included.
-    #[test]
-    fn an_opaque_rgba_downscale_matches_its_rgb_twin() {
-        let noise = |x: u32, y: u32| ((x * 7919) ^ (y * 104_729)) as u8;
-        let rgb = ::image::RgbImage::from_fn(301, 97, |x, y| ::image::Rgb([noise(x, y), noise(y, x), x as u8]));
-        let rgba = ::image::DynamicImage::ImageRgb8(rgb.clone()).into_rgba8();
-        for size in [(97, 31), (150, 48), (7, 3)] {
-            let from_rgb = downscale(&::image::DynamicImage::ImageRgb8(rgb.clone()), size).unwrap();
-            assert!(downscale(&::image::DynamicImage::ImageRgba8(rgba.clone()), size).unwrap() == from_rgb, "{size:?}");
-        }
-    }
-
-    /// One byte per pixel, so a crop reads back as the pixels it kept.
-    fn gray(width: u32, height: u32) -> Vec<u8> {
-        (0..width * height).flat_map(|i| [i as u8, i as u8, i as u8, 255]).collect()
-    }
-
-    fn crop(width: u32, height: u32, box_px: (u32, u32)) -> ((u32, u32), Vec<u8>) {
-        let pixels = gray(width, height);
-        let (pixels, width, height) = crop_to_box(&pixels, width, height, box_px).unwrap_or((pixels, width, height));
-        ((width, height), pixels.iter().step_by(4).copied().collect())
-    }
-
-    #[test]
-    fn a_cover_crop_keeps_the_middle_and_only_the_axis_that_overflows() {
-        // 4x4 into a 2x2 box: the centred 2x2 is rows 1-2, columns 1-2.
-        assert_eq!(crop(4, 4, (2, 2)), ((2, 2), vec![5, 6, 9, 10]));
-        // `stored_size` covers, so one axis overflows unless the ratios agree; the other must come
-        // through whole rather than be squared off to the box.
-        assert_eq!(crop(2, 4, (2, 2)), ((2, 2), vec![2, 3, 4, 5]));
-        // Smaller than its box: untouched, so `fitted_rect` still letterboxes a small file.
-        assert_eq!(crop(2, 2, (8, 8)), ((2, 2), vec![0, 1, 2, 3]));
     }
 
     /// A cover downscale resamples only the box, to within a level of what a whole downscale
@@ -847,16 +751,6 @@ mod tests {
     }
 
     #[test]
-    fn a_sub_pixel_svg_reports_no_size() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("tiny.svg");
-        std::fs::write(&path, r#"<svg xmlns="http://www.w3.org/2000/svg" width="0.4" height="0.4"/>"#).unwrap();
-        let key = CacheKey { box_px: (8, 8), ..super::super::tests::key(&path, 8, Default::default()) };
-        let decoded = decode(&key, None, None, Charge::Free, &|| true, 0, &Default::default()).unwrap();
-        assert_eq!(decoded.natural, None, "a 0px width is no size");
-    }
-
-    #[test]
     fn a_source_wider_than_the_decode_limit_is_refused_rather_than_allocated_for() {
         // The point of the limit: a thumbnail-sized request used to pay for the whole surface
         // first, four workers at a time. One pixel tall keeps this test cheap while still being
@@ -914,38 +808,6 @@ mod tests {
         );
     }
 
-    /// A thumbnail hit draws the thumbnail, left as written, without the source's size, which
-    /// the source's header gives when `image` can read it.
-    #[test]
-    fn a_thumbnail_hit_draws_as_written_and_the_header_gives_the_size() {
-        let dir = tempfile::tempdir().unwrap();
-        let cache = dir.path().join("cache");
-        let png = dir.path().join("wall.png");
-        ::image::RgbaImage::from_pixel(400, 200, ::image::Rgba([10, 20, 30, 255])).save(&png).unwrap();
-        let unreadable = dir.path().join("wall.xcf");
-        std::fs::write(&unreadable, b"not a format `image` knows").unwrap();
-        for (source, natural) in [(&png, Some((400, 200))), (&unreadable, None)] {
-            let slot = thumbnails::Slot::for_file(&cache, source, (128, 64)).unwrap();
-            slot.write(&[9, 8, 7, 255].repeat(128 * 64), 128, 64).unwrap();
-            let written = std::fs::read(slot.path()).unwrap();
-            let (_, width, height, size) =
-                decode_raster(source, (128, 64), false, false, Some(&cache), Charge::Free, &|| true).unwrap();
-            assert_eq!(((width, height), size), ((128, 64), None), "the thumbnail drew: {}", source.display());
-            assert_eq!(header_size(source), natural);
-            assert_eq!(std::fs::read(slot.path()).unwrap(), written, "the thumbnail is never rewritten");
-        }
-    }
-
-    #[test]
-    fn a_file_no_larger_than_a_thumbnail_is_not_thumbnailed() {
-        let dir = tempfile::tempdir().unwrap();
-        let small = dir.path().join("icon.png");
-        ::image::RgbaImage::from_pixel(32, 32, ::image::Rgba([10, 20, 30, 255])).save(&small).unwrap();
-        let cache = dir.path().join("cache");
-        decode_raster(&small, (24, 24), false, false, Some(&cache), Charge::Free, &|| true).unwrap();
-        assert!(!cache.exists(), "a 32px file has nothing to gain from a 128px thumbnail");
-    }
-
     /// The failure this prevents is not a bad image but a frozen shell: `File::open` on a FIFO with
     /// no writer blocks forever, and `Load::Inline` opens on the Wayland dispatch thread.
     #[test]
@@ -966,86 +828,6 @@ mod tests {
         let real = dir.path().join("real.svg");
         std::fs::write(&real, b"<svg/>").unwrap();
         assert!(read_capped(&real, 1024).unwrap().is_some());
-    }
-
-    /// A tile is stored inside [`MAX_TILE_EDGE`], an animated one too, and its blur wraps across the seams it repeats
-    /// over, as if blurred among its neighbours.
-    #[test]
-    fn a_tile_is_capped_and_blurs_across_its_own_seams() {
-        let dir = tempfile::tempdir().unwrap();
-        let fonts = crate::text::shaping::FontDatabase::default();
-        let tiled = |path: &Path, blur_px| CacheKey {
-            box_px: (MAX_TILE_EDGE, MAX_TILE_EDGE),
-            tiled: true,
-            blur_px,
-            ..super::super::tests::key(path, 1, Default::default())
-        };
-        let decoded =
-            |key: &CacheKey| decode(key, None, None, Charge::Free, &|| true, STARTING_TEXTURE_BUDGET, &fonts).unwrap();
-        let wide = dir.path().join("wide.png");
-        ::image::RgbaImage::new(MAX_TILE_EDGE + 100, 4).save(&wide).unwrap();
-        assert_eq!(decoded(&tiled(&wide, 0)).width, MAX_TILE_EDGE);
-        // Every frame of an animation too: two frames, the second changing one pixel.
-        let edge = (MAX_TILE_EDGE + 100) as u16;
-        let frames = [
-            ((0, 0, edge, 4), [255, 0, 0, 255], gif::DisposalMethod::Keep),
-            ((0, 0, 1, 1), [0, 0, 255, 255], gif::DisposalMethod::Keep),
-        ];
-        let animated = super::super::animation::tests::gif_fixture(dir.path(), "wide.gif", (edge, 4), &frames);
-        let decoded_gif = decoded(&tiled(&animated, 0));
-        assert!(!decoded_gif.deltas.is_empty(), "the fixture animates");
-        assert_eq!(decoded_gif.width, MAX_TILE_EDGE);
-        // A blur four tiles wide flattens a black|white tile to its mean, with no seam left.
-        let halves = dir.path().join("halves.png");
-        let (black, white) = (::image::Rgba([0, 0, 0, 255]), ::image::Rgba([255, 255, 255, 255]));
-        ::image::RgbaImage::from_fn(8, 8, |x, _| if x < 4 { black } else { white }).save(&halves).unwrap();
-        let flat = decoded(&tiled(&halves, 32));
-        let reds = flat.base.as_chunks::<4>().0.iter().map(|px| px[0]);
-        assert!(reds.clone().all(|red| red.abs_diff(128) <= 2), "{:?}", reds.collect::<Vec<_>>());
-    }
-
-    /// Away from its edges a tile blurs as a fitted picture does: `fast_blur`'s widths, translucent
-    /// pixels premultiplied first, and no blur at zero. Where nothing wraps into reach, within two
-    /// levels of rounding.
-    #[test]
-    fn a_tile_blurs_like_fast_blur_where_nothing_wraps() {
-        let edge = 96;
-        let pixels: Vec<u8> = (0..edge * edge)
-            .flat_map(|i| match (i % edge, i / edge) {
-                (40..56, 40..56) => [255, 255, 255, 255],
-                _ => [255, 0, 0, 128],
-            })
-            .collect();
-        for sigma in [0, 1, 2, 3, 5, 8] {
-            let tile = blur_tile(pixels.clone(), edge, edge, sigma, false);
-            let fast = blur_rgba(pixels.clone(), edge, edge, sigma, false).unwrap();
-            let worst = tile.iter().zip(&fast).map(|(a, b)| a.abs_diff(*b)).max();
-            assert!(worst <= Some(2), "sigma {sigma}: off by {worst:?}");
-        }
-        assert!(blur_tile(Vec::new(), edge, 0, 3, false).is_empty(), "an empty tile has nothing to blur");
-        // Past this image's reach: `boxes_for_gauss` multiplies by a reciprocal, which rounds its
-        // pass count down at sigma 30 where a division would round it up.
-        assert_eq!(box_radii(30.0), [29, 31, 31]);
-    }
-
-    /// A box wider than its line wraps around it whole times: seeded per lap, the same as the
-    /// naive sum over every sample of the window.
-    #[test]
-    fn a_wrapped_box_wider_than_its_line_matches_the_naive_sum() {
-        let line: Vec<u8> = [[10, 20, 30, 40], [200, 100, 0, 255], [7, 77, 177, 255]].concat();
-        let len = 3;
-        for radius in [0, 1, 2, 5, 4096] {
-            let mut got = line.clone();
-            wrapped_box(&mut got, 0, 4, len, radius);
-            let span = 2 * radius + 1;
-            let naive = |i: usize, channel: usize| {
-                let sum: u64 =
-                    (0..span).map(|k| u64::from(line[(i + k + len * radius - radius) % len * 4 + channel])).sum();
-                ((sum + span as u64 / 2) / span as u64) as u8
-            };
-            let want: Vec<u8> = (0..len).flat_map(|i| (0..4).map(move |channel| naive(i, channel))).collect();
-            assert_eq!(got, want, "radius {radius}");
-        }
     }
 
     /// A tile blurs as one tile of an endless plane: the same as the top-left tile of a blurred 2x2

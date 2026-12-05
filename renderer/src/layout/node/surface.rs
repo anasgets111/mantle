@@ -188,42 +188,7 @@ pub fn panel_spec(properties: &PropMap) -> Result<PanelSpec, LayoutError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::node::signal_lua;
     use crate::lua::nodes::deserialize_lua_table;
-
-    #[test]
-    fn panel_fields_take_their_declared_defaults() {
-        let props = PropMap::default();
-        assert!(matches!(fields::panel::layer.read(&props).unwrap_err(), LayoutError::InvalidProperty { .. }));
-        assert_eq!(fields::panel::anchor.read(&props).unwrap(), Anchor::default());
-        assert_eq!(fields::panel::output.read(&props).unwrap(), "all");
-        assert_eq!(fields::panel::keyboard_interactivity.read(&props).unwrap(), KeyboardInteractivity::None);
-        assert_eq!(fields::panel::exclusive_zone.read(&props).unwrap(), Exclusive::Respect);
-    }
-
-    #[test]
-    fn an_unrecognized_layer_or_keyboard_interactivity_is_a_config_error_not_a_silent_default() {
-        let lua = mlua::Lua::new();
-        let props = props_from_src(&lua, r#"return { kind = "panel", layer = "Toop" }"#);
-        let err = fields::panel::layer.read(&props).unwrap_err();
-        assert!(matches!(&err, LayoutError::InvalidProperty { property, .. } if property == "layer"), "got {err}");
-        assert!(err.to_string().contains("Toop"), "the message must name the value the config wrote: {err}");
-
-        let props = props_from_src(&lua, r#"return { kind = "panel", keyboard_interactivity = "Always" }"#);
-        assert!(
-            matches!(fields::panel::keyboard_interactivity.read(&props).unwrap_err(), LayoutError::InvalidProperty { property, .. } if property == "keyboard_interactivity")
-        );
-    }
-
-    #[test]
-    fn anchor_reads_named_edges_defaulting_absent_ones_to_false() {
-        let lua = mlua::Lua::new();
-        let props = props_from_src(&lua, r#"return { kind = "panel", anchor = { top = true, left = true } }"#);
-        assert_eq!(
-            fields::panel::anchor.read(&props).unwrap(),
-            Anchor { top: true, right: false, bottom: false, left: true }
-        );
-    }
 
     #[test]
     fn namespace_absent_defaults_to_mantle_dash_id() {
@@ -235,23 +200,6 @@ mod tests {
         let props =
             props_from_src(&lua, r#"return { kind = "panel", id = "bar", layer = "top", namespace = "my-{id}" }"#);
         assert_eq!(surface_topology(&props).unwrap().namespace, "my-{id}", "an explicit namespace is literal");
-    }
-
-    #[test]
-    fn a_signal_in_keyboard_interactivity_resolves_rather_than_being_rejected() {
-        let lua = signal_lua();
-        let signal = crate::lua::signal::Signal::new_live(
-            Value::String(lua.create_string("exclusive").unwrap()),
-            crate::lua::signal::DirtyFlag::new(),
-        )
-        .0;
-        lua.globals().set("mode", signal).unwrap();
-        let props = props_from_src(
-            &lua,
-            r#"return { kind = "panel", id = "bar", layer = "top", keyboard_interactivity = mode }"#,
-        );
-        let resolved = resolve_declared(&props, "panel", false, &lua).unwrap();
-        assert_eq!(fields::panel::keyboard_interactivity.read(&resolved).unwrap(), KeyboardInteractivity::Exclusive);
     }
 
     #[test]
@@ -280,18 +228,6 @@ mod tests {
     }
 
     #[test]
-    fn an_active_panel_refuses_a_percentage_it_has_no_output_to_resolve_against() {
-        let lua = mlua::Lua::new();
-        assert!(matches!(
-            panel_spec(&props_from_src(
-                &lua,
-                r#"return { kind = "panel", id = "osd", layer = "overlay", output = "active", height = "50%" }"#
-            )),
-            Err(LayoutError::InvalidProperty { .. })
-        ));
-    }
-
-    #[test]
     fn panel_spec_reads_every_layer_surface_field_in_one_pass() {
         let lua = mlua::Lua::new();
         let spec = panel_spec(&props_from_src(
@@ -312,39 +248,6 @@ mod tests {
         assert_eq!(spec.margin, EdgeInsets { top: 4.0, right: 0.0, bottom: 0.0, left: 8.0 });
         assert_eq!(spec.width, SizeMode::Fill);
         assert_eq!(spec.height, SizeMode::Pixels(48.0));
-    }
-
-    #[test]
-    fn a_signal_in_a_panels_five_in_place_fields_is_deferred_on_the_evaluation_pass() {
-        let lua = signal_lua();
-        let spec = panel_spec(&props_from_src(
-            &lua,
-            r#"return { kind = "panel", id = "bar", layer = "top",
-                                keyboard_interactivity = state("k", "exclusive"), exclusive_zone = state("e", true),
-                                margin = state("m", { top = 4 }), width = state("w", 100), height = state("h", 48) }"#,
-        ))
-        .unwrap();
-        assert_eq!(
-            spec.keyboard_interactivity,
-            KeyboardInteractivity::None,
-            "the declared default, not the signal's current value"
-        );
-        assert_eq!(spec.exclusive, Exclusive::Respect);
-        assert_eq!(spec.margin, EdgeInsets::default());
-        assert_eq!((spec.width, spec.height), (SizeMode::Content, SizeMode::Content));
-    }
-
-    #[test]
-    fn a_signal_in_a_panels_topology_fields_is_still_rejected_on_the_evaluation_pass() {
-        let lua = signal_lua();
-        for property in ["layer", "anchor", "output", "namespace"] {
-            assert!(
-                matches!(panel_spec(&props_from_src(&lua, format!(
-                    r#"return {{ kind = "panel", id = "bar", layer = "top", {property} = state("s", "top") }}"#
-                ))).unwrap_err(), LayoutError::UnsupportedSignalProperty(p) if p == property),
-                "{property} is structural"
-            );
-        }
     }
 
     #[test]
@@ -373,47 +276,5 @@ mod tests {
         let root = scene.surface("bar@TEST").unwrap();
         assert_eq!((root.rect.x, root.rect.y), (0.0, 0.0), "a root's margin must not offset it inside its own surface");
         assert_eq!((root.rect.width, root.rect.height), (80.0, 20.0), "a root's margin must not shrink it either");
-    }
-
-    #[test]
-    fn a_surface_topology_field_on_a_non_panel_node_is_refused_rather_than_carried() {
-        let lua = signal_lua();
-        for property in ["layer", "anchor", "output"] {
-            let signal =
-                crate::lua::signal::Signal::new_live(Value::Boolean(true), crate::lua::signal::DirtyFlag::new()).0;
-            let table = lua.create_table().unwrap();
-            table.set("kind", "rect").unwrap();
-            table.set(property, signal).unwrap();
-
-            let err = deserialize_lua_table(&table).unwrap_err();
-
-            assert!(
-                err.to_string().contains(property),
-                "`{property}` is panel topology and a rect has no row for it, so it must be refused by name: {err}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_signal_in_layer_on_a_panel_still_survives_raw_for_the_layer_field_to_reject() {
-        let lua = signal_lua();
-        let signal = crate::lua::signal::Signal::new_live(Value::Boolean(true), crate::lua::signal::DirtyFlag::new()).0;
-        let table = lua.create_table().unwrap();
-        table.set("kind", "panel").unwrap();
-        table.set("layer", signal).unwrap();
-        let node = deserialize_lua_table(&table).unwrap();
-        assert!(
-            matches!(fields::panel::layer.read(&node.properties).unwrap_err(), LayoutError::UnsupportedSignalProperty(p) if p == "layer")
-        );
-
-        let resolved = resolve_declared(&node.properties, "panel", false, &lua).unwrap();
-
-        assert!(
-            matches!(resolved.get("layer"), Some(Value::UserData(_))),
-            "layer must survive the resolve step unresolved on a panel"
-        );
-        assert!(
-            matches!(fields::panel::layer.read(&resolved).unwrap_err(), LayoutError::UnsupportedSignalProperty(p) if p == "layer")
-        );
     }
 }

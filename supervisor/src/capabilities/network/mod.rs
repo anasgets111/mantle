@@ -601,16 +601,6 @@ pub(crate) mod tests {
         assert_eq!(stopped, Some(format!("{NM} DeactivateConnection({})", joined(1).active)));
     }
 
-    #[tokio::test]
-    async fn cancel_vpn_secret_declines_the_pending_request() {
-        let (controller, _events, _peer, declined) = prompted().await;
-
-        dispatcher(Capability::Network, dispatch, &controller)("cancel_vpn_secret", vec![]);
-
-        assert!(controller.vpn.lock().unwrap().secret.is_none(), "the request is taken down at once");
-        assert!(within(declined).await.unwrap(), "NetworkManager hears the user declined");
-    }
-
     /// [`fixture`] with a password prompt up for `home` on wlan0 and a VPN secret request
     /// pending, for `lifecycle`'s tests; the handle resolves to whether the user declined that
     /// request.

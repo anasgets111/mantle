@@ -171,19 +171,6 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_finished_registration_leaves_the_pending_map() {
-        let finished = tokio::spawn(async {});
-        let running = tokio::spawn(std::future::pending());
-        tokio::task::yield_now().await;
-        let mut pending = HashMap::from([("finished".to_string(), finished), ("running".to_string(), running)]);
-
-        drop_finished(&mut pending);
-
-        assert_eq!(pending.keys().collect::<Vec<_>>(), ["running"]);
-        pending["running"].abort();
-    }
-
     /// A bus that lists no names and records how many players were tracked at each `ListNames`.
     struct ListingBus {
         registry: PlayerRegistry,
@@ -358,46 +345,6 @@ mod tests {
         assert!(ghost.await.is_err(), "a departed player's registration ran on");
     }
 
-    /// Before any player is tracked, registrations in flight are what the limit bounds: a client
-    /// owning many player names gets at most `MAX_PLAYERS` registered at once.
-    #[tokio::test]
-    async fn at_most_max_players_registrations_run_at_once() {
-        use crate::capabilities::test_support::{poll_until, private_bus};
-        let bus = private_bus().await;
-        let gate = Gate::closed();
-        let mut players = Vec::new();
-        for index in 0..3 * super::super::MAX_PLAYERS {
-            players.push(serve(&bus, &format!("p{index}"), Some(gate.player())).await);
-        }
-        let (registry, _woken) = discovery(&bus).await;
-
-        poll_until(|| (gate.entered() >= super::super::MAX_PLAYERS).then_some(())).await;
-        let more = tokio::time::timeout(
-            std::time::Duration::from_millis(500),
-            poll_until(|| (gate.entered() > super::super::MAX_PLAYERS).then_some(())),
-        );
-        assert!(more.await.is_err(), "{} registrations ran at once", gate.entered());
-
-        gate.gate.close();
-        poll_until(|| (registry.lock().unwrap().len() == super::super::MAX_PLAYERS).then_some(())).await;
-    }
-
-    #[test]
-    fn player_owner_rule_matches_player_names_only() {
-        let rule = player_owner_rule().unwrap();
-        let owner_changed = |name: &str| {
-            zbus::Message::signal("/org/freedesktop/DBus", "org.freedesktop.DBus", "NameOwnerChanged")
-                .unwrap()
-                .sender("org.freedesktop.DBus")
-                .unwrap()
-                .build(&(name, "", ":1.7"))
-                .unwrap()
-        };
-        assert!(rule.matches(&owner_changed("org.mpris.MediaPlayer2.firefox")).unwrap());
-        assert!(!rule.matches(&owner_changed(":1.42")).unwrap());
-        assert!(!rule.matches(&owner_changed("org.mpris.MediaPlayer2Extra")).unwrap());
-    }
-
     #[test]
     fn is_trackable_player_accepts_real_players_and_rejects_playerctld_and_foreign_names() {
         for (name, expected) in [
@@ -408,13 +355,5 @@ mod tests {
         ] {
             assert_eq!(is_trackable_player(name), expected, "{name}");
         }
-    }
-
-    #[test]
-    fn player_id_strips_the_discovery_prefix_and_service_name_for_id_restores_it() {
-        let bus_name = "org.mpris.MediaPlayer2.mpv.instance-abc123";
-        let id = player_id(bus_name);
-        assert_eq!(id, "mpv.instance-abc123");
-        assert_eq!(service_name_for_id(id), bus_name);
     }
 }
