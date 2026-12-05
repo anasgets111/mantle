@@ -1,12 +1,10 @@
 //! Custom serde deserialization and hint extraction helpers for `a{sv}` `Notify` hints (ADR-0033).
 
-use serde::Deserialize;
 use serde::de::MapAccess;
-use zbus::zvariant::Type;
 
 use shared::state::notifications::Urgency;
 
-use crate::capabilities::{Dict, DictFields, Hint, truncate_utf8_bytes};
+use crate::capabilities::{DictFields, Hint, truncate_utf8_bytes};
 
 use super::icon::RawImageData;
 use super::{MAX_DESKTOP_ENTRY_BYTES, MAX_REPLY_PLACEHOLDER_BYTES};
@@ -38,8 +36,7 @@ pub(super) fn reply_placeholder_from_hint(value: Option<&str>) -> Option<String>
 /// A `zvariant::Value` holds an array as one `Value` per element, so an `ay` that reaches one
 /// costs 72 bytes for every pixel byte at a length the sender picks. Keys named here decode
 /// straight to their Rust type instead; keys not named here are skipped without allocating.
-#[derive(Default, Type)]
-#[zvariant(signature = "a{sv}")]
+#[derive(Default)]
 pub(super) struct Hints {
     pub(super) urgency: Option<u8>,
     pub(super) action_icons: Option<bool>,
@@ -59,15 +56,9 @@ pub(super) struct Hints {
     pub(super) image_path_deprecated: Option<String>,
 }
 
-/// Read as [`Dict`] rather than derived: serde's derive refuses a repeated key outright, and
-/// refusing is the one outcome a notification server cannot afford, since the sender sees a D-Bus
-/// error it ignores and the user simply never gets the notification.
-impl<'de> Deserialize<'de> for Hints {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Dict::deserialize(deserializer).map(|Dict(hints)| hints)
-    }
-}
-
+/// Read as [`Dict`](crate::capabilities::Dict) rather than derived: serde's derive refuses a
+/// repeated key outright, and refusing is the one outcome a notification server cannot afford,
+/// since the sender sees a D-Bus error it ignores and the user simply never gets the notification.
 impl DictFields for Hints {
     fn read<'de, A: MapAccess<'de>>(&mut self, key: &str, map: &mut A) -> Result<bool, A::Error> {
         match key {
@@ -100,6 +91,7 @@ mod tests {
 
     use super::super::icon;
     use super::*;
+    use crate::capabilities::Dict;
 
     /// A valid 1x1 RGBA `(iiibiiay)` image-data hint.
     fn one_pixel_image_data() -> zbus::zvariant::Value<'static> {
@@ -143,7 +135,7 @@ mod tests {
             ("image_path", Value::from("/b.png")),
         ]);
         let encoded = to_bytes(Context::new_dbus(LE, 0), &hints).expect("a{sv} encodes");
-        let (h, _): (Hints, _) = encoded.deserialize().expect("every hint decodes");
+        let (Dict(h), _): (Dict<Hints>, _) = encoded.deserialize().expect("every hint decodes");
         let flags = (h.urgency, h.action_icons, h.resident, h.transient, h.suppress_sound);
         assert_eq!(flags, (Some(2), Some(true), Some(true), Some(true), Some(true)));
         let text = [
@@ -179,7 +171,8 @@ mod tests {
         ]);
 
         let encoded = to_bytes(Context::new_dbus(LE, 0), &hints).expect("a{sv} encodes");
-        let (decoded, _): (Hints, _) = encoded.deserialize().expect("a malformed hint must not fail the whole dict");
+        let (Dict(decoded), _): (Dict<Hints>, _) =
+            encoded.deserialize().expect("a malformed hint must not fail the whole dict");
 
         assert_eq!(decoded.urgency, Some(2), "a well-typed hint beside a malformed one still decodes");
         assert_eq!(decoded.transient, None, "`u` where the spec says `b` drops that hint, not the notification");

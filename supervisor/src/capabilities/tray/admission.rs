@@ -76,19 +76,18 @@ pub(super) fn admit_waiting(connection: zbus::Connection, registry: ItemRegistry
                     }
                 }
             }
-            let need_adopt = {
+            {
                 let mut guard = registry.lock().expect("mutex poisoned");
                 if guard.items.len() < MAX_ITEMS && guard.adoption_deferred {
                     guard.adoption_deferred = false;
-                    true
                 } else if guard.items.len() < MAX_ITEMS && !guard.waiting.is_empty() {
                     continue;
                 } else {
                     guard.admitting = false;
                     return;
                 }
-            };
-            if need_adopt && let Ok(dbus_proxy) = zbus::fdo::DBusProxy::new(&connection).await {
+            }
+            if let Ok(dbus_proxy) = zbus::fdo::DBusProxy::new(&connection).await {
                 super::controller::adopt_existing_items(&connection, &dbus_proxy, &registry, &events).await;
             }
         }

@@ -9,7 +9,7 @@ use shared::{debug, info};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::wl_registry;
-use wayland_client::protocol::wl_seat::{self, WlSeat};
+use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::{Connection, Dispatch, QueueHandle};
 use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notification_v1::{self, ExtIdleNotificationV1};
 use wayland_protocols::ext::idle_notify::v1::client::ext_idle_notifier_v1::ExtIdleNotifierV1;
@@ -151,34 +151,13 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandThreadStat
     }
 }
 
-/// Bind `wl_seat` only to name `get_idle_notification`; never create pointer/keyboard/touch
-/// objects, so seat events are dropped.
-impl Dispatch<WlSeat, ()> for WaylandThreadState {
-    fn event(
-        _state: &mut Self,
-        _proxy: &WlSeat,
-        _event: wl_seat::Event,
-        _data: &(),
-        _conn: &Connection,
-        _qhandle: &QueueHandle<Self>,
-    ) {
-    }
-}
+// Bind `wl_seat` only to name `get_idle_notification`; never create pointer/keyboard/touch
+// objects, so seat events are dropped.
+wayland_client::delegate_noop!(WaylandThreadState: ignore WlSeat);
 
-/// `ext_idle_notifier_v1` has no `<event>` in its XML, so this cannot fire. It remains because
-/// `Dispatch` is required for every created proxy type.
-impl Dispatch<ExtIdleNotifierV1, ()> for WaylandThreadState {
-    fn event(
-        _state: &mut Self,
-        _proxy: &ExtIdleNotifierV1,
-        _event: wayland_protocols::ext::idle_notify::v1::client::ext_idle_notifier_v1::Event,
-        _data: &(),
-        _conn: &Connection,
-        _qhandle: &QueueHandle<Self>,
-    ) {
-        unreachable!("ext_idle_notifier_v1 (version 1) has no events to dispatch")
-    }
-}
+// `ext_idle_notifier_v1` has no `<event>` in its XML, so its arm cannot fire; `Dispatch` is
+// required for every created proxy type.
+wayland_client::delegate_noop!(WaylandThreadState: ExtIdleNotifierV1);
 
 /// Forwards `idled`/`resumed` with the listener's creation `Duration` from proxy user-data (set by
 /// [`super::IdleController::register_threshold`]). A dropped receiver is not logged.

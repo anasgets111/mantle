@@ -115,23 +115,19 @@ pub fn sample_temp_cores(inputs: &mut Vec<PathBuf>, hwmon_root: &Path) -> Vec<i6
     read_temp_cores(inputs)
 }
 
-/// [`read_temp_gpu`], resolving again when the input is unknown or unreadable.
+/// `temp_gpu` from its resolved input, resolving again when the input is unknown or unreadable;
+/// `None` without a readable one (ADR-0035).
 pub fn sample_temp_gpu(input: &mut Option<PathBuf>, hwmon_root: &Path) -> Option<i64> {
-    if let Some(temp) = read_temp_gpu(input.as_deref()) {
+    if let Some(temp) = input.as_deref().and_then(read_celsius) {
         return Some(temp);
     }
     *input = resolve_gpu_input(hwmon_root);
-    read_temp_gpu(input.as_deref())
+    input.as_deref().and_then(read_celsius)
 }
 
 /// `temp_gpu`'s input (ADR-0035); [`sample_temp_gpu`] resolves it again after a failed read.
 pub fn resolve_gpu_input(hwmon_root: &Path) -> Option<PathBuf> {
     resolve_chip(hwmon_root, GPU_TEMP_PREFERENCE).and_then(|chip_dir| primary_input(&chip_dir))
-}
-
-/// `temp_gpu` from its resolved input; `None` without a readable one (ADR-0035).
-pub fn read_temp_gpu(input: Option<&Path>) -> Option<i64> {
-    input.and_then(read_celsius)
 }
 
 #[cfg(test)]

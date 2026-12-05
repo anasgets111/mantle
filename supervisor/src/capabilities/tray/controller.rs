@@ -258,6 +258,10 @@ fn is_item_bus_name(name: &str) -> bool {
 const ADOPTION_OBJECT_PATHS: [&str; 3] =
     [DEFAULT_ITEM_OBJECT_PATH, "/StatusNotifierItem/1", "/org/chromium/StatusNotifierItem/1"];
 
+fn adoption_path(candidate: &str) -> OwnedObjectPath {
+    OwnedObjectPath::try_from(candidate).expect("ADOPTION_OBJECT_PATHS are object paths")
+}
+
 /// Registers tray items already on the bus when this host starts (ADR-0073). The spec expects
 /// clients to re-register after `StatusNotifierHostRegistered`, but Slack does not; without this
 /// bus scan, restarting the shell lost Slack until Slack restarted.
@@ -296,23 +300,15 @@ pub(super) async fn adopt_existing_items(
             };
             {
                 let guard = registry.lock().expect("mutex poisoned");
-                if ADOPTION_OBJECT_PATHS.iter().any(|candidate| {
-                    OwnedObjectPath::try_from(*candidate)
-                        .is_ok_and(|path| guard.items.contains_key(&(resolved.unique_name.clone(), path)))
+                if ADOPTION_OBJECT_PATHS.iter().any(|&candidate| {
+                    guard.items.contains_key(&(resolved.unique_name.clone(), adoption_path(candidate)))
                 }) {
                     return;
                 }
             }
             let mut refusals = Vec::new();
             for candidate in ADOPTION_OBJECT_PATHS {
-                let object_path = match OwnedObjectPath::try_from(candidate) {
-                    Ok(path) => path,
-                    Err(err) => {
-                        debug!(2; "{candidate} is not an object path: {err}");
-                        continue;
-                    }
-                };
-                let attempt = ResolvedRegistration { object_path, ..resolved.clone() };
+                let attempt = ResolvedRegistration { object_path: adoption_path(candidate), ..resolved.clone() };
                 match register_item(&connection, &registry, &events, attempt, false).await {
                     RegisterOutcome::Registered => {
                         debug!("adopted {name} at {candidate}, registered before this host started");

@@ -194,10 +194,7 @@ impl ScreenSaver {
 
     async fn un_inhibit(&self, cookie: u32, #[zbus(header)] header: Header<'_>) -> zbus::fdo::Result<()> {
         let peer = sender_peer(&header, "UnInhibit")?;
-        if !self.controller.bus_release(BusInhibit::ScreenSaver, cookie, &peer, None).await {
-            return Err(zbus::fdo::Error::Failed(format!("no inhibitor holds cookie {cookie}")));
-        }
-        Ok(())
+        self.controller.bus_release(BusInhibit::ScreenSaver, cookie, &peer, None).await
     }
 }
 
@@ -229,10 +226,7 @@ impl PowerManagementInhibit {
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) -> zbus::fdo::Result<()> {
         let peer = sender_peer(&header, "UnInhibit")?;
-        if !self.controller.bus_release(BusInhibit::PowerManagement, cookie, &peer, Some(&emitter)).await {
-            return Err(zbus::fdo::Error::Failed(format!("no inhibitor holds cookie {cookie}")));
-        }
-        Ok(())
+        self.controller.bus_release(BusInhibit::PowerManagement, cookie, &peer, Some(&emitter)).await
     }
 
     async fn has_inhibit(&self) -> bool {

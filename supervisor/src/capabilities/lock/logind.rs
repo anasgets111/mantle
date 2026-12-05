@@ -20,6 +20,7 @@ use futures_util::StreamExt;
 use shared::{error, warn};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
+use crate::capabilities::bind;
 use crate::capabilities::idle::inhibit::Login1ManagerProxy;
 
 /// `default_path` is logind's `session/auto`, the caller's own session; `SessionBridge` overrides it.
@@ -88,16 +89,10 @@ impl SessionBridge {
                 return Self { hints: None };
             }
         };
-        let session = match Login1SessionProxy::builder(&connection).path(path.clone()) {
-            Ok(builder) => match builder.build().await {
-                Ok(session) => session,
-                Err(err) => {
-                    warn!("failed to bind the logind session at {path}; lock-session will not reach us: {err}");
-                    return Self { hints: None };
-                }
-            },
+        let session = match bind::<Login1SessionProxy>(&connection, path.clone()).await {
+            Ok(session) => session,
             Err(err) => {
-                warn!("logind handed back an unusable session path {path}: {err}");
+                warn!("failed to bind the logind session at {path}; lock-session will not reach us: {err}");
                 return Self { hints: None };
             }
         };

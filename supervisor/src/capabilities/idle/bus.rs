@@ -93,19 +93,19 @@ impl IdleController {
         Ok(cookie)
     }
 
-    /// Session-bus `UnInhibit`; false for a cookie nothing holds or held by another `peer`.
+    /// Session-bus `UnInhibit`; refused for a cookie nothing holds or held by another `peer`.
     pub(crate) async fn bus_release(
         &self,
         kind: BusInhibit,
         cookie: u32,
         peer: &str,
         emitter: Option<&SignalEmitter<'_>>,
-    ) -> bool {
-        let live = self.drop_bus_holds(kind, emitter, |s| apply_bus_release(s, cookie, peer)).await;
-        if let Some(live) = live {
-            debug!("{}.UnInhibit(cookie {cookie}); {live} hold(s) still live", self.bus_target(kind).1);
-        }
-        live.is_some()
+    ) -> zbus::fdo::Result<()> {
+        let Some(live) = self.drop_bus_holds(kind, emitter, |s| apply_bus_release(s, cookie, peer)).await else {
+            return Err(zbus::fdo::Error::Failed(format!("no inhibitor holds cookie {cookie}")));
+        };
+        debug!("{}.UnInhibit(cookie {cookie}); {live} hold(s) still live", self.bus_target(kind).1);
+        Ok(())
     }
 
     async fn drop_bus_holds(
@@ -394,7 +394,7 @@ mod tests {
         assert_eq!(within(pushed.recv()).await, Some(held.clone()));
         assert_eq!(controller.snapshot(), held);
 
-        assert!(controller.bus_release(ScreenSaver, cookie.expect("a cookie"), ":1.1", None).await);
+        controller.bus_release(ScreenSaver, cookie.expect("a cookie"), ":1.1", None).await.expect("a held cookie");
         assert_eq!(within(pushed.recv()).await, Some(IdleState::default()));
         assert_eq!(controller.snapshot(), IdleState::default());
     }

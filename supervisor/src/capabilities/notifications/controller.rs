@@ -28,8 +28,8 @@ use super::{
     MAX_APP_NAME_BYTES, MAX_SUMMARY_BYTES, NOTIFICATIONS_BUS_NAME, NOTIFICATIONS_CAPABILITIES,
     NOTIFICATIONS_OBJECT_PATH, Notification, NotificationsState, Urgency,
 };
-use crate::capabilities::epoch_seconds;
 use crate::capabilities::truncate_utf8_bytes;
+use crate::capabilities::{Dict, epoch_seconds};
 
 struct NotificationsQueueState {
     queue: VecDeque<Notification>,
@@ -80,12 +80,6 @@ enum CloseReason {
     Dismissed = 2,
     ClosedByMethod = 3,
     Evicted = 4,
-}
-
-impl From<CloseReason> for u32 {
-    fn from(reason: CloseReason) -> Self {
-        reason as u32
-    }
 }
 
 // `NotificationsController` is both the exported `org.freedesktop.Notifications` object and the
@@ -170,7 +164,7 @@ impl NotificationsController {
 
     async fn emit_notification_closed(&self, id: u32, reason: CloseReason) {
         if let Some(emitter) = self.emitter() {
-            let _ = Self::notification_closed(&emitter, id, reason.into()).await;
+            let _ = Self::notification_closed(&emitter, id, reason as u32).await;
         }
     }
 
@@ -459,9 +453,10 @@ impl NotificationsController {
         summary: String,
         body: String,
         actions: Vec<String>,
-        hints: Hints,
+        hints: Dict<Hints>,
         expire_timeout: i32,
     ) -> u32 {
+        let Dict(hints) = hints;
         let app_name = truncate_utf8_bytes(&app_name, MAX_APP_NAME_BYTES);
         let summary = truncate_utf8_bytes(&summary, MAX_SUMMARY_BYTES);
         let body_spans = sanitize_body(&body, &self.trusted_roots);
@@ -721,7 +716,7 @@ mod tests {
                 app.into(),
                 String::new(),
                 vec![],
-                Hints::default(),
+                Dict(Hints::default()),
                 0,
             )
         };
@@ -749,7 +744,7 @@ mod tests {
                 "s".into(),
                 String::new(),
                 vec![],
-                Hints::default(),
+                Dict(Hints::default()),
                 600_000,
             )
         };
@@ -793,7 +788,16 @@ mod tests {
         let controller = &controller;
         let notify = |actions: &[&str]| {
             let actions = actions.iter().map(|a| a.to_string()).collect();
-            controller.notify("app".into(), 0, String::new(), "s".into(), String::new(), actions, Hints::default(), 0)
+            controller.notify(
+                "app".into(),
+                0,
+                String::new(),
+                "s".into(),
+                String::new(),
+                actions,
+                Dict(Hints::default()),
+                0,
+            )
         };
         let (plain, button, replyable) =
             (notify(&[]).await, notify(&["open", "Open"]).await, notify(&["inline-reply", "Reply"]).await);
@@ -976,7 +980,7 @@ mod tests {
         for (positional, expected) in [("firefox", "firefox"), ("", "other")] {
             let hints = Hints { image_path: Some("other".into()), ..Hints::default() };
             controller
-                .notify("app".into(), 0, positional.into(), expected.into(), String::new(), vec![], hints, 0)
+                .notify("app".into(), 0, positional.into(), expected.into(), String::new(), vec![], Dict(hints), 0)
                 .await;
             let icon =
                 controller.snapshot().feed.iter().find(|n| n.summary == expected).and_then(|n| n.app_icon.clone());
@@ -1000,7 +1004,7 @@ mod tests {
         controller.set_app_muted("vesktop".into(), true);
         let notify = move |app_name: &str, desktop_entry: Option<&'static str>| {
             let hints = Hints { desktop_entry: desktop_entry.map(str::to_string), ..Hints::default() };
-            controller.notify(app_name.into(), 0, String::new(), "s".into(), String::new(), vec![], hints, -1)
+            controller.notify(app_name.into(), 0, String::new(), "s".into(), String::new(), vec![], Dict(hints), -1)
         };
 
         notify("Vesktop", Some("vesktop")).await;
@@ -1035,7 +1039,7 @@ mod tests {
         let notify = |urgency: u8, sound_name: Option<&str>| {
             let hints =
                 Hints { urgency: Some(urgency), sound_name: sound_name.map(str::to_string), ..Hints::default() };
-            controller.notify("app".into(), 0, String::new(), "s".into(), String::new(), vec![], hints, -1)
+            controller.notify("app".into(), 0, String::new(), "s".into(), String::new(), vec![], Dict(hints), -1)
         };
 
         send("set_sound", vec![json!("normal"), json!(sound.to_str().unwrap())]);
@@ -1112,7 +1116,7 @@ mod tests {
 
         let body = format!(r#"hi <img src="{}"/> <img src="/etc/passwd"/>"#, trusted_file.display());
         let hints = Hints { image_path: Some(format!("file://{}", trusted_file.display())), ..Hints::default() };
-        controller.notify("app".into(), 0, String::new(), "s".into(), body, vec![], hints, 0).await;
+        controller.notify("app".into(), 0, String::new(), "s".into(), body, vec![], Dict(hints), 0).await;
         let first = &controller.snapshot().feed[0];
         assert_eq!(first.image_path.as_deref(), Some(canonical.as_str()));
         let images: Vec<_> =
