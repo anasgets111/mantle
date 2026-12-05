@@ -79,41 +79,13 @@ pub(super) trait MprisPlaylists {
     ) -> zbus::Result<Vec<(OwnedObjectPath, String, String)>>;
 }
 
-pub(super) async fn bind_root(connection: &zbus::Connection, bus_name: &str) -> zbus::Result<MprisRootProxy<'static>> {
-    MprisRootProxy::builder(connection)
-        .destination(bus_name.to_string())?
-        .cache_properties(CacheProperties::No)
-        .build()
-        .await
-}
-
-pub(super) async fn bind_player(
-    connection: &zbus::Connection,
-    bus_name: &str,
-) -> zbus::Result<MprisPlayerProxy<'static>> {
-    MprisPlayerProxy::builder(connection)
-        .destination(bus_name.to_string())?
-        .cache_properties(CacheProperties::No)
-        .build()
-        .await
-}
-
-pub(super) async fn bind_track_list(
-    connection: &zbus::Connection,
-    bus_name: &str,
-) -> zbus::Result<MprisTrackListProxy<'static>> {
-    MprisTrackListProxy::builder(connection)
-        .destination(bus_name.to_string())?
-        .cache_properties(CacheProperties::No)
-        .build()
-        .await
-}
-
-pub(super) async fn bind_playlists(
-    connection: &zbus::Connection,
-    bus_name: &str,
-) -> zbus::Result<MprisPlaylistsProxy<'static>> {
-    MprisPlaylistsProxy::builder(connection)
+/// Binds one MPRIS interface of the player at `bus_name`, uncached: properties are read through
+/// `capabilities::get_all` and `get_property` instead.
+pub(super) async fn bind_mpris<T>(connection: &zbus::Connection, bus_name: &str) -> zbus::Result<T>
+where
+    T: zbus::proxy::Defaults + From<zbus::Proxy<'static>>,
+{
+    zbus::proxy::Builder::new(connection)
         .destination(bus_name.to_string())?
         .cache_properties(CacheProperties::No)
         .build()

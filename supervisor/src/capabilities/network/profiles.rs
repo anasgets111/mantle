@@ -92,7 +92,7 @@ pub(super) struct SavedProfile {
 impl NetworkController {
     /// Saved Wi-Fi profiles for `ssid`, with settings and the caller's log context.
     pub(super) async fn saved_profiles_for_ssid(&self, ssid: &[u8], context: &str) -> Vec<SavedProfile> {
-        let mut profiles = self.wifi_profiles(&format!("{context}({ssid:?})")).await;
+        let mut profiles = self.list_all_profiles(&format!("{context}({ssid:?})")).await;
         profiles.retain(|profile| profile_ssid(&profile.settings).is_some_and(|bytes| bytes == ssid));
         profiles
     }
@@ -129,13 +129,6 @@ impl NetworkController {
             }
         };
         self.read_profiles(paths, context).await
-    }
-
-    /// Every saved Wi-Fi profile. Unreadable profiles are logged under `context` and skipped.
-    async fn wifi_profiles(&self, context: &str) -> Vec<SavedProfile> {
-        let mut profiles = self.list_all_profiles(context).await;
-        profiles.retain(|profile| profile_ssid(&profile.settings).is_some());
-        profiles
     }
 
     /// Binds and reads each profile at `paths`. Unreadable profiles are logged under `context` and

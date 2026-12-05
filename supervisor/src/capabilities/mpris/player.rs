@@ -20,10 +20,7 @@ use super::changes::{Changes, Drain, Props, drain};
 use super::collections::{TrackListState, collections_forwarder, property, read_playlists, read_track_list};
 use super::metadata::{TrackIdentity, parse_metadata, resolve_album_art_path};
 use super::position::{publish_seeked_position, resolve_position};
-use super::proxies::{
-    MprisPlayerProxy, MprisPlaylistsProxy, MprisRootProxy, MprisTrackListProxy, bind_player, bind_playlists, bind_root,
-    bind_track_list,
-};
+use super::proxies::{MprisPlayerProxy, MprisPlaylistsProxy, MprisRootProxy, MprisTrackListProxy, bind_mpris};
 use super::watcher::player_id;
 use super::{MAX_METADATA_TEXT_BYTES, MAX_PLAYERS};
 use tokio::sync::mpsc::UnboundedSender;
@@ -284,22 +281,22 @@ pub(super) async fn register_player(
         warn_first!(message, "{message}");
         return;
     }
-    let player = match bind_player(connection, &bus_name).await {
+    let player = match bind_mpris::<MprisPlayerProxy>(connection, &bus_name).await {
         Ok(player) => player,
         Err(err) => {
             debug!("failed to bind Player for {bus_name}: {err}");
             return;
         }
     };
-    let root = match bind_root(connection, &bus_name).await {
+    let root = match bind_mpris::<MprisRootProxy>(connection, &bus_name).await {
         Ok(root) => root,
         Err(err) => {
             debug!("failed to bind MediaPlayer2 for {bus_name}: {err}");
             return;
         }
     };
-    let track_list = bind_track_list(connection, &bus_name).await.ok();
-    let playlists = bind_playlists(connection, &bus_name).await.ok();
+    let track_list = bind_mpris::<MprisTrackListProxy>(connection, &bus_name).await.ok();
+    let playlists = bind_mpris::<MprisPlaylistsProxy>(connection, &bus_name).await.ok();
     match get_property(player.inner(), "CanControl").await {
         Ok(Some(true)) => {}
         Ok(Some(false)) => {
@@ -563,7 +560,7 @@ mod identity_tests {
     #[tokio::test]
     async fn a_failed_identity_property_read_uses_the_previous_state() {
         let (connection, _peer) = p2p_pair_serving(|builder| builder.serve_at("/org/mpris/MediaPlayer2", Root)).await;
-        let root = bind_root(&connection, "org.mpris.MediaPlayer2.test").await.unwrap();
+        let root = bind_mpris::<MprisRootProxy>(&connection, "org.mpris.MediaPlayer2.test").await.unwrap();
         let read = get_property::<String>(root.inner(), "Identity").await;
         assert!(read.is_err(), "fixture must return a D-Bus error");
 
@@ -571,7 +568,7 @@ mod identity_tests {
         assert_eq!(resolved_player_identity(read.ok().flatten(), Some(&previous), "test"), "Player name");
 
         // No Player interface: a failed Metadata read moves the whole previous track across.
-        let player = bind_player(&connection, "org.mpris.MediaPlayer2.test").await.unwrap();
+        let player = bind_mpris::<MprisPlayerProxy>(&connection, "org.mpris.MediaPlayer2.test").await.unwrap();
         let state = PlayerState {
             id: "test".into(),
             title: "Song".into(),
@@ -786,8 +783,8 @@ mod resync_tests {
     #[tokio::test]
     async fn every_concurrent_read_lands_in_its_own_field() {
         let (connection, _peer, _) = serve().await;
-        let player = bind_player(&connection, NAME).await.unwrap();
-        let root = bind_root(&connection, NAME).await.unwrap();
+        let player = bind_mpris::<MprisPlayerProxy>(&connection, NAME).await.unwrap();
+        let root = bind_mpris::<MprisRootProxy>(&connection, NAME).await.unwrap();
         // The flags the fixture answers `false` start `true`, so one left unread shows.
         let flags = PlayerState { can_go_previous: true, can_play: true, can_raise: true, ..PlayerState::default() };
         let previous = Previous { state: flags, ..Previous::default() };
@@ -949,8 +946,12 @@ pub(super) mod ordering_tests {
     /// with nobody answering is enough.
     pub(in super::super) async fn entry(connection: &zbus::Connection, id: &str, registered: u64) -> PlayerEntry {
         PlayerEntry {
-            player: bind_player(connection, "org.mpris.MediaPlayer2.probe").await.expect("binding makes no call"),
-            root: bind_root(connection, "org.mpris.MediaPlayer2.probe").await.expect("binding makes no call"),
+            player: bind_mpris::<MprisPlayerProxy>(connection, "org.mpris.MediaPlayer2.probe")
+                .await
+                .expect("binding makes no call"),
+            root: bind_mpris::<MprisRootProxy>(connection, "org.mpris.MediaPlayer2.probe")
+                .await
+                .expect("binding makes no call"),
             track_list: None,
             playlists: None,
             last_known: PlayerState { id: id.to_string(), ..PlayerState::default() },
