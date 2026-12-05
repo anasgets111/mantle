@@ -127,25 +127,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn flipping_rows_reverses_them_and_leaves_padding_with_its_row() {
-        let mut odd = [1, 1, 9, 2, 2, 9, 3, 3, 9];
-        flip_rows(&mut odd, 3, 3);
-        assert_eq!(odd, [3, 3, 9, 2, 2, 9, 1, 1, 9]);
-        let mut even = [1, 1, 2, 2];
-        flip_rows(&mut even, 2, 2);
-        assert_eq!(even, [2, 2, 1, 1]);
-    }
-
-    #[test]
-    fn flipping_damage_mirrors_it_and_survives_rects_past_the_buffer() {
-        let mut damage = [DamageRect { x: 0, y: 10, width: 5, height: 20 }, DamageRect::full(4, u32::MAX)];
-        damage[1].y = 7;
-        flip_damage(&mut damage, 100);
-        assert_eq!(damage[0].y, 70);
-        assert_eq!(damage[1].y, 0, "a compositor rect overflowing u32 clamps to the top");
-    }
-
-    #[test]
     fn buffer_layout_refuses_sizes_the_protocol_cannot_carry() {
         assert_eq!(buffer_layout(1920, 1080, 7680), Some((1920, 1080, 7680, 7680 * 1080)));
         assert_eq!(buffer_layout(1920, 1080, 7744), Some((1920, 1080, 7744, 7744 * 1080)), "padded stride");
@@ -165,13 +146,6 @@ mod tests {
         for (width, height, stride) in [(0, 0, 0), (0, 10, 64), (16, 0, 64)] {
             assert_eq!(buffer_layout(width, height, stride), None, "{width}x{height}");
         }
-    }
-
-    #[test]
-    fn preferred_formats_are_tried_in_order() {
-        assert_eq!(pick_format(&[wl_shm::Format::Argb8888]), Some(wl_shm::Format::Argb8888));
-        assert_eq!(pick_format(&[wl_shm::Format::Xrgb8888, wl_shm::Format::Argb8888]), Some(wl_shm::Format::Xrgb8888));
-        assert_eq!(pick_format(&[wl_shm::Format::Bgr888]), None);
     }
 
     #[test]

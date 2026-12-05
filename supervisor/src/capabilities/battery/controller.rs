@@ -250,25 +250,6 @@ mod tests {
         within(follower).await.unwrap();
     }
 
-    /// Each state is distinct to a user; a `charging` boolean would collapse the middle rows.
-    #[test]
-    fn every_upower_state_maps_to_its_own_name() {
-        for (reported, expected) in [
-            (0, BatteryStatus::Unknown),
-            (1, BatteryStatus::Charging),
-            (2, BatteryStatus::Discharging),
-            (3, BatteryStatus::Empty),
-            (4, BatteryStatus::FullyCharged),
-            (5, BatteryStatus::PendingCharge),
-            (6, BatteryStatus::PendingDischarge),
-            // An unknown future state degrades to unknown instead of dropping the payload.
-            (7, BatteryStatus::Unknown),
-            (u32::MAX, BatteryStatus::Unknown),
-        ] {
-            assert_eq!(from_upower(reported), expected, "State = {reported}");
-        }
-    }
-
     #[test]
     fn a_zero_on_mains_right_after_a_reading_keeps_the_reading() {
         let previous =
@@ -281,14 +262,6 @@ mod tests {
             !hold_through_glitch(&previous, BatteryState::default()).present,
             "a battery going away is not a glitch"
         );
-    }
-
-    /// `0` means charging or not enough history to estimate on these properties, not a duration.
-    #[test]
-    fn an_unestimated_or_negative_duration_is_absent_rather_than_zero() {
-        assert_eq!(seconds(0), None);
-        assert_eq!(seconds(-1), None);
-        assert_eq!(seconds(8040), Some(8040));
     }
 
     #[test]

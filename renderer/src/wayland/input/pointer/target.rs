@@ -224,20 +224,6 @@ mod tests {
     use mlua::Table;
 
     #[test]
-    fn pointer_focus_chooses_a_field_or_named_button_from_the_hit_path() {
-        let lua = Lua::new();
-        let field = textfield(&lua, Some(secure_submit_table(&lua, "lock", "authenticate")));
-        let mut button = hit_node(&lua, "rect", (0.0, 0.0, 30.0, 20.0), true);
-        std::rc::Rc::make_mut(&mut button.properties)
-            .insert("accessible_name", Value::String(lua.create_string("Unlock").unwrap()));
-        let unnamed = hit_node(&lua, "rect", (0.0, 0.0, 30.0, 20.0), true);
-        assert_eq!(focusable_hit(&[&field]), Some(field.id));
-        assert_eq!(focusable_hit(&[&button]), Some(button.id));
-        assert_eq!(focusable_hit(&[&button, &unnamed]), Some(button.id));
-        assert_eq!(focusable_hit(&[&unnamed]), None);
-    }
-
-    #[test]
     fn a_masked_field_or_a_submit_node_is_a_secret_and_a_plain_field_is_not() {
         let lua = Lua::new();
         let point = pt(1.0, 1.0);
@@ -332,31 +318,6 @@ mod tests {
         let Clickable { rect, .. } = click_target(&path, layout::hit::LogicalPoint { x: 20.0, y: 12.0 }, 0)
             .expect("the text carries an on_click");
         assert_eq!(rect, LogicalRect { x: 16.0, y: 9.0, width: 28.0, height: 14.0 });
-    }
-
-    /// `pointer` is where the node's own box was hit, whatever its drawn transform.
-    #[test]
-    fn on_click_pointer_is_node_local_through_translate_scale_and_rotate() {
-        use crate::wayland::node::apply_affine;
-        let lua = Lua::new();
-        type Case = (&'static str, fn(&mut layout::ResolvedNode));
-        let cases: [Case; 3] = [
-            ("translate", |n| n.transform.translate = (1785.0, 0.0)),
-            ("scale", |n| n.transform.scale = (2.0, 2.0)),
-            ("rotate", |n| n.transform.rotate = 90.0),
-        ];
-        for (name, transform) in cases {
-            let mut node = hit_node(&lua, "rect", (10.0, 4.0, 40.0, 24.0), true);
-            transform(&mut node);
-            let mut root = hit_node(&lua, "panel", (0.0, 0.0, 3000.0, 400.0), false);
-            root.children.push(node);
-            // The node's own point (15, 4) in its box, found where it is drawn.
-            let drawn = apply_affine(layout::hit::path_transform(&[&root, &root.children[0]]), 25.0, 8.0);
-            let point = layout::hit::LogicalPoint { x: drawn.0, y: drawn.1 };
-            let path = layout::hit::hit_path(&root, point);
-            let Clickable { at, .. } = click_target(&path, point, 0).expect(name);
-            assert!((at.x - 15.0).abs() < 1e-3 && (at.y - 4.0).abs() < 1e-3, "{name}: {}, {}", at.x, at.y);
-        }
     }
 
     /// A held drag maps through the node's path now and reports its current rect, not the

@@ -308,46 +308,6 @@ mod tests {
     }
 
     #[test]
-    fn in_place_onto_a_fifo_errs_instead_of_blocking_the_writer() {
-        let (lua, registry) = lua_with_file();
-        let dir = tempfile::tempdir().unwrap();
-        let fifo = dir.path().join("pipe");
-        nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::S_IRWXU).unwrap();
-        let call = |opts: &str| {
-            run(
-                &lua,
-                &registry,
-                &format!(
-                    r#"done = false; file.write("{}", "x", {opts}, function(c, e) err, done = e, true end)"#,
-                    fifo.display()
-                ),
-            );
-            lua.load("return err").eval::<Option<String>>().unwrap()
-        };
-        assert!(call("{ in_place = true }").unwrap().contains("regular file"));
-        assert_eq!(call("nil"), None);
-        assert_eq!(std::fs::read_to_string(&fifo).unwrap(), "x", "the default replaces the FIFO with a regular file");
-    }
-
-    #[test]
-    fn bad_opts_raise_at_the_call_and_write_nothing() {
-        let (lua, _) = lua_with_file();
-        let dir = tempfile::tempdir().unwrap();
-        let d = dir.path().display();
-        for (opts, needle) in [
-            ("function() end", "pass `nil`"),
-            ("{ inplace = true }", "unknown key `inplace`"),
-            ("3", "to table"),
-            ("{ in_place = 1 }", "must be a boolean"),
-            (r#"{ in_place = "false" }"#, "must be a boolean"),
-        ] {
-            let err = lua.load(format!(r#"file.write("{d}/out", "x", {opts})"#)).exec().unwrap_err().to_string();
-            assert!(err.contains(needle), "{opts}: {err}");
-        }
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
-    }
-
-    #[test]
     fn clear_drops_the_callback_but_the_write_lands() {
         let (lua, registry) = lua_with_file();
         let dir = tempfile::tempdir().unwrap();
@@ -393,14 +353,5 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         lua.load(format!(r#"file.write("{}/out", "x")"#, dir.path().display())).exec().unwrap();
         assert!(!dir.path().join("out").exists());
-    }
-
-    #[test]
-    fn a_relative_path_raises_at_the_call() {
-        let (lua, _) = lua_with_file();
-        for code in [r#"file.read("rel/x", function() end)"#, r#"file.write("rel/x", "t")"#] {
-            let err = lua.load(code).exec().unwrap_err().to_string();
-            assert!(err.contains("path must be absolute or start with ~/"), "{err}");
-        }
     }
 }

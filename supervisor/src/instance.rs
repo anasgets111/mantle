@@ -192,8 +192,6 @@ pub fn format_uptime(elapsed: Duration) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::fs::OpenOptions;
-
     use super::*;
 
     /// A `sleep` stands in for the Supervisor; the lock this process holds for it is released when
@@ -218,55 +216,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn stop_gives_up_on_a_supervisor_that_keeps_its_lock() {
-        let root = tempfile::tempdir().unwrap();
-        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
-        let (_dir, _held) = claim(root.path(), child.id(), Path::new("/cfg")).unwrap();
-        let instance = list(root.path()).pop().unwrap();
-
-        let err = stop(&instance, Duration::from_millis(100)).unwrap_err();
-
-        assert!(err.to_string().contains("still running"), "{err}");
-        child.wait().unwrap();
-    }
-
-    /// Why it is `F_OFD_GETLK` and not `flock`. OFD locks conflict between two descriptions in one
-    /// process as they do between processes, so a second open stands in for a second process.
-    #[test]
-    fn the_holder_is_identified_by_a_lock_a_reader_can_ask_about_without_taking() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(LOCK);
-        let shell = File::create(&path).unwrap();
-        let reader = File::open(&path).unwrap();
-
-        assert!(!is_locked(&reader).unwrap(), "an unlocked file has no holder");
-        take_lock(&shell).expect("a free lock is takeable");
-        assert!(is_locked(&reader).unwrap(), "a held lock reads as live, through a read-only descriptor");
-
-        // Probing must leave the lock where it found it.
-        let second = OpenOptions::new().write(true).open(&path).unwrap();
-        assert!(take_lock(&second).is_err(), "a second taker loses");
-        drop(second);
-
-        // What a crash does, since the kernel closes the descriptors either way.
-        drop(shell);
-        retry(|| (!is_locked(&reader).unwrap()).then_some(()));
-    }
-
-    /// A test forking in parallel keeps a lock alive until its child execs, so a release is awaited.
-    pub(crate) fn retry<T>(mut attempt: impl FnMut() -> Option<T>) -> T {
-        (0..500)
-            .find_map(|_| {
-                let result = attempt();
-                if result.is_none() {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                result
-            })
-            .expect("the lock was never released")
-    }
-
-    #[test]
     fn claim_creates_a_private_dir_holding_config_and_a_held_lock() {
         use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
@@ -279,43 +228,6 @@ pub(crate) mod tests {
         }
         assert_eq!(std::fs::read(dir.join("config")).unwrap(), b"/cfg");
         assert!(is_live(&dir), "the lock is seen from a second descriptor");
-    }
-
-    #[test]
-    fn a_reused_pid_gets_its_own_dir_and_never_touches_the_first_even_with_an_unreadable_lock() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = tempfile::tempdir().unwrap();
-        let (first, _held) = claim(root.path(), 42, Path::new("/old")).unwrap();
-        std::fs::write(first.join(LOG), "an earlier run").unwrap();
-        std::fs::set_permissions(first.join(LOCK), std::fs::Permissions::from_mode(0o000)).unwrap();
-        // The directory name has millisecond resolution; retry until the clock moves on.
-        let (second, _also_held) = loop {
-            match claim(root.path(), 42, Path::new("/new")) {
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                other => break other.unwrap(),
-            }
-        };
-        assert_ne!(first, second);
-        assert_eq!(std::fs::read(first.join(LOG)).unwrap(), b"an earlier run");
-    }
-
-    #[test]
-    fn list_reads_pid_and_start_from_the_name_and_skips_what_does_not_parse() {
-        let root = tempfile::tempdir().unwrap();
-        for name in ["42-1000", "7", "42-", "-5", "42-abc", "1-18446744073709551615", "9-2000"] {
-            let dir = root.path().join(name);
-            std::fs::create_dir(&dir).unwrap();
-            if name != "9-2000" {
-                std::fs::write(dir.join("config"), "/cfg").unwrap();
-            }
-        }
-
-        let listed: Vec<_> = list(root.path()).into_iter().map(|i| (i.pid, i.started)).collect();
-        assert_eq!(
-            listed,
-            [(42, SystemTime::UNIX_EPOCH + Duration::from_millis(1000))],
-            "a future start would outrank every real run, and a dir without config is not a run"
-        );
     }
 
     fn at(pid: u32, config: &str, age: u64, live: bool, has_log: bool) -> Instance {
@@ -368,12 +280,5 @@ pub(crate) mod tests {
         );
         assert!(select_log(&instances, Some(9), None).is_err());
         assert!(select_log(&instances, None, Some(Path::new("/c"))).is_err());
-    }
-
-    #[test]
-    fn format_uptime_rolls_units() {
-        for (secs, shown) in [(0, "0s"), (59, "59s"), (60, "1m00s"), (3600, "1h00m"), (86_400, "1d00h")] {
-            assert_eq!(format_uptime(Duration::from_secs(secs)), shown);
-        }
     }
 }

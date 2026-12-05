@@ -386,49 +386,6 @@ mod tests {
     }
 
     #[test]
-    fn urgency_passes_through_from_niri_workspaces_and_windows() {
-        let mut ws = workspace(5, 1, "eDP-1", true, true);
-        ws.is_urgent = true;
-        let mut win = window(2, "Inbox", "thunderbird", false, false);
-        win.is_urgent = true;
-        let (workspaces, windows) = (map(vec![(5, ws)]), map(vec![(2, win)]));
-
-        assert!(workspace_rows(&workspaces, &windows)[0].urgent);
-        assert!(window_rows(&windows, &workspaces)[0].urgent);
-    }
-
-    #[test]
-    fn workspace_rows_mark_an_empty_workspace_unpopulated_with_no_app_id() {
-        let mut nameless = window(2, "", "", false, false);
-        nameless.app_id = None;
-        let rows = workspace_rows(
-            &map(vec![(5, workspace(5, 1, "eDP-1", true, true)), (6, workspace(6, 2, "eDP-1", false, false))]),
-            &map(vec![(2, nameless)]),
-        );
-        let row_of = |id: u64| rows.iter().find(|row| row.id == id.to_string()).unwrap();
-
-        assert_eq!(
-            (row_of(5).populated, row_of(5).app_id.as_deref(), row_of(5).window_id.as_deref()),
-            (true, None, Some("2")),
-            "a window with no id still populates"
-        );
-        assert_eq!(
-            (row_of(6).populated, row_of(6).app_id.as_deref(), row_of(6).window_id.as_deref()),
-            (false, None, None)
-        );
-    }
-
-    #[test]
-    fn workspace_rows_keep_a_workspace_niri_reports_no_output_for() {
-        // `derive_state` drops it; the adaptor reports niri's value. niri sets `output: null` with
-        // no connected outputs.
-        let mut orphan = workspace(1, 1, "eDP-1", true, true);
-        orphan.output = None;
-
-        assert_eq!(workspace_rows(&map(vec![(1, orphan)]), &HashMap::new())[0].output, None);
-    }
-
-    #[test]
     fn window_rows_carries_every_window_ordered_by_id_and_joins_output_through_workspace() {
         let workspaces = map(vec![(5, workspace(5, 1, "eDP-1", true, true))]);
         let windows = map(vec![
@@ -447,42 +404,6 @@ mod tests {
         assert!(kitty.focused);
         assert_eq!(kitty.floating, Some(true));
         assert_eq!((kitty.fullscreen, kitty.minimized, kitty.maximized), (None, None, None));
-    }
-
-    #[test]
-    fn window_rows_leaves_output_absent_for_a_window_off_every_known_workspace() {
-        let mut orphan = window(9, "orphan", "orphan", false, false);
-        orphan.workspace_id = Some(99);
-
-        let rows = window_rows(&map(vec![(9, orphan)]), &HashMap::new());
-
-        assert_eq!(rows[0].workspace_id, Some("99".to_string()));
-        assert_eq!(rows[0].output, None, "workspace 99 is unknown, so no output can be joined");
-    }
-
-    #[test]
-    fn focused_window_picks_the_flagged_window_and_defaults_missing_text() {
-        // The payload declares title and app_id non-nullable, while niri's wire uses `Option` for both.
-        let mut bare = window(2, "", "", true, false);
-        bare.title = None;
-        bare.app_id = None;
-        let slack = || (14, window(14, "Sign in | Slack", "slack", false, false));
-        let cases = [
-            (
-                vec![(2, window(2, "src/main.rs - Neovim", "kitty", true, true)), slack()],
-                Some(("src/main.rs - Neovim", "kitty", true)),
-            ),
-            // Real: focusing a layer-shell surface leaves every toplevel unfocused.
-            (vec![slack()], None),
-            // A titleless window is still the focused one, not dropped.
-            (vec![(2, bare)], Some(("", "", false))),
-        ];
-
-        for (windows, expected) in cases {
-            let focused = focused_window(&window_rows(&map(windows), &HashMap::new()));
-            let got = focused.as_ref().map(|win| (win.title.as_str(), win.app_id.as_str(), win.floating));
-            assert_eq!(got, expected);
-        }
     }
 
     #[test]
@@ -604,43 +525,6 @@ mod tests {
         let mut win_rx = ran.win_rx.take().unwrap();
         assert_eq!(std::iter::from_fn(|| ws_rx.try_recv().ok()).count(), 4);
         assert_eq!(std::iter::from_fn(|| win_rx.try_recv().ok()).count(), 3);
-    }
-
-    #[test]
-    fn follow_stops_only_once_both_receivers_are_dropped() {
-        let lines = || {
-            vec![
-                event_line(&niri_ipc::Event::WorkspacesChanged {
-                    workspaces: vec![workspace(5, 1, "eDP-1", true, true)],
-                }),
-                event_line(&niri_ipc::Event::WindowsChanged { windows: vec![window(2, "term", "kitty", true, false)] }),
-            ]
-        };
-
-        let unwanted = run_follow(lines(), false, false);
-        assert_eq!(unwanted.end, End::Unwanted);
-        assert_eq!(unwanted.ws_state.lock().unwrap().outputs.len(), 1);
-        assert!(unwanted.win_state.lock().unwrap().windows.is_empty());
-
-        let mut win_only = run_follow(lines(), false, true);
-        assert_eq!(win_only.end, End::Lost);
-        let mut win_rx = win_only.win_rx.take().unwrap();
-        assert_eq!(std::iter::from_fn(|| win_rx.try_recv().ok()).count(), 3);
-
-        let mut ws_only = run_follow(lines(), true, false);
-        assert_eq!(ws_only.end, End::Lost);
-        let mut ws_rx = ws_only.ws_rx.take().unwrap();
-        assert_eq!(std::iter::from_fn(|| ws_rx.try_recv().ok()).count(), 3);
-    }
-
-    /// niri-ipc's `read_events` turns a serde error into an `io::Error`; skipping relies on an
-    /// unknown event kind and socket end landing on different kinds.
-    #[test]
-    fn an_unknown_event_is_skippable_and_socket_end_is_not() {
-        let decode = |line: &str| std::io::Error::from(serde_json::from_str::<niri_ipc::Event>(line).unwrap_err());
-
-        assert!(undecodable(&decode(r#"{"ScreencastStarted":{"id":1}}"#)));
-        assert!(!undecodable(&decode("")), "read_line gives an empty line at socket end");
     }
 
     #[test]

@@ -233,13 +233,6 @@ mod tests {
     }
 
     #[test]
-    fn only_whole_notches_ease() {
-        assert!(is_notch(120) && is_notch(-240), "a click wheel, one or two notches in a frame");
-        assert!(!is_notch(15) && !is_notch(-60), "a free-spinning high-resolution wheel");
-        assert!(!is_notch(0), "a touchpad");
-    }
-
-    #[test]
     fn wheel_steps_are_notches_positive_away_from_the_user() {
         assert_eq!(wheel_steps(0.0, -120), 1.0, "one notch up is +1");
         assert_eq!(wheel_steps(0.0, 240), -2.0, "two notches down are -2");

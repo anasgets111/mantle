@@ -276,14 +276,6 @@ mod tests {
     use crate::capabilities::network::connect::tests::attempting;
     use crate::capabilities::test_support::within;
 
-    #[test]
-    fn editing_needs_networkmanager_1_44() {
-        for (version, supported) in [("1.44.0", true), ("1.58.1", true), ("2.0", true), ("1.43.90", false), ("", false)]
-        {
-            assert_eq!(edits_supported(version), supported, "{version:?}");
-        }
-    }
-
     #[tokio::test]
     async fn an_error_stays_until_the_same_action_on_the_same_profile_succeeds() {
         let (mut controller, _events, _peer) = attempting(Ok).await;

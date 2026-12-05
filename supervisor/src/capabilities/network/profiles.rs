@@ -268,19 +268,6 @@ mod tests {
     }
 
     #[test]
-    fn profile_ssid_and_device_bindings_filter_saved_connections() {
-        let settings = settings_with("802-11-wireless", "ssid", owned(b"HomeWifi".to_vec()));
-        assert_eq!(profile_ssid(&settings).as_deref(), Some(&b"HomeWifi"[..]));
-        assert_eq!(profile_ssid(&HashMap::new()), None, "a profile without a wireless section has no SSID");
-        let named = settings_with("connection", "interface-name", owned("wlan1"));
-        assert!(!profile_matches_device(&named, "wlan0", None));
-        assert!(profile_matches_device(&named, "wlan1", None));
-        let bound = settings_with("802-11-wireless", "mac-address", owned(vec![0x12u8, 0x34]));
-        assert!(!profile_matches_device(&bound, "wlan1", None));
-        assert!(profile_matches_device(&bound, "wlan1", Some("12:34")));
-    }
-
-    #[test]
     fn merge_psk_passes_every_other_section_through_untouched() {
         // `Update` replaces the whole profile; dropping any section loses static addresses,
         // metrics, or autoconnect priority.

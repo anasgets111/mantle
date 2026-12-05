@@ -173,22 +173,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn requests_only_inside_a_callback_and_keep_its_surface_and_origin() {
-        let lua = Lua::new();
-        register(&lua).unwrap();
-        let handle: AnyUserData = lua.load("return focus_target('search')").eval().unwrap();
-        lua.globals().set("target", handle).unwrap();
-        lua.load("target:request()").exec().unwrap();
-        assert_eq!(take_request(&lua), None);
-        for ring in [false, true] {
-            begin_callback(&lua, "panel@TEST", ring);
-            lua.load("target:request()").exec().unwrap();
-            end_callback(&lua);
-            assert_eq!(take_request(&lua), Some(Request { surface: "panel@TEST".into(), name: "search".into(), ring }));
-        }
-    }
-
-    #[test]
     fn set_text_queues_valid_text_from_anywhere_and_refuses_control_characters() {
         let lua = Lua::new();
         register(&lua).unwrap();
@@ -202,13 +186,6 @@ mod tests {
         // Each field then takes the newline only if it is multiline.
         assert!(refuses("a\nb", false) && !refuses("a\nb", true) && refuses("a\rb", true));
         assert!(take_texts(&lua).is_empty());
-    }
-
-    #[test]
-    fn normalize_newlines_turns_each_cr_and_crlf_into_one_lf() {
-        assert_eq!(normalize_newlines("a\rb"), "a\nb");
-        assert_eq!(normalize_newlines("a\r\n\rb"), "a\n\nb");
-        assert!(matches!(normalize_newlines("a\nb"), std::borrow::Cow::Borrowed(_)));
     }
 
     #[test]

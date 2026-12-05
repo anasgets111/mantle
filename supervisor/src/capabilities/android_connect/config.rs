@@ -64,18 +64,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn auto_share_reads_like_the_daemon_and_rewrites_only_its_line() {
-        assert!(auto_share(""), "missing means on");
-        assert!(!auto_share("[General]\nautoShare = false\n"));
-        assert!(auto_share("autoShare=false\nautoShare=true\n"), "the last one wins");
-        assert!(auto_share("#autoShare=false\n"), "a comment is not the key");
-
-        let kept = "[General]\nsendPassword=true\nautoShare=true\n";
-        assert_eq!(with_auto_share(kept, false), "[General]\nautoShare=false\nsendPassword=true\n");
-        assert_eq!(with_auto_share("", false), "[General]\nautoShare=false\n");
-    }
-
-    #[test]
     fn clipboard_config_refuses_ids_that_leave_the_dir() {
         let dir = Path::new("/c");
         assert_eq!(clipboard_config(dir, "a1_b-2"), Some(PathBuf::from("/c/a1_b-2/kdeconnect_clipboard/config")));

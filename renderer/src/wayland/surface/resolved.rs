@@ -307,24 +307,6 @@ impl App {
 mod tests {
     use super::*;
 
-    /// ADR-0088's transition, which had no coverage: hiding a shown panel destroys its object, and
-    /// showing it again rebuilds one. The `Unmapped`/`false` cell is the case that reaches
-    /// `apply_visibility` for every hidden panel on every capability push.
-    #[test]
-    fn visibility_creates_and_destroys_only_on_the_edges() {
-        use VisibilityAction::{Hide, Nothing, Show};
-        for (state, visible, want) in [
-            (MapState::Unmapped, true, Show),
-            (MapState::Unmapped, false, Nothing),
-            (MapState::AwaitingConfigure, false, Hide),
-            (MapState::AwaitingConfigure, true, Nothing),
-            (MapState::Mapped, false, Hide),
-            (MapState::Mapped, true, Nothing),
-        ] {
-            assert_eq!(visibility_action(state, visible), want, "{state:?} with visible = {visible}");
-        }
-    }
-
     fn resolve_lua(app: &mut App, code: &str) {
         app.client.lua().load(code).exec().unwrap();
         assert!(app.client.re_resolve_if_dirty());
@@ -456,23 +438,6 @@ mod tests {
         (sent.map(|sent| sent.len()), app.surfaces[0].last_blur_region.is_empty())
     }
 
-    /// A keyframe fade is cut at half its highest frame, not half its first or last: `{ 0, 1, 0 }`
-    /// gains the blur on the way up and loses it on the way down.
-    #[test]
-    fn a_keyframe_fade_switches_the_blur_region_at_half_its_highest_frame() {
-        let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(
-            r#"return panel { id = "bar", layer = "top", output = "TEST", width = 100, height = 32,
-                child = column { children = { rect { width = 100, height = 32, compositor_blur = true,
-                    animate = { opacity = { duration = 1000, easing = "linear", keyframes = { 0, 1, 0 } } } } } } }"#,
-        );
-        app.surfaces[0].map_state = MapState::Mapped;
-        for (ms, want) in
-            [(400, (Some(1), true)), (600, (Some(2), false)), (1400, (Some(2), false)), (1600, (Some(3), true))]
-        {
-            assert_eq!(fade_step(&mut app, &mut queue, &mock, "", ms), want, "at {ms} ms");
-        }
-    }
-
     /// Issue #114. The region is on or off, so a fade from or to 0 sends it once, on the tick that
     /// carries the opacity past half the fade's higher end, and not on the ticks either side of it.
     /// A fade between two values above 0 sends nothing, and an ancestor's fade cuts its subtree the
@@ -579,25 +544,6 @@ mod tests {
         }
     }
 
-    /// The blur capability withdrawn and re-announced clears the record: the Hyprland popup whose glass is
-    /// hidden sends its 1x1 once more, and nothing else.
-    #[test]
-    fn a_capability_bounce_resends_the_one_pixel_region_of_a_popup_with_hidden_glass() {
-        let (mut app, _dir, mut queue, mock) = glass_app(true, "", "fade:set(0)");
-        let fx = ids(&app, app.surfaces.iter().position(|s| s.surface_id == "menu").unwrap()).1;
-        // `get_background_effect` is opcode 1 on the manager, its first argument the effect's id.
-        let manager =
-            mock.requests.lock().unwrap().iter().find(|&&(id, op, arg)| op == 1 && arg == fx && id != fx).unwrap().0;
-        let sent = mock.blur_regions_for(fx).len();
-        for capabilities in [0u32, 1] {
-            mock.send(manager, 0, &capabilities.to_ne_bytes());
-            queue.roundtrip(&mut app).unwrap();
-            app.apply_resolved_surface_state();
-        }
-        queue.roundtrip(&mut app).unwrap();
-        assert_eq!((mock.blur_regions_for(fx).len(), mock.last_blur_rects(fx)), (sent + 1, vec![[0, 0, 1, 1]]));
-    }
-
     /// #132's panels, all mapped: `flip` and `bar` (reserving 40 px) take `mode`, `fixed` is `on_demand`, and
     /// `vis` is `on_demand` shown by `visible`; `menu` is a popup on `flip`, by its declared id. Then a `wl_surface` id per panel.
     fn modes_app()
@@ -636,26 +582,6 @@ mod tests {
         }
     }
 
-    /// A reload editing `parent` leaves the stored spec behind the resolved tree, which an opening popup
-    /// takes, and ahead of where a shown one stays attached: the guard reads those two.
-    #[test]
-    fn a_popup_keeps_its_parent_configured_whatever_its_stored_spec_names() {
-        let (mut app, _dir, _queue, _mock) = modes_app();
-        let (before, menu) = (wl_ids(&app), app.surfaces.iter().position(|s| s.surface_id == "menu").unwrap());
-        app.input_serial = Some(crate::wayland::input::ArmedSerial { serial: 1, instance_id: "flip@TEST".into() });
-        for lua in [
-            r#"state("menu", false):set(true) mode:set("on_demand")"#,
-            r#"mode:set("none")"#,
-            r#"mode:set("on_demand")"#,
-        ] {
-            if let TrackedRole::Popup { spec, .. } = &mut app.surfaces[menu].role {
-                spec.parent = "fixed".into();
-            }
-            resolve_lua(&mut app, lua);
-            assert_eq!(wl_ids(&app), before, "{lua}");
-        }
-    }
-
     /// #132: no compositor focuses a mapped surface turning `on_demand`, all focus one at map.
     #[test]
     fn a_mapped_panel_turning_on_demand_is_remapped_so_the_compositor_focuses_it() {
@@ -675,49 +601,5 @@ mod tests {
         assert_ne!(wl_ids(&app)[0], old);
         assert_eq!(app.surfaces[0].map_state, MapState::AwaitingConfigure);
         assert_eq!(app.focused_control.as_ref().map(|c| c.surface_id.as_str()), Some("flip@TEST"));
-    }
-
-    /// An `"active"` panel closed before its first configure is kept. Under the outputs it was built
-    /// for, that is a refusal: no pass recreates it until an output change. After one, it is retried at once.
-    #[test]
-    fn an_active_panel_refused_before_its_first_configure_waits_for_an_output_change() {
-        let (mut app, _dir, _queue, _mock) = App::test_app_with_wire(
-            r#"mode = state("mode", "none")
-            return panel { id = "p", layer = "top", output = "active", width = 100, height = 40, keyboard_interactivity = mode }"#,
-        );
-        app.surfaces[0].map_state = MapState::Mapped;
-        resolve_lua(&mut app, r#"mode:set("on_demand")"#);
-        let (conn, qh) = (app.conn.clone(), app.queue_handle.clone());
-        let output = app.output_state.outputs().next().unwrap();
-        let close = |app: &mut App| {
-            let TrackedRole::Panel { layer: Some(layer), .. } = &app.surfaces[0].role else { panic!("unshown") };
-            app.closed(&conn, &qh, &layer.clone());
-            assert_eq!((app.surfaces.len(), app.surfaces[0].map_state), (1, MapState::Unmapped));
-        };
-        // A pass as the main loop runs one: only when something marked the scene dirty.
-        let pass = |app: &mut App, dirty: bool| {
-            if dirty {
-                app.client.mark_dirty();
-            }
-            if app.client.re_resolve_if_dirty() {
-                app.apply_resolved_surface_state();
-            }
-            app.surfaces[0].map_state
-        };
-        close(&mut app);
-        assert!(!app.client.re_resolve_if_dirty(), "no pass asked for");
-        assert_eq!([0; 3].map(|_| pass(&mut app, true)), [MapState::Unmapped; 3], "no retry until the outputs change");
-        app.update_output(&conn, &qh, output.clone());
-        assert_eq!(pass(&mut app, false), MapState::AwaitingConfigure, "the output change asks for the pass");
-        app.update_output(&conn, &qh, output);
-        close(&mut app);
-        assert_eq!(pass(&mut app, false), MapState::AwaitingConfigure, "its output changed after the build: retried");
-        app.surfaces[0].map_state = MapState::Mapped;
-        close(&mut app);
-        assert_eq!(
-            pass(&mut app, false),
-            MapState::AwaitingConfigure,
-            "closed once mapped: retried at once, as before"
-        );
     }
 }

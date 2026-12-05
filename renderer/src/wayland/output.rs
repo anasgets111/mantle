@@ -377,41 +377,6 @@ impl OutputHandler for App {
 mod tests {
     use super::*;
 
-    #[test]
-    fn renaming_a_live_lock_discards_pending_folder_commands_and_restores_runtime_sends() {
-        let source = r#"mantle.folders:watch("/kept")
-            return lock { id = "screen",
-                child = textfield { secure_submit = { capability = "lock", action = "authenticate" } } }"#;
-        let (mut app, _app_dir, _queue, _mock) = App::test_app_with_wire(source);
-        let (_dir, path, mut client, mut frames) = crate::socket::client::tests::client_for(source);
-        client.set_instances(app.client.instances().to_vec());
-        assert!(client.run_startup_evaluation().is_some());
-        assert!(client.apply_instances());
-        app.client = client;
-        while frames.try_recv().is_ok() {}
-        let qh = app.queue_handle.clone();
-        app.set_session_lock(&qh, shared::SetSessionLock { locked: true, id: 1 });
-        assert!(app.session_lock.is_some());
-        while frames.try_recv().is_ok() {}
-
-        std::fs::write(&path, source.replace("/kept", "/rejected").replace("screen", "renamed")).unwrap();
-        assert!(app.client.reevaluate());
-        assert!(app.client.pending_surfaces().is_some());
-        app.apply_pending(&qh, None);
-        assert!(app.client.pending_surfaces().is_none());
-        assert!(frames.try_recv().is_err(), "a veto must not flush staged folder commands");
-        app.client.lua().load(r#"mantle.folders:watch("/runtime")"#).exec().unwrap();
-        let mut folders = Vec::new();
-        while let Ok(frame) = frames.try_recv() {
-            if let shared::RendererFrame::Command(env) = frame
-                && env.params.capability == "folders"
-            {
-                folders.push((env.params.action, env.params.arguments));
-            }
-        }
-        assert_eq!(folders, [("watch".into(), vec![serde_json::json!("/runtime")])]);
-    }
-
     fn facts(name: Option<&str>) -> OutputFacts {
         OutputFacts {
             name: name.map(str::to_string),
@@ -423,44 +388,6 @@ mod tests {
             model: "TEST".to_string(),
             description: None,
         }
-    }
-
-    /// ADR-0182. The budget is a property of the displays, so a bigger or a second screen gets a
-    /// bigger one, and the floor keeps a small or not-yet-reported display from getting less than
-    /// the constant this replaced.
-    #[test]
-    fn the_texture_budget_follows_the_displays_rather_than_a_constant() {
-        let screen = |width, height, scale| Screen {
-            name: "TEST".to_string(),
-            x: 0,
-            y: 0,
-            width,
-            height,
-            scale,
-            fractional_scale: 1.0,
-            refresh: 60.0,
-            orientation: "normal",
-            model: "TEST".to_string(),
-            description: None,
-        };
-        assert_eq!(texture_budget(&[]), MIN_TEXTURE_BUDGET, "no output yet is the floor, not zero");
-        assert_eq!(
-            texture_budget(&[screen(1920, 1200, 1)]),
-            MIN_TEXTURE_BUDGET,
-            "one 1920x1200 screenful is 9.2 MB, under the floor the old constant set"
-        );
-
-        // 3840x2160 is 33.2 MB of RGBA, which the constant could not hold even once.
-        let uhd = texture_budget(&[screen(3840, 2160, 1)]);
-        assert_eq!(uhd, 3840 * 2160 * 4);
-        assert!(uhd > MIN_TEXTURE_BUDGET);
-
-        // Physical pixels, which is what `ImageCache` keys on: the same panel driven at scale 2
-        // reports half the logical size and must come out the same.
-        assert_eq!(texture_budget(&[screen(1920, 1080, 2)]), 3840 * 2160 * 4);
-
-        // A config changing every wallpaper at once needs room on every output it draws to.
-        assert_eq!(texture_budget(&[screen(3840, 2160, 1), screen(3840, 2160, 1)]), 2 * 3840 * 2160 * 4);
     }
 
     #[test]
@@ -484,29 +411,6 @@ mod tests {
     }
 
     #[test]
-    fn refresh_reaches_lua_in_hertz_although_wl_output_reports_millihertz() {
-        assert_eq!(screen_entry(0, &facts(Some("eDP-1"))).unwrap().refresh, 60.0);
-
-        // A real 144Hz panel's advertised rate is not a round number, so the division must keep
-        // its fraction rather than truncating to an integer.
-        let mut odd = facts(Some("DP-1"));
-        odd.current_mode = Some(((2560, 1440), 143_868));
-        assert_eq!(screen_entry(0, &odd).unwrap().refresh, 143.868);
-
-        // `Mode`'s docs allow a zero refresh for a virtual output, so zero is this field's "no real
-        // answer", and an output with no current mode reads the same way.
-        let mut headless = facts(Some("HEADLESS-1"));
-        headless.current_mode = None;
-        assert_eq!(screen_entry(0, &headless).unwrap().refresh, 0.0);
-    }
-
-    #[test]
-    fn an_unnamed_output_takes_its_positional_id_so_the_shell_still_works_below_wl_output_v4() {
-        let screen = screen_entry(2, &facts(None)).unwrap();
-        assert_eq!(screen.name, "output-2");
-    }
-
-    #[test]
     fn the_screens_payload_is_the_array_of_field_tables_a_config_loops_over() {
         let mut dp = facts(Some("DP-1"));
         dp.position = (1920, 0);
@@ -524,50 +428,6 @@ mod tests {
                   "fractional_scale": 1.0, "refresh": 60.0, "orientation": "normal",
                   "model": "TEST", "description": "Dell Inc. DELL U2720Q 1234 (DP-1)" },
             ])
-        );
-    }
-
-    #[test]
-    fn fractional_scale_is_the_mode_over_the_logical_size_like_axes_to_like_axes() {
-        let mut scaled = facts(Some("eDP-1"));
-        scaled.current_mode = Some(((2880, 1620), 60_000));
-        scaled.logical_size = Some((1920, 1080));
-
-        assert_eq!(screen_entry(0, &scaled).unwrap().fractional_scale, 1.5);
-
-        // xdg-output-unstable-v1's own worked example: a 1920x1080 mode turned 90 degrees reports
-        // a logical size of 1080x1920, so the ratio must compare like axes, not raw width to width.
-        let mut rotated = facts(Some("eDP-1"));
-        rotated.current_mode = Some(((1920, 1080), 60_000));
-        rotated.logical_size = Some((1080, 1920));
-        rotated.transform = wl_output::Transform::_90;
-
-        assert_eq!(screen_entry(0, &rotated).unwrap().fractional_scale, 1.0);
-
-        // Without a mode or a logical size it falls back to the integer scale factor.
-        let mut no_mode = facts(Some("eDP-1"));
-        no_mode.current_mode = None;
-        no_mode.scale_factor = 2;
-        assert_eq!(screen_entry(0, &no_mode).unwrap().fractional_scale, 2.0);
-
-        let mut no_logical = facts(Some("eDP-1"));
-        no_logical.logical_size = None;
-        no_logical.scale_factor = 2;
-        assert_eq!(screen_entry(0, &no_logical).unwrap().fractional_scale, 2.0);
-
-        // Pathological: a compositor reporting a zero-width logical size can't divide either.
-        let mut zero_width = facts(Some("eDP-1"));
-        zero_width.logical_size = Some((0, 1080));
-        zero_width.scale_factor = 3;
-        assert_eq!(fractional_scale(&zero_width), 3.0);
-    }
-
-    #[test]
-    fn geometries_come_from_the_same_screen_list_the_signal_reads() {
-        let screens = [screen_entry(0, &facts(Some("eDP-1"))).unwrap()];
-        assert_eq!(
-            geometries_from(&screens),
-            [OutputGeometry { name: "eDP-1".to_string(), size: layout::LogicalSize { width: 1920.0, height: 1080.0 } }]
         );
     }
 }

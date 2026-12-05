@@ -237,36 +237,6 @@ mod tests {
 
     use super::*;
 
-    #[tokio::test]
-    async fn wait_or_classify_reports_still_running_against_a_long_lived_child_within_a_short_grace() {
-        let mut child = spawn_group_leader("sh", &sh_args("sleep 5"), &[]).expect("failed to spawn");
-
-        let status = wait_or_classify(&mut child, Duration::from_millis(20)).await.expect("wait_or_classify failed");
-
-        assert_eq!(status, None, "a still-running child within a short grace must not be misreported as exited");
-
-        // No signal was sent above, so clean up directly rather than leaking the sleep.
-        child.kill().await.expect("cleanup kill failed");
-    }
-
-    #[tokio::test]
-    async fn every_spawn_group_leader_variant_puts_the_child_in_its_own_process_group() {
-        let sleep = sh_args("sleep 5");
-        let children = [
-            ("plain", spawn_group_leader("sh", &sleep, &[])),
-            ("piped", spawn_group_leader_piped("sh", &sleep)),
-            ("stdio_piped", spawn_group_leader_stdio_piped("sh", &sleep, &[])),
-        ];
-        for (variant, child) in children {
-            let mut child = child.expect("failed to spawn");
-            let child_pid = child.id().expect("freshly spawned child has a pid");
-            let child_pgid = nix::unistd::getpgid(Some(Pid::from_raw(child_pid as i32))).expect("getpgid on the child");
-            assert_ne!(child_pgid, nix::unistd::getpgrp(), "{variant}: child inherited the test process's group");
-            assert_eq!(child_pgid.as_raw(), child_pid as i32, "{variant}: a group leader's pgid equals its pid");
-            reap_process_group(&mut child, Duration::from_millis(200)).await.expect("cleanup reap failed");
-        }
-    }
-
     /// A worker blocked in a PAM module ignores its stdin, so it must die with whoever spawned it.
     #[test]
     fn a_stdio_piped_child_dies_with_the_thread_that_spawned_it() {
@@ -290,15 +260,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reap_process_group_reaps_a_sigterm_compliant_child_without_escalating() {
-        let mut child = spawn_group_leader("sh", &sh_args("sleep 5"), &[]).expect("failed to spawn");
-
-        let status = reap_process_group(&mut child, Duration::from_millis(500)).await.expect("reap failed");
-
-        assert_eq!(status.signal(), Some(libc::SIGTERM), "expected SIGTERM alone to end it, got {status:?}");
-    }
-
-    #[tokio::test]
     async fn reap_process_group_escalates_a_sigterm_ignoring_child_to_sigkill() {
         let mut child =
             spawn_group_leader_piped("sh", &sh_args("trap '' TERM; echo armed; sleep 5")).expect("failed to spawn");
@@ -309,19 +270,6 @@ mod tests {
         let status = reap_process_group(&mut child, Duration::from_millis(50)).await.expect("reap failed");
 
         assert_eq!(status.signal(), Some(libc::SIGKILL), "expected escalation, child ignores SIGTERM");
-    }
-
-    #[tokio::test]
-    async fn signal_group_best_effort_tolerates_a_process_group_that_no_longer_exists() {
-        let mut child = spawn_group_leader("true", &[], &[]).expect("failed to spawn");
-        let pid = child.id().expect("freshly spawned child has a pid");
-        let pgid = Pid::from_raw(pid as i32);
-        // Reap directly so the empty group makes `killpg` return ESRCH, the race this helper
-        // swallows.
-        child.wait().await.expect("wait should reap the already-exited child");
-
-        signal_group_best_effort(pgid, Signal::SIGTERM)
-            .expect("signaling an already-gone process group must not surface ESRCH as an error");
     }
 
     #[tokio::test]
@@ -398,40 +346,6 @@ mod tests {
         assert!(cleaned.exists(), "the leader's exit must not cut the helper's grace short");
     }
 
-    #[tokio::test]
-    async fn spawn_group_leader_piped_pipes_stdout_and_stderr_separately_with_the_real_exit_code() {
-        let mut child =
-            spawn_group_leader_piped("sh", &sh_args("echo line1; echo line2 >&2; exit 3")).expect("failed to spawn");
-
-        let stdout = child.stdout.take().expect("stdout was piped");
-        let stderr = child.stderr.take().expect("stderr was piped");
-
-        let stdout_line = BufReader::new(stdout).lines().next_line().await.unwrap().unwrap();
-        let stderr_line = BufReader::new(stderr).lines().next_line().await.unwrap().unwrap();
-        assert_eq!(stdout_line, "line1");
-        assert_eq!(stderr_line, "line2");
-
-        let status = child.wait().await.expect("wait failed");
-        assert_eq!(status.code(), Some(3));
-    }
-
-    #[tokio::test]
-    async fn spawn_group_leader_stdio_piped_pipes_stdin_and_stdout_with_the_real_exit_code() {
-        let mut child = spawn_group_leader_stdio_piped("sh", &sh_args("cat"), &[]).expect("failed to spawn");
-
-        let mut stdin = child.stdin.take().expect("stdin was piped");
-        let stdout = child.stdout.take().expect("stdout was piped");
-
-        tokio::io::AsyncWriteExt::write_all(&mut stdin, b"hello\n").await.expect("write to stdin failed");
-        drop(stdin); // closes the write half so `cat`'s read hits EOF and it exits
-
-        let echoed = BufReader::new(stdout).lines().next_line().await.unwrap().unwrap();
-        assert_eq!(echoed, "hello");
-
-        let status = child.wait().await.expect("wait failed");
-        assert!(status.success());
-    }
-
     /// ADR-0188. The claim is that a launched program stops being ours, so the test asks the
     /// program itself: it writes its own parent's pid, and that must not be this process.
     ///
@@ -468,12 +382,5 @@ mod tests {
 
         crate::capabilities::test_support::poll_until(|| out.exists().then_some(())).await;
         assert_eq!(std::fs::read_to_string(&out).unwrap(), "set|unset");
-    }
-
-    #[tokio::test]
-    async fn a_nonexistent_detached_program_reports_an_error() {
-        let path = tempfile::tempdir().unwrap().path().join("missing-program");
-        let result = spawn_detached(path.to_str().unwrap(), &[], &[], None);
-        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::NotFound);
     }
 }

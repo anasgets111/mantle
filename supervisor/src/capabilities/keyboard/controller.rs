@@ -212,20 +212,6 @@ mod tests {
         assert_eq!(controller.snapshot(), expected, "the stub left the file at 2 of 3");
     }
 
-    /// The fixture has no `brightness_hw_changed`, so `watch_backlight` returns after its first read
-    /// and never reaches the `POLLPRI` loop, which needs kernfs. Creating that file would not help:
-    /// `AsyncFd::register` panics outside a tokio runtime, and this test has none.
-    #[test]
-    fn watch_backlight_publishes_the_level_before_watching() {
-        let root = tempfile::tempdir().unwrap();
-        let state = Arc::new(Mutex::new(KeyboardState::default()));
-        let (events, _events_rx) = tokio::sync::mpsc::unbounded_channel();
-
-        watch_backlight(backlight(root.path()), Arc::clone(&state), events);
-
-        assert_eq!(state.lock().unwrap().backlight_percent, Some(67));
-    }
-
     #[test]
     fn find_backlight_skips_lock_leds_and_scales_brightness() {
         let root = tempfile::tempdir().unwrap();

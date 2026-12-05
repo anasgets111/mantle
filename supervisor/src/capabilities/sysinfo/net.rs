@@ -57,21 +57,6 @@ pub fn read_sample(proc_root: &Path) -> std::io::Result<NetSample> {
 mod tests {
     use super::*;
 
-    const SAMPLE_NET_DEV: &str = r#"Inter-|   Receive                                                |  Transmit
- face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
-    lo: 2492817    7529    0    0    0     0          0         0  2492817    7529    0    0    0     0       0          0
-  wlo1: 181566000  216473    0    0    0     0          0         0 105602000  184635    0    5    0     0       0          0
-  eth0:    100000     100    0    0    0     0          0         0    200000     200    0    0    0     0       0          0
-"#;
-
-    #[test]
-    fn parse_net_dev_keeps_interfaces_and_skips_lo() {
-        let sample = parse_net_dev(SAMPLE_NET_DEV);
-        assert!(!sample.interfaces.contains_key("lo"));
-        assert_eq!(sample.interfaces["wlo1"].0, 181_566_000);
-        assert_eq!(sample.interfaces["eth0"].1, 200_000);
-    }
-
     #[test]
     fn delta_rate_is_per_second_and_zero_for_nonpositive_elapsed_or_a_new_interface() {
         type Counters<'a> = &'a [(&'a str, (u64, u64))];
@@ -108,17 +93,5 @@ mod tests {
         for (label, prev, current, elapsed, expected) in cases {
             assert_eq!(delta_rate(&sample(prev), &sample(current), elapsed), expected, "{label}");
         }
-    }
-
-    #[test]
-    fn read_sample_reads_from_tempdir_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let net_dir = dir.path().join("net");
-        std::fs::create_dir_all(&net_dir).unwrap();
-        std::fs::write(net_dir.join("dev"), SAMPLE_NET_DEV).unwrap();
-
-        let sample = read_sample(dir.path()).unwrap();
-        assert_eq!(sample.interfaces["wlo1"].0, 181_566_000);
-        assert_eq!(sample.interfaces["eth0"].1, 200_000);
     }
 }

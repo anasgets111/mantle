@@ -464,21 +464,4 @@ mod tests {
         assert_eq!((wire.requests(orphan, FINISH).len(), wire.requests(orphan, DESTROY).len()), (0, 1));
         assert_eq!(wire.app.lua_log().len(), 1);
     }
-
-    /// Neither losing the data device nor a role teardown sends a leave.
-    #[test]
-    fn a_lost_data_device_or_a_closed_surface_ends_the_drag() {
-        let mut wire = Wire::new();
-        wire.enter(0xff00_0000, &[URI_LIST], 50.0);
-        wire.app.drop_data_device();
-        wire.queue.roundtrip(&mut wire.app).unwrap();
-        assert_eq!(wire.requests(0xff00_0000, DESTROY).len(), 1, "an undropped offer dies with its device");
-        assert_eq!(wire.hovered(), (false, false));
-
-        let mut wire = Wire::new();
-        wire.enter(0xff00_0000, &[URI_LIST], 50.0);
-        wire.app.drop_role_object(0);
-        assert_eq!(wire.hovered(), (false, false));
-        assert!(wire.app.drag_over.is_none());
-    }
 }

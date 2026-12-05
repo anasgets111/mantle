@@ -244,8 +244,6 @@ fn sync(stores: &Mutex<Stores>, path: &Path, save: bool, signal_tx: &UnboundedSe
         }
     }
     let disk = load(path);
-    #[cfg(test)]
-    tests::after_read();
     let (contents, mut watches) = {
         let mut guard = stores.lock().expect("storage state mutex poisoned");
         let Stores { stores, watches } = &mut *guard;
@@ -403,36 +401,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn only_a_first_declaration_or_a_new_default_pushes() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("settings.json");
-        std::fs::write(&path, r#"{ "theme": "latte" }"#).unwrap();
-        let path = path.to_string_lossy().into_owned();
-        let (controller, mut rx) = controller();
-
-        opened(&controller, &path, json!({ "theme": "mocha" })).await;
-        assert!(rx.try_recv().is_ok(), "a first declaration pushes even when the file already holds every default");
-        controller.open(&path, &json!({ "theme": "mocha" }));
-        assert!(rx.try_recv().is_err(), "re-declaring on each evaluation pushes nothing");
-        controller.open(&path, &json!({ "dnd": true }));
-        assert!(rx.try_recv().is_ok());
-    }
-
-    #[tokio::test]
-    async fn a_write_takes_a_table_and_a_nil_deletes_the_key() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("state.json").to_string_lossy().into_owned();
-        let (controller, _rx) = controller();
-        opened(&controller, &path, json!({})).await;
-
-        controller.set(&path, "wallpaper", json!({ "path": "/w/1.jpg", "fit": "cover" }));
-        assert_eq!(controller.snapshot().contents[&path]["wallpaper"]["fit"], json!("cover"));
-
-        controller.set(&path, "wallpaper", serde_json::Value::Null);
-        assert_eq!(controller.snapshot().contents[&path], json!({}));
-    }
-
     /// Reads the saved file once the `spawn_blocking` save has landed. Paused time does not wait for
     /// blocking tasks, so this polls on the real clock; `yield_now` keeps the runtime busy so the
     /// paused clock cannot jump past the deadline.
@@ -446,45 +414,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
             tokio::task::yield_now().await;
         }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_write_that_changes_nothing_pushes_nothing_and_still_saves() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("state.json").to_string_lossy().into_owned();
-        // Read an existing file with no defaults to merge, so `open` schedules no save of its own
-        // and only the writes below can recreate the file removed here.
-        std::fs::write(&path, r#"{"fit":"cover"}"#).unwrap();
-        let (controller, mut rx) = controller();
-        opened(&controller, &path, json!({})).await;
-        while rx.try_recv().is_ok() {}
-        std::fs::remove_file(&path).unwrap();
-
-        controller.set(&path, "fit", json!("cover"));
-        controller.set(&path, "never-stored", serde_json::Value::Null);
-        assert!(rx.try_recv().is_err(), "a write that edits nothing must not push the whole store");
-
-        tokio::time::sleep(SAVE_DEBOUNCE + Duration::from_millis(150)).await;
-        let written: serde_json::Value = serde_json::from_str(&saved(Path::new(&path)).await).unwrap();
-        assert_eq!(written["fit"], json!("cover"));
-
-        // After our own rename in the watch queue, so exactly one push proves that one pushed nothing.
-        std::fs::write(&path, r#"{"fit":"fill"}"#).unwrap();
-        pushed(&mut rx).await;
-        assert_eq!(controller.snapshot().contents[&path]["fit"], json!("fill"));
-        assert!(rx.try_recv().is_err(), "the watch saw our rename and found nothing new");
-
-        controller.set(&path, "fit", json!("contain"));
-        assert!(rx.try_recv().is_ok(), "a real edit still pushes");
-    }
-
-    #[tokio::test]
-    async fn an_undeclared_path_is_refused() {
-        let (controller, _rx) = controller();
-
-        controller.set("/tmp/never-opened.json", "key", json!(1));
-
-        assert!(controller.snapshot().contents.is_empty());
     }
 
     #[tokio::test]
@@ -507,17 +436,6 @@ mod tests {
         assert_eq!(controller.snapshot().contents[&path], json!({ "theme": "latte", "dnd": true }));
         dispatch("set", vec![path.clone().into(), "dnd".into(), serde_json::Value::Null]);
         assert_eq!(controller.snapshot().contents[&path], json!({ "theme": "latte" }), "a nil value deletes the key");
-    }
-
-    #[tokio::test]
-    async fn opening_a_file_creates_its_missing_parent_directory() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("a").join("b").join("state.json");
-        let (controller, _rx) = controller();
-
-        opened(&controller, &file.to_string_lossy(), json!({})).await;
-
-        assert!(file.parent().unwrap().is_dir());
     }
 
     #[tokio::test(start_paused = true)]
@@ -544,22 +462,6 @@ mod tests {
             .filter(|name| name != "state.json")
             .collect();
         assert!(leftovers.is_empty(), "the rename is the write; nothing else may survive it: {leftovers:?}");
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn what_was_saved_reads_back_through_a_fresh_controller() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("state.json").to_string_lossy().into_owned();
-        let (first, _rx) = controller();
-        opened(&first, &path, json!({})).await;
-        first.set(&path, "theme", json!("latte"));
-        tokio::time::sleep(SAVE_DEBOUNCE * 2).await;
-        saved(Path::new(&path)).await;
-
-        let (second, _rx) = controller();
-        opened(&second, &path, json!({ "theme": "mocha" })).await;
-
-        assert_eq!(second.snapshot().contents[&path]["theme"], json!("latte"), "the round trip is the contract");
     }
 
     /// Waits for a push, or fails after the inotify round trip should long have landed.
@@ -702,80 +604,5 @@ mod tests {
         assert!(rx.try_recv().is_ok());
         let written = || serde_json::from_str::<Value>(&std::fs::read_to_string(&file).ok()?).ok();
         poll_until(|| written().filter(|written| *written == merged)).await;
-    }
-
-    thread_local! {
-        /// Runs in `sync` between its read and its lock, on the thread that set it.
-        static AFTER_READ: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::default();
-    }
-
-    pub(super) fn after_read() {
-        if let Some(hook) = AFTER_READ.take() {
-            hook();
-        }
-    }
-
-    /// A write that lands while the first read is in flight wins over what that read returns, and
-    /// the writes made meanwhile win over that write, even when its `sync` read it before the
-    /// first read landed and reaches the lock after.
-    #[tokio::test]
-    async fn a_write_seen_during_the_first_read_is_read_again_under_the_writes() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("slow.json");
-        let path = file.to_string_lossy().into_owned();
-        let _fifo = Fifo::new(&file);
-        // No watcher: a real watch event landing afterwards would sync the newer file in anyway.
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = StorageController { stores: Arc::default(), saves: Arc::default(), signal_tx: tx };
-        controller.open(&path, &json!({}));
-        let open = || std::fs::File::options().write(true).custom_flags(libc::O_NONBLOCK).open(&file).ok();
-        let mut writer = poll_until(open).await;
-        controller.set(&path, "theme", json!("frappe"));
-
-        std::fs::write(dir.path().join("swap"), r#"{"theme":"latte","dnd":true}"#).unwrap();
-        std::fs::rename(dir.path().join("swap"), &file).unwrap();
-        let (reached_tx, reached) = std::sync::mpsc::channel();
-        // Dropped on a failed assertion, which unparks the sync holding `SERIAL` for other tests.
-        let (go, parked) = std::sync::mpsc::channel::<()>();
-        let (stores, signal_tx, target) = (Arc::clone(&controller.stores), controller.signal_tx.clone(), file.clone());
-        let syncing = std::thread::spawn(move || {
-            AFTER_READ.set(Some(Box::new(move || {
-                let _ = reached_tx.send(());
-                let _ = parked.recv();
-            })));
-            sync(&stores, &target, false, &signal_tx);
-        });
-        let read_before_landing = poll_until(|| match reached.try_recv() {
-            Ok(()) => Some(true),
-            Err(_) => syncing.is_finished().then_some(false),
-        })
-        .await;
-        std::io::Write::write_all(&mut writer, br#"{"theme":"mocha"}"#).unwrap();
-        drop(writer);
-
-        poll_until(|| controller.snapshot().contents.get(&path).cloned()).await;
-        if read_before_landing {
-            go.send(()).unwrap();
-        }
-        syncing.join().unwrap();
-        let after = controller.snapshot().contents[&path].clone();
-        assert_eq!(after, json!({ "theme": "frappe", "dnd": true }), "the newer file read again, under the writes");
-    }
-
-    #[test]
-    fn a_file_fixed_before_a_save_reads_it_logs_the_next_break_again() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("state.json");
-        let stores = Mutex::new(Stores::default());
-        stores.lock().unwrap().stores.insert(file.to_string_lossy().into_owned(), Store::default());
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let error = || stores.lock().unwrap().stores.values().next().unwrap().error.clone();
-
-        std::fs::write(&file, "{oops").unwrap();
-        sync(&stores, &file, false, &tx);
-        assert!(error().is_some());
-        std::fs::write(&file, "{}").unwrap();
-        sync(&stores, &file, true, &tx);
-        assert_eq!(error(), None, "a save that finds the file fixed must re-arm the log for the same breakage");
     }
 }

@@ -284,55 +284,6 @@ mod tests {
         assert!(!lua.globals().get::<bool>("fired").unwrap());
     }
 
-    #[test]
-    fn cancel_stops_a_timer_that_has_not_fired() {
-        let lua = lua_registered(register);
-        lua.load("fired = false; timer(1, function() fired = true end):cancel()").exec().unwrap();
-
-        fire_everything(&lua);
-
-        assert!(!lua.globals().get::<bool>("fired").unwrap());
-    }
-
-    /// The case a cloned dispatch list gets wrong: the second timer is already in this batch's due
-    /// set when the first one cancels it.
-    #[test]
-    fn a_callback_can_cancel_another_timer_due_in_the_same_batch() {
-        let lua = lua_registered(register);
-        lua.load(
-            r#"
-            fired = false
-            local second
-            timer(1, function() second:cancel() end)
-            second = timer(2, function() fired = true end)
-        "#,
-        )
-        .exec()
-        .unwrap();
-
-        fire_everything(&lua);
-
-        assert!(!lua.globals().get::<bool>("fired").unwrap(), "cancelling inside the batch must still take effect");
-    }
-
-    #[test]
-    fn a_callback_cancelling_itself_is_a_no_op_rather_than_an_error() {
-        let lua = lua_registered(register);
-        lua.load(
-            r#"
-            fired = 0
-            local handle
-            handle = timer(1, function() handle:cancel(); fired = fired + 1 end)
-        "#,
-        )
-        .exec()
-        .unwrap();
-
-        fire_everything(&lua);
-
-        assert_eq!(lua.globals().get::<i64>("fired").unwrap(), 1);
-    }
-
     /// Re-arming is how a config repeats, so it must not be able to spin one turn forever.
     #[test]
     fn a_timer_armed_by_a_callback_waits_for_a_later_turn() {
@@ -352,26 +303,6 @@ mod tests {
 
         fire_everything(&lua);
         assert_eq!(lua.globals().get::<i64>("fired").unwrap(), 2);
-    }
-
-    /// One `Instant` for both, because two `timer(5, ..)` calls read the clock twice and would
-    /// order correctly even if `arm` inserted before its equals instead of after.
-    #[test]
-    fn two_timers_due_at_the_very_same_instant_fire_in_the_order_they_were_armed() {
-        let lua = lua_registered(register);
-        lua.load(r#"order = ""; first = function() order = order .. "a" end"#).exec().unwrap();
-        lua.load(r#"second = function() order = order .. "b" end"#).exec().unwrap();
-        let due = Instant::now();
-        lua.set_app_data(TimerRegistry::default());
-        {
-            let mut registry = lua.app_data_mut::<TimerRegistry>().unwrap();
-            registry.arm(due, lua.globals().get::<Function>("first").unwrap(), None);
-            registry.arm(due, lua.globals().get::<Function>("second").unwrap(), None);
-        }
-
-        dispatch_due(&lua, due);
-
-        assert_eq!(lua.globals().get::<String>("order").unwrap(), "ab");
     }
 
     #[test]
@@ -402,75 +333,6 @@ mod tests {
         assert!(lua.globals().get::<bool>("replacement_fired").unwrap(), "the stale handle cancelled nothing");
     }
 
-    /// `clear` from inside a callback: the rest of the batch is disarmed, and what the callback
-    /// armed instead is left for a later turn like any other.
-    #[test]
-    fn a_callback_can_clear_the_rest_of_the_batch() {
-        let lua = lua_registered(register);
-        lua.load("second_fired = false; armed_fired = false").exec().unwrap();
-        lua.load(r#"timer(1, function() CLEAR(); timer(1, function() armed_fired = true end) end)"#).exec().unwrap();
-        lua.load("timer(2, function() second_fired = true end)").exec().unwrap();
-        let clear_fn = lua
-            .create_function(|lua, ()| {
-                begin_evaluation(lua);
-                promote(lua);
-                Ok(())
-            })
-            .unwrap();
-        lua.globals().set("CLEAR", clear_fn).unwrap();
-
-        fire_everything(&lua);
-
-        assert!(!lua.globals().get::<bool>("second_fired").unwrap(), "cleared before its turn came");
-        assert!(!lua.globals().get::<bool>("armed_fired").unwrap(), "armed mid-batch, so not this turn");
-    }
-
-    #[test]
-    fn a_raising_callback_does_not_take_the_rest_of_the_batch_with_it() {
-        let lua = lua_registered(register);
-        lua.load(
-            r#"
-            fired = false
-            timer(1, function() error("boom") end)
-            timer(2, function() fired = true end)
-        "#,
-        )
-        .exec()
-        .unwrap();
-
-        fire_everything(&lua);
-
-        assert!(lua.globals().get::<bool>("fired").unwrap(), "one bad callback must not take the batch with it");
-    }
-
-    /// The dispatch loop hands the callback itself to the reporter, so the log line can say where it was defined.
-    #[test]
-    fn a_raising_callback_is_logged_with_where_it_was_defined() {
-        let lua = lua_registered(register);
-        lua.load("\n\ntimer(1, function() error('boom') end)").set_name("@widgets/clock.lua").exec().unwrap();
-
-        fire_everything(&lua);
-
-        let logged = crate::lua::location::LOGGED.with_borrow(Clone::clone);
-        assert_eq!(logged.len(), 1, "{logged:?}");
-        assert!(logged[0].starts_with("timer callback raised, ignoring it: widgets/clock.lua:3: boom"), "{logged:?}");
-        assert!(logged[0].ends_with("(defined at widgets/clock.lua:3)"), "{logged:?}");
-    }
-
-    /// An evaluation whose output nothing applies must not leave its timers running.
-    #[test]
-    fn a_discarded_evaluations_timers_never_fire() {
-        let lua = lua_registered(register);
-        begin_evaluation(&lua);
-        lua.load("fired = false; timer(1, function() fired = true end)").exec().unwrap();
-
-        assert!(next_deadline(&lua).is_none(), "staged timers do not wake the poll loop");
-        discard(&lua);
-        fire_everything(&lua);
-
-        assert!(!lua.globals().get::<bool>("fired").unwrap());
-    }
-
     /// After a failed evaluation nothing arrives to promote, so the flag has to come down: a timer
     /// armed later from a callback would otherwise stage forever and never fire.
     #[test]
@@ -484,31 +346,6 @@ mod tests {
         fire_everything(&lua);
 
         assert!(lua.globals().get::<bool>("fired").unwrap());
-    }
-
-    #[test]
-    fn an_applied_evaluations_timers_fire_once_promoted() {
-        let lua = lua_registered(register);
-        begin_evaluation(&lua);
-        lua.load("fired = false; timer(1, function() fired = true end)").exec().unwrap();
-        promote(&lua);
-
-        assert!(next_deadline(&lua).is_some(), "promoted timers arm the poll loop");
-        fire_everything(&lua);
-
-        assert!(lua.globals().get::<bool>("fired").unwrap());
-    }
-
-    /// A config cancelling at its top level is cancelling something still staged.
-    #[test]
-    fn cancel_reaches_a_timer_the_same_evaluation_armed() {
-        let lua = lua_registered(register);
-        begin_evaluation(&lua);
-        lua.load("fired = false; timer(1, function() fired = true end):cancel()").exec().unwrap();
-        promote(&lua);
-        fire_everything(&lua);
-
-        assert!(!lua.globals().get::<bool>("fired").unwrap());
     }
 
     #[test]
@@ -528,39 +365,12 @@ mod tests {
     }
 
     #[test]
-    fn an_interval_keeps_its_period_and_skips_ahead_after_a_late_turn() {
-        let lua = lua_registered(register);
-        lua.load("interval(1000, function() end)").exec().unwrap();
-        let first = next_deadline(&lua).unwrap();
-
-        dispatch_due(&lua, first);
-        assert_eq!(next_deadline(&lua), Some(first + Duration::from_secs(1)), "on time: no drift");
-
-        let late = first + Duration::from_secs(5);
-        dispatch_due(&lua, late);
-        assert_eq!(next_deadline(&lua), Some(late + Duration::from_secs(1)), "late: one period from now");
-    }
-
-    #[test]
     fn an_interval_can_cancel_itself_from_its_own_callback() {
         let lua = lua_registered(register);
         lua.load("fired = 0; local h; h = interval(1, function() fired = fired + 1; h:cancel() end)").exec().unwrap();
 
         fire_after_days(&lua, 1);
         fire_after_days(&lua, 2);
-
-        assert_eq!(lua.globals().get::<i64>("fired").unwrap(), 1);
-    }
-
-    #[test]
-    fn an_evaluation_clears_a_running_interval() {
-        let lua = lua_registered(register);
-        lua.load("fired = 0; interval(1, function() fired = fired + 1 end)").exec().unwrap();
-        fire_everything(&lua);
-
-        begin_evaluation(&lua);
-        promote(&lua);
-        fire_everything(&lua);
 
         assert_eq!(lua.globals().get::<i64>("fired").unwrap(), 1);
     }

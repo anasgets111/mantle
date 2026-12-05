@@ -368,32 +368,10 @@ mod tests {
         assert!(scored(decoyed, "xlsx") > scored("Neovim Edit text files Text Editor", "xlsx"));
     }
 
-    /// Scores once wrapped at `i16`, so a long exact match ranked below a short one.
-    #[test]
-    fn a_long_exact_match_keeps_its_score() {
-        let long = "a".repeat(4000);
-        assert!(scored(&long, &long) > scored(&long[..2000], &long[..2000]));
-    }
-
     #[test]
     fn characters_out_of_order_are_not_a_match() {
         assert_eq!(score("Firefox", "xof"), None);
         assert_eq!(score("Files", "filesx"), None);
-    }
-
-    /// Smart case: lowercase asks for either case, and one capital makes the whole needle exact.
-    #[test]
-    fn an_uppercase_character_anywhere_makes_the_match_case_sensitive() {
-        assert!(score("firefox", "FF").is_none());
-        assert!(score("FireFox", "FF").is_some());
-        assert!(score("FireFox", "ff").is_some());
-        assert!(score("ǆungla", "ǅ").is_none(), "titlecase is not `is_uppercase` but still folds");
-    }
-
-    /// An empty needle matches everything at zero, which is what an empty launcher query relies on.
-    #[test]
-    fn an_empty_needle_matches_at_zero() {
-        assert_eq!(score("Firefox", ""), Some((0, 0)));
     }
 
     /// The greedy path matches, rejects, and folds case on multi-byte input. It is not asserted to

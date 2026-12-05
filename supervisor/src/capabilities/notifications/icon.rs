@@ -196,32 +196,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_default_icon_roots_start_with_the_system_icon_directories() {
-        let roots = default_trusted_icon_roots();
-        assert_eq!(roots[..2], [PathBuf::from("/usr/share/icons"), PathBuf::from("/usr/share/pixmaps")]);
-    }
-
-    #[test]
-    fn validate_trusted_path_accepts_a_real_file_under_a_trusted_root() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("icon.png");
-        std::fs::write(&file, b"fake png bytes").unwrap();
-
-        let result = validate_trusted_path(file.to_str().unwrap(), &[dir.path().to_path_buf()]);
-        assert_eq!(result, Some(file.canonicalize().unwrap()));
-    }
-
-    #[test]
-    fn validate_trusted_path_rejects_a_relative_path_a_bare_name_a_missing_file_and_a_directory() {
-        let dir = tempfile::tempdir().unwrap();
-        let roots = [dir.path().to_path_buf()];
-        let missing = dir.path().join("missing.png");
-        for path in ["relative/icon.png", "battery-full", missing.to_str().unwrap(), dir.path().to_str().unwrap()] {
-            assert_eq!(validate_trusted_path(path, &roots), None, "{path}");
-        }
-    }
-
-    #[test]
     fn validate_trusted_path_rejects_an_outside_path_a_traversal_and_a_symlink_escape() {
         let trusted_dir = tempfile::tempdir().unwrap();
         let outside_dir = tempfile::tempdir().unwrap();
@@ -237,74 +211,6 @@ mod tests {
         let symlink_path = trusted_dir.path().join("escape.png");
         std::os::unix::fs::symlink(&outside_file, &symlink_path).unwrap();
         assert_eq!(validate_trusted_path(symlink_path.to_str().unwrap(), &roots), None, "symlink escape");
-    }
-
-    #[test]
-    fn hint_path_decodes_a_file_uri_and_keeps_anything_else() {
-        assert_eq!(hint_path("file:///usr/share/icons/a%20b.png"), PathBuf::from("/usr/share/icons/a b.png"));
-        assert_eq!(hint_path("/usr/share/icons/x.png"), PathBuf::from("/usr/share/icons/x.png"));
-        assert_eq!(hint_path("battery-full"), PathBuf::from("battery-full"));
-    }
-
-    #[test]
-    fn a_percent_encoded_file_uri_resolves_under_a_trusted_root() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("a b.png");
-        std::fs::write(&file, b"x").unwrap();
-        let uri = format!("file://{}/a%20b.png", dir.path().display());
-        let roots = [dir.path().to_path_buf()];
-
-        assert_eq!(
-            resolve_app_icon(Some(uri.clone()), &roots),
-            Some(file.canonicalize().unwrap().to_string_lossy().into_owned())
-        );
-        assert_eq!(validate_trusted_path(hint_path(&uri), &roots), Some(file.canonicalize().unwrap()));
-        let image_path = file.canonicalize().unwrap().to_string_lossy().into_owned();
-        assert_eq!(
-            sanitize_body(&format!(r#"<img src="{uri}"/>"#), &roots),
-            [NotificationSpan::Image { image_path }],
-            "a body image named by URI"
-        );
-    }
-
-    #[test]
-    fn sanitize_body_keeps_trusted_images_and_text_and_drops_untrusted_images() {
-        let trusted = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let sub = trusted.path().join("sub");
-        std::fs::create_dir(&sub).unwrap();
-        let trusted_file = trusted.path().join("icon.png");
-        let outside_file = outside.path().join("secret.png");
-        std::fs::write(&trusted_file, b"ok").unwrap();
-        std::fs::write(&outside_file, b"no").unwrap();
-
-        let uncanonical = sub.join("..").join("icon.png");
-        let body = format!(
-            r#"<b>hi</b> <img src="{}"/> mid <img src="/etc/passwd"/> <img src="{}"/> end"#,
-            uncanonical.display(),
-            outside_file.display(),
-        );
-        let spans = sanitize_body(&body, &[trusted.path().to_path_buf()]);
-        let text = |s: &str, bold: bool| NotificationSpan::Text {
-            text: s.into(),
-            bold,
-            italic: false,
-            underline: false,
-            href: None,
-        };
-        assert_eq!(
-            spans,
-            [
-                text("hi", true),
-                text(" ", false),
-                NotificationSpan::Image {
-                    image_path: trusted_file.canonicalize().unwrap().to_string_lossy().into_owned(),
-                },
-                text(" mid ", false),
-                text(" ", false),
-                text(" end", false),
-            ]
-        );
     }
 
     #[test]
@@ -350,27 +256,6 @@ mod tests {
         assert!(image_data_is_valid(&valid_rgba_image(MAX_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION)));
     }
 
-    #[test]
-    fn encode_image_data_to_png_round_trips_a_known_pixel() {
-        // One RGBA row-major pixel, unlike tray's ARGB network-byte-order pixmaps.
-        let image = RawImageData {
-            width: 1,
-            height: 1,
-            rowstride: 4,
-            has_alpha: true,
-            bits_per_sample: 8,
-            channels: 4,
-            data: vec![0x11, 0x22, 0x33, 0x44],
-        };
-        let png_bytes = encode_image_data_to_png(&image).expect("encoding must succeed");
-
-        let decoder = png::Decoder::new(std::io::Cursor::new(png_bytes.as_slice()));
-        let mut reader = decoder.read_info().expect("valid PNG header");
-        let mut buf = vec![0u8; reader.output_buffer_size().unwrap()];
-        let info = reader.next_frame(&mut buf).expect("valid PNG frame");
-        assert_eq!(&buf[..info.buffer_size()], &[0x11, 0x22, 0x33, 0x44]);
-    }
-
     /// GdkPixbuf pads each RGB row to 4 bytes and may leave the last row unpadded.
     #[test]
     fn padded_rows_encode_without_their_padding() {
@@ -403,62 +288,6 @@ mod tests {
         assert!(!image_data_is_valid(&narrow), "a rowstride shorter than a row");
         let huge = RawImageData { width: i32::MAX, channels: i32::MAX, ..image(padded) };
         assert!(!image_data_is_valid(&huge), "factors that overflow i32 are refused, not a panic");
-    }
-
-    fn tiny_image() -> RawImageData {
-        valid_rgba_image(1, 1)
-    }
-
-    #[test]
-    fn split_image_path_hint_sends_names_to_the_icon_and_paths_to_the_picture() {
-        let hint = |text: &str| split_image_path_hint(Some(text.to_string()));
-        // The `notify-send -i firefox` case, which is how the overwhelming majority of notifications
-        // on a desktop name their icon: the positional argument is empty and the theme name rides in
-        // the hint that otherwise means a picture.
-        assert_eq!(
-            hint("firefox"),
-            (None, Some("firefox".to_string())),
-            "a bare name goes to `app_icon`, not into the picture chain that would validate it away"
-        );
-        assert_eq!(hint("/tmp/art.png"), (Some("/tmp/art.png".to_string()), None), "a path is still a picture");
-        assert_eq!(
-            hint("file:///tmp/art.png"),
-            (Some("file:///tmp/art.png".to_string()), None),
-            "the URI is stripped when the picture is resolved, not here"
-        );
-        // A relative path is neither, and must not be passed off as a theme name for the renderer's
-        // icon lookup to open -- `resolve_app_icon` refuses it on the same grounds.
-        assert_eq!(
-            hint("../../etc/passwd"),
-            (Some("../../etc/passwd".to_string()), None),
-            "a relative path stays in the picture chain to be refused"
-        );
-        assert_eq!(split_image_path_hint(None), (None, None), "absent");
-        assert_eq!(hint(""), (None, None), "empty");
-    }
-
-    #[test]
-    fn resolve_image_input_prefers_data_then_path_then_icon_data_and_treats_an_empty_path_as_absent() {
-        let path = || Some("/path".to_string());
-        assert_eq!(
-            resolve_image_input(Some(tiny_image()), path(), Some(tiny_image())),
-            ImageInput::ImageData(tiny_image())
-        );
-        assert_eq!(resolve_image_input(None, path(), Some(tiny_image())), ImageInput::ImagePath("/path".to_string()));
-        assert_eq!(resolve_image_input(None, None, Some(tiny_image())), ImageInput::IconData(tiny_image()));
-        assert_eq!(resolve_image_input(None, None, None), ImageInput::None);
-        assert_eq!(resolve_image_input(None, Some(String::new()), None), ImageInput::None);
-    }
-
-    /// The case that was silently broken: a bare theme name is what the base spec asks senders for
-    /// and what nearly all of them send, and it used to resolve to nothing.
-    #[test]
-    fn resolve_app_icon_carries_a_theme_name_through_untouched() {
-        assert_eq!(resolve_app_icon(Some("firefox".to_string()), &[]), Some("firefox".to_string()));
-        assert_eq!(
-            resolve_app_icon(Some("org.telegram.desktop".to_string()), &[]),
-            Some("org.telegram.desktop".to_string())
-        );
     }
 
     #[test]

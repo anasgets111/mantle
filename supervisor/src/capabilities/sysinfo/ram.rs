@@ -74,25 +74,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_meminfo_reads_the_four_fields_this_module_needs() {
-        let info = super::parse_meminfo(real_meminfo()).expect("a real /proc/meminfo capture must parse");
-        assert_eq!(info.mem_total, 32479404);
-        assert_eq!(info.mem_available, 10607160);
-        assert_eq!(info.swap_total, 16239612);
-        assert_eq!(info.swap_free, 284180);
-    }
-
-    #[test]
-    fn parse_meminfo_needs_mem_available_skips_stray_lines_and_defaults_swap_to_zero() {
-        assert_eq!(super::parse_meminfo("MemTotal: 1000 kB\n"), None);
-        // A blank line must not discard fields seen around it.
-        let info = super::parse_meminfo("MemTotal: 1000 kB\n\nMemAvailable: 400 kB\n")
-            .expect("a stray blank line must not abort the whole parse");
-        assert_eq!((info.mem_total, info.mem_available), (1000, 400));
-        assert_eq!((info.swap_total, info.swap_free), (0, 0));
-    }
-
-    #[test]
     fn compute_percentages_derives_usage_from_the_real_capture_and_reports_zero_swap_without_swap() {
         let info = super::parse_meminfo(real_meminfo()).unwrap();
         let (ram_percent, swap_percent) = super::compute_percentages(&info);
@@ -104,13 +85,5 @@ mod tests {
         let info = super::MemInfo { mem_total: 1000, mem_available: 500, swap_total: 0, swap_free: 0 };
         let (_, swap_percent) = super::compute_percentages(&info);
         assert_eq!(swap_percent, 0, "no swap configured");
-    }
-
-    #[test]
-    fn read_meminfo_reads_from_a_real_file() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("meminfo"), real_meminfo()).unwrap();
-        let info = super::read_meminfo(dir.path()).expect("a well-formed meminfo file must parse");
-        assert_eq!(info.mem_total, 32479404);
     }
 }

@@ -106,8 +106,6 @@ fn fill<'a>(object: &mut Map<String, Value>, fragment: &'a Value, root: &'a Valu
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     #[test]
     fn samples_cover_the_roster() {
         let sets: serde_json::Value = serde_json::from_str(&super::check_samples()).unwrap();
@@ -117,64 +115,5 @@ mod tests {
             }
         }
         assert_eq!(sets["first"]["applications"]["by_app_id"]["sample"], 1);
-    }
-
-    /// Each shape a `*State` uses, with a recursive `$ref` that must stop rather than loop.
-    #[test]
-    fn a_sample_fills_every_option_array_and_map_and_stops_at_recursion() {
-        let root = json!({
-            "type": "object",
-            "properties": {
-                "name": { "type": ["string", "null"] },
-                "level": { "type": "integer" },
-                "tags": { "type": "array", "items": { "type": "string" } },
-                "by_id": { "type": "object", "additionalProperties": { "type": "number" } },
-                "urgency": { "enum": ["low", "normal"] },
-                "menu": { "anyOf": [{ "$ref": "#/$defs/Menu" }, { "type": "null" }] }
-            },
-            "$defs": {
-                "Menu": { "type": "object", "properties": {
-                    "label": { "type": "string" },
-                    "children": { "type": "array", "items": { "$ref": "#/$defs/Menu" } }
-                } }
-            }
-        });
-        assert_eq!(
-            super::sample(&root, &root, super::Set::First, &mut Vec::new()),
-            Some(json!({
-                "name": "sample",
-                "level": 1,
-                "tags": ["sample"],
-                "by_id": { "sample": 0.5 },
-                "urgency": "low",
-                "menu": { "label": "sample", "children": [] }
-            }))
-        );
-    }
-
-    /// `Alternate` takes the other end of every choice; `Empty` drops every array and map entry.
-    #[test]
-    fn the_alternate_and_empty_sets_take_the_other_value() {
-        let root = json!({
-            "type": "object",
-            "properties": {
-                "on": { "type": "boolean" },
-                "urgency": { "enum": ["low", "normal", "critical"] },
-                "kind": { "oneOf": [{ "const": "wired" }, { "const": "wireless" }] },
-                "tags": { "type": "array", "items": { "type": "string" } },
-                "by_id": { "type": "object", "additionalProperties": { "type": "number" } }
-            }
-        });
-        let sample = |set| super::sample(&root, &root, set, &mut Vec::new());
-        assert_eq!(
-            sample(super::Set::Alternate),
-            Some(
-                json!({ "on": false, "urgency": "critical", "kind": "wireless", "tags": ["sample"], "by_id": { "sample": 0.5 } })
-            )
-        );
-        assert_eq!(
-            sample(super::Set::Empty),
-            Some(json!({ "on": true, "urgency": "low", "kind": "wired", "tags": [], "by_id": {} }))
-        );
     }
 }

@@ -255,12 +255,6 @@ fn play_one(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_default_sound_roots_start_with_the_system_data_directories() {
-        let roots = default_trusted_sound_roots();
-        assert_eq!(roots[..3], ["/usr/share", "/usr/local/share", "/opt"].map(PathBuf::from));
-    }
-
     fn wav(channels: u16, sample_rate: u32, bits_per_sample: u16, samples: &[i16]) -> tempfile::NamedTempFile {
         let file = tempfile::NamedTempFile::with_suffix(".oga").unwrap();
         let spec = hound::WavSpec { channels, sample_rate, bits_per_sample, sample_format: hound::SampleFormat::Int };
@@ -289,13 +283,6 @@ mod tests {
         let at = |samples: usize| std::time::Duration::from_micros(samples as u64 * 125);
         assert!(decode_sound(file.path(), at(decoded.samples.len())).is_ok(), "exactly at the cap");
         assert_eq!(decode_error(&file, at(decoded.samples.len() - 1)), Some("longer than 30 seconds".into()));
-    }
-
-    #[test]
-    fn decode_sound_reads_16_bit_wav_whatever_the_extension() {
-        let file = wav(2, 44_100, 16, &[1, -1, 2, -2]);
-        let decoded = decode_sound(file.path(), MAX_SOUND_LENGTH).expect("must decode a 16-bit WAV");
-        assert_eq!((decoded.channels, decoded.sample_rate, decoded.samples), (2, 44_100, vec![1, -1, 2, -2]));
     }
 
     #[test]

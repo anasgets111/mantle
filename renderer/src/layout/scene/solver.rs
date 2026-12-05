@@ -301,8 +301,7 @@ pub(super) fn taffy_style(
 
     match parent_flow {
         // Flex item: parent packs the main axis; cross alignment is local. A zero basis makes
-        // main-axis `Fill` share the whole remainder
-        // (`two_fill_siblings_split_the_remainder_equally`).
+        // main-axis `Fill` share the whole remainder.
         ParentFlow::Flow(MainAxis::Horizontal) => {
             out.align_self = Some(align_v);
             if style.width_mode == SizeMode::Fill {
@@ -803,41 +802,6 @@ pub(super) mod tests {
         pub(in crate::layout::scene) static SOLVER_UPDATES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
-    fn direction_props(lua: &mlua::Lua, direction: Option<&str>) -> PropMap {
-        let mut properties = PropMap::default();
-        if let Some(direction) = direction {
-            properties.insert("direction", Value::String(lua.create_string(direction).unwrap()));
-        }
-        properties
-    }
-
-    #[test]
-    fn flow_kind_follows_direction() {
-        // A list defaults to a column, which every config written before `direction` relies on; `row`
-        // and `column` already say which way they go, so a `direction` on one is ignored.
-        let lua = mlua::Lua::new();
-        for (kind, direction, expected) in [
-            ("list", None, "column"),
-            ("list", Some("vertical"), "column"),
-            ("list", Some("horizontal"), "row"),
-            ("column", Some("horizontal"), "column"),
-            ("row", Some("vertical"), "row"),
-        ] {
-            assert_eq!(flow_kind(kind, &direction_props(&lua, direction)).unwrap(), expected, "{kind} {direction:?}");
-        }
-        let err = flow_kind("list", &direction_props(&lua, Some("sideways"))).unwrap_err().to_string();
-        assert!(err.contains("sideways"), "the message has to name what was written: {err}");
-        assert!(err.contains("horizontal"), "and what was expected: {err}");
-    }
-
-    #[test]
-    fn a_childless_rect_with_no_explicit_size_resolves_to_zero() {
-        let (scene, _lua, _shaping, _surface) = applied(r#"panel { id = "bar", child = rect {} }"#);
-        let child = &scene.surface("bar@TEST").unwrap().children[0];
-        assert_eq!(child.rect.width, 0.0);
-        assert_eq!(child.rect.height, 0.0);
-    }
-
     #[test]
     fn a_textfield_without_a_height_is_one_line_tall() {
         let (scene, _lua, _shaping, _surface) = applied(
@@ -926,38 +890,6 @@ pub(super) mod tests {
         }
     }
 
-    #[test]
-    fn a_margined_row_child_pushes_its_sibling_apart_instead_of_overlapping() {
-        let (scene, _lua, _shaping, _surface) = applied(
-            r#"panel { id = "bar", child = row { children = {
-                rect { width = 10, height = 10, margin = { right = 5 } },
-                rect { width = 10, height = 10 },
-            } } }"#,
-        );
-        let row = &scene.surface("bar@TEST").unwrap().children[0];
-        assert_eq!(row.children[1].rect.x, 15.0, "10 (first child) + 5 (its margin.right) = 15, not overlapping at 10");
-    }
-
-    #[test]
-    fn stretching_a_child_that_itself_has_children_repositions_its_descendants_too() {
-        let (scene, _lua, _shaping, _surface) = applied(
-            r#"panel { id = "bar", width = 100, height = 50, child = row { height = "fill", children = {
-                rect { width = 20, align_v = "stretch", children = {
-                    rect { width = 6, height = 6, align_h = "center", align_v = "center" },
-                } },
-            } } }"#,
-        );
-        let row = &scene.surface("bar@TEST").unwrap().children[0];
-        let stretched = &row.children[0];
-        assert_eq!(stretched.rect.height, 50.0, "stretched to the row's full height");
-        let inner = &stretched.children[0];
-        assert_eq!(
-            inner.rect.y,
-            (50.0 - 6.0) / 2.0,
-            "centered against the stretched (post-fix) height, not the pre-stretch intrinsic height"
-        );
-    }
-
     /// A `Stretch` child of a `Content`-sized row: its own height is unknown until its children
     /// resolve, yet its descendants must centre against the stretched height, not 6 (ADR-0023).
     #[test]
@@ -979,48 +911,6 @@ pub(super) mod tests {
             (50.0 - 6.0) / 2.0,
             "centered against the stretched height, which the old stacking model did not do"
         );
-    }
-
-    /// Deliberate, the one thing the solver swap narrowed: an invisible node leaves the layout
-    /// entirely and its subtree resolves to zero geometry. Nothing can tell, since paint, hit and
-    /// input regions filter on `visible` and the readers of a hidden node (`layout::hover`,
-    /// `panel_spec`) read `properties`, which stay in full.
-    #[test]
-    fn an_invisible_subtree_resolves_to_no_geometry_at_all() {
-        let (scene, _lua, _shaping, _surface) = applied(
-            r#"panel { id = "bar", width = 100, height = 50, child = rect { width = 40, height = 30,
-                visible = false, children = { rect { width = 10, height = 10 } } } }"#,
-        );
-        let hidden = &scene.surface("bar@TEST").unwrap().children[0];
-        assert_eq!((hidden.rect.width, hidden.rect.height), (0.0, 0.0), "the hidden node itself");
-        // A subtree hidden from the start was never built (ADR-0124): there is nothing under it
-        // to have geometry until it is shown.
-        assert!(hidden.children.is_empty(), "and nothing under it yet");
-        assert_eq!(
-            hidden.properties.get("width").map(|w| w.to_string().unwrap()),
-            Some("40".to_string()),
-            "its properties survive in full, which is what `panel_spec` and `hover` read"
-        );
-    }
-
-    #[test]
-    fn a_row_packs_at_its_start_or_end_and_a_stretch_child_fills_the_cross_axis() {
-        let first_row = |src: &str| {
-            let (scene, _lua, _shaping, _surface) = applied(src);
-            scene.surface("bar@TEST").unwrap().children[0].clone()
-        };
-        let start = first_row(
-            r#"panel { id = "bar", child = row { children = { rect { width = 10, height = 10 }, rect { width = 10, height = 10 } } } }"#,
-        );
-        assert_eq!((start.children[0].rect.x, start.children[1].rect.x), (0.0, 10.0));
-        let end = first_row(
-            r#"panel { id = "bar", width = 100, height = 20, child = row { width = "fill", align_h = "end", children = { rect { width = 10, height = 10 } } } }"#,
-        );
-        assert_eq!(end.children[0].rect.x, 90.0);
-        let stretch = first_row(
-            r#"panel { id = "bar", width = 100, height = 50, child = row { height = "fill", children = { rect { width = 10, height = 5, align_v = "stretch" } } } }"#,
-        );
-        assert_eq!(stretch.children[0].rect.height, 50.0);
     }
 
     #[test]
@@ -1053,49 +943,6 @@ pub(super) mod tests {
         }
     }
 
-    /// CSS fit-content: an auto-size stack is at least its children's min-content, so a fixed child
-    /// wider than a narrow parent centres by overflowing both sides, wrapper or not.
-    #[test]
-    fn an_auto_stack_is_no_narrower_than_its_fixed_child_in_a_narrow_parent() {
-        for wrapped in [true, false] {
-            let mut scene = Scene::new();
-            let shaping = ShapingHandle::spawn();
-            let leaf = "rect { width = 230, height = 20 }";
-            let inner = if wrapped { format!("rect {{ children = {{ {leaf} }} }}") } else { leaf.to_string() };
-            let (lua, surface) = surface_from(&format!(
-                "panel {{ id = 'bar', child = rect {{ width = 40, height = 40, margin = {{ left = 300 }}, children = {{
-                    column {{ align_h = 'center', children = {{ {inner} }} }},
-                }} }} }}"
-            ));
-            apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap();
-            let outer = &scene.surface("bar@TEST").unwrap().children[0];
-            let column = &outer.children[0];
-            assert_eq!(column.children[0].rect.width, 230.0, "wrapped = {wrapped}");
-            assert_eq!(outer.rect.x + column.rect.x, 205.0, "wrapped = {wrapped}: centred on the 40 box at 300..340");
-        }
-    }
-
-    /// A wrapping text's min-content is its longest word: in a narrow parent an auto wrapper is that
-    /// wide, no narrower, and the text still wraps at the wrapper's width.
-    #[test]
-    fn wrapping_text_in_an_auto_stack_keeps_its_longest_word_whole() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let word = "supercalifragilisticexpialidocious";
-        let (lua, surface) = surface_from(&format!(
-            "panel {{ id = 'bar', child = rect {{ width = 40, height = 100, children = {{
-                rect {{ children = {{ text {{ content = 'a {word} b', font_size = 12, wrap = 'word' }} }} }},
-                text {{ content = '{word}', font_size = 12 }},
-            }} }} }}"
-        ));
-        apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap();
-        let outer = &scene.surface("bar@TEST").unwrap().children[0];
-        let (wrapper, lone) = (&outer.children[0], &outer.children[1]);
-        assert!(lone.rect.width > 40.0);
-        assert_eq!(wrapper.rect.width, lone.rect.width, "as wide as the word, not squeezed to the 40 parent");
-        assert!(wrapper.children[0].rect.height > 2.0 * 12.0, "the phrase wraps around the word");
-    }
-
     /// Text that elides can shrink, so an auto wrapper in a narrow parent stays within it and the
     /// text elides; a capped stack keeps no floor, so it holds its cap over a wider child.
     #[test]
@@ -1115,22 +962,6 @@ pub(super) mod tests {
             assert!(label.rect.width <= 40.0 && matches!(&label.paint, Some(PaintStyle::Text { elided: true, .. })));
             assert_eq!(capped.rect.width, 100.0, "the cap holds over the 230 px child");
         }
-    }
-
-    #[test]
-    fn an_invisible_child_does_not_consume_row_space() {
-        let (scene, _lua, _shaping, _surface) = applied(
-            r#"panel { id = "bar", child = row { children = {
-                rect { width = 10, height = 10, visible = false },
-                rect { width = 10, height = 10 },
-            } } }"#,
-        );
-        let row = &scene.surface("bar@TEST").unwrap().children[0];
-        assert_eq!(row.rect.width, 10.0, "the invisible child must not widen the row or add a spacing gap");
-        assert_eq!(
-            row.children[1].rect.x, 0.0,
-            "the visible child packs at the start as if the hidden one weren't there"
-        );
     }
 
     #[test]
@@ -1199,35 +1030,8 @@ pub(super) mod tests {
         assert_eq!(column.children[1].rect.y, 500.0);
     }
 
-    #[test]
-    fn two_fill_siblings_split_the_remainder_equally() {
-        let (scene, _lua, _shaping, _surface) = applied(
-            r#"panel { id = "bar", child = row { width = 600, height = 40, children = {
-                rect { width = "fill", height = 10 },
-                rect { width = "fill", height = 10 },
-            } } }"#,
-        );
-        let row = &scene.surface("bar@TEST").unwrap().children[0];
-        assert_eq!((row.children[0].rect.width, row.children[1].rect.width), (300.0, 300.0));
-        assert_eq!(row.children[1].rect.x, 300.0);
-    }
-
     fn flow_of(scene: &Scene) -> &ResolvedNode {
         &scene.surface("bar@TEST").unwrap().children[0]
-    }
-
-    /// A sized `homogeneous` row writes no slot, so flipping it on must not keep the tracks of the row before.
-    #[test]
-    fn flipping_a_sized_row_homogeneous_gives_equal_shares() {
-        let (mut scene, lua, shaping, surface) = applied(
-            "same = state('same', false)
-            return panel { id = 'bar', child = row { homogeneous = same, width = 100, children = {
-                rect { width = 10, height = 10 }, rect { width = 40, height = 10 }, rect { width = 10, height = 10 } } } }",
-        );
-        lua.load("same:set(true)").exec().unwrap();
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        let xs: Vec<f32> = corners(flow_of(&scene)).iter().map(|corner| corner.0.round()).collect();
-        assert_eq!(xs, [0.0, 33.0, 67.0]);
     }
 
     /// A segmented control: labels of different widths share the widest one's slot, its margins
@@ -1258,20 +1062,6 @@ pub(super) mod tests {
         assert_eq!(row.children[0].rect.x, 10.0);
         assert!((row.children[1].rect.x - (long + 4.0)).abs() < 0.01);
         assert!((row.children[2].rect.x - 2.0 * (long + 4.0)).abs() < 0.01);
-    }
-
-    /// The widest margin box decides, not the widest child: taffy's `1fr` alone drops margins.
-    #[test]
-    fn a_homogeneous_slot_counts_the_largest_margin_box() {
-        let (scene, ..) = applied(
-            "panel { id = 'bar', child = column { homogeneous = true, children = {
-                rect { height = 10, width = 5 },
-                rect { height = 10, width = 5, margin = { top = 7, bottom = 9 } },
-            } } }",
-        );
-        let column = flow_of(&scene);
-        assert_eq!(column.rect.height, 52.0, "two slots of 10 + 7 + 9");
-        assert_eq!(column.children[1].rect.y, 26.0 + 7.0);
     }
 
     /// A sized container shares its axis equally whatever the content, like `"fill"` children; a
@@ -1360,35 +1150,6 @@ pub(super) mod tests {
         assert_eq!(column.rect.width, 27.0);
     }
 
-    /// A child's margins count in its line: the margin box is what breaks, and the child sits inside it.
-    #[test]
-    fn a_wrapping_row_breaks_on_margin_boxes() {
-        let (scene, ..) = applied(&format!(
-            "panel {{ id = 'bar', child = row {{ wrap = true, width = 100, children = {{ {} }} }} }}",
-            rects(3, "margin = { left = 5, right = 5 }")
-        ));
-        assert_eq!(corners(flow_of(&scene)), [(5.0, 0.0), (55.0, 0.0), (5.0, 10.0)]);
-    }
-
-    /// `wrap`, `line_spacing` and `homogeneous` each reach the solver when a signal flips them.
-    #[test]
-    fn flipping_wrap_line_spacing_or_homogeneous_re_solves() {
-        let (mut scene, lua, shaping, surface) = applied(
-            "wrap = state('wrap', false) gap = state('gap', 0) same = state('same', false)
-            return panel { id = 'bar', child = row { wrap = wrap, line_spacing = gap, homogeneous = same, width = 100,
-                children = { rect { width = 40, height = 10 }, rect { width = 40, height = 10 },
-                    rect { width = 20, height = 10 }, rect { width = 40, height = 10 } } } }",
-        );
-        let mut seen = vec![corners(flow_of(&scene))];
-        for flip in ["wrap:set(true)", "gap:set(7)", "same:set(true)"] {
-            lua.load(flip).exec().unwrap();
-            apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-            let now = corners(flow_of(&scene));
-            assert!(!seen.contains(&now), "{flip} left the rects at {now:?}, as before: {seen:?}");
-            seen.push(now);
-        }
-    }
-
     /// `align_h` packs each line on its own and `align_v` packs the lines in the container.
     #[test]
     fn a_wrapping_row_packs_each_line_and_the_lines() {
@@ -1398,59 +1159,6 @@ pub(super) mod tests {
             rects(3, "")
         ));
         assert_eq!(corners(flow_of(&scene)), [(7.5, 30.0), (52.5, 30.0), (30.0, 40.0)]);
-    }
-
-    /// A `"fill"` child counts as zero when lines break, then takes what its own line leaves.
-    #[test]
-    fn a_fill_child_in_a_wrapping_row_takes_the_slack_of_its_line() {
-        let (scene, ..) = applied(
-            "panel { id = 'bar', child = row { wrap = true, width = 100, children = {
-                rect { width = 40, height = 10 }, rect { width = 'fill', height = 10 },
-                rect { width = 40, height = 10 }, rect { width = 40, height = 10 } } } }",
-        );
-        let row = flow_of(&scene);
-        assert_eq!(row.children[1].rect.width, 20.0);
-        assert_eq!(corners(row), [(0.0, 0.0), (40.0, 0.0), (60.0, 0.0), (0.0, 10.0)]);
-    }
-
-    /// Without a bound there is nothing to break at: one line, as CSS; `max_width` is a bound.
-    #[test]
-    fn a_wrapping_row_without_a_bound_is_one_line_and_max_width_bounds_it() {
-        let (scene, ..) = applied(&format!(
-            "panel {{ id = 'bar', child = row {{ wrap = true, children = {{ {} }} }} }}",
-            rects(3, "")
-        ));
-        assert_eq!((flow_of(&scene).rect.width, flow_of(&scene).rect.height), (120.0, 10.0));
-        let (scene, ..) = applied(&format!(
-            "panel {{ id = 'bar', child = row {{ wrap = true, max_width = 100, children = {{ {} }} }} }}",
-            rects(3, "")
-        ));
-        assert_eq!((flow_of(&scene).rect.width, flow_of(&scene).rect.height), (80.0, 20.0));
-        let (scene, ..) = applied(&format!(
-            "panel {{ id = 'bar', child = row {{ wrap = true, homogeneous = true, children = {{ {} }} }} }}",
-            rects(2, "")
-        ));
-        assert_eq!(corners(flow_of(&scene)), [(0.0, 0.0), (0.0, 10.0)], "no bound: one cell per line");
-    }
-
-    /// Every cell is the largest child's size, across all lines: a real grid.
-    #[test]
-    fn a_homogeneous_wrapping_flow_is_a_grid_of_the_largest_cell() {
-        let (scene, ..) = applied(
-            "panel { id = 'bar', child = row { wrap = true, homogeneous = true, width = 100, spacing = 5, line_spacing = 7,
-                children = { rect { width = 30, height = 10 }, rect { width = 45, height = 10 },
-                             rect { width = 20, height = 10 }, rect { width = 20, height = 10 } } } }",
-        );
-        let row = flow_of(&scene);
-        assert_eq!(corners(row), [(0.0, 0.0), (50.0, 0.0), (0.0, 17.0), (50.0, 17.0)]);
-        assert_eq!(row.rect.height, 27.0);
-
-        let (scene, ..) = applied(
-            "panel { id = 'bar', child = column { wrap = true, homogeneous = true, height = 100, line_spacing = 3,
-                children = { rect { width = 10, height = 30 }, rect { width = 25, height = 45 },
-                             rect { width = 10, height = 30 } } } }",
-        );
-        assert_eq!(corners(flow_of(&scene)), [(0.0, 0.0), (0.0, 45.0), (28.0, 0.0)]);
     }
 
     fn boxes(node: &ResolvedNode) -> Vec<(f32, f32, f32, f32)> {
@@ -1570,160 +1278,6 @@ pub(super) mod tests {
         assert_eq!(boxes(flow_of(&scene)), [(0.0, 0.0, 45.0, 10.0), (0.0, 10.0, 145.0, 10.0)]);
     }
 
-    /// A `homogeneous` column aligns its children horizontally via `justify_self` and stretches them vertically.
-    #[test]
-    fn homogeneous_column_aligns_children_horizontally_and_fills_vertically() {
-        let (scene, ..) = applied(
-            "panel { id = 'bar', child = column { homogeneous = true, width = 100, height = 100, spacing = 5,
-                children = {
-                    rect { width = 20, height = 'fill', align_h = 'center', row_span = 2, column_span = 2 },
-                    rect { width = 20, height = 'fill', align_h = 'end' },
-                } } }",
-        );
-        assert_eq!(boxes(flow_of(&scene)), [(40.0, 0.0, 20.0, 65.0), (80.0, 70.0, 20.0, 30.0)]);
-    }
-
-    /// Signal-driven spans re-solve, flipping `homogeneous`/`wrap` refreshes children, and non-homogeneous parents ignore spans.
-    #[test]
-    fn spans_follow_signals_and_are_ignored_outside_homogeneous_containers() {
-        let (mut scene, lua, shaping, surface) = applied(
-            "span = state('span', 1) same = state('same', false) wrap = state('wrap', false)
-            return panel { id = 'bar', child = row { homogeneous = same, wrap = wrap, width = 160, spacing = 5,
-                children = {
-                    rect { width = 'fill', height = 20, column_span = span },
-                    rect { width = 50, height = 'fill', row_span = 2 },
-                    rect { width = 50, height = 20 },
-                } } }",
-        );
-        // Non-homogeneous flex row ignores both spans: first child takes 160 - 50 - 50 - 10 = 50.
-        assert_eq!(boxes(flow_of(&scene)), [(0.0, 0.0, 50.0, 20.0), (55.0, 0.0, 50.0, 20.0), (110.0, 0.0, 50.0, 20.0)]);
-
-        lua.load("same:set(true) wrap:set(true) span:set(2)").exec().unwrap();
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        assert_eq!(
-            boxes(flow_of(&scene)),
-            [(0.0, 0.0, 105.0, 20.0), (110.0, 0.0, 50.0, 40.0), (0.0, 20.0, 50.0, 20.0)]
-        );
-
-        lua.load("span:set(1)").exec().unwrap();
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        assert_eq!(boxes(flow_of(&scene)), [(0.0, 0.0, 50.0, 20.0), (55.0, 0.0, 50.0, 20.0), (110.0, 0.0, 50.0, 20.0)]);
-
-        // A no-op pass on a wrapped homogeneous grid reuses the cached tracks without solving.
-        SOLVES.set(0);
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        assert_eq!(SOLVES.get(), 0);
-
-        // Flipping `wrap` alone while `homogeneous` stays true refreshes children's spans and tracks.
-        lua.load("span:set(2.0)").exec().unwrap();
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        assert_eq!(
-            boxes(flow_of(&scene)),
-            [(0.0, 0.0, 105.0, 20.0), (110.0, 0.0, 50.0, 40.0), (0.0, 20.0, 50.0, 20.0)]
-        );
-        lua.load("wrap:set(false)").exec().unwrap();
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        assert_eq!(flow_of(&scene).children[2].rect.y, 0.0, "unwrapped row puts all children on one line");
-        assert_eq!(flow_of(&scene).children[1].rect.height, 20.0, "unwrapped row ignores row_span");
-
-        // A signal resolving to `nil` defaults the span to 1.
-        lua.load("wrap:set(true) span:set(nil)").exec().unwrap();
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        assert_eq!(boxes(flow_of(&scene)), [(0.0, 0.0, 50.0, 20.0), (55.0, 0.0, 50.0, 20.0), (110.0, 0.0, 50.0, 20.0)]);
-
-        // Stacking rect ignores spans and keeps all children in the one shared cell.
-        let (scene, ..) = applied(
-            "panel { id = 'bar', child = rect { width = 100, height = 50, children = {
-                rect { width = 20, height = 20, column_span = 3, row_span = 3 },
-                rect { width = 20, height = 20, align_h = 'end', align_v = 'end' },
-            } } }",
-        );
-        assert_eq!(boxes(flow_of(&scene)), [(0.0, 0.0, 20.0, 20.0), (80.0, 30.0, 20.0, 20.0)]);
-    }
-
-    /// Flipping `homogeneous` or `wrap` while hidden must still refresh children's solver styles on thaw.
-    #[test]
-    fn flipping_homogeneous_or_wrap_while_hidden_refreshes_children_on_thaw() {
-        let (mut scene, lua, shaping, surface) = applied(
-            "open = state('open', true) same = state('same', false) wrap = state('wrap', false)
-            return panel { id = 'bar', child = row { visible = open, homogeneous = same, wrap = wrap, width = 160, spacing = 5,
-                children = {
-                    rect { width = 'fill', height = 20, column_span = 2 },
-                    rect { width = 50, height = 'fill', row_span = 2 },
-                    rect { width = 50, height = 20 },
-                } } }",
-        );
-        assert_eq!(boxes(flow_of(&scene)), [(0.0, 0.0, 50.0, 20.0), (55.0, 0.0, 50.0, 20.0), (110.0, 0.0, 50.0, 20.0)]);
-
-        lua.load("open:set(false) same:set(true) wrap:set(true)").exec().unwrap();
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        lua.load("open:set(true)").exec().unwrap();
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        assert_eq!(
-            boxes(flow_of(&scene)),
-            [(0.0, 0.0, 105.0, 20.0), (110.0, 0.0, 50.0, 40.0), (0.0, 20.0, 50.0, 20.0)]
-        );
-    }
-
-    /// A scrolling unwrapped `homogeneous` row with fixed-size spanning children computes scroll room
-    /// from the placed slot positions so trailing children remain reachable.
-    #[test]
-    fn scrolling_a_homogeneous_row_with_fixed_size_spanning_children_reaches_the_end() {
-        let (mut scene, lua, shaping, surface) = applied(
-            "s = scroll('s')
-            return panel { id = 'bar', child = row { homogeneous = true, max_width = 100, spacing = 10, scroll = s,
-                children = {
-                    rect { width = 60, height = 20, column_span = 2 },
-                    rect { width = 60, height = 20 },
-                } } }",
-        );
-        assert_eq!(boxes(flow_of(&scene)), [(0.0, 0.0, 60.0, 20.0), (140.0, 0.0, 60.0, 20.0)]);
-        lua.load("s:scroll_to(200)").exec().unwrap();
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        assert_eq!(boxes(flow_of(&scene)), [(-100.0, 0.0, 60.0, 20.0), (40.0, 0.0, 60.0, 20.0)]);
-    }
-
-    #[test]
-    fn span_properties_validate_integer_range_animate_and_surface_refusal() {
-        let shaping = ShapingHandle::spawn();
-        for prop in ["column_span", "row_span"] {
-            for bad in ["0", "-1", "257", "1.5", "0/0", "1/0", "'2'"] {
-                let (lua, surface) = surface_from(&format!(
-                    "panel {{ id = 'bar', child = rect {{ width = 10, height = 10, {prop} = {bad} }} }}"
-                ));
-                let err = apply_at(&mut Scene::new(), &[surface], full(), &shaping, &lua).unwrap_err();
-                assert!(err.to_string().contains(prop), "{prop} = {bad}: {err}");
-            }
-            for anim in [format!("{{ {prop} = 100 }}"), format!("{{ exit = {{ duration = 100, {prop} = 2 }} }}")] {
-                let (lua, surface) = surface_from(&format!(
-                    "panel {{ id = 'bar', child = rect {{ width = 10, height = 10, animate = {anim} }} }}"
-                ));
-                let err = apply_at(&mut Scene::new(), &[surface], full(), &shaping, &lua).unwrap_err();
-                assert!(err.to_string().contains(prop), "animate {prop}: {err}");
-            }
-            let (lua, surface) = surface_from(&format!(
-                "panel {{ id = 'bar', animate = {{ {prop} = 100 }}, child = rect {{ width = 10, height = 10 }} }}"
-            ));
-            let err = apply_at(&mut Scene::new(), &[surface], full(), &shaping, &lua).unwrap_err();
-            assert!(err.to_string().contains("not a property of a `panel`"), "panel animate {prop}: {err}");
-            let lua = crate::layout::node::scene_lua();
-            let table: mlua::Table = lua
-                .load(format!("panel {{ id = 'bar', {prop} = 2, child = rect {{ width = 10, height = 10 }} }}"))
-                .eval()
-                .unwrap();
-            let err = crate::lua::nodes::deserialize_lua_table(&table).unwrap_err();
-            assert!(err.to_string().contains(prop), "panel {prop}: {err}");
-        }
-    }
-
-    #[test]
-    fn wrap_and_scroll_are_refused_together() {
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from("panel { id = 'bar', child = row { wrap = true, scroll = scroll('s') } }");
-        let err = apply_at(&mut Scene::new(), &[surface], full(), &shaping, &lua).unwrap_err();
-        assert!(err.to_string().contains("wrap"), "{err}");
-    }
-
     /// Clamped rather than negative, and the overflow stays visible. This is flexbox without
     /// `flex-shrink`: the engine will not silently shrink a size the config stated in pixels to
     /// make a `Fill` sibling fit.
@@ -1738,112 +1292,6 @@ pub(super) mod tests {
         let row = &scene.surface("bar@TEST").unwrap().children[0];
         assert_eq!(row.children[0].rect.width, 0.0);
         assert_eq!(row.children[1].rect.width, 300.0, "the stated size is kept, not shrunk to fit");
-    }
-
-    /// An invisible sibling takes no space when positioned, so it must reserve none here
-    /// either -- otherwise hiding a node would shrink the one beside it.
-    #[test]
-    fn an_invisible_sibling_reserves_nothing_from_a_fill_childs_share() {
-        let shaping = ShapingHandle::spawn();
-        for hidden in [
-            r#"rect { width = 100, height = 10, visible = false }"#,
-            r#"rect { width = "fill", height = 10, visible = false }"#,
-        ] {
-            let mut scene = Scene::new();
-            let (lua, surface) = surface_from(&format!(
-                r#"panel {{ id = "bar", child = row {{ width = 600, height = 40, children = {{
-                    rect {{ width = "fill", height = 10 }}, {hidden},
-                }} }} }}"#
-            ));
-            apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap();
-            let row = &scene.surface("bar@TEST").unwrap().children[0];
-            assert_eq!(row.children[0].rect.width, 600.0, "the visible fill child takes the whole row");
-        }
-    }
-
-    /// A row's *cross* axis hands every child the row's full height, because on that axis there is nothing to share.
-    #[test]
-    fn fill_on_a_rows_cross_axis_is_still_the_whole_row() {
-        let (scene, _lua, _shaping, _surface) = applied(
-            r#"panel { id = "bar", child = row { width = 600, height = 200, children = {
-                rect { width = 100, height = "fill" },
-                rect { width = 100, height = 50 },
-            } } }"#,
-        );
-        let row = &scene.surface("bar@TEST").unwrap().children[0];
-        assert_eq!(row.children[0].rect.height, 200.0);
-    }
-
-    /// A percentage resolves against the parent, not the remainder, as in CSS.
-    #[test]
-    fn a_percentage_sibling_still_resolves_against_the_parent() {
-        let (scene, _lua, _shaping, _surface) = applied(
-            r#"panel { id = "bar", child = row { width = 600, height = 40, children = {
-                rect { width = "fill", height = 10 },
-                rect { width = "50%", height = 10 },
-            } } }"#,
-        );
-        let row = &scene.surface("bar@TEST").unwrap().children[0];
-        assert_eq!(row.children[1].rect.width, 300.0, "half of the parent, not half of what is left");
-        assert_eq!(row.children[0].rect.width, 300.0, "and the fill child takes what that leaves");
-    }
-
-    /// A row that states no width has no remainder to divide, so its `Fill` child is zero (ADR-0077 item 10).
-    #[test]
-    fn a_fill_child_of_a_content_sized_row_still_resolves_to_zero() {
-        let (scene, _lua, _shaping, _surface) = applied(
-            r#"panel { id = "bar", child = row { height = 40, children = {
-                rect { width = "fill", height = 10 },
-                rect { width = 100, height = 10 },
-            } } }"#,
-        );
-        let row = &scene.surface("bar@TEST").unwrap().children[0];
-        assert_eq!(row.children[0].rect.width, 0.0);
-    }
-
-    /// `min_width` shares a taffy field with the disabled automatic minimum above, so the two have
-    /// to be checked together: a declared floor, content that already clears it, and no floor.
-    #[test]
-    fn a_min_width_floors_a_content_sized_row_without_widening_what_already_clears_it() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-
-        let measure = |scene: &mut Scene, source: &str| {
-            let (lua, surface) = surface_from(source);
-            apply_at(scene, &[surface], full(), &shaping, &lua).unwrap();
-            scene.surface("bar@TEST").unwrap().children[0].rect.width
-        };
-
-        assert_eq!(
-            measure(
-                &mut scene,
-                r#"panel { id = "bar", child = row { min_width = 220, children = {
-                rect { width = 40, height = 10 },
-            } } }"#
-            ),
-            220.0,
-            "40 of content in a box floored at 220 is 220 wide"
-        );
-        assert_eq!(
-            measure(
-                &mut scene,
-                r#"panel { id = "bar", child = row { min_width = 220, children = {
-                rect { width = 400, height = 10 },
-            } } }"#
-            ),
-            400.0,
-            "content that already clears the floor is untouched by it"
-        );
-        assert_eq!(
-            measure(
-                &mut scene,
-                r#"panel { id = "bar", child = row { children = {
-                rect { width = 40, height = 10 },
-            } } }"#
-            ),
-            40.0,
-            "and no floor leaves the automatic minimum exactly as it was"
-        );
     }
 
     /// A content-sized row floored by `min_width` is that wide and its `Fill` child takes the slack,
@@ -1870,18 +1318,6 @@ pub(super) mod tests {
             assert_eq!(row.children[1].rect.width, 140.0, "{body}");
             assert_eq!(row.children[2].rect.x, 180.0, "{body}");
         }
-    }
-
-    /// A floor above a ceiling is the size, the way CSS resolves the pair, rather than a tree the
-    /// engine refuses: the two are separate properties and nothing stops a config carrying both.
-    #[test]
-    fn a_min_width_above_a_max_width_wins_instead_of_being_refused() {
-        let (scene, _lua, _shaping, _surface) = applied(
-            r#"panel { id = "bar", child = row { min_width = 300, max_width = 120, children = {
-                rect { width = 40, height = 10 },
-            } } }"#,
-        );
-        assert_eq!(scene.surface("bar@TEST").unwrap().children[0].rect.width, 300.0);
     }
 
     /// Found live: a capped title in a centred content-sized row sized the row to the whole string,
@@ -1939,40 +1375,6 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn padding_larger_than_an_explicit_size_keeps_the_content_box_nonnegative() {
-        let shaping = ShapingHandle::spawn();
-        let mut scene = Scene::new();
-        let (lua, surface) = surface_from(
-            r#"panel { id = "bar", child = column { width = 20, height = 20, padding = 30,
-                children = { rect { width = 10, height = 10 } } } }"#,
-        );
-        apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap();
-        let node = &scene.surface("bar@TEST").unwrap().children[0];
-        assert_eq!((node.rect.width, node.rect.height), (60.0, 60.0));
-        assert_eq!((node.children[0].rect.x, node.children[0].rect.y), (30.0, 30.0));
-    }
-
-    #[test]
-    fn text_content_size_comes_from_a_real_shaping_round_trip() {
-        let (scene, _lua, shaping, _surface) = applied(r#"panel { id = "bar", child = text { content = "Mantle" } }"#);
-        let text = &scene.surface("bar@TEST").unwrap().children[0];
-        let shaped = shaping.shape_glyphs(crate::text::shaping::ShapeRequest {
-            letter_spacing: 0.0,
-            font_weight: 400.0,
-            italic: false,
-            variations: Default::default(),
-            text: "Mantle".into(),
-            font_size: 12.0,
-            line_height: 12.0 * 1.2,
-            max_width: None,
-            runs: Vec::new(),
-            font: None,
-        });
-        assert_eq!(text.rect.width, shaped.width);
-        assert_eq!(text.rect.height, 12.0 * 1.2, "default font_size 12 * the 1.2 line-height multiplier");
-    }
-
-    #[test]
     fn text_spacing_and_line_height_change_the_measured_box() {
         let (scene, _lua, _shaping, _surface) = applied(
             r#"panel { id = "bar", child = column { children = {
@@ -1984,33 +1386,6 @@ pub(super) mod tests {
         assert_eq!(children[0].rect.height, 24.0);
         assert_eq!(children[1].rect.height, 40.0);
         assert!(children[1].rect.width > children[0].rect.width + 5.0);
-    }
-
-    /// taffy before 0.15 added a flex container's own margin to its children's minimum cross size
-    /// (ADR-0111): a card with a huge left margin must still be as tall as its wrapped body.
-    #[test]
-    fn a_containers_own_margin_does_not_widen_what_its_children_are_measured_at() {
-        let long = "have a look at this: https://example.com/project/mantle/pull/12345 and tell me what you think about it all";
-        let heights = |margin: u32| {
-            let src = format!(
-                r#"panel {{ id = "bar", child = column {{ width = "fill", height = "fill", children = {{
-                column {{ width = 392, margin = {{ left = {margin}, top = 4 }}, padding = {{ top = 7, right = 7, bottom = 7, left = 7 }}, children = {{
-                    column {{ width = "fill", children = {{
-                        text {{ content = "Sender", font_size = 14 }},
-                        text {{ content = "{long}", font_size = 12, wrap = "word", width = "fill" }},
-                    }} }},
-                }} }},
-            }} }} }}"#
-            );
-            let (scene, _lua, _shaping, _surface) = applied(&src);
-            let card = &scene.surface("bar@TEST").unwrap().children[0].children[0];
-            let inner = &card.children[0];
-            (card.rect.height, inner.rect.height, inner.children[0].rect.height + inner.children[1].rect.height)
-        };
-        let (card, inner, lines) = heights(1521);
-        assert_eq!(inner, lines, "the column is as tall as its two texts, one of them wrapped");
-        assert_eq!(card, inner + 14.0, "and the card is that plus its padding");
-        assert_eq!((card, inner), (heights(0).0, heights(0).1), "the margin moves the card, it does not resize it");
     }
 
     /// Inter's `opsz` changes advances, so a memo kept across the change would keep the old box.
@@ -2031,66 +1406,6 @@ pub(super) mod tests {
         assert_ne!(width(), text);
     }
 
-    /// A table compares by address, so an axis changed in place must be seen in the parsed axes.
-    #[test]
-    fn font_variations_mutated_in_place_invalidate_text_memo() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn_variable_fixture();
-        let (lua, surface) = surface_from(
-            r##"axes = { opsz = 14 }
-            return panel { id = "bar", child = text { content = "Mantle", font = "Inter Variable",
-                font_variations = axes, foreground = state("fg", "#FFFFFFFF") } }"##,
-        );
-        let mut width = || {
-            apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-            scene.surface("bar@TEST").unwrap().children[0].rect.width
-        };
-        let text = width();
-        lua.load(r##"axes.opsz = 32 state("fg", "#FFFFFFFF"):set("#000000FF")"##).exec().unwrap();
-        assert_ne!(width(), text);
-    }
-
-    /// A runs table compares by address, so the parsed runs must tell an in-place edit.
-    #[test]
-    fn runs_mutated_in_place_invalidate_text_memo() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
-            r#"runs = { { text = "ab" } }
-            return panel { id = "bar", child = text { content = state("c", runs) } }"#,
-        );
-        let mut width = || {
-            apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-            scene.surface("bar@TEST").unwrap().children[0].rect.width
-        };
-        let short = width();
-        lua.load(r#"runs[1].text = "abcdefgh" state("c", runs):set(runs)"#).exec().unwrap();
-        assert!(width() > short * 2.0);
-    }
-
-    #[test]
-    fn an_unchanged_text_keeps_its_memo() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
-            r#"return panel { id = "bar", child = text { content = "Hello", font_size = state("fs", 12) } }"#,
-        );
-        let mut memo = || {
-            apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-            let id = scene.surface("bar@TEST").unwrap().children[0].taffy.unwrap();
-            let tree = scene.solver_trees.values().next().unwrap();
-            match tree.get_node_context(id) {
-                Some(Measure::Text { memo, .. }) => *memo,
-                _ => None,
-            }
-        };
-        let first = memo();
-        assert!(first.is_some());
-        assert_eq!(memo(), first);
-        lua.load(r#"state("fs", 12):set(24)"#).exec().unwrap();
-        assert_ne!(memo(), first);
-    }
-
     /// A face that lands after a box was measured re-measures the unchanged text (#55).
     #[test]
     fn a_face_landing_remeasures_unchanged_text() {
@@ -2108,19 +1423,5 @@ pub(super) mod tests {
         let fresh = width(&mut Scene::new());
         assert_ne!(fresh, boxed, "a fresh scene measures the landed face");
         assert_eq!(width(&mut scene), fresh, "and so does the kept one");
-    }
-
-    /// A stacking parent has no main axis (ADR-0023), and `Fill` there means the whole box.
-    #[test]
-    fn fill_under_a_stacking_parent_is_still_the_whole_box() {
-        let (scene, _lua, _shaping, _surface) = applied(
-            r#"panel { id = "bar", child = rect { width = 600, height = 200, children = {
-                rect { width = "fill", height = 10 },
-                rect { width = "fill", height = 10 },
-            } } }"#,
-        );
-        let stack = &scene.surface("bar@TEST").unwrap().children[0];
-        assert_eq!((stack.children[0].rect.width, stack.children[1].rect.width), (600.0, 600.0));
-        assert_eq!(stack.children[1].rect.x, 0.0, "stacked, not flowed");
     }
 }

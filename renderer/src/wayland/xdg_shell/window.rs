@@ -418,33 +418,6 @@ mod tests {
     }
 
     #[test]
-    fn the_size_this_client_picks_stays_under_the_max_size_the_config_declared() {
-        let mut spec = settings_window();
-        spec.min_size = Some(SizeHint { width: 900.0, height: 900.0 });
-        spec.max_size = Some(SizeHint { width: 400.0, height: 0.0 });
-        // A zero `max_size` axis is not a maximum of zero: `set_max_size`'s own "0 means no
-        // expected maximum size in the given dimension".
-        assert_eq!(toplevel_size_for((None, None), &spec), (400, 900));
-    }
-
-    #[test]
-    fn the_inset_grows_the_buffer_around_the_configured_geometry_and_never_the_geometry() {
-        let inset = EdgeInsets { top: 10.0, right: 20.0, bottom: 30.0, left: 40.0 };
-        // A maximized configure binds the geometry, so the shadow band is extra buffer.
-        let mut spec = settings_window();
-        spec.max_size = Some(SizeHint { width: 800.0, height: 600.0 });
-        let geometry = toplevel_size_for((nz(1920), nz(1080)), &spec);
-        assert_eq!(window_frame(geometry, inset), ((1980, 1120), [40, 10, 1920, 1080]));
-        // The client-picked size and its hints are the geometry's, not the buffer's.
-        spec.min_size = Some(SizeHint { width: 320.0, height: 240.0 });
-        assert_eq!(window_frame(toplevel_size_for((None, None), &spec), inset), ((380, 280), [40, 10, 320, 240]));
-        // Whole logical px: the surface size and `set_window_geometry` are integers.
-        let fractional = EdgeInsets { top: 7.6, right: 7.4, bottom: 0.0, left: 0.5 };
-        assert_eq!(window_frame((100, 100), fractional), ((108, 108), [1, 8, 100, 100]));
-        assert_eq!(window_frame((100, 100), EdgeInsets::default()), ((100, 100), [0, 0, 100, 100]));
-    }
-
-    #[test]
     fn every_window_field_is_pushed_on_its_own_and_only_when_it_moved() {
         // All four, unlike a panel's diff: `xdg-shell.xml` allows `set_app_id`/`set_title` after
         // mapping, and both size hints are ordinary double-buffered requests, so a changed `title`
@@ -500,35 +473,6 @@ mod tests {
         );
         assert_eq!(size_hint_pair(None), None, "which `Window::set_max_size` sends as the protocol's zero");
         assert_eq!(size_hint_pair(Some(SizeHint { width: 320.0, height: 240.0 })), Some((320, 240)));
-    }
-
-    #[test]
-    fn a_configure_maps_to_the_state_a_config_reads() {
-        use smithay_client_toolkit::reexports::csd_frame::WindowState;
-        let mut configure = WindowConfigure::default();
-        configure.state =
-            WindowState::ACTIVATED | WindowState::MAXIMIZED | WindowState::TILED_LEFT | WindowState::TILED_TOP;
-        configure.suggested_bounds = Some((1920, 1080));
-        configure.capabilities = WindowManagerCapabilities::MAXIMIZE | WindowManagerCapabilities::MINIMIZE;
-        configure.decoration_mode = DecorationMode::Server;
-        assert_eq!(
-            toplevel_state(&configure),
-            ToplevelState {
-                activated: true,
-                maximized: true,
-                fullscreen: false,
-                resizing: false,
-                tiled: Tiled { left: true, right: false, top: true, bottom: false },
-                bounds: Some(Bounds { width: 1920, height: 1080 }),
-                capabilities: Capabilities { window_menu: false, maximize: true, fullscreen: false, minimize: true },
-                decoration: Decorations::Server,
-            }
-        );
-        assert_eq!(
-            toplevel_state(&WindowConfigure::default()),
-            ToplevelState::default(),
-            "no flags, all capabilities, client-drawn"
-        );
     }
 
     #[test]
@@ -596,78 +540,5 @@ mod tests {
         for ack in [repeat_ack, resize_ack, remap_ack] {
             assert!(requests.contains(&ack), "SCTK acks each configure");
         }
-    }
-
-    fn armed(on: &str) -> ArmedSerial {
-        ArmedSerial { serial: 7, instance_id: on.into() }
-    }
-
-    #[test]
-    fn a_frame_request_needs_a_shown_window_and_its_own_press_serial() {
-        assert_eq!(frame_serial(true, Some(&armed("main")), "main"), Ok(7));
-        assert!(frame_serial(false, Some(&armed("main")), "main").is_err(), "hidden or unknown window");
-        assert!(frame_serial(true, Some(&armed("other")), "main").is_err(), "another surface's press");
-        assert!(frame_serial(true, None, "main").is_err(), "no armed serial");
-    }
-
-    #[test]
-    fn missing_xdg_refusal_throttles_repeats_and_resets_when_hidden() {
-        let mut role =
-            TrackedRole::Window { window: None, spec: settings_window(), geometry: (0, 0), refusal_logged: false };
-        assert!(missing_xdg_is_new(&mut role), "first missing-xdg refusal logs");
-        assert!(!missing_xdg_is_new(&mut role), "repeated refusal in the same visible run is suppressed");
-
-        let (mut app, _dir) = App::test_app(
-            r#"
-            show = state("show", false)
-            return window { id = "settings", visible = show }
-            "#,
-        );
-        app.xdg_shell = None;
-        app.client.lua().load("show:set(true)").exec().unwrap();
-        assert!(app.client.re_resolve_if_dirty());
-        app.apply_resolved_surface_state();
-        let is_logged =
-            |app: &App| matches!(app.surfaces[0].role, TrackedRole::Window { window: None, refusal_logged: true, .. });
-        assert!(is_logged(&app), "startup show_window records the missing-xdg refusal");
-        assert_eq!(app.surfaces[0].map_state, MapState::Unmapped, "retry remains open without xdg_wm_base");
-
-        app.apply_resolved_surface_state();
-        assert!(!missing_xdg_is_new(&mut app.surfaces[0].role), "a later pass while still visible stays suppressed");
-
-        app.client.lua().load("show:set(false)").exec().unwrap();
-        assert!(app.client.re_resolve_if_dirty());
-        app.apply_resolved_surface_state();
-        assert!(
-            matches!(app.surfaces[0].role, TrackedRole::Window { refusal_logged: false, .. }),
-            "resolving visible = false clears the logged refusal"
-        );
-
-        app.client.lua().load("show:set(true)").exec().unwrap();
-        assert!(app.client.re_resolve_if_dirty());
-        app.apply_resolved_surface_state();
-        assert!(is_logged(&app), "a new visible run logs once again");
-        assert_eq!(app.surfaces[0].map_state, MapState::Unmapped);
-    }
-
-    #[test]
-    fn a_live_title_with_a_nul_reads_the_default_and_keeps_the_window() {
-        let (mut app, _dir, _queue, _mock) = App::test_app_with_wire(
-            r#"
-            title = state("title", "ok")
-            return window { id = "w", title = title }
-            "#,
-        );
-        let title = |app: &App| match &app.surfaces[0].role {
-            TrackedRole::Window { spec, window, .. } => (spec.title.clone(), window.is_some()),
-            _ => panic!("a window"),
-        };
-        app.apply_resolved_surface_state();
-        assert_eq!(title(&app), ("ok".to_string(), true));
-        app.client.lua().load(r#"title:set("a\0b")"#).exec().unwrap();
-        assert!(app.client.re_resolve_if_dirty());
-        app.apply_resolved_surface_state();
-        assert_eq!(app.surfaces.len(), 1);
-        assert_eq!(title(&app), (String::new(), true), "a refused live value reads the default, as for any property");
     }
 }

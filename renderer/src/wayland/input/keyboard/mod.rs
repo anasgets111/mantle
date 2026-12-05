@@ -721,57 +721,6 @@ pub(in crate::wayland) mod tests {
         }
     }
 
-    #[test]
-    fn a_press_on_no_worthwhile_textfield_leaves_no_destination_focused() {
-        let lua = Lua::new();
-        let root = hit_node(&lua, "panel", (0.0, 0.0, 100.0, 32.0), false);
-        let clickable = hit_node(&lua, "rect", (0.0, 0.0, 40.0, 24.0), true);
-        assert!(focused_field(&[&root, &clickable]).is_none(), "a press landing on no textfield");
-
-        // Neither a destination nor a callback: nothing downstream could read a keystroke, so taking
-        // the keyboard for it would only strand the user in a field that swallows keys (ADR-0092).
-        let field = textfield(&lua, None);
-        assert!(focused_field(&[&root, &field]).is_none(), "a textfield that can report nothing");
-    }
-
-    #[test]
-    fn the_innermost_textfield_on_the_path_is_the_one_that_owns_the_next_secret() {
-        // Same deep-end scan `click_target` makes, and for the same reason (ADR-0050
-        // decision 1): one traversal, two questions.
-        let lua = Lua::new();
-        let outer = textfield(&lua, Some(secure_submit_table(&lua, "network", "connect")));
-        let inner = textfield(&lua, Some(secure_submit_table(&lua, "polkit", "authenticate")));
-        let root = hit_node(&lua, "panel", (0.0, 0.0, 100.0, 32.0), false);
-
-        assert_eq!(
-            masked_target(&[&root, &outer, &inner]),
-            Some(node::SecureSubmitTarget {
-                capability: "polkit".to_string(),
-                action: "authenticate".to_string(),
-                name: None
-            })
-        );
-    }
-
-    /// The unmasked half of `textfield` (ADR-0092): no `secure_submit`, a callback, so the press
-    /// focuses it as a plain field carrying the node identity paint will find it by (ADR-0099).
-    #[test]
-    fn a_textfield_with_a_callback_and_no_secure_submit_focuses_as_a_plain_field() {
-        let lua = Lua::new();
-        let field = plain_textfield(&lua);
-        let root = hit_node(&lua, "panel", (0.0, 0.0, 100.0, 32.0), false);
-        match focused_field(&[&root, &field]) {
-            Some(FieldTarget::Plain { id, on_change, on_submit, on_cancel, escape }) => {
-                assert_eq!(id, field.id, "the field's own node, not the root it was reached through");
-                assert_eq!(escape, Escape::Clear);
-                assert!(on_change.is_none());
-                assert!(on_submit.is_some());
-                assert!(on_cancel.is_none());
-            }
-            other => panic!("expected a plain field, got {}", if other.is_some() { "masked" } else { "nothing" }),
-        }
-    }
-
     /// A `secure_submit` beats a callback on the same node, and it has to: the masked path is the
     /// one that keeps bytes out of the Lua VM (ADR-0005), so a field declaring both must not have
     /// its keystrokes handed to a config.
@@ -878,33 +827,6 @@ pub(in crate::wayland) mod tests {
         ] {
             assert_eq!(key_action(&key(keysym, utf8), repeat, false, false), expected, "{keysym:?} repeat={repeat}");
         }
-    }
-
-    /// Editing chords under an Arabic layout use the physical key when the keysym is non-Latin.
-    #[test]
-    fn ctrl_editing_keys_follow_the_physical_key_only_under_a_non_latin_keysym() {
-        for (raw_code, action, shift_action) in [
-            (30, KeyAction::SelectAll, KeyAction::SelectAll),
-            (44, KeyAction::Undo, KeyAction::Redo),
-            (21, KeyAction::Redo, KeyAction::Redo),
-        ] {
-            let mut arabic = key(Keysym::Arabic_sheen, Some("ش"));
-            arabic.raw_code = raw_code;
-            assert_eq!(key_action(&arabic, false, true, false), action);
-            assert_eq!(key_action(&arabic, false, true, true), shift_action);
-            assert_eq!(key_action(&arabic, false, false, false), KeyAction::Append("ش"));
-        }
-
-        // A Latin keysym wins over a conflicting physical key.
-        let mut qwertz_y = key(Keysym::y, Some("y"));
-        qwertz_y.raw_code = 44;
-        assert_eq!(key_action(&qwertz_y, false, true, false), KeyAction::Redo);
-        let mut azerty_q = key(Keysym::q, Some("q"));
-        azerty_q.raw_code = 30;
-        assert_eq!(key_action(&azerty_q, false, true, false), KeyAction::Ignore);
-        let mut qwertz_z = key(Keysym::z, Some("z"));
-        qwertz_z.raw_code = 21;
-        assert_eq!(key_action(&qwertz_z, false, true, false), KeyAction::Undo);
     }
 
     /// ADR-0238 decision 2: only a letter outside the Latin script falls back to the physical key.

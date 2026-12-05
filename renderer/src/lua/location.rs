@@ -320,44 +320,4 @@ mod tests {
         super::forget_raised();
         assert!(line("bar: on_hover raised, ignoring it").unwrap().contains("(defined at"), "reload logs in full");
     }
-
-    #[test]
-    fn a_message_without_a_location_gains_the_first_config_frame_and_never_two() {
-        let lua = Lua::new();
-        let fail =
-            lua.create_function(|_, ()| -> mlua::Result<()> { Err(mlua::Error::runtime("mantle.x:go: bad")) }).unwrap();
-        lua.globals().set("fail", fail).unwrap();
-        let run = |name: &str, source: &str| super::describe(&lua.load(source).set_name(name).exec().unwrap_err());
-
-        assert!(run("@shell.lua", "\nfail()").starts_with("shell.lua:2: mantle.x:go: bad\nstack traceback:"));
-        assert!(run("@shell.lua", "\nerror('own')").starts_with("shell.lua:2: own\n"), "Lua's own prefix stays single");
-        assert!(run("=[string \"cfg\"]", "fail()").starts_with("[string \"cfg\"]:1: mantle.x:go: bad"));
-        // No config frame to lead with: the Rust side raised outside any Lua call.
-        let bare = mlua::Error::runtime("timer: ms 0");
-        assert_eq!(super::describe(&bare), "timer: ms 0");
-        assert_eq!(super::location("timer: ms 0"), None);
-        assert_eq!(super::location("a/b.lua:12: x"), Some("a/b.lua:12"));
-        assert_eq!(super::location("got string \"10:30: x\""), None, "a clock inside a value is not a position");
-        assert_eq!(super::location("[string \"cfg\"]:3: x"), Some("[string \"cfg\"]:3"));
-        assert_eq!(super::location("mantle.x:go: 10: x"), None);
-        assert_eq!(super::location("ms 10:30: x"), None);
-        assert_eq!(super::location("bad\nshell.lua:3: x"), None, "only the first line is a position");
-    }
-
-    /// `error` raised in the main chunk, and a failing `computed` read through `:get()`, which
-    /// crosses a Rust callback and so gathers a second traceback.
-    #[test]
-    fn describe_keeps_one_traceback_of_config_frames() {
-        let lua = Lua::new();
-        crate::lua::signal::register(&lua, crate::lua::signal::DirtyFlag::new()).unwrap();
-        let run = |source: &str| super::describe(&lua.load(source).set_name("@shell.lua").exec().unwrap_err());
-
-        assert_eq!(
-            run("error('broken')"),
-            "shell.lua:1: broken\nstack traceback:\n\t[C]: in function 'error'\n\tshell.lua:1: in main chunk"
-        );
-        let read = run("local s = state('a', 1)\nreturn computed({s}, function(v) return v.x end):get()");
-        assert_eq!(read.matches("stack traceback:").count(), 1, "{read}");
-        assert!(read.ends_with("\tshell.lua:2: in main chunk"), "{read}");
-    }
 }

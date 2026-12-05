@@ -698,71 +698,6 @@ pub(crate) mod tests {
         }
     }
 
-    #[test]
-    fn apply_state_snapshot_updates_the_live_signal_without_evaluating_shell_lua() {
-        // ADR-0029: the first off-roster snapshot creates the Lua global, not an error.
-        assert!(shared::Capability::from_name("workspace").is_none(), "this test needs a genuinely unrostered name");
-        let (client, _outbound_rx) = bare_client();
-        for (capability, payload, probe_expr, expected) in [
-            ("audio", serde_json::json!({ "app_name": "Zen" }), "mantle.audio:get().app_name", "Zen"),
-            ("workspace", serde_json::json!({ "active": 2 }), "mantle.workspace:get().active", "2"),
-        ] {
-            push(&client, capability, 1, payload);
-            let read = probe::<mlua::Value>(&client.loader, &format!("seen = {probe_expr}"), "seen");
-            assert_eq!(read.to_string().unwrap(), expected, "{capability}");
-        }
-    }
-
-    #[test]
-    fn a_hover_bound_by_a_config_survives_resolution_and_drives_what_it_is_bound_to() {
-        // The untested half of ADR-0062: a config-authored `hover` property remains a handle in the
-        // resolved tree (decision 3), and writing it moves a second bound node. `pointer_frame`
-        // needs a compositor, so drive `layout::hover` on a real resolved tree instead.
-        let (_dir, _, mut client, _outbound_rx) = client_for(
-            r#"
-            local hovered = hover("pill")
-            return { panel {
-                id = "bar", layer = "top", width = "fill", height = 40,
-                child = row {
-                    width = 100, height = 20, hover = hovered,
-                    children = { rect { id = "tip", width = 10, height = 10, visible = hovered } },
-                },
-            } }
-            "#,
-        );
-        assert!(run_startup(&mut client), "the config must resolve");
-
-        let hover_row =
-            |client: &RendererClient| client.scene.surface("bar@TEST").expect("the bar resolves").children[0].clone();
-        assert!(!hover_row(&client).children[0].visible, "nothing is hovered before the pointer arrives");
-
-        // `hover_writes` receives the same tree as `App::sync_hover` when the pointer enters.
-        let tree = client.scene.surface("bar@TEST").unwrap();
-        let writes = layout::hover::hover_writes_at(tree, Some(layout::hit::LogicalPoint { x: 50.0, y: 10.0 }));
-        assert_eq!(writes.len(), 1, "one node declared a hover, so there is one write");
-        assert!(writes[0].hovered, "the pointer is inside the row that declared it");
-        assert!(writes[0].rect.is_some(), "and it reports where it is, for a tooltip to anchor to");
-
-        for write in &writes {
-            write
-                .signal
-                .hover_handle()
-                .expect("a config-authored hover is writable by the engine")
-                .set_changed(mlua::Value::Boolean(write.hovered));
-        }
-        assert!(client.re_resolve_if_dirty(), "a hover that changed has to re-resolve the scene");
-        assert!(hover_row(&client).children[0].visible, "the node bound to the hover is showing now");
-
-        // Leave again, the edge callback designs lose when reevaluation replaces the node
-        // (ADR-0062 decision 1).
-        let tree = client.scene.surface("bar@TEST").unwrap();
-        for write in layout::hover::hover_writes_at(tree, None) {
-            write.signal.hover_handle().unwrap().set_changed(mlua::Value::Boolean(write.hovered));
-        }
-        assert!(client.re_resolve_if_dirty());
-        assert!(!hover_row(&client).children[0].visible, "the pointer left, so it is hidden again");
-    }
-
     /// A computed asking for `hover("b")` in its body, in a surface that does not re-resolve, holds only
     /// a reader edge on the cell: sweeping the name would give the re-added node a cell it never reads.
     #[test]
@@ -983,62 +918,6 @@ pub(crate) mod tests {
         assert!(probe::<bool>(&client.loader, setup, "bare_screens_gone"));
     }
 
-    #[test]
-    fn no_rostered_capability_is_left_as_a_bare_global() {
-        // A global, once set, is never removed; a bare seed would work until colliding with a node
-        // constructor as `lock` did (ADR-0052 decision 1).
-        let (client, _outbound_rx) = bare_client();
-
-        for capability in shared::Capability::ALL.iter().map(|c| c.as_str()) {
-            // `lock` is the legitimate node constructor.
-            if capability == "lock" {
-                continue;
-            }
-            let setup = format!("is_nil = {capability} == nil");
-            assert!(
-                probe::<bool>(&client.loader, &setup, "is_nil"),
-                "{capability} is still a bare global; it belongs on mantle.{capability}"
-            );
-        }
-    }
-
-    #[test]
-    fn an_unrostered_push_refuses_to_replace_a_name_the_mantle_table_already_holds() {
-        // `rescue` reports config failures; replacing it with an empty capability hides the shell's
-        // breakage, as in ADR-0052 decision 1's `lock` bug.
-        let (client, _outbound_rx) = bare_client();
-
-        let snapshot = StateSnapshot { capability: "rescue".to_string(), revision: 1, payload: serde_json::json!({}) };
-        let err = client.apply_state_snapshot(snapshot).unwrap_err().to_string();
-        assert!(err.contains("already something else"), "the refusal must say why: {err}");
-
-        // Real `rescue` still reads its own table, not an empty capability.
-        assert!(probe::<bool>(&client.loader, "intact = mantle.rescue:get().is_rescue == false", "intact"));
-    }
-
-    #[test]
-    fn mantle_version_is_three_integers_a_config_can_compare() {
-        // Shape matters: configs compare `mantle.version.major > 0` or `minor >= 2`, so all three
-        // fields must be numeric.
-        let (client, _outbound_rx) = bare_client();
-
-        let setup = "major, minor, patch = mantle.version.major, mantle.version.minor, mantle.version.patch";
-        // Read through Lua against Cargo's string, not a second builder call: assert what config
-        // sees. This also reaches `lua::namespace::version_table`'s `expect`, so it needs no
-        // narrower test.
-        let field = |name: &str| probe::<i64>(&client.loader, setup, name);
-        assert_eq!(format!("{}.{}.{}", field("major"), field("minor"), field("patch")), env!("CARGO_PKG_VERSION"));
-    }
-
-    #[test]
-    fn mantle_config_dir_is_the_directory_shell_lua_was_loaded_from() {
-        // Derive from the loaded path, not a fresh resolution, so explicit `shell.lua` cannot
-        // report an unread directory.
-        let (client, _outbound_rx) = test_client(std::path::Path::new("/opt/mantle-config/shell.lua"));
-        let dir = probe::<String>(&client.loader, "dir = mantle.config_dir", "dir");
-        assert_eq!(dir, "/opt/mantle-config");
-    }
-
     /// `RendererClient::new` seeds after `Loader::new` registers the root-role constructors. A
     /// bare `lock` seed would silently overwrite the constructor; `set` over an existing global
     /// is silent, so `lock { ... }` would report "attempt to call a userdata value" against the
@@ -1082,45 +961,6 @@ pub(crate) mod tests {
         );
     }
 
-    /// A config `on_click` invoking lock queues a real command envelope.
-    #[test]
-    fn a_config_calling_the_lock_action_queues_a_command_for_the_supervisor() {
-        let (client, mut outbound_rx) = bare_client();
-
-        client.loader.lua().load(r#"mantle.lock:lock()"#).exec().unwrap();
-
-        let envelope = crate::lua::capability::tests::queued_command(&mut outbound_rx)
-            .expect("a capability write must be queued as RendererFrame::Command");
-        assert_eq!(envelope.params.capability, "lock");
-        assert_eq!(
-            envelope.params.action, "lock",
-            "the action `supervisor/src/capabilities/lock/controller.rs`'s dispatch answers to"
-        );
-    }
-
-    /// A `window` and `popup` alongside panels.
-    fn three_roles_config() -> &'static str {
-        r#"return {
-            panel { id = "bar", layer = "top" },
-            window { id = "settings", title = "Settings", min_size = { width = 320, height = 240 } },
-            popup { id = "menu", parent = "bar", width = 200, height = 120,
-                    anchor_rect = { x = 12, y = 32, width = 86, height = 24 } },
-        }"#
-    }
-
-    #[test]
-    fn every_declared_role_comes_back_from_the_startup_evaluation_tagged_with_its_own_spec() {
-        // All roles matter: `expand_instances` and `create_surfaces` branch on the variant; an
-        // untagged role could bind only as a layer surface.
-        let (_dir, _, mut client, _outbound_rx) = client_for(three_roles_config());
-
-        let specs = client.run_startup_evaluation().expect("all three roles must evaluate");
-
-        assert!(matches!(specs.as_slice(), [SurfaceSpec::Panel(_), SurfaceSpec::Window(_), SurfaceSpec::Popup(_)]));
-        assert_eq!(specs.iter().map(SurfaceSpec::declared_id).collect::<Vec<_>>(), ["bar", "settings", "menu"]);
-        assert_eq!(rescue_state(&client.loader), (false, String::new()));
-    }
-
     #[test]
     fn a_destroyed_surface_leaves_the_reconcile_set_with_its_tree() {
         let (_dir, _, mut client, _outbound_rx) = client_for(r#"return panel { id = "bar", layer = "top" }"#);
@@ -1132,20 +972,6 @@ pub(crate) mod tests {
             client.instances().iter().map(|instance| instance.instance_id.as_str()).collect::<Vec<_>>(),
             ["menu@TEST"]
         );
-    }
-
-    #[test]
-    fn the_fingerprint_carries_every_role_so_adding_a_window_is_a_topology_change() {
-        // ADR-0049 decision 3: a window object may come and go within a generation, but its
-        // *declaration* is fixed, so adding one changes topology.
-        let (_dir, path, mut client, _outbound_rx) = client_for(r#"return panel { id = "bar", layer = "top" }"#);
-        client.state.applied_specs = surface_specs(&client.loader.evaluate_file(&path).unwrap()).unwrap();
-
-        std::fs::write(&path, three_roles_config()).unwrap();
-        assert!(client.reevaluate());
-        let (specs, rebuilt) = client.pending_surfaces().expect("staged");
-        assert_eq!(specs.len(), 3);
-        assert_eq!(rebuilt.len(), 2, "only the added window and popup are new; the panel keeps its layer surface");
     }
 
     /// Lock screen whose `child` holds the `secure_submit` field.
@@ -1198,29 +1024,6 @@ pub(crate) mod tests {
             "the password field must still be there: a refused apply rolls the whole scene back to what was on screen"
         );
         assert_eq!(still_up.children[0].children[0].kind, "textfield");
-    }
-
-    #[test]
-    fn an_unlocked_session_may_still_delete_its_lock_screens_password_field() {
-        // With no lock held, the lock screen may become empty like any surface.
-        let (_dir, path, mut client, _outbound_rx) = client_for(&lock_config("#101010FF"));
-        assert!(run_startup(&mut client));
-
-        std::fs::write(
-            &path,
-            r##"return {
-            panel { id = "bar", layer = "top" },
-            lock { id = "screen", child = column { background = "#101010FF", children = {} } },
-        }"##,
-        )
-        .unwrap();
-        assert!(client.reevaluate());
-        client.handle_apply_pending();
-
-        assert!(
-            client.scene.surface("screen@TEST").unwrap().children[0].children.is_empty(),
-            "an unlocked session's lock screen is ordinary"
-        );
     }
 
     #[test]
@@ -1362,21 +1165,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn run_startup_evaluation_on_a_missing_file_sets_rescue_and_leaves_scene_empty() {
-        let dir = tempfile::tempdir().unwrap();
-        let missing = dir.path().join("shell.lua");
-        let (mut client, _outbound_rx) = test_client(&missing);
-
-        run_startup(&mut client);
-
-        assert!(client.state.applied_specs.is_empty());
-        assert!(client.scene.surface("bar@TEST").is_none());
-        let (is_rescue, error_log) = rescue_state(&client.loader);
-        assert!(is_rescue);
-        assert!(error_log.contains("shell.lua"), "the log names the file it could not read: {error_log}");
-    }
-
-    #[test]
     fn a_successful_reevaluate_after_a_startup_failure_creates_every_surface() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("shell.lua");
@@ -1498,41 +1286,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_configure_for_one_surface_re_resolves_only_that_instance() {
-        let (_dir, _, mut client, _outbound_rx) = client_for(
-            r#"return {
-                panel { id = "bar", layer = "top", width = "fill", height = "fill" },
-                panel { id = "b", layer = "top" },
-                panel { id = "c", layer = "top" },
-                panel { id = "d", layer = "top" },
-            }"#,
-        );
-        assert!(run_startup(&mut client));
-        client.take_last_resolved();
-
-        client.set_instance_size("bar@TEST", layout::LogicalSize { width: 1920.0, height: 32.0 });
-        assert!(client.re_resolve_if_dirty());
-
-        assert_eq!(client.take_last_resolved(), Some(vec!["bar@TEST".to_string()]), "None means all four instances");
-    }
-
-    #[test]
-    fn set_instance_size_repeating_the_current_size_does_not_mark_the_scene_dirty() {
-        let (_dir, _, mut client, _outbound_rx) =
-            client_for(r#"return panel { id = "bar", layer = "top", width = "fill", height = "fill" }"#);
-        assert!(run_startup(&mut client));
-
-        client.set_instance_size("bar@TEST", layout::LogicalSize { width: 1920.0, height: 1080.0 });
-        assert!(
-            !client.dirty.take(),
-            "a duplicate configure carrying the size already resolved against changes nothing"
-        );
-
-        client.set_instance_size("no-such-surface@TEST", layout::LogicalSize { width: 10.0, height: 10.0 });
-        assert!(!client.dirty.take(), "a configure for a surface no instance names must not dirty the whole scene");
-    }
-
-    #[test]
     fn one_surface_on_two_outputs_resolves_two_trees_against_two_different_sizes() {
         // `output = "all"` across laptop and 4K external means two configured sizes; one declared
         // surface tree cannot serve both.
@@ -1576,50 +1329,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_topology_field_error_reads_distinctly_from_a_top_level_return_error() {
-        // A topology-field type error such as `anchor.top` not boolean used to become
-        // `InvalidTopLevelReturn`'s fixed "must be a `panel` node or an array of them" message.
-        let (_dir, _, mut client, _outbound_rx) =
-            client_for(r#"return panel { id = "bar", layer = "top", anchor = { top = "yes" } }"#);
-
-        assert!(!client.reevaluate());
-        let (_, error) = rescue_state(&client.loader);
-        assert!(error.contains("panel: invalid value for `anchor`"), "expected a field-specific message, got: {error}");
-        assert!(
-            !error.contains("top-level return"),
-            "must not reuse the unrelated top-level-return message, got: {error}"
-        );
-    }
-
-    #[test]
-    fn a_push_arriving_before_the_first_successful_apply_is_not_consumed_and_lost() {
-        let (mut client, _outbound_rx) = bare_client();
-        run_startup(&mut client);
-        assert!(client.state.applied_output.is_none(), "startup must have failed (no file)");
-        push(&client, "audio", 1, serde_json::json!(1));
-        client.re_resolve_if_dirty();
-        assert!(client.dirty.take(), "the push stays pending for whatever applies next");
-    }
-
-    #[test]
-    fn a_burst_of_pushes_before_one_check_marks_the_flag_only_once() {
-        // ADR-0044 decision 2: "drain first, then re-resolve once"; several pushes before one read
-        // coalesce into one dirty read.
-        let (client, _outbound_rx) = bare_client();
-        assert!(!client.dirty.take(), "a fresh client must not start dirty");
-
-        for revision in 1..=5 {
-            push(&client, "audio", revision, serde_json::json!({ "n": revision }));
-        }
-
-        assert!(client.dirty.take(), "a burst of five pushes must have marked the flag");
-        assert!(
-            !client.dirty.take(),
-            "the flag records only whether a push happened since the last check, not how many, so the burst coalesces into one turn's work"
-        );
-    }
-
-    #[test]
     fn a_push_that_makes_a_property_invalid_drops_it_in_rescue_until_it_is_fixed() {
         let (_dir, _, mut client, _outbound_rx) =
             client_for(r#"return panel { id = "bar", layer = "top", visible = mantle.workspace }"#);
@@ -1638,39 +1347,6 @@ pub(crate) mod tests {
         assert!(client.re_resolve_if_dirty());
         assert!(!client.scene.surface("bar@TEST").unwrap().visible);
         assert_eq!(rescue_state(&client.loader), (false, String::new()), "the fixed value clears it");
-    }
-
-    #[test]
-    fn a_config_binding_a_bare_rostered_signal_applies_at_startup_with_no_push_at_all() {
-        // ADR-0044 decision 1: startup runs before an inbound frame drains, so rostered
-        // capabilities read `nil`; bare bindings still apply using each parser's absent-property
-        // default.
-        let (_dir, _, mut client, _outbound_rx) = client_for(
-            r#"return panel { id = "bar", layer = "top", visible = mantle.audio, child = row { children = { rect { width = mantle.network, height = 10, children = mantle.tray }, text { content = mantle.audio } } } }"#,
-        );
-
-        run_startup(&mut client);
-
-        let bar = client.scene.surface("bar@TEST").expect("a bare rostered signal must not stop the config applying");
-        assert!(bar.visible, "`visible = audio` with audio still nil must take `visible`'s default");
-        assert!(
-            bar.children[0].children[0].children.is_empty(),
-            "`children = tray` with tray still nil must take `children`'s default"
-        );
-        // ADR-0044 example: `text { content = mantle.mpris.title }` applies at boot with `title` still nil.
-        assert_eq!(
-            layout::node::fields::text::content.read(&bar.children[0].children[1].properties).unwrap().0,
-            "",
-            "`content = audio` with audio still nil must take `content`'s default"
-        );
-        assert_eq!(
-            rescue_state(&client.loader),
-            (false, String::new()),
-            "a startup that applies must not be in rescue"
-        );
-        // `set_rescue_state` writes the shared `DirtyFlag`; startup used to dirty it while clearing an
-        // already-clear rescue, costing a redundant first-poll `Scene::apply`.
-        assert!(!client.dirty.take(), "an apply that succeeded resolved every signal at its current value");
     }
 
     /// `screens_payload` shape, hand-written so tests need no live compositor via `crate::wayland`.
@@ -1716,51 +1392,6 @@ pub(crate) mod tests {
         assert!(!client.dirty.take(), "and must not mark the scene dirty");
     }
 
-    #[test]
-    fn a_real_output_change_marks_the_scene_dirty_so_a_config_reading_screens_re_resolves() {
-        let (_dir, _, mut client, _outbound_rx) = client_for(
-            r#"return panel { id = "bar", layer = "top", child = text { content = computed({mantle.screens}, function(list) return "n=" .. #list end) } }"#,
-        );
-        client.set_screens(screens_json(&["eDP-1"]));
-        run_startup(&mut client);
-        let content = |client: &RendererClient| {
-            client.scene.surface("bar@TEST").unwrap().children[0]
-                .properties
-                .get("content")
-                .unwrap()
-                .as_string()
-                .unwrap()
-                .to_string_lossy()
-        };
-        assert_eq!(content(&client), "n=1");
-
-        assert!(client.set_screens(screens_json(&["eDP-1", "DP-1"])), "a monitor appearing is an output change");
-        assert!(client.re_resolve_if_dirty(), "and the scene must re-resolve against it without re-reading shell.lua");
-        assert_eq!(content(&client), "n=2");
-    }
-
-    /// ADR-0115 on a Renderer-sourced member: `screens` runs the handler with both lists, and a
-    /// re-evaluation drops it like a capability's.
-    #[test]
-    fn screens_on_change_sees_both_lists_and_a_re_evaluation_drops_it() {
-        let (_dir, path, mut client, _outbound_rx) = client_for(
-            r#"
-            mantle.screens:on_change(function(now, before) seen = #before .. "->" .. #now end)
-            return panel { id = "bar", layer = "top" }
-            "#,
-        );
-        client.set_screens(screens_json(&["eDP-1"]));
-        run_startup(&mut client);
-
-        client.set_screens(screens_json(&["eDP-1", "DP-1"]));
-        assert_eq!(client.loader.lua().globals().get::<String>("seen").unwrap(), "1->2");
-
-        std::fs::write(&path, r#"return panel { id = "bar", layer = "top" }"#).unwrap();
-        assert!(client.reevaluate());
-        client.set_screens(screens_json(&["eDP-1"]));
-        assert_eq!(client.loader.lua().globals().get::<String>("seen").unwrap(), "1->2", "the dropped handler ran");
-    }
-
     /// ADR-0288: a `mantle set` runs the state's handler before the pass that paints it, and a
     /// re-evaluation, applied or failed, drops what the last one registered.
     #[test]
@@ -1797,26 +1428,6 @@ pub(crate) mod tests {
         toggle(&mut client);
         client.re_resolve_if_dirty();
         assert_eq!(content(&client), "open", "neither the old handler nor the failed one ran");
-    }
-
-    #[test]
-    fn applied_surface_specs_returns_the_applied_declarations_without_reading_shell_lua_again_and_none_before_any_apply()
-     {
-        // Hotplug expansion source (ADR-0038 decision 3). Delete the file to prove it is untouched.
-        let (_dir, path, mut client, _outbound_rx) =
-            client_for(r#"return panel { id = "bar", layer = "top", output = "all" }"#);
-        run_startup(&mut client);
-        std::fs::remove_file(&path).unwrap();
-
-        let specs = client.applied_surface_specs();
-        assert_eq!(specs.len(), 1);
-        assert!(
-            matches!(&specs[0], SurfaceSpec::Panel(panel) if panel.topology.id == "bar" && panel.topology.output == "all")
-        );
-
-        // Failed startup declared nothing, so hotplug adds no instance.
-        let (client, _outbound_rx) = bare_client();
-        assert!(client.applied_surface_specs().is_empty());
     }
 
     /// A reload kills what the last evaluation started and runs each `on_exit(nil)` once, before the

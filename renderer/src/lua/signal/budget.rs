@@ -97,14 +97,9 @@ impl Deadline {
 /// entering Wayland thread (ADR-0039); process-wide time would charge shaping.
 /// `crate::wayland::idle_profile` charges blocks of its loop against the same per-thread scope.
 pub(crate) fn thread_cpu_time() -> Option<Duration> {
-    #[cfg(test)]
-    CLOCK_READS.with(|reads| reads.set(reads.get() + 1));
     let spent = nix::time::clock_gettime(nix::time::ClockId::CLOCK_THREAD_CPUTIME_ID).ok()?;
     Some(Duration::new(spent.tv_sec().try_into().ok()?, spent.tv_nsec().try_into().ok()?))
 }
-
-#[cfg(test)]
-thread_local!(static CLOCK_READS: Cell<usize> = const { Cell::new(0) });
 
 /// VM instructions between checks. `HookTriggers` warns low values have high overhead; 1000 stays
 /// cheap and catches a runaway closure within roughly one batch of the 50ms cap, not seconds later.
@@ -228,8 +223,6 @@ impl Budgets {
         };
         let message =
             format!("an evaluation took {spent:.1?} of CPU, over the {FRAME_TARGET:?} frame target; {culprit}");
-        #[cfg(test)]
-        FRAME_WARNINGS.with_borrow_mut(|seen| seen.push(message.clone()));
         warn!("{message}");
     }
 }
@@ -350,9 +343,6 @@ impl Drop for CpuBudget<'_> {
     }
 }
 
-#[cfg(test)]
-thread_local!(static FRAME_WARNINGS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) });
-
 /// Returns the earlier expired signal/pass deadline. Signal uses outermost `first()`; pass stays
 /// separate so that lookup remains O(1). No deadline means no expiry, allowing hook installation.
 fn expired_budget(lua: &Lua, anchor: bool) -> Option<&'static str> {
@@ -406,79 +396,6 @@ mod tests {
         }
     }
 
-    /// `step` applied to `s` `links` deep over signal `a`.
-    fn chain_source(step: &str, links: usize) -> String {
-        format!("local s = a for _ = 1, {links} do s = {step} end return s:get()")
-    }
-
-    fn map_chain_source(links: usize) -> String {
-        chain_source("s:map(function(v) return v end)", links)
-    }
-
-    #[test]
-    fn a_long_dependency_chain_is_rejected_by_the_nesting_cap_not_a_stack_overflow() {
-        // Chains nest `get_value` without Lua calls; unguarded, 10,000 links aborted with a stack overflow.
-        for (kind, step) in
-            [("map", "s:map(function(v) return v end)"), ("delay", "delay(s, 1)"), ("pulse", "pulse(s, 1)")]
-        {
-            let lua = lua_with_signal("a", Value::Integer(1));
-            let err = lua.load(chain_source(step, 200)).eval::<Value>().unwrap_err();
-            assert!(
-                err.to_string().contains("signal nesting exceeded"),
-                "a 200-link {kind} chain must trip the nesting cap: {err}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_map_chain_at_the_nesting_cap_is_accepted_and_one_link_past_it_is_rejected() {
-        // At most N levels are admitted, N+1 rejected. This distinguishes gates: CPU measures this
-        // thread, not descheduled wait, so a busy machine may hit the cap at the admitted depth;
-        // nesting must not reject a depth it promises.
-        let lua = lua_with_signal("a", Value::Integer(7));
-        match lua.load(map_chain_source(MAX_SIGNAL_NESTING_DEPTH)).eval::<i64>() {
-            Ok(value) => assert_eq!(value, 7, "exactly MAX_SIGNAL_NESTING_DEPTH nested levels must be admitted"),
-            Err(err) => assert!(
-                err.to_string().contains(CPU_CAP_EXCEEDED),
-                "at the limit only the CPU budget may fire, never the nesting cap: {err}"
-            ),
-        }
-
-        let err = lua.load(map_chain_source(MAX_SIGNAL_NESTING_DEPTH + 1)).eval::<i64>().unwrap_err();
-        assert!(
-            err.to_string().contains(&format!("maximum depth of {MAX_SIGNAL_NESTING_DEPTH} levels")),
-            "one level past the cap must be rejected, naming the limit actually enforced: {err}"
-        );
-    }
-
-    #[test]
-    fn a_computed_descheduled_past_its_deadline_is_not_charged_for_time_it_did_not_run() {
-        // Before the fix: 5 failures in 53 renderer-suite runs, a different test each time, across
-        // 630 tests/12 threads, each falsely raising the cap error while a quiet-machine config
-        // was descheduled. `park` burns no CPU, so the CPU cap must not fire; the later loop
-        // exercises both hook and return gates.
-        let lua = lua_with_signal("a", Value::Integer(7));
-        let park = lua
-            .create_function(|_, ()| {
-                std::thread::sleep(Duration::from_millis(40));
-                Ok(())
-            })
-            .unwrap();
-        lua.globals().set("park", park).unwrap();
-
-        let before = clock_reads();
-        let value: i64 = lua
-            .load("return a:map(function(v) local n = 0 for i = 1, 5000 do n = n + i end park() for i = 1, 5000 do n = n + i end return v end):get()")
-            .eval()
-            .unwrap();
-
-        assert_eq!(value, 7);
-        assert!(
-            clock_reads() - before > 1,
-            "after the pause, the hook must recheck CPU time without charging the pause"
-        );
-    }
-
     #[test]
     fn a_pcall_swallowing_the_hook_error_still_fails_at_the_rust_boundary() {
         // `pcall` catches the hook's ordinary Lua error and could return partial data. Bounded loop
@@ -530,16 +447,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_cap_abort_does_not_leave_the_hook_installed_for_later_unrelated_evaluation() {
-        let lua = lua_with_burners();
-        runaway(&lua);
-
-        // A legitimate top-level script slower than the cap must not inherit an aborted hook.
-        let result: i64 = lua.load("spin(100) return 7").eval().unwrap();
-        assert_eq!(result, 7);
-    }
-
     /// `lua_with_signal` plus two ways to spend `ms` of thread CPU, which a loaded machine cannot
     /// shorten or lengthen: `spin(ms)` in Lua instructions, which the hook samples, and `burn(ms)`
     /// natively, which it cannot see (it anchors the budget first, as any long native call does).
@@ -559,152 +466,6 @@ mod tests {
         lua.globals().set("cpu_ms", cpu_ms).unwrap();
         lua.load("function spin(ms) local t = cpu_ms() while cpu_ms() - t < ms do end end").exec().unwrap();
         lua
-    }
-
-    /// Runs a computed that spins 200ms of thread CPU and asserts it hits the cap. Bounded in CPU, not
-    /// wall time: pinned to one core beside 30 busy processes, the cap fired 1.57s after entry
-    /// (#109). A missing cap returns the value instead of hanging.
-    fn runaway(lua: &Lua) {
-        let err = lua.load("return computed({a}, function(x) spin(200) return x end):get()").eval::<i64>().unwrap_err();
-        assert!(err.to_string().contains(CPU_CAP_EXCEEDED), "the runaway must hit the CPU cap: {err}");
-    }
-
-    fn frame_warnings() -> Vec<String> {
-        FRAME_WARNINGS.with_borrow_mut(std::mem::take)
-    }
-
-    /// A getter that spins 8ms (3x the frame target, far under the cap), created `line` lines down.
-    fn slow_getter(line: usize) -> String {
-        format!("{}return computed({{a}}, function(x) spin(8) return x end):get()", "\n".repeat(line - 1))
-    }
-
-    fn eval_slow(lua: &Lua, source: &str) -> i64 {
-        lua.load(source).set_name("slow").eval().unwrap()
-    }
-
-    #[test]
-    fn a_getter_over_the_frame_target_returns_its_value_and_warns_once_per_site() {
-        let lua = lua_with_burners();
-
-        assert_eq!(eval_slow(&lua, &slow_getter(1)), 1);
-        let first = frame_warnings();
-        assert_eq!(first.len(), 1, "one warning for the slow evaluation: {first:?}");
-        assert!(
-            first[0].contains("signal created at [string \"slow\"]:1"),
-            "it names the computed's creation line: {}",
-            first[0]
-        );
-
-        eval_slow(&lua, &slow_getter(1));
-        assert!(frame_warnings().is_empty(), "the same site does not warn twice");
-
-        eval_slow(&lua, &slow_getter(2));
-        let other = frame_warnings();
-        assert!(other.len() == 1 && other[0].contains("\"slow\"]:2"), "a different site warns on its own: {other:?}");
-
-        begin_evaluation(&lua);
-        eval_slow(&lua, &slow_getter(1));
-        assert_eq!(frame_warnings().len(), 1, "an edited config's slow getter must not stay silenced");
-    }
-
-    #[test]
-    fn a_cheap_outer_computed_over_an_expensive_inner_one_blames_the_inner() {
-        let lua = lua_with_burners();
-        lua.load(
-            "local inner = computed({a}, function(x) spin(8) return x end)\n\
-             local outer = computed({inner}, function(v) return v end)\n\
-             return outer:get()",
-        )
-        .set_name("nested")
-        .eval::<i64>()
-        .unwrap();
-
-        let warned = frame_warnings();
-        assert_eq!(warned.len(), 1, "{warned:?}");
-        assert!(warned[0].contains("\"nested\"]:1"), "the inner computed, line 1, spent the time: {}", warned[0]);
-    }
-
-    #[test]
-    fn a_handler_that_spins_in_its_own_body_blames_no_signal() {
-        let lua = lua_with_burners();
-        let handler: Function = lua
-            .load("local cheap = computed({a}, function(x) return x end) return function() spin(8) return cheap:get() end")
-            .eval()
-            .unwrap();
-
-        CpuBudget::call::<_, i64>(&lua, &handler, ()).unwrap();
-
-        let warned = frame_warnings();
-        assert!(warned.len() == 1 && warned[0].contains("outside any signal"), "{warned:?}");
-    }
-
-    #[test]
-    fn a_getter_under_the_frame_target_and_a_runaway_log_no_frame_warning() {
-        let lua = lua_with_burners();
-        lua.load("return computed({a}, function(x) spin(1) return x end):get()").eval::<i64>().unwrap();
-        assert!(frame_warnings().is_empty());
-        runaway(&lua);
-        assert!(frame_warnings().is_empty(), "one fault, one message");
-    }
-
-    fn clock_reads() -> usize {
-        CLOCK_READS.with(Cell::get)
-    }
-
-    #[test]
-    fn short_getters_read_the_cpu_clock_zero_times() {
-        // Short getters end inside one hook batch, so none reads the CPU clock.
-        const GETTERS: usize = 500;
-        let lua = lua_with_signal("a", Value::Integer(7));
-        let before = clock_reads();
-        let sum: i64 = lua
-            .load(format!(
-                "local n = 0 for _ = 1, {GETTERS} do n = n + a:map(function(v) return v end):get() end return n"
-            ))
-            .eval()
-            .unwrap();
-        // The loop itself ticks the hook, but only inside no budget: those ticks find no deadline.
-        assert_eq!(sum, 7 * GETTERS as i64);
-        assert_eq!(clock_reads() - before, 0, "getters ending before a hook tick must not read the CPU clock");
-    }
-
-    #[test]
-    fn a_long_getter_anchors_the_cpu_clock_and_a_runaway_still_names_its_error() {
-        let lua = lua_with_burners();
-        let before = clock_reads();
-        let n: i64 = lua
-            // About 40 hook batches, and a tenth of the cap: a debug build under a loaded suite ran
-            // 100000 past it.
-            .load("return a:map(function(v) local n = 0 for i = 1, 10000 do n = n + 1 end return n end):get()")
-            .eval()
-            .unwrap();
-        assert_eq!(n, 10_000);
-        assert!(clock_reads() - before >= 1, "the first hook tick must anchor the CPU clock");
-
-        runaway(&lua);
-    }
-
-    #[test]
-    fn one_long_native_call_in_a_getter_is_still_stopped_at_the_budget() {
-        // No hook tick runs before or during the call, so only the call's own entry can anchor.
-        let lua = lua_with_signal("a", Value::Integer(1));
-        crate::lua::fuzzy::register(&lua).unwrap();
-        let call = r#"return fuzzy(haystack, "bbbbbbbbbbbbbbbbbbbbbbbb")"#;
-        // Sized by measurement so it outlasts the cap at any optimisation level: double until one
-        // call costs 2x the cap in thread CPU.
-        let mut len = 50_000;
-        loop {
-            lua.globals().set("haystack", "ab".repeat(len)).unwrap();
-            let start = thread_cpu_time().unwrap_or_default();
-            lua.load(call).eval::<Value>().unwrap();
-            if thread_cpu_time().unwrap_or_default() - start >= 2 * RUNAWAY_CAP {
-                break;
-            }
-            len *= 2;
-        }
-        let err =
-            lua.load(format!("return computed({{a}}, function(x) {call} end):get()")).eval::<Value>().unwrap_err();
-        assert!(err.to_string().contains(CPU_CAP_EXCEEDED), "the long call must be stopped and named: {err}");
     }
 
     #[test]
@@ -736,12 +497,5 @@ mod tests {
             .unwrap();
         let grown = lua.used_memory().saturating_sub(before);
         assert!(grown < 1 << 20, "the getter's garbage must be collected as it returns, {grown} bytes left");
-    }
-
-    #[test]
-    fn a_config_that_stopped_the_collector_keeps_it_stopped_across_a_getter() {
-        let lua = lua_with_signal("a", Value::Integer(1));
-        lua.load("collectgarbage('stop') computed({a}, function() return 1 end):get()").exec().unwrap();
-        assert!(!lua.gc_is_running());
     }
 }

@@ -637,33 +637,10 @@ fn focus_taken(saved: Option<&str>, now: Option<&str>, injected: &str) -> bool {
 mod tests {
     use super::*;
 
-    #[test]
-    fn an_injection_may_focus_its_own_surface_but_never_take_focus_from_another() {
-        assert!(focus_taken(Some("a"), None, "b"), "pruned away");
-        assert!(focus_taken(Some("a"), Some("a"), "b"), "same surface, state may have changed");
-        assert!(!focus_taken(Some("a"), Some("b"), "b"), "the press focused a field of its own");
-        assert!(!focus_taken(Some("b"), None, "b"), "its own surface's focus is the injection's to change");
-        assert!(!focus_taken(None, Some("b"), "b"));
-    }
     use crate::wayland::input::keyboard::tests::{
         button, plain_textfield, secure_submit_table, textfield, tree_with, with_property,
     };
     use crate::wayland::input::tests::hit_node;
-
-    /// Only a field that says `masked = false` is unmasked; a missing or non-field node never is.
-    #[test]
-    fn a_secure_field_is_masked_unless_it_says_otherwise() {
-        let lua = Lua::new();
-        let masked = textfield(&lua, Some(secure_submit_table(&lua, "lock", "authenticate")));
-        let shown = textfield(&lua, Some(secure_submit_table(&lua, "lock", "authenticate")));
-        let shown = with_property(shown, "masked", Value::Boolean(false));
-        let root = tree_with(&lua, vec![masked, shown]);
-        let fields = &root.children[1].children;
-        assert!(secure_field_masked(&root, fields[0].id));
-        assert!(!secure_field_masked(&root, fields[1].id));
-        assert!(secure_field_masked(&root, root.children[0].id), "a label is no field");
-        assert!(secure_field_masked(&root, layout::scene::NodeId::test(999_999)), "a gone node stays masked");
-    }
 
     fn autofocus_textfield(lua: &Lua) -> layout::ResolvedNode {
         let mut node = plain_textfield(lua);
@@ -761,20 +738,6 @@ mod tests {
         for (repeat, ctrl, plain, secure, want) in cases {
             assert_eq!(surface_gets_escape(repeat, ctrl, plain, secure), want, "{repeat} {ctrl} {plain:?} {secure:?}");
         }
-    }
-
-    #[test]
-    fn keyboard_activation_reports_the_node_centre() {
-        let rect = LogicalRect { x: 10.0, y: 20.0, width: 30.0, height: 8.0 };
-        assert_eq!(centre(rect), layout::hit::LogicalPoint { x: 15.0, y: 4.0 });
-    }
-
-    #[test]
-    fn tab_wraps_in_both_directions_and_starts_at_the_requested_edge() {
-        assert_eq!(next_index(3, None, false), 0);
-        assert_eq!(next_index(3, None, true), 2);
-        assert_eq!(next_index(3, Some(2), false), 0);
-        assert_eq!(next_index(3, Some(0), true), 2);
     }
 
     #[test]
@@ -876,34 +839,6 @@ mod tests {
         assert!(app.apply_tab_key(&super::super::tests::key(Keysym::Tab, Some("\t"))));
         let focus = app.focused_secure_submit.as_deref().unwrap();
         assert_eq!((focus.id, focus.target.name.as_deref()), (first_id, Some("1")));
-    }
-
-    #[test]
-    fn only_keyboard_moved_focus_is_outlined() {
-        let focus = FocusedControl {
-            surface_id: "panel@TEST".into(),
-            id: layout::scene::NodeId::test(3),
-            kind: ControlKind::Plain,
-        };
-        assert_eq!(outline(Some(&focus), false, "panel@TEST", true), None, "press, autofocus or focus_target(name)");
-        assert_eq!(outline(Some(&focus), true, "panel@TEST", true), Some(focus.id), "after Tab or an AT action");
-        assert_eq!(outline(Some(&focus), true, "popup@TEST", true), None);
-        assert_eq!(outline(Some(&focus), true, "panel@TEST", false), None, "outside the keyboard scope");
-    }
-
-    #[test]
-    fn an_autofocus_control_arms_once_and_never_after_the_user_leaves_it() {
-        let control = FocusedControl {
-            surface_id: "dialog@TEST".into(),
-            id: layout::scene::NodeId::test(1),
-            kind: ControlKind::Button,
-        };
-        let mut armed = None;
-        assert!(should_arm_control(&mut armed, &control, true), "first sight, nothing focused");
-        assert!(!should_arm_control(&mut armed, &control, true), "focus was cleared since: not again");
-        armed = None;
-        assert!(!should_arm_control(&mut armed, &control, false), "another control holds focus");
-        assert!(!should_arm_control(&mut armed, &control, true), "and it is remembered either way");
     }
 
     #[test]

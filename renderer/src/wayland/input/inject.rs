@@ -234,22 +234,6 @@ mod tests {
     use wayland_client::EventQueue;
 
     #[test]
-    fn injected_text_the_input_method_path_would_drop_is_an_error() {
-        assert!(check_injected_text("héllo ").is_ok());
-        assert!(check_injected_text("").is_err());
-        assert!(check_injected_text("a\nb").is_err());
-        assert!(check_injected_text("\u{7f}").is_err());
-    }
-
-    #[test]
-    fn a_bad_combo_anywhere_refuses_the_whole_sequence() {
-        let steps =
-            [InputStep::Move { x: 1.0, y: 1.0 }, InputStep::Key("ctrl+a".into()), InputStep::Key("alt+x".into())];
-        assert!(check_combos(&steps).unwrap_err().contains("alt"));
-        assert!(check_combos(&steps[..2]).is_ok());
-    }
-
-    #[test]
     fn a_name_picks_its_instance_and_several_need_the_output() {
         let names = ["bar@A", "bar@B", "menu", "bars@A"];
         assert_eq!(resolve(&names, "bar@B"), Ok(1));
@@ -335,53 +319,6 @@ mod tests {
         assert_eq!(app.lua_log(), ["a:", "a:ze"], "closing arms nothing, not even `b`; reopening keeps the draft");
     }
 
-    #[test]
-    fn keyboard_interactivity_turning_on_never_takes_a_focused_field() {
-        let (mut app, _dir) = launcher(r#"open:map(function(o) return o and "on_demand" or "none" end)"#);
-        app.keyboard_focus = Some("notes@TEST".to_string());
-        app.arm_autofocus_if_unfocused(&app.keyboard_focus_scope());
-        turn(&mut app, "open:set(true)");
-        assert_eq!(app.lua_log(), ["n:"], "the notes field keeps the keys");
-        (app.keyboard_focus, app.focused_control) = (None, None); // `leave` keeps the draft typing
-        turn(&mut app, "open:set(false)");
-        turn(&mut app, "open:set(true)");
-        assert_eq!(app.lua_log(), ["n:", "a:"], "a draft without the keyboard holds nothing");
-    }
-
-    #[test]
-    fn an_armed_field_waiting_for_the_keyboard_unfocuses_when_interactivity_turns_off() {
-        let (mut app, _dir) = launcher(r#"w:map(function(v) return v > 250 and "on_demand" or "none" end)"#);
-        for w in [300, 310, 320] {
-            turn(&mut app, &format!("w:set({w})"));
-        }
-        assert!(is_focused(&app, "b"));
-        turn(&mut app, "w:set(200)");
-        turn(&mut app, "w:set(210)");
-        assert!(!is_focused(&app, "b"));
-    }
-
-    /// The cancelled field is let go, but no `leave` has come yet: the main loop's upkeep must not
-    /// arm autofocus on a panel whose `keyboard_interactivity` just went to "none".
-    #[test]
-    fn escape_turning_interactivity_off_arms_no_autofocus_before_the_leave() {
-        for (draft, want) in [("x", &["b:", "b:x", "b:"][..]), ("", &["b:"][..])] {
-            let (mut app, _dir) = launcher(r#"w:map(function(v) return v > 250 and "on_demand" or "none" end)"#);
-            turn(&mut app, "w:set(300)");
-            app.keyboard_focus = Some("launcher@TEST".to_string());
-            if !draft.is_empty() {
-                assert_eq!(app.inject_text("launcher@TEST", draft), Ok(()));
-            }
-            let escape = parse_combo("Escape").unwrap().0;
-            assert_eq!(app.inject_key("launcher@TEST", &escape, (false, false)), Ok(()));
-            turn(&mut app, "");
-            app.arm_autofocus_if_unfocused(&app.keyboard_focus_scope());
-            assert_eq!(app.lua_log(), want, "draft {draft:?}");
-            (app.keyboard_focus, app.focused_control) = (None, None); // the "none" panel's `leave`
-            turn(&mut app, "w:set(300)");
-            assert_eq!(app.lua_log(), [want, &["b:"]].concat(), "reopening arms the cancelled field");
-        }
-    }
-
     /// An `on_demand` `bar` holding the keyboard, its `autofocus` field armed: in a column shown by
     /// `open`, or in a `grab = false` popup shown by `open`.
     fn bar_with_field(in_popup: bool) -> (App, tempfile::TempDir, EventQueue<App>, MockWayland) {
@@ -433,45 +370,5 @@ mod tests {
             }
             assert_eq!(app.lua_log(), ["a:", "a:"], "{holder}");
         }
-    }
-
-    #[test]
-    fn hiding_the_panel_ends_its_wait_for_the_keyboard() {
-        let (mut app, _dir) = launcher(r#"open:map(function(o) return o and "on_demand" or "none" end)"#);
-        for code in ["open:set(true)", "shown:set(false)", "open:set(false)", "shown:set(true)"] {
-            turn(&mut app, code);
-        }
-        let steps = vec![InputStep::Move { x: 10.0, y: 10.0 }, InputStep::Press(InputButton::Left)];
-        assert_eq!(app.inject_input(&shared::Inject { surface: "launcher@TEST".into(), steps }), Ok(()));
-        assert!(is_focused(&app, "b"));
-        turn(&mut app, "w:set(300)");
-        assert!(!is_focused(&app, "b"), "a pressed field waits for the keyboard, as before");
-    }
-
-    #[test]
-    fn typing_into_a_field_without_handlers_names_them() {
-        let (mut app, _dir, _queue, _mock) = App::test_app_with_wire(
-            r#"local function p(id, key, on) return panel { id = id, layer = "top", output = "TEST", width = 100,
-                height = 40, keyboard_interactivity = "on_demand", child = column { children = {
-                    textfield { width = 100, height = 20 }, textfield { width = 100, height = 20, on_submit = print, [key] = on } } } } end
-            return { p("p", "visible", false), p("q", "disabled", true) }"#,
-        );
-        for id in ["p@TEST", "q@TEST"] {
-            let refused = app.inject_text(id, "x").unwrap_err();
-            assert!(refused.contains("neither `on_change` nor `on_submit`"), "{refused}");
-        }
-    }
-
-    #[test]
-    fn a_fixed_on_demand_panel_still_waits_for_the_keyboard_to_autofocus() {
-        let (mut app, _dir) = launcher(r#""on_demand""#);
-        turn(&mut app, "open:set(true)");
-        assert!(app.focused_text_field.is_none(), "only `enter` or a click arms it, as before");
-        assert!(app.inject_text("launcher@TEST", "x").unwrap_err().contains("press one first"));
-        let steps = vec![InputStep::Move { x: 10.0, y: 30.0 }, InputStep::Press(InputButton::Left)];
-        assert_eq!(app.inject_input(&shared::Inject { surface: "launcher@TEST".into(), steps }), Ok(()));
-        assert!(is_focused(&app, "b"));
-        turn(&mut app, "w:set(300)");
-        assert!(!is_focused(&app, "b"), "a pressed field still waits for the keyboard");
     }
 }

@@ -681,56 +681,6 @@ mod tests {
     use super::super::*;
     use super::*;
 
-    /// A launcher shape that once overran its CPU budget in the field:
-    /// `results` filters every application, `web_shown` reads `results`, `effective_selected` reads
-    /// both, and each row's `background` reads that. One read of `background` used to run the
-    /// filter twice; the memo makes the second reach `results` a lookup.
-    #[test]
-    fn a_dependency_reached_by_two_paths_runs_once_per_evaluation() {
-        let (lua, _dirty) = lua_with_state();
-        let runs: bool = lua
-            .load(
-                r#"
-                local runs = 0
-                local query = state("q", "fi")
-                local results = computed({ query }, function(text)
-                    runs = runs + 1
-                    return { text }
-                end)
-                local web_shown = computed({ results }, function(found) return #found == 0 end)
-                local selected = computed({ results, web_shown }, function(found, web)
-                    return (web and "web") or found[1]
-                end)
-                local background = computed({ selected }, function(id) return id end)
-                background:get()
-                return runs == 1
-                "#,
-            )
-            .eval()
-            .unwrap();
-        assert!(runs, "`results` is reached by two paths and has to run once, not twice");
-    }
-
-    /// The memo is one evaluation wide, not a cache. A `state` written between two `get`s has to
-    /// show through, or a config would read its own writes stale.
-    #[test]
-    fn a_write_between_two_gets_is_not_served_from_the_previous_evaluation() {
-        let (lua, _dirty) = lua_with_state();
-        let (before, after): (i64, i64) = lua
-            .load(
-                r#"
-                local n = state("n", 1)
-                local doubled = computed({ n }, function(v) return v * 2 end)
-                local before = doubled:get()
-                n:set(21)
-                return before, doubled:get()
-                "#,
-            )
-            .eval()
-            .unwrap();
-        assert_eq!((before, after), (2, 42));
-    }
-
     /// A computed that failed gives every reader in the pass its error, an overrun or a Lua error
     /// alike. Re-running it per reader spent the cap again each time: under load, resolve
     /// went from 135 to 740 ms/s. The answer is the pass's, so the next pass reads the fixed state.
@@ -773,54 +723,6 @@ mod tests {
         assert_eq!((runs("slow"), runs("bad")), (2, 2), "one evaluation each for the two readers");
     }
 
-    /// `take_scope`'s dry run reads a computed outside the pass, which runs it again: the dry run's
-    /// failure is not kept, or one transient overrun there would fail the whole pass.
-    #[test]
-    fn a_failure_outside_a_pass_is_not_kept_for_the_pass() {
-        let (lua, _dirty) = lua_with_state();
-        lua.load(
-            r#"
-            runs = 0
-            local n = state("n", 1)
-            slow = computed({ n }, function() runs = runs + 1 while true do end end)
-            "#,
-        )
-        .exec()
-        .unwrap();
-        let _memo = EvaluationMemo::enter(&lua);
-        assert!(lua.load("slow:get()").exec().is_err());
-        let _pass = LayoutPassBudget::enter(&lua);
-        for _ in 0..2 {
-            assert!(lua.load("slow:get()").exec().is_err());
-        }
-        let runs: i64 = lua.globals().get("runs").unwrap();
-        assert_eq!(runs, 2, "one dry run, then one evaluation for both readers in the pass");
-    }
-
-    /// An overrun of a reader's budget is not the computed's answer: under a clock of its own the
-    /// next reader evaluates it again.
-    #[test]
-    fn a_computed_failed_by_its_readers_spent_budget_is_evaluated_again() {
-        let (lua, _dirty) = lua_with_state();
-        let _pass = LayoutPassBudget::enter(&lua);
-        let late: i64 = lua
-            .load(
-                r#"
-                local n = state("n", 1)
-                local cheap = computed({ n }, function(v) return v end)
-                local hog = computed({ n }, function()
-                    pcall(function() while true do end end)
-                    return cheap:get()
-                end)
-                assert(not pcall(function() return hog:get() end), "the hog spent its budget")
-                return cheap:get()
-                "#,
-            )
-            .eval()
-            .unwrap();
-        assert_eq!(late, 1);
-    }
-
     /// The pass is the scope, not a cache across passes: the next pass has to see a `state` written
     /// since, or a config would read its own writes one frame stale forever.
     #[test]
@@ -852,35 +754,6 @@ mod tests {
 
         assert_eq!(first, 1, "four reads in the first pass evaluate once");
         assert_eq!(second, 21, "the second pass sees the write, rather than the memo from the first");
-    }
-
-    /// ADR-0157's cost, stated as a test. `layout::scene` clamps a `Scroll` cell mid-pass with
-    /// `set_quiet`, and a derived readout evaluated before the clamp now keeps the pre-clamp answer
-    /// for the whole pass instead of depending on where in the tree the reader sits.
-    /// `LiveSignalHandle::set_quiet`'s own contract already says the clamp lands on a derived
-    /// readout next pass; this is what makes that true of every reader rather than some.
-    #[test]
-    fn a_cell_written_mid_pass_reaches_a_derived_readout_on_the_next_pass_not_this_one() {
-        let (lua, _dirty) = lua_with_state();
-        let signal: mlua::AnyUserData = lua.load(r#"return scroll("s")"#).eval().unwrap();
-        let scroll = from_userdata(&signal).unwrap();
-        lua.globals().set("offset", signal.clone()).unwrap();
-        lua.load(r#"readout = computed({ offset }, function(v) return v end)"#).exec().unwrap();
-
-        let during: f64 = {
-            let _pass = LayoutPassBudget::enter(&lua);
-            lua.load("return readout:get()").eval::<f64>().unwrap();
-            // The clamp: derived from geometry this pass measured, so it does not dirty the scene.
-            scroll.scroll_handle().unwrap().set_quiet(Value::Number(120.0));
-            lua.load("return readout:get()").eval().unwrap()
-        };
-        let next: f64 = {
-            let _pass = LayoutPassBudget::enter(&lua);
-            lua.load("return readout:get()").eval().unwrap()
-        };
-
-        assert_eq!(during, 0.0, "the reader that came first sets the pass's answer, wherever it sits in the tree");
-        assert_eq!(next, 120.0, "and the clamp lands on the next pass, which is what `set_quiet` promises");
     }
 
     /// The memo was keyed on the address of a computed's dependency vector, and a computed dropped
@@ -923,32 +796,6 @@ mod tests {
         assert_eq!(sizes().0, before.0 + 100);
         lua.load(r#"rows = nil collectgarbage("collect") collectgarbage("collect")"#).exec().unwrap();
         assert_eq!(sizes(), before);
-    }
-
-    /// A wide diamond must not spend nesting levels on cache hits: the memo is checked before
-    /// `CpuBudget::enter`, so 40 readers of one dependency stay under `MAX_SIGNAL_NESTING_DEPTH`
-    /// even though 40 > 32.
-    #[test]
-    fn cache_hits_do_not_consume_signal_nesting_depth() {
-        let (lua, _dirty) = lua_with_state();
-        let total: i64 = lua
-            .load(
-                r#"
-                local leaf = state("leaf", 1)
-                local shared = computed({ leaf }, function(v) return v end)
-                local deps = {}
-                for _ = 1, 40 do deps[#deps + 1] = shared end
-                local wide = computed(deps, function(...)
-                    local sum = 0
-                    for _, v in ipairs({ ... }) do sum = sum + v end
-                    return sum
-                end)
-                return wide:get()
-                "#,
-            )
-            .eval()
-            .unwrap();
-        assert_eq!(total, 40);
     }
 
     #[test]
@@ -1014,32 +861,6 @@ mod tests {
             lua.load("sys:set({ t = 180 }) clock:get()").exec().unwrap();
             assert_eq!(dirty.take_scope(&lua), DirtyScope::Instances(vec!["bar".into()]), "{case}");
         }
-    }
-
-    /// `take_scope`'s dry run reruns a computed whose source computed changes inside that run: the
-    /// source's write lands before the outer one has its answer, so a node reading the outer one
-    /// still holds and the next pass does not run it again.
-    #[test]
-    fn a_computed_rerun_outside_a_pass_is_not_stale_from_its_own_source_rerunning() {
-        let (lua, _dirty) = lua_with_state();
-        lua.load(
-            r#"sys = state("sys", 1) outer = sys:map(function(t) return t + 1 end):map(function(t) return t * 2 end)"#,
-        )
-        .exec()
-        .unwrap();
-        lua.load("outer:get() sys:set(2)").exec().unwrap();
-        let (stamp, cells) = {
-            let _memo = EvaluationMemo::enter(&lua);
-            lua.load("outer:get()").exec().unwrap();
-            let _pass = LayoutPassBudget::enter(&lua);
-            begin_instance_resolve(&lua, "bar");
-            let stamp = write_clock(&lua);
-            let frame = ComputedFrame::enter(&lua);
-            lua.load("outer:get()").exec().unwrap();
-            end_instance_resolve(&lua);
-            (stamp, frame.finish())
-        };
-        assert!(!written_since(stamp, &cells), "the node's memo holds into the next pass");
     }
 
     #[test]

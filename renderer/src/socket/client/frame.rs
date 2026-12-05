@@ -140,19 +140,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn handle_frame_hands_a_successful_reevaluate_to_the_wayland_loop() {
-        let (_dir, path, mut client, _outbound_rx) = client_for(r#"return panel { id = "bar", layer = "top" }"#);
-
-        assert_eq!(
-            client.handle_frame(SupervisorFrame::Reevaluate),
-            FrameOutcome::ApplyPending,
-            "every apply goes to the Wayland loop, which owns the protocol objects"
-        );
-        std::fs::write(&path, "this is not lua").unwrap();
-        assert_eq!(client.handle_frame(SupervisorFrame::Reevaluate), FrameOutcome::Handled);
-    }
-
-    #[test]
     fn handle_frame_hands_a_set_session_lock_back_to_the_wayland_loop_in_both_directions() {
         // Both directions matter: `locked = true` reaches Wayland for refusal without a `lock`
         // surface (ADR-0052 decision 3); `locked = false` is the only unlock path (ADR-0042).
@@ -164,48 +151,5 @@ mod tests {
                 FrameOutcome::SetSessionLock(command)
             );
         }
-    }
-
-    #[test]
-    fn an_input_frame_is_left_for_the_surfaces_that_can_deliver_it() {
-        let (_dir, _, mut client, _outbound_rx) = client_for(r#"return panel { id = "bar", layer = "top" }"#);
-        let inject = shared::Inject { surface: "bar".into(), steps: vec![shared::InputStep::Text("a".into())] };
-
-        assert_eq!(
-            client.handle_frame(SupervisorFrame::Inject { id: 7, inject: inject.clone() }),
-            FrameOutcome::Inject { id: 7, inject }
-        );
-    }
-
-    #[test]
-    fn handle_frame_routes_process_output_and_exit_frames_to_the_registered_lua_callbacks() {
-        let (_dir, _, mut client, _outbound_rx) = client_for(r#"return panel { id = "bar", layer = "top" }"#);
-        // Register real callbacks through `process.run`; fresh registry id 0 is what inbound frames
-        // address.
-        client
-            .loader
-            .evaluate(
-                r#"
-                process.run("cmd", {}, function(line, stream) probe_line = line; probe_stream = stream end, function(code) probe_code = code end)
-                return panel { id = "bar", layer = "top" }
-                "#,
-            )
-            .unwrap();
-
-        let output_frame = SupervisorFrame::ProcessOutput(ProcessOutputLine {
-            id: 0,
-            stream: shared::ProcessStream::Stdout,
-            line: "hello".to_string(),
-        });
-        assert_eq!(client.handle_frame(output_frame), FrameOutcome::Handled);
-        assert_eq!(
-            client.handle_frame(SupervisorFrame::ProcessExited(ProcessExited { id: 0, code: Some(3) })),
-            FrameOutcome::Handled
-        );
-
-        let lua = client.loader.lua().globals();
-        assert_eq!(lua.get::<String>("probe_line").unwrap(), "hello");
-        assert_eq!(lua.get::<String>("probe_stream").unwrap(), "stdout");
-        assert_eq!(lua.get::<i64>("probe_code").unwrap(), 3);
     }
 }

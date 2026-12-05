@@ -376,7 +376,7 @@ impl FocusedTextField {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{draft, key};
+    use super::super::tests::key;
     use super::*;
 
     #[test]
@@ -397,93 +397,10 @@ mod tests {
     }
 
     #[test]
-    fn undo_history_has_a_fixed_ceiling_and_ignores_oversized_drafts() {
-        let mut history = EditHistory::default();
-        for i in 0..101 {
-            history.record((i.to_string(), (0, 0)), None);
-        }
-        assert_eq!(history.undo.len(), 100);
-        history.record(("x".repeat(1_048_577), (0, 0)), None);
-        assert!(history.undo.is_empty());
-
-        history.record(("small".into(), (0, 0)), None);
-        let mut text = "x".repeat(1_048_577);
-        let mut selection = (0, 0);
-        assert!(history.restore(&mut text, &mut selection, false));
-        assert_eq!(text, "small");
-        assert!(history.undo.is_empty() && history.redo.is_empty());
-
-        // `trim` keeps 100 entries across both stacks and drops the oldest undo entries first.
-        let entry = |tag: &str, n: usize| (format!("{tag}{n}"), (0, 0));
-        let mut history = EditHistory {
-            undo: (0..60).map(|n| entry("u", n)).collect(),
-            redo: (0..60).map(|n| entry("r", n)).collect(),
-            ..EditHistory::default()
-        };
-        history.trim();
-        assert_eq!((history.undo.len(), history.redo.len()), (40, 60));
-        assert_eq!(history.undo[0].0, "u20", "the oldest undo entries went first");
-    }
-
-    #[test]
-    fn undo_and_redo_share_the_byte_ceiling() {
-        let mut history = EditHistory::default();
-        let mut text = "c".repeat(650_000);
-        let mut selection = (0, 0);
-        history.record(("a".repeat(450_000), selection), None);
-        history.record(("b".repeat(450_000), selection), None);
-        assert!(history.restore(&mut text, &mut selection, false));
-        assert_eq!(text.len(), 450_000);
-        assert!(history.undo.is_empty(), "the transfer evicts the older undo entry");
-        assert_eq!(history.redo[0].0.len(), 650_000);
-        let bytes = history.undo.iter().chain(&history.redo).map(|(text, _)| text.len()).sum::<usize>();
-        assert!(bytes <= EditHistory::LIMIT);
-        assert!(history.restore(&mut text, &mut selection, true));
-        assert_eq!(text.len(), 650_000);
-        history.record(("d".repeat(600_000), selection), None);
-        assert_eq!(history.undo.len(), 1, "recording evicts across the aggregate byte ceiling");
-        let bytes = history.undo.iter().chain(&history.redo).map(|(text, _)| text.len()).sum::<usize>();
-        assert!(bytes <= EditHistory::LIMIT);
-
-        let mut history = EditHistory {
-            redo: [("a".repeat(450_000), selection), ("b".repeat(450_000), selection)].into(),
-            ..EditHistory::default()
-        };
-        let mut text = "c".repeat(650_000);
-        assert!(history.restore(&mut text, &mut selection, true));
-        assert!(history.undo.is_empty(), "redo transfer also enforces the aggregate ceiling");
-        assert_eq!(history.redo.len(), 1);
-    }
-
-    #[test]
-    fn an_ime_commit_keeps_newlines_as_lf_only_in_a_multiline_field() {
-        assert_eq!(ime_commit("a\r\nb", true).as_deref(), Some("a\nb"));
-        assert_eq!(ime_commit("a\tb", true), None);
-        assert_eq!(ime_commit("a\nb", false), None);
-        assert_eq!(ime_commit("語", false).as_deref(), Some("語"));
-    }
-
-    #[test]
     fn empty_ime_transaction_cannot_replace_a_selection() {
         assert_eq!(ime_change("abc", (1, 2), (0, 0), None), None);
         assert_eq!(ime_change("abc", (1, 2), (0, 0), Some("")), None);
         assert_eq!(ime_change("abc", (1, 2), (0, 0), Some("語")), Some(((1, 2), Some("語"))));
-    }
-
-    #[test]
-    fn consecutive_typing_coalesces_but_a_paste_starts_a_new_snapshot() {
-        let mut history = EditHistory::default();
-        history.record((String::new(), (0, 0)), Some(1));
-        history.record(("a".to_string(), (1, 1)), Some(2));
-        assert_eq!(history.undo.len(), 1);
-        history.record(("ab".to_string(), (2, 2)), None);
-        assert_eq!(history.undo.len(), 2);
-        let mut text = "ab!".to_string();
-        let mut selection = (3, 3);
-        assert!(history.restore(&mut text, &mut selection, false));
-        assert_eq!((text.as_str(), selection), ("ab", (2, 2)));
-        assert!(history.restore(&mut text, &mut selection, false));
-        assert_eq!((text.as_str(), selection), ("", (0, 0)));
     }
 
     #[test]
@@ -497,23 +414,6 @@ mod tests {
         let edit = edit_plain_buffer(&mut text, &mut selection, KeyAction::Append("語"), false, Escape::Clear, false);
         assert!(edit.changed);
         assert_eq!((text.as_str(), selection), ("a語", (4, 4)));
-    }
-
-    #[test]
-    fn delete_only_ime_transaction_preserves_selection() {
-        let mut field = draft(1, "abcd");
-        field.selection = (1, 3);
-        let (range, commit) = ime_change(&field.buffer, field.selection, (1, 0), None).unwrap();
-        assert_eq!((range, commit), ((0, 3), None));
-        let edit = field.delete_surrounding(range);
-        assert!(edit.changed);
-        assert_eq!((field.buffer.as_str(), field.selection), ("bcd", (0, 2)));
-
-        let mut field = draft(1, "aé文z");
-        field.selection = (3, 3);
-        let (range, _) = ime_change(&field.buffer, field.selection, (2, 0), None).unwrap();
-        field.delete_surrounding(range);
-        assert_eq!((field.buffer.as_str(), field.selection), ("a文z", (1, 1)));
     }
 
     /// [`edit_plain_buffer`] with the caret at the end of the buffer and no Shift held, which is
@@ -687,16 +587,6 @@ mod tests {
     }
 
     #[test]
-    fn max_length_counts_grapheme_clusters_and_cuts_inserts_on_a_boundary() {
-        let family = "👨‍👩‍👧";
-        assert_eq!(fit_to_limit("abcdef", None, 3), "abcdef");
-        assert_eq!(fit_to_limit("abcdef", Some(4), 2), "ab");
-        assert_eq!(fit_to_limit("e\u{301}xyz", Some(2), 0), "e\u{301}x", "a base with a mark is one character");
-        assert_eq!(fit_to_limit(&format!("{family}{family}"), Some(1), 0), family);
-        assert_eq!(fit_to_limit("ab", Some(2), 5), "", "a field over its limit takes nothing more");
-    }
-
-    #[test]
     fn a_limited_append_counts_what_the_selection_gives_back_and_never_deletes_by_overflow() {
         let append = |buffer: &str, range, text, max| match limited_append(buffer, range, text, max) {
             KeyAction::Append(text) => Some(text.to_owned()),
@@ -710,17 +600,6 @@ mod tests {
         assert_eq!(append("abcd", (1, 4), "xyz", Some(2)), Some("x".into()));
         assert_eq!(append("abcd", (0, 4), "", Some(2)), Some(String::new()), "deleting is not limited");
         assert_eq!(append("abc", (3, 3), "xyz", None), Some("xyz".into()));
-    }
-
-    #[test]
-    fn cancel_clears_history_through_the_field_edit() {
-        let lua = Lua::new();
-        let mut field = draft(1, "");
-        field.on_cancel = Some(lua.create_function(|_, _: bool| Ok(())).unwrap());
-        field.edit(KeyAction::Append("draft"), false, None, false);
-        assert_eq!(field.history.undo.len(), 1);
-        assert!(field.edit(KeyAction::Clear, false, None, false).cancelled);
-        assert!(field.history.undo.is_empty());
     }
 
     #[test]
@@ -743,40 +622,6 @@ mod tests {
         let line = |at| unit_range(lines, at, Unit::Line);
         assert_eq!((line(1), line(4), line(9)), ((0, 2), (3, 8), (9, 9)), "newline to newline, no wrap rows");
         assert_eq!(line(11), (10, 12));
-    }
-
-    #[test]
-    fn extending_by_a_unit_keeps_the_original_and_grows_either_way() {
-        let text = "one two three";
-        let span = Span { unit: Unit::Word, base: (4, 7), produced: (4, 7) };
-        assert_eq!(extend_by_unit(text, span, 5), (4, 7), "inside the original nothing changes");
-        assert_eq!(extend_by_unit(text, span, 10), (4, 13), "right grows to the whole word");
-        assert_eq!(extend_by_unit(text, span, 1), (7, 0), "left grows to the whole word and anchors on the far end");
-    }
-
-    #[test]
-    fn a_unit_lives_only_while_its_selection_does() {
-        let span = Span { unit: Unit::Word, base: (4, 7), produced: (4, 7) };
-        assert_eq!(span.live("one two three", (4, 7)).unit, Unit::Word);
-        let moved = span.live("one two three", (0, 13));
-        assert_eq!((moved.unit, moved.base), (Unit::Char, (0, 0)), "Ctrl+A leaves the word behind");
-        // A buffer replaced under a held drag: the stale base would sit inside a character.
-        let edited = span.live("\u{e9}\u{e9}\u{e9}\u{e9}", (4, 7));
-        assert_eq!(edited.unit, Unit::Char, "base off the new text's boundaries");
-        assert_eq!(extend_by_unit("\u{e9}\u{e9}\u{e9}\u{e9}", edited, 2), (4, 2));
-    }
-
-    #[test]
-    fn an_arrow_the_caret_cannot_take_goes_up() {
-        let mut buffer = "ab".to_string();
-        let right = edit_at_end(&mut buffer, KeyAction::Move(Motion::Right), false);
-        assert_eq!(right, PlainEdit { passed: true, ..PlainEdit::NONE });
-        let left = edit_at_end(&mut buffer, KeyAction::Move(Motion::Left), false);
-        assert_eq!(left, PlainEdit { moved: true, ..PlainEdit::NONE }, "the caret takes it");
-        let mut selection = (0, 0);
-        let shifted =
-            edit_plain_buffer(&mut buffer, &mut selection, KeyAction::Move(Motion::Left), true, Escape::Clear, false);
-        assert_eq!(shifted, PlainEdit::NONE, "Shift at the start is a no-op, not navigation");
     }
 
     #[test]

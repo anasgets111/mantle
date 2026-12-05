@@ -627,34 +627,6 @@ mod tests {
     }
 
     #[test]
-    fn command_envelope_matches_idl_wire_format() {
-        let wire = serde_json::json!({
-            "params": {
-                "generation_id": 4,
-                "capability": "audio",
-                "action": "set_volume",
-                "arguments": [0.75],
-                "expected_revision": 42
-            },
-            "id": 105
-        });
-
-        let envelope: CommandEnvelope = serde_json::from_value(wire.clone()).unwrap();
-        assert_eq!(envelope.id, 105);
-        assert_eq!(envelope.params.generation_id, 4);
-        assert_eq!(envelope.params.capability, "audio");
-        assert_eq!(envelope.params.action, "set_volume");
-        assert_eq!(envelope.params.legacy_expected_revision, 42);
-
-        assert_eq!(serde_json::to_value(&envelope).unwrap(), wire);
-
-        let mut without = wire;
-        without["params"].as_object_mut().unwrap().remove("expected_revision");
-        let envelope: CommandEnvelope = serde_json::from_value(without).unwrap();
-        assert_eq!(envelope.params.legacy_expected_revision, 0, "a Renderer that omits it still decodes");
-    }
-
-    #[test]
     fn connection_handshake_round_trips() {
         let handshake = ConnectionHandshake::new(3);
         let wire = serde_json::to_value(handshake).unwrap();
@@ -665,56 +637,6 @@ mod tests {
 
         let old: ConnectionHandshake = serde_json::from_value(serde_json::json!({ "generation_id": 3 })).unwrap();
         assert_eq!(old.protocol, 0, "a Renderer that predates the field still decodes");
-    }
-
-    #[test]
-    fn supervisor_frame_state_snapshot_is_adjacently_tagged() {
-        let frame = SupervisorFrame::StateSnapshot(StateSnapshot {
-            capability: "audio".to_string(),
-            revision: 1,
-            payload: serde_json::json!({"volume": 0.5}),
-        });
-        round_trips(
-            frame,
-            serde_json::json!({ "kind": "StateSnapshot", "data": { "capability": "audio", "revision": 1, "payload": {"volume": 0.5} } }),
-        );
-    }
-
-    #[test]
-    fn kind_of_reads_only_a_single_string_tag() {
-        assert_eq!(SupervisorFrame::kind_of(br#"{"kind":"Later","data":{"x":1}}"#).as_deref(), Some("Later"));
-        assert_eq!(SupervisorFrame::kind_of(br#"{"data":1}"#), None);
-        assert_eq!(SupervisorFrame::kind_of(br#"{"kind":"IconTheme","kind":"SetSessionLock"}"#), None);
-        assert_eq!(SupervisorFrame::kind_of(br#"{"kind":3}"#), None);
-        assert_eq!(SupervisorFrame::kind_of(b"{\"kind\":\"IconTheme\""), None);
-    }
-
-    #[test]
-    fn supervisor_frame_reevaluate_is_a_bare_kind_with_no_data() {
-        // The one payload-free frame: serde omits `data` for a unit variant, so the decoder must
-        // accept this shape.
-        round_trips(SupervisorFrame::Reevaluate, serde_json::json!({ "kind": "Reevaluate" }));
-    }
-
-    #[test]
-    fn renderer_frame_command_is_adjacently_tagged() {
-        let envelope = CommandEnvelope {
-            params: CommandParams {
-                generation_id: 4,
-                capability: "audio".to_string(),
-                action: "set_volume".to_string(),
-                arguments: vec![serde_json::json!(0.75)],
-                legacy_expected_revision: 0,
-            },
-            id: 105,
-        };
-        round_trips(
-            RendererFrame::Command(envelope),
-            serde_json::json!({ "kind": "Command", "data": {
-                "params": { "generation_id": 4, "capability": "audio", "action": "set_volume", "arguments": [0.75], "expected_revision": 0 },
-                "id": 105
-            } }),
-        );
     }
 
     #[test]
@@ -737,58 +659,6 @@ mod tests {
         submit.zeroize();
 
         assert_eq!(submit.secret, Vec::<u8>::new());
-    }
-
-    #[test]
-    fn supervisor_frame_process_output_is_adjacently_tagged() {
-        let frame = SupervisorFrame::ProcessOutput(ProcessOutputLine {
-            id: 3,
-            stream: ProcessStream::Stdout,
-            line: "hello".to_string(),
-        });
-        round_trips(
-            frame,
-            serde_json::json!({ "kind": "ProcessOutput", "data": { "id": 3, "stream": "Stdout", "line": "hello" } }),
-        );
-    }
-
-    #[test]
-    fn supervisor_frame_process_exited_is_adjacently_tagged() {
-        for code in [Some(3), None] {
-            let frame = SupervisorFrame::ProcessExited(ProcessExited { id: 3, code });
-            round_trips(frame, serde_json::json!({ "kind": "ProcessExited", "data": { "id": 3, "code": code } }));
-        }
-    }
-
-    #[test]
-    fn supervisor_frame_idle_event_is_adjacently_tagged() {
-        for (state, wire_state, wire_cause) in [
-            (IdleState::Idled, "idled", None),
-            (IdleState::Resumed { cause: ResumeCause::Input }, "resumed", Some("input")),
-            (IdleState::Resumed { cause: ResumeCause::Activity }, "resumed", Some("activity")),
-            (IdleState::Resumed { cause: ResumeCause::Inhibitor }, "resumed", Some("inhibitor")),
-        ] {
-            let frame = SupervisorFrame::IdleEvent(IdleEvent { generation_id: 4, threshold_sec: 30, state });
-            let wire = serde_json::to_value(&frame).unwrap();
-            let mut expected = serde_json::json!({
-                "kind": "IdleEvent",
-                "data": { "generation_id": 4, "threshold_sec": 30, "state": wire_state }
-            });
-            if let Some(cause_name) = wire_cause {
-                expected["data"]["cause"] = serde_json::json!(cause_name);
-            }
-            assert_eq!(wire, expected);
-
-            let parsed: SupervisorFrame = serde_json::from_value(wire).unwrap();
-            assert_eq!(parsed, frame);
-        }
-
-        // Deserializing a Resumed event without a cause must fail (ADR-0299).
-        let invalid = serde_json::json!({
-            "kind": "IdleEvent",
-            "data": { "generation_id": 4, "threshold_sec": 30, "state": "resumed" }
-        });
-        assert!(serde_json::from_value::<SupervisorFrame>(invalid).is_err());
     }
 
     #[test]

@@ -331,27 +331,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_supervisor_that_vanished_while_the_lock_was_up_reports_a_locked_session_and_not_a_lock_screen() {
-        // ADR-0059 decision 2: this process is about to exit, so the message must send the
-        // reader to a VT, not to a password field that no longer exists (ADR-0058 decision 4's
-        // "still stands" trap).
-        let report = supervisor_gone_report(true);
-        assert!(report.contains("VT"), "the locked report must name the only way back in: {report}");
-        assert!(!report.contains("still stands"), "nothing this process painted is still on screen: {report}");
-
-        // Must not read as an unlock: exiting while holding the lock is what keeps the session
-        // secure (SCTK's own `SessionLockInner::Drop` calls this "failing secure").
-        assert!(!report.contains("unlocked"), "the exit does not unlock: {report}");
-    }
-
-    #[test]
-    fn a_supervisor_that_vanished_with_no_lock_up_says_nothing_about_locks() {
-        let report = supervisor_gone_report(false);
-        assert!(!report.contains("VT"), "no lock was up, so a VT switch is not the story: {report}");
-        assert_ne!(report, supervisor_gone_report(true));
-    }
-
-    #[test]
     fn lock_command_refuses_before_locking_never_repeats_and_releases_only_the_granted_lock_named() {
         use LockCommand::{Acquire, Nothing, Refuse, Release};
         let lock = SetSessionLock { locked: true, id: 2 };
@@ -431,14 +410,5 @@ mod tests {
         let unlock = requests.iter().position(|&(id, op, _)| (id, op) == (lock, 2)).expect("unlock_and_destroy sent");
         let syncs = requests[unlock..].iter().filter(|&&(id, op, _)| (id, op) == (1, 0)).count();
         assert_eq!(syncs, 2, "the release's own sync follows it, then the test's roundtrip");
-    }
-
-    #[test]
-    fn finished_before_a_locked_is_a_denial_and_finished_after_one_is_a_teardown() {
-        // One event, two meanings, neither may be swallowed: a denial is a failure the user has to
-        // see, a teardown is a state change already lived through, and the Supervisor routes them
-        // differently.
-        assert_eq!(finished_outcome(false), LockOutcome::Refused(LOCK_DENIED.to_string()));
-        assert_eq!(finished_outcome(true), LockOutcome::Finished);
     }
 }

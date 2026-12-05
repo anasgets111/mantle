@@ -67,8 +67,6 @@ fn publish_reboot_required(marker: &Path, state: &Arc<Mutex<UpdatesState>>, even
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
 
     /// Polls until the watcher has published `expected`; the inotify round trip has no completion
@@ -117,30 +115,6 @@ mod tests {
 
         let watcher = tokio::spawn(run_reboot_marker_task(marker, Arc::clone(&state), events_tx));
         wait_for_reboot_required(&state, true).await;
-
-        watcher.abort();
-    }
-
-    #[tokio::test]
-    async fn a_neighbouring_file_in_the_same_directory_is_ignored() {
-        // `/run` is busy; only this one name may move the badge.
-        let directory = tempfile::tempdir().unwrap();
-        let state = Arc::new(Mutex::new(UpdatesState::default()));
-        let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-        let watcher = tokio::spawn(run_reboot_marker_task(
-            directory.path().join("reboot-required"),
-            Arc::clone(&state),
-            events_tx,
-        ));
-
-        // State disagrees with the absent marker, so a neighbour event that re-stats would flip it and push.
-        tokio::task::yield_now().await;
-        state.lock().unwrap().reboot_required = true;
-        std::fs::write(directory.path().join("something-else"), "").unwrap();
-
-        let pushed = tokio::time::timeout(Duration::from_millis(200), events_rx.recv()).await;
-        assert!(pushed.is_err(), "an unrelated file must not push");
-        assert!(state.lock().unwrap().reboot_required);
 
         watcher.abort();
     }

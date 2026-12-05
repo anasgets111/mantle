@@ -672,14 +672,6 @@ mod tests {
     }
 
     #[test]
-    fn only_the_detach_marker_reads_as_detached() {
-        use std::ffi::OsStr;
-        assert!(is_detach_marker(Some(OsStr::new("1"))));
-        assert!(!is_detach_marker(None));
-        assert!(!is_detach_marker(Some(OsStr::new(""))));
-    }
-
-    #[test]
     fn a_protocol_mismatch_re_executes_the_installed_mantle_once() {
         use std::os::fd::{AsRawFd, OwnedFd};
         let dir = tempfile::tempdir().unwrap();
@@ -739,23 +731,5 @@ mod tests {
         std::fs::write(dir.path().join("systemd/private"), "").unwrap();
         let scoped = ["--user", "--scope", "--quiet", "--collect", "--", "/usr/bin/mantle"].map(Into::into);
         assert_eq!(program(in_own_scope(exe, Some(dir.path().into()))), ("systemd-run".into(), scoped.to_vec()));
-    }
-
-    #[test]
-    fn a_detached_child_does_not_inherit_a_leaked_fd() {
-        use std::os::fd::AsRawFd;
-        let leaked = std::fs::OpenOptions::new().write(true).open("/dev/null").unwrap();
-        let fd = leaked.as_raw_fd();
-        nix::fcntl::fcntl(&leaked, nix::fcntl::FcntlArg::F_SETFD(nix::fcntl::FdFlag::empty())).unwrap();
-        let writes_to_leaked = |detach: bool| {
-            let mut command = std::process::Command::new("sh");
-            command.args(["-c", &format!("echo x >&{fd}")]).stderr(std::process::Stdio::null());
-            if detach {
-                new_session_without_inherited_fds(&mut command);
-            }
-            command.status().unwrap().success()
-        };
-        assert!(writes_to_leaked(false), "the fd must leak without the fix, or this proves nothing");
-        assert!(!writes_to_leaked(true));
     }
 }

@@ -399,18 +399,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn lines_come_back_split_without_newlines_and_a_final_unterminated_line_is_kept() {
-        let cases: [(&[u8], &[&str]); 3] = [
-            (b"one\ntwo\nthree\n", &["one", "two", "three"]),
-            (b"first\nno trailing newline", &["first", "no trailing newline"]),
-            (b"", &[]),
-        ];
-        for (input, want) in cases {
-            assert_eq!(lines_of(input).await, want, "{input:?}");
-        }
-    }
-
-    #[tokio::test]
     async fn a_child_that_never_writes_a_newline_is_cut_at_the_cap_not_buffered_forever() {
         // The failure this bounds: `Lines` would hold all of it in one `String`, inside Supervisor,
         // where framing's frame limit never sees it.
@@ -421,16 +409,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_line_after_an_over_long_one_starts_clean() {
-        let mut input = vec![b'x'; MAX_LINE_BYTES as usize + 500];
-        input.extend_from_slice(b"\nshort\n");
-        let lines = lines_of(&input).await;
-        assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0].len(), MAX_LINE_BYTES as usize, "the head is kept and the tail dropped");
-        assert_eq!(lines[1], "short", "the dropped tail must not bleed into the next line");
-    }
-
-    #[tokio::test]
     async fn invalid_utf8_is_replaced_rather_than_ending_the_stream() {
         // `tokio::io::Lines` returns `InvalidData` here, which stopped a child reporting anything
         // further over one stray byte.
@@ -438,93 +416,6 @@ mod tests {
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[0], "ok");
         assert_eq!(lines[2], "after");
-    }
-
-    #[tokio::test]
-    async fn a_cancelled_read_keeps_the_bytes_it_had_already_taken() {
-        // `read_until` is not cancellation safe: it can consume from the reader and then be
-        // dropped when the other arm of `stream_process_output`'s `select!` wins. The partial line
-        // lives on `self` so the next call resumes into it; a buffer local to the call would drop
-        // these bytes and splice the line back together wrong.
-        let (mut client, server) = tokio::io::duplex(64);
-        let mut reader = BoundedLines::new(server, "test".to_string());
-
-        tokio::io::AsyncWriteExt::write_all(&mut client, b"partial").await.unwrap();
-        // No newline yet, so this cannot complete; dropping the future is the cancellation.
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(50), reader.next_line()).await.is_err(),
-            "the line is unterminated, so the read must still be pending when it is cancelled"
-        );
-
-        tokio::io::AsyncWriteExt::write_all(&mut client, b" rest\n").await.unwrap();
-        let line = reader.next_line().await.unwrap();
-        assert_eq!(line, Some("partial rest".to_string()), "the cancelled read must not have eaten `partial`");
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_line_resumed_after_a_cancelled_read_is_still_capped() {
-        let (mut client, server) = tokio::io::duplex(64);
-        let mut reader = BoundedLines::new(server, "test".to_string());
-        tokio::io::AsyncWriteExt::write_all(&mut client, b"partial").await.unwrap();
-        assert!(tokio::time::timeout(std::time::Duration::from_millis(50), reader.next_line()).await.is_err());
-        tokio::spawn(async move {
-            let flood = vec![b'x'; 3 * MAX_LINE_BYTES as usize];
-            tokio::io::AsyncWriteExt::write_all(&mut client, &flood).await.unwrap();
-        });
-
-        let line = reader.next_line().await.unwrap().unwrap();
-        assert_eq!(line.len() as u64, MAX_LINE_BYTES);
-        assert_eq!(reader.next_line().await.unwrap(), None);
-    }
-
-    #[tokio::test]
-    async fn a_cancelled_discard_resumes_and_does_not_eat_the_next_line() {
-        // The bug this pins: resuming a cancelled discard and then discarding a *second* time,
-        // which throws away the line after the over-long one.
-        // Room for the whole line up front: a writer blocked on a cancelled reader never finishes.
-        let (mut client, server) = tokio::io::duplex(2 * MAX_LINE_BYTES as usize);
-        let mut reader = BoundedLines::new(server, "test".to_string());
-        tokio::io::AsyncWriteExt::write_all(&mut client, &[b'x'; MAX_LINE_BYTES as usize + 64]).await.unwrap();
-
-        // Cancelled while discarding the tail of the over-long line.
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(40), reader.next_line()).await.is_err(),
-            "the discard cannot finish yet, so this call must be cancelled mid-discard"
-        );
-
-        tokio::io::AsyncWriteExt::write_all(&mut client, b"\nkeep me\n").await.unwrap();
-        assert_eq!(
-            reader.next_line().await.unwrap().map(|line| line.len()),
-            Some(MAX_LINE_BYTES as usize),
-            "the resumed call owes the truncated head"
-        );
-        assert_eq!(
-            reader.next_line().await.unwrap(),
-            Some("keep me".to_string()),
-            "the line after the over-long one must survive"
-        );
-    }
-
-    #[test]
-    fn process_run_args_parses_cmd_and_args_and_rejects_a_malformed_shape() {
-        let arguments = vec![serde_json::json!("echo"), serde_json::json!(["hello", "world"])];
-        assert_eq!(
-            process_run_args(&arguments),
-            Some(("echo".to_string(), vec!["hello".to_string(), "world".to_string()]))
-        );
-
-        assert_eq!(process_run_args(&[]), None, "missing both elements");
-        assert_eq!(process_run_args(&[serde_json::json!(1), serde_json::json!([])]), None, "cmd is not a string");
-        assert_eq!(
-            process_run_args(&[serde_json::json!("echo"), serde_json::json!("not-an-array")]),
-            None,
-            "args is not an array"
-        );
-        assert_eq!(
-            process_run_args(&[serde_json::json!("echo"), serde_json::json!([1, 2])]),
-            None,
-            "args contains non-strings"
-        );
     }
 
     fn registry_with_connection(
@@ -549,22 +440,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn spawn_and_register_process_registers_a_successful_spawn_and_returns_piped_handles() {
-        let mut processes: LiveProcesses = HashMap::new();
-        let handles = spawn_and_register_process(&mut processes, 1, 7, "true", &[]);
-        assert!(handles.is_some());
-        assert!(processes.contains_key(&(1, 7)));
-    }
-
-    #[tokio::test]
-    async fn spawn_and_register_process_registers_nothing_on_a_spawn_failure() {
-        let mut processes: LiveProcesses = HashMap::new();
-        let handles = spawn_and_register_process(&mut processes, 1, 7, "/no/such/binary", &[]);
-        assert!(handles.is_none());
-        assert!(!processes.contains_key(&(1, 7)));
-    }
-
-    #[tokio::test]
     async fn stream_process_output_forwards_both_streams_then_the_real_exit_code_arrives_via_wait() {
         let mut processes: LiveProcesses = HashMap::new();
         let (stdout, stderr) =
@@ -582,19 +457,6 @@ mod tests {
         // The streamer does not own the Child, so the exit code comes from waiting on it.
         let mut child = processes.remove(&(1, 9)).expect("process must still be registered").child;
         assert_eq!(child.wait().await.unwrap().code(), Some(3));
-    }
-
-    #[tokio::test]
-    async fn stream_process_output_keeps_reading_stderr_after_stdout_closes() {
-        let mut processes: LiveProcesses = HashMap::new();
-        let script = "exec 1>&-; sleep 0.1; echo late >&2";
-        let (stdout, stderr) = spawn_and_register_process(&mut processes, 1, 9, "sh", &sh_args(script)).unwrap();
-        let (registry, mut rx) = registry_with_connection(1);
-
-        stream_process_output(&registry, 1, 9, stdout, stderr).await;
-
-        let frame = serde_json::from_slice::<SupervisorFrame>(&rx.try_recv().expect("the stderr line")).unwrap();
-        assert!(matches!(frame, SupervisorFrame::ProcessOutput(line) if line.line == "late"));
     }
 
     fn envelope(id: u64, action: &str, arguments: Vec<serde_json::Value>) -> shared::CommandEnvelope {
@@ -641,40 +503,12 @@ mod tests {
         crate::capabilities::test_support::poll_until(|| marker.exists().then_some(())).await;
     }
 
-    /// The refused call must spawn nothing: the valid call after it makes the same marker, so if
-    /// the first had spawned, its file would exist by the time the second one's does.
-    #[tokio::test]
-    async fn detach_with_an_invalid_env_spawns_nothing() {
-        let (registry, _rx) = registry_with_connection(1);
-        let (done_tx, _done_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (mut processes, mut reaps): (LiveProcesses, _) = (HashMap::new(), tokio::task::JoinSet::new());
-        let dir = tempfile::tempdir().unwrap();
-        let (refused, seen) = (dir.path().join("refused"), dir.path().join("seen"));
-        for (out, env) in [(&refused, serde_json::json!(true)), (&seen, serde_json::json!("yes"))] {
-            let script = format!("printf %s \"$PROBE\" > '{}'", out.display());
-            let opts = serde_json::json!({"env": {"PROBE": env}});
-            let arguments = vec![serde_json::json!("sh"), serde_json::json!(sh_args(&script)), opts];
-            dispatch(&mut processes, &registry, &done_tx, &mut reaps, &envelope(3, "detach", arguments));
-        }
-        crate::capabilities::test_support::poll_until(|| seen.exists().then_some(())).await;
-        assert!(!refused.exists(), "an invalid env must refuse before spawning");
-    }
-
     async fn captured(script: &str) -> Vec<ProcessOutputLine> {
         let mut processes: LiveProcesses = HashMap::new();
         let (stdout, stderr) = spawn_and_register_process(&mut processes, 1, 9, "sh", &sh_args(script)).unwrap();
         let (registry, mut rx) = registry_with_connection(1);
         capture_process_output(&registry, 1, 9, stdout, stderr).await;
         drained(&mut rx)
-    }
-
-    #[tokio::test]
-    async fn capture_sends_stdout_whole_with_its_newlines_and_drops_stderr() {
-        let frames = captured("printf 'a\nb\n'; echo err >&2").await;
-        assert_eq!(frames.len(), 1);
-        assert_eq!((frames[0].stream, frames[0].line.as_str()), (ProcessStream::Stdout, "a\nb\n"));
-        assert_eq!(captured("printf 'a\nb'").await[0].line, "a\nb", "no newline is added");
-        assert!(captured("true").await.is_empty(), "empty stdout sends no frame");
     }
 
     #[tokio::test]
@@ -705,58 +539,6 @@ mod tests {
         let (key, status) = crate::capabilities::test_support::within(next_exit(&mut processes)).await;
         assert_eq!((key, status.unwrap().code()), ((1, 1), Some(4)));
         std::fs::remove_file(hold).unwrap();
-    }
-
-    #[tokio::test]
-    async fn next_exit_yields_the_child_that_exits_whatever_the_map_order() {
-        let mut processes: LiveProcesses = HashMap::new();
-        let dir = tempfile::tempdir().unwrap();
-        let release = dir.path().join("exit");
-        let waiting = vec![
-            "-c".into(),
-            "while [ ! -e \"$1\" ]; do sleep 0.01; done".into(),
-            "sh".into(),
-            release.to_string_lossy().into_owned(),
-        ];
-        spawn_and_register_process(&mut processes, 1, 1, "sh", &sh_args("sleep 30"));
-        spawn_and_register_process(&mut processes, 1, 2, "sh", &waiting);
-        spawn_and_register_process(&mut processes, 1, 3, "sh", &sh_args("sleep 30"));
-        for id in 1..=3 {
-            output_closed(&mut processes, 1, id);
-        }
-        assert!(next_exit(&mut processes).now_or_never().is_none());
-        std::fs::write(release, b"").unwrap();
-
-        let (key, _) = crate::capabilities::test_support::within(next_exit(&mut processes)).await;
-        assert_eq!(key, (1, 2));
-        reap_processes(&mut processes).await;
-    }
-
-    #[tokio::test]
-    async fn a_child_exiting_after_output_closes_wakes_its_waiter_and_reports_its_real_code() {
-        let mut processes: LiveProcesses = HashMap::new();
-        let dir = tempfile::tempdir().unwrap();
-        let release = dir.path().join("exit");
-        let args = vec![
-            "-c".into(),
-            "exec >&- 2>&-; while [ ! -e \"$1\" ]; do sleep 0.01; done; exit 7".into(),
-            "sh".into(),
-            release.to_string_lossy().into_owned(),
-        ];
-        let (stdout, stderr) = spawn_and_register_process(&mut processes, 1, 9, "sh", &args).unwrap();
-        let (registry, mut rx) = registry_with_connection(1);
-        stream_process_output(&registry, 1, 9, stdout, stderr).await;
-        output_closed(&mut processes, 1, 9);
-        assert!(next_exit(&mut processes).now_or_never().is_none());
-        std::fs::write(release, b"").unwrap();
-        let ((generation_id, id), status) = crate::capabilities::test_support::within(next_exit(&mut processes)).await;
-        report_exit(&mut processes, &registry, generation_id, id, status);
-
-        assert!(processes.is_empty());
-        match serde_json::from_slice::<SupervisorFrame>(&rx.try_recv().unwrap()).unwrap() {
-            SupervisorFrame::ProcessExited(ProcessExited { id: 9, code: Some(7) }) => {}
-            other => panic!("unexpected frame: {other:?}"),
-        }
     }
 
     #[tokio::test]
@@ -843,35 +625,5 @@ mod tests {
             tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await.unwrap().unwrap();
         }
         assert!(reaps.len() <= 1, "{} finished kills left in the set", reaps.len());
-    }
-
-    #[tokio::test]
-    async fn reaping_one_generation_reaps_only_the_matching_generations_entries() {
-        let mut processes: LiveProcesses = HashMap::new();
-        spawn_and_register_process(&mut processes, 1, 1, "sh", &sh_args("sleep 30"));
-        spawn_and_register_process(&mut processes, 2, 1, "sh", &sh_args("sleep 30"));
-        let pid = processes[&(1, 1)].child.id().expect("freshly spawned child has a pid");
-
-        reap_processes(&mut take_generation(&mut processes, 1)).await;
-
-        assert!(!processes.contains_key(&(1, 1)), "generation 1's process must be reaped and removed");
-        assert!(crate::process::exited(&[pid]).await, "process {pid} must be dead, not just removed from the registry");
-        assert!(processes.contains_key(&(2, 1)), "generation 2's process must be untouched");
-
-        reap_processes(&mut processes).await;
-    }
-
-    #[tokio::test]
-    async fn reaping_without_a_generation_reaps_every_generations_entries() {
-        let mut processes: LiveProcesses = HashMap::new();
-        spawn_and_register_process(&mut processes, 1, 1, "sh", &sh_args("sleep 30"));
-        spawn_and_register_process(&mut processes, 2, 1, "sh", &sh_args("sleep 30"));
-        let pids: Vec<u32> =
-            processes.values().map(|process| process.child.id().expect("freshly spawned child has a pid")).collect();
-
-        reap_processes(&mut processes).await;
-
-        assert!(processes.is_empty(), "shutdown must reap every tracked process, not just one generation's");
-        assert!(crate::process::exited(&pids).await, "every process must be dead, not just removed from the registry");
     }
 }

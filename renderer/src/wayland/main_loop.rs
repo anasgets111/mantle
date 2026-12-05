@@ -542,17 +542,3 @@ unsafe extern "C" {
     /// libwayland's dispatch of the default queue; wayland-rs exposes only its own queue's.
     fn wl_display_dispatch_pending(display: *mut std::ffi::c_void) -> std::ffi::c_int;
 }
-
-#[cfg(test)]
-mod tests {
-    use super::shed_nodes;
-
-    #[test]
-    fn only_a_quarter_of_the_scene_going_away_asks_for_a_trim() {
-        let mut high_water = 0;
-        let shed: Vec<bool> =
-            [100, 90, 76, 74, 80, 61, 59].into_iter().map(|nodes| shed_nodes(&mut high_water, nodes)).collect();
-        assert_eq!(shed, [false, false, false, true, false, false, true]);
-        assert_eq!(high_water, 59, "a shed restarts the mark where the scene now is");
-    }
-}

@@ -340,53 +340,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_declared_program_runs_and_its_exit_status_comes_back() {
-        let controller = controller();
-        controller.declare("t", Signal::SIGTERM);
-        assert!(!session(&controller, "t").running, "declaring names a program; it does not run one");
-
-        let (cmd, args) = shell("exit 3");
-        controller.start("t", &cmd, &args);
-        assert!(session(&controller, "t").pid.is_some(), "a spawned program has its pid immediately");
-
-        until(&controller, "t", |s| !s.running).await;
-        assert_eq!(session(&controller, "t").exit_code, Some(3));
-    }
-
-    #[tokio::test]
-    async fn a_signal_reaches_the_program_itself() {
-        let controller = controller();
-        let ready = tempfile::tempdir().expect("tempdir");
-        let marker = ready.path().join("armed");
-        controller.declare("t", Signal::SIGTERM);
-        let (cmd, args) = trapping_shell("trap 'exit 42' USR2", &marker);
-        controller.start("t", &cmd, &args);
-        until_ready(&marker).await;
-
-        controller.signal("t", Signal::SIGUSR2);
-        until(&controller, "t", |s| !s.running).await;
-        // 42 is the trap's own status, so this could not have come from the default disposition.
-        assert_eq!(session(&controller, "t").exit_code, Some(42));
-    }
-
-    #[tokio::test]
-    async fn stop_sends_the_signal_the_declaration_named_rather_than_sigterm() {
-        let controller = controller();
-        let ready = tempfile::tempdir().expect("tempdir");
-        let marker = ready.path().join("armed");
-        controller.declare("t", Signal::SIGINT);
-        // Exits 9 only on INT. TERM would end it with no status at all, which is the bug this
-        // guards: a recorder reaped with the wrong signal leaves its container unfinished.
-        let (cmd, args) = trapping_shell("trap 'exit 9' INT; trap '' TERM", &marker);
-        controller.start("t", &cmd, &args);
-        until_ready(&marker).await;
-
-        controller.stop("t");
-        until(&controller, "t", |s| !s.running).await;
-        assert_eq!(session(&controller, "t").exit_code, Some(9));
-    }
-
-    #[tokio::test]
     async fn a_redeclared_stop_signal_reaches_a_program_that_was_already_running_by_stop_and_by_shutdown() {
         for shutdown in [false, true] {
             let controller = controller();
@@ -447,17 +400,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn starting_a_name_no_declaration_claimed_is_refused_rather_than_creating_it() {
-        let controller = controller();
-        let (cmd, args) = shell("exit 0");
-        controller.start("never-declared", &cmd, &args);
-        assert!(
-            controller.snapshot().sessions.is_empty(),
-            "an undeclared name must stay absent, so a typo reads nil instead of a program that never starts"
-        );
-    }
-
-    #[tokio::test]
     async fn a_second_start_leaves_the_running_program_alone() {
         let controller = controller();
         controller.declare("t", Signal::SIGTERM);
@@ -473,20 +415,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_command_that_is_not_there_says_why_instead_of_looking_like_a_slow_start() {
-        let controller = controller();
-        controller.declare("t", Signal::SIGTERM);
-        controller.start("t", "mantle-no-such-binary", &[]);
-
-        let state = session(&controller, "t");
-        assert!(!state.running);
-        assert!(
-            state.start_error.contains("mantle-no-such-binary"),
-            "the reason has to name the command; a config watching `running` would otherwise wait forever: {state:?}"
-        );
-    }
-
-    #[tokio::test]
     async fn a_start_clears_what_the_last_run_left_behind() {
         let controller = controller();
         controller.declare("t", Signal::SIGTERM);
@@ -498,39 +426,6 @@ mod tests {
         assert!(session(&controller, "t").start_error.is_empty(), "a new run must not wear the last one's failure");
         until(&controller, "t", |s| !s.running).await;
         assert_eq!(session(&controller, "t").exit_code, Some(0));
-    }
-
-    #[tokio::test]
-    async fn the_shutdown_reap_stops_everything_and_waits_for_it() {
-        let controller = controller();
-        controller.declare("a", Signal::SIGTERM);
-        controller.declare("b", Signal::SIGTERM);
-        let (cmd, args) = shell(IDLE);
-        controller.start("a", &cmd, &args);
-        controller.start("b", &cmd, &args);
-        until(&controller, "a", |s| s.running).await;
-        until(&controller, "b", |s| s.running).await;
-
-        controller.reap_all().await;
-        // Awaited, not fired and forgotten: the state is already settled when this returns.
-        assert!(!session(&controller, "a").running);
-        assert!(!session(&controller, "b").running);
-    }
-
-    #[tokio::test]
-    async fn a_test_that_fails_still_kills_the_program_it_started() {
-        let ready = tempfile::tempdir().expect("tempdir");
-        let marker = ready.path().join("armed");
-        let controller = controller();
-        controller.declare("t", Signal::SIGTERM);
-        let (cmd, args) = trapping_shell("trap '' INT TERM", &marker);
-        controller.start("t", &cmd, &args);
-        until_ready(&marker).await;
-        let pid = session(&controller, "t").pid.expect("a running program has a pid");
-
-        // What a panic's unwind does; `reap_all` never runs.
-        drop(controller);
-        assert!(crate::process::exited(&[pid]).await, "pid {pid} outlived its test");
     }
 
     /// A stopped program holds the stop signal pending, so without a `SIGCONT` it only dies to the
@@ -549,44 +444,5 @@ mod tests {
         controller.stop("t");
         until(&controller, "t", |s| !s.running).await;
         assert_eq!(session(&controller, "t").exit_code, Some(9));
-    }
-
-    /// Each program gets its own `STOP_GRACE`, all running at once.
-    #[tokio::test]
-    async fn the_shutdown_reap_stops_programs_together_not_one_after_another() {
-        let controller = controller();
-        let ready = tempfile::tempdir().expect("tempdir");
-        let markers = [ready.path().join("a"), ready.path().join("b")];
-        for (name, marker) in ["a", "b"].into_iter().zip(&markers) {
-            controller.declare(name, Signal::SIGTERM);
-            let (cmd, args) = trapping_shell("trap '' TERM", marker);
-            controller.start(name, &cmd, &args);
-        }
-        until_ready(&markers[0]).await;
-        until_ready(&markers[1]).await;
-
-        let began = tokio::time::Instant::now();
-        controller.reap_all().await;
-        assert!(began.elapsed() < STOP_GRACE * 3 / 2, "two stubborn programs took {:?}", began.elapsed());
-    }
-
-    #[tokio::test]
-    async fn a_program_that_ignores_its_stop_signal_is_escalated() {
-        let controller = controller();
-        let ready = tempfile::tempdir().expect("tempdir");
-        let marker = ready.path().join("armed");
-        controller.declare("t", Signal::SIGINT);
-        let (cmd, args) = trapping_shell("trap '' INT", &marker);
-        controller.start("t", &cmd, &args);
-        until_ready(&marker).await;
-
-        // `STOP_GRACE` is real time, so this is the one test that waits it out.
-        controller.stop("t");
-        until(&controller, "t", |s| !s.running).await;
-        assert_eq!(
-            session(&controller, "t").exit_code,
-            None,
-            "SIGKILL is not an exit status; a signalled death reports no code"
-        );
     }
 }

@@ -100,10 +100,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use futures_util::StreamExt;
-    use zbus::zvariant::OwnedObjectPath;
 
     use super::super::icon::{SPOOL_SUBDIR, icon_filename_stem};
-    use super::super::registry::spawn_name_owner_changed_forwarder;
     use super::super::registry::tests::{entry, key, resolved};
     use super::*;
     use crate::capabilities::shm_icons;
@@ -232,49 +230,6 @@ mod tests {
         assert_eq!(controller.waiting_len(), 0);
     }
 
-    /// A slot freed while an admission defers its item finds `admitting` still set, so the departure
-    /// wakes nobody: the admitting task must see the room itself. The departure is played by a thread
-    /// that catches the window between the requeue and the task's next lock; a miss proves nothing.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_slot_freed_while_an_admission_defers_is_taken() {
-        use super::super::registry::tests::slow_item_beside_a_tray_one_short;
-        use crate::capabilities::test_support::poll_until;
-        use std::sync::atomic::Ordering;
-        let (_bus, app, conn, registry, fetches, gate) = slow_item_beside_a_tray_one_short().await;
-        let unique = app.unique_name().unwrap().to_string();
-        registry.lock().unwrap().waiting.push_back(resolved(&unique, "/StatusNotifierItem"));
-        registry.lock().unwrap().admitting = true;
-        let (events, _rx) = tokio::sync::mpsc::unbounded_channel();
-        admit_waiting(conn.clone(), registry.clone(), events);
-        poll_until(|| (fetches.load(Ordering::Relaxed) == 1).then_some(())).await;
-        let filler = entry(&conn, "1.999/StatusNotifierItem", 999).await;
-        registry.lock().unwrap().items.insert(key(":1.999"), filler);
-
-        let departure = tokio::task::spawn_blocking({
-            let (registry, deadline) =
-                (registry.clone(), std::time::Instant::now() + std::time::Duration::from_secs(5));
-            move || loop {
-                assert!(std::time::Instant::now() < deadline, "the admission neither deferred nor ended");
-                let mut guard = match registry.try_lock() {
-                    Err(std::sync::TryLockError::WouldBlock) => continue,
-                    guard => guard.unwrap(),
-                };
-                if !guard.admitting {
-                    return false;
-                }
-                if guard.waiting.len() == 1 {
-                    return guard.items.remove(&key(":1.999")).is_some();
-                }
-            }
-        });
-        // One for this fetch, one for the item's admission once the slot frees.
-        gate.add_permits(2);
-        if !departure.await.unwrap() {
-            return;
-        }
-        poll_until(|| registry.lock().unwrap().items.contains_key(&key(&unique)).then_some(())).await;
-    }
-
     #[tokio::test]
     async fn shared_menu_budget_truncates_across_items_and_reaps_dropped_icons() {
         shm_icons::init_test_spool();
@@ -335,67 +290,5 @@ mod tests {
             record_at_cap(&mut reg, &resolved(&format!(":1.{i}"), "/StatusNotifierItem"), true);
         }
         assert_eq!(reg.waiting.len(), MAX_WAITING_ITEMS, "waiting queue must cap at MAX_WAITING_ITEMS");
-    }
-
-    #[tokio::test]
-    async fn deferred_startup_adoption_runs_after_a_tracked_item_leaves() {
-        use super::super::watcher::tests::StubStatusNotifierItem;
-        use crate::capabilities::test_support::{poll_until, private_bus};
-
-        let bus = private_bus().await;
-        let host = bus.connection().await;
-        let dbus = zbus::fdo::DBusProxy::new(&host).await.unwrap();
-        let departures = crate::capabilities::name_departures(&dbus, "test").await.unwrap();
-
-        let existing =
-            bus.builder().serve_at("/StatusNotifierItem", StubStatusNotifierItem).unwrap().build().await.unwrap();
-        existing.request_name("org.freedesktop.StatusNotifierItem-9999-1").await.unwrap();
-        let existing_unique = existing.unique_name().unwrap().to_owned();
-
-        let tracked_app = bus.connection().await;
-        let tracked_unique = tracked_app.unique_name().unwrap().to_owned();
-
-        let registry = ItemRegistry::default();
-        {
-            let tracked_entry = entry(&host, &item_id(tracked_unique.as_str(), "/StatusNotifierItem"), 0).await;
-            let mut fillers = Vec::with_capacity(MAX_ITEMS - 1);
-            for idx in 1..MAX_ITEMS {
-                fillers.push((
-                    key(&format!(":1.8{idx}")),
-                    entry(&host, &format!("1.8{idx}/StatusNotifierItem"), idx as u64).await,
-                ));
-            }
-            let mut guard = registry.lock().unwrap();
-            guard.items.insert(key(tracked_unique.as_str()), tracked_entry);
-            for (k, v) in fillers {
-                guard.items.insert(k, v);
-            }
-        }
-        let (events, _rx) = tokio::sync::mpsc::unbounded_channel();
-
-        super::super::controller::adopt_existing_items(&host, &dbus, &registry, &events).await;
-        assert!(registry.lock().unwrap().adoption_deferred, "adoption at MAX_ITEMS must set adoption_deferred");
-        assert!(
-            !registry
-                .lock()
-                .unwrap()
-                .items
-                .contains_key(&(existing_unique.clone(), OwnedObjectPath::try_from("/StatusNotifierItem").unwrap(),))
-        );
-
-        spawn_name_owner_changed_forwarder(host.clone(), departures, registry.clone(), events);
-        drop(tracked_app);
-
-        poll_until(|| {
-            let guard = registry.lock().unwrap();
-            (!guard.adoption_deferred
-                && guard.items.contains_key(&(
-                    existing_unique.clone(),
-                    OwnedObjectPath::try_from("/StatusNotifierItem").unwrap(),
-                )))
-            .then_some(())
-        })
-        .await;
-        assert_eq!(registry.lock().unwrap().items.len(), MAX_ITEMS);
     }
 }

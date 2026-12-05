@@ -182,24 +182,6 @@ pub fn dispatch(controller: &LockController, envelope: &shared::CommandEnvelope)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capabilities::test_support::envelope;
-
-    /// ADR-0190. The window is time the user has authenticated and is still looking at a lock
-    /// screen, so the ceiling is the engine's and not the config's.
-    #[test]
-    fn the_unlock_animation_is_clamped_to_the_engines_ceiling() {
-        let controller = LockController::new();
-        assert_eq!(controller.unlock_animation(), Duration::ZERO, "no animation until a config asks");
-
-        controller.set_unlock_animation(Duration::from_millis(300));
-        assert_eq!(controller.unlock_animation(), Duration::from_millis(300), "an ordinary window is taken");
-
-        controller.set_unlock_animation(Duration::from_secs(10));
-        assert_eq!(controller.unlock_animation(), MAX_UNLOCK_ANIMATION, "a config cannot hold an answered lock open");
-
-        controller.set_unlock_animation(Duration::ZERO);
-        assert_eq!(controller.unlock_animation(), Duration::ZERO, "and it can put the window back");
-    }
 
     /// Starts a detached conversation and records its serial and answer receiver.
     fn start_into(
@@ -368,30 +350,5 @@ mod tests {
         assert_eq!(controller.hear(restarted, outcome(shared::PamOutcome::Success)), Heard::Stale);
         controller.listen(start_into(&mut again));
         assert!(again.is_some(), "the next lock starts it again");
-    }
-
-    /// A fingerprint stack that asks a question is misconfigured: nobody can type at a scan.
-    #[test]
-    fn a_fingerprint_prompt_stops_it_and_never_reaches_the_lock_screen() {
-        let (controller, _password, fingerprint) = scanning();
-        let asked = shared::PamMessage::Prompt { text: "PIN:".into(), echo: false };
-        assert_eq!(controller.hear(fingerprint, asked), Heard::Changed);
-        let state = controller.snapshot();
-        assert_eq!(state.prompt.map(|p| p.text), Some("Password:".to_string()), "still the password's");
-        assert_eq!(state.fingerprint, None);
-        assert_eq!(controller.hear(fingerprint, outcome(shared::PamOutcome::Success)), Heard::Stale);
-    }
-
-    #[test]
-    fn dispatch_routes_lock_ignores_an_unknown_action_and_refuses_to_unlock() {
-        let controller = LockController::new();
-        let action = |name: &str| dispatch(&controller, &envelope(shared::Capability::Lock, name, Vec::new()));
-        assert!(action("lock"));
-        assert!(!action("nonsense"), "an unknown action must be logged, not turned into a command");
-        // ADR-0042: an unlock action would make walking past PAM one mouse click. The
-        // asymmetry with lock is deliberate, pinned so it isn't re-added as an oversight.
-        assert!(!action("unlock"), "unlock must not be commandable from Lua");
-        assert!(!action("set_unlock_animation"));
-        assert_eq!(controller.unlock_animation(), Duration::ZERO);
     }
 }

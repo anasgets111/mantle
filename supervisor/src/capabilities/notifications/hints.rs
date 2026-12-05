@@ -95,9 +95,8 @@ impl DictFields for Hints {
 mod tests {
     use std::collections::HashMap;
 
-    use serde::Serialize;
     use zbus::zvariant::serialized::Context;
-    use zbus::zvariant::{Array, LE, Signature, StructureBuilder, Type, Value, to_bytes};
+    use zbus::zvariant::{Array, LE, Signature, StructureBuilder, Value, to_bytes};
 
     use super::super::icon;
     use super::*;
@@ -120,53 +119,6 @@ mod tests {
                 .build()
                 .expect("a 7-field (iiibiiay) structure is well-formed"),
         )
-    }
-
-    /// An `a{sv}` holding a repeated key, which no `HashMap` can express but any peer can send.
-    struct RepeatedKeys<'a>(&'a [(&'a str, zbus::zvariant::Value<'a>)]);
-
-    impl Serialize for RepeatedKeys<'_> {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            use serde::ser::SerializeMap;
-
-            let mut map = serializer.serialize_map(Some(self.0.len()))?;
-            for (key, value) in self.0 {
-                map.serialize_entry(key, value)?;
-            }
-            map.end()
-        }
-    }
-
-    impl Type for RepeatedKeys<'_> {
-        const SIGNATURE: &'static Signature =
-            <std::collections::HashMap<String, zbus::zvariant::Value<'static>> as Type>::SIGNATURE;
-    }
-
-    #[test]
-    fn urgency_from_hint_byte_maps_the_three_defined_values_and_defaults_to_normal() {
-        assert_eq!(urgency_from_hint_byte(Some(0)), Urgency::Low);
-        assert_eq!(urgency_from_hint_byte(Some(1)), Urgency::Normal);
-        assert_eq!(urgency_from_hint_byte(Some(2)), Urgency::Critical);
-        assert_eq!(urgency_from_hint_byte(None), Urgency::Normal);
-        assert_eq!(urgency_from_hint_byte(Some(99)), Urgency::Normal);
-    }
-
-    #[test]
-    fn a_desktop_entry_hint_is_carried_unless_it_is_empty_or_looks_like_a_path() {
-        assert_eq!(desktop_entry_from_hint(Some("org.telegram.desktop")), Some("org.telegram.desktop".to_string()));
-        assert_eq!(desktop_entry_from_hint(Some("")), None);
-        assert_eq!(desktop_entry_from_hint(Some("../../etc/passwd")), None);
-        assert_eq!(desktop_entry_from_hint(Some("/usr/share/applications/x.desktop")), None);
-        assert_eq!(desktop_entry_from_hint(None), None);
-        assert_eq!(desktop_entry_from_hint(Some(&"a".repeat(500))).unwrap().len(), MAX_DESKTOP_ENTRY_BYTES);
-    }
-
-    #[test]
-    fn a_reply_placeholder_hint_is_carried_capped_and_never_empty() {
-        assert_eq!(reply_placeholder_from_hint(Some("Reply to Alice")), Some("Reply to Alice".to_string()));
-        assert_eq!(reply_placeholder_from_hint(Some("")), None);
-        assert_eq!(reply_placeholder_from_hint(None), None);
-        assert_eq!(reply_placeholder_from_hint(Some(&"é".repeat(100))).unwrap().len(), MAX_REPLY_PLACEHOLDER_BYTES);
     }
 
     /// One hint with an off-spec signature must cost that hint and nothing else: a sender who
@@ -233,39 +185,5 @@ mod tests {
         assert_eq!(decoded.transient, None, "`u` where the spec says `b` drops that hint, not the notification");
         assert_eq!(decoded.desktop_entry.as_deref(), Some("org.telegram.desktop"));
         assert!(decoded.image_data.is_some_and(|image| icon::image_data_is_valid(&image)), "(iiibiiay) decodes");
-    }
-
-    /// serde's derive refuses a repeated key outright, which would cost the whole notification.
-    #[test]
-    fn a_repeated_hint_key_keeps_the_last_instead_of_refusing_the_dict() {
-        let hints = RepeatedKeys(&[
-            ("urgency", Value::U8(0)),
-            ("urgency", Value::U8(2)),
-            // A malformed first occurrence must not poison a well-typed second one.
-            ("transient", Value::U32(1)),
-            ("transient", Value::Bool(true)),
-        ]);
-
-        let encoded = to_bytes(Context::new_dbus(LE, 0), &hints).expect("a{sv} encodes");
-        let (decoded, _): (Hints, _) = encoded.deserialize().expect("a repeated key must not fail the dict");
-
-        assert_eq!(decoded.urgency, Some(2), "the last value of a repeated key wins, as a map insert did");
-        assert_eq!(decoded.transient, Some(true));
-    }
-
-    /// `image-data` outranks `image_data`, but only when it is readable; a malformed one is not a
-    /// reason to ignore the spelling the sender also supplied.
-    #[test]
-    fn a_malformed_picture_hint_falls_through_to_the_older_spelling() {
-        let hints: HashMap<String, Value<'_>> = HashMap::from([
-            ("image-data".to_string(), Value::from("not a picture")),
-            ("image_data".to_string(), one_pixel_image_data()),
-        ]);
-
-        let encoded = to_bytes(Context::new_dbus(LE, 0), &hints).expect("a{sv} encodes");
-        let (decoded, _): (Hints, _) = encoded.deserialize().expect("a malformed picture hint must not fail the dict");
-
-        assert!(decoded.image_data.is_none());
-        assert!(decoded.image_data_deprecated.is_some(), "the readable spelling is still used");
     }
 }

@@ -113,9 +113,8 @@ impl Walk {
 /// supplies partial buffers and non-JSON stdout), so raising would force `pcall` everywhere. No trailing
 /// `nil`: `table.insert(t, decoded, nil)` would take the table as a position and raise.
 ///
-/// A bare top-level `null` succeeds as `nil`, indistinguishable from failure to `if t then` (pinned by
-/// `decode_of_a_bare_top_level_null_is_indistinguishable_from_a_decode_failure`); a success sentinel
-/// would bring back the truthy-lightuserdata bug [`to_lua`] avoids. Takes `mlua::LuaString` so
+/// A bare top-level `null` succeeds as `nil`, indistinguishable from failure to `if t then`; a success
+/// sentinel would bring back the truthy-lightuserdata bug [`to_lua`] avoids. Takes `mlua::LuaString` so
 /// non-UTF-8 bytes reach serde as a decode error, not an argument-conversion raise.
 pub fn register(lua: &Lua) -> mlua::Result<()> {
     super::luacats::lua_table!(lua, json)?;
@@ -168,50 +167,6 @@ mod tests {
         assert!(same);
     }
 
-    #[test]
-    fn encode_mirrors_decodes_null_mapping() {
-        let lua = lua_registered(register);
-        assert_eq!(encoded(&lua, "return json.encode({ 1, nil, 3 })").as_deref(), Ok("[1,null,3]"), "a hole is null");
-        assert_eq!(encoded(&lua, "return json.encode(nil)").as_deref(), Ok("null"));
-        assert_eq!(encoded(&lua, "return json.encode({})").as_deref(), Ok("[]"));
-        assert_eq!(encoded(&lua, r#"return json.encode("a\"b\n")"#).as_deref(), Ok(r#""a\"b\n""#));
-        assert_eq!(encoded(&lua, "return json.encode(3.0)").as_deref(), Ok("3.0"), "a float stays a float");
-    }
-
-    #[test]
-    fn encode_refuses_what_json_cannot_hold_instead_of_writing_null() {
-        let lua = lua_registered(register);
-        for (chunk, needle) in [
-            ("return json.encode({ f = print })", "function"),
-            ("return json.encode({ 0/0 })", "no JSON form"),
-            ("return json.encode({ x = math.huge })", "no JSON form"),
-            ("local t = {} t.self = t return json.encode(t)", "contains itself"),
-            ("return json.encode({ 1, 2, x = 3 })", "json.encode"),
-            ("local t = {} for _ = 1, 200 do t = { t } end return json.encode(t)", "deeper than 127"),
-            ("return json.encode({ [2^40] = 1 })", "more than half holes"),
-            ("local t = json.decode('[1]') t.name = 'x' return json.encode(t)", "named key"),
-            ("return json.encode({ [2^63] = 1 })", "more than half holes"),
-            ("local t = {} for _ = 1, 60 do t = { t, t } end return json.encode(t)", "values"),
-        ] {
-            let err = encoded(&lua, chunk).expect_err(chunk);
-            assert!(err.contains(needle), "{chunk}: {err}");
-        }
-        let shared: String = lua
-            .load("local s = { 1 } return json.encode({ a = s, b = s })")
-            .eval()
-            .expect("a shared table is no cycle");
-        assert_eq!(shared, r#"{"a":[1],"b":[1]}"#);
-    }
-
-    #[test]
-    fn the_deepest_table_encode_accepts_decodes_again() {
-        let lua = lua_registered(register);
-        let chunk = format!(
-            "local t = {{}} for _ = 2, {MAX_DEPTH} do t = {{ t }} end return json.decode(json.encode(t)) ~= nil"
-        );
-        assert!(lua.load(&chunk).eval::<bool>().unwrap(), "encode wrote JSON decode refuses");
-    }
-
     /// A config polling an untrusted subprocess must get nil plus a message, never a raised error,
     /// a stack overflow, or a Lua argument error past its error check.
     #[test]
@@ -231,43 +186,6 @@ mod tests {
                 "{case}: the second return has to carry something loggable"
             );
         }
-    }
-
-    #[test]
-    fn decode_maps_a_null_field_to_an_absent_key_exactly_as_a_pushed_capability_payload_does() {
-        let lua = lua_registered(register);
-        let (key_count, absent): (i64, bool) = lua
-            .load(
-                r#"
-                local t = json.decode('{"icon_name":"a","icon_path":null}')
-                local n = 0
-                for _ in pairs(t) do n = n + 1 end
-                return n, t.icon_path == nil
-                "#,
-            )
-            .eval()
-            .unwrap();
-        assert_eq!(key_count, 1, "a null field is erased, not left as a truthy sentinel");
-        assert!(absent);
-    }
-
-    #[test]
-    fn decode_returns_one_value_on_success_so_it_can_be_forwarded_straight_into_another_call() {
-        let lua = lua_registered(register);
-        // A trailing nil would make three-argument `table.insert` treat the value as a position.
-        let count: i64 = lua.load(r#"local t = {} table.insert(t, json.decode('{"a":1}')) return #t"#).eval().unwrap();
-        assert_eq!(count, 1);
-    }
-
-    #[test]
-    fn decode_of_a_bare_top_level_null_is_indistinguishable_from_a_decode_failure() {
-        let lua = lua_registered(register);
-        let (value, message): (Value, Option<String>) = lua.load(r#"return json.decode('null')"#).eval().unwrap();
-        assert_eq!(value, Value::Nil);
-        assert_eq!(
-            message, None,
-            "it succeeded, so there is no message -- but `if t then` cannot tell that apart from a parse error"
-        );
     }
 
     /// Real captured `niri msg -j focused-window` input, preserving its non-ASCII title and

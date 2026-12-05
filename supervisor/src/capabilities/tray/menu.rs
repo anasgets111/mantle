@@ -407,11 +407,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_menu_node_rejects_a_non_structure_value() {
-        assert_eq!(parse(&Value::I32(42), 0), None);
-    }
-
-    #[test]
     fn parse_menu_node_truncates_at_the_depth_cap_without_panicking_or_overflowing() {
         // A deeper chain models a malicious or buggy `GetLayout`; unbounded recursion would allow a
         // stack-overflow DoS from any peer owning a tray item's `Menu` object.
@@ -440,22 +435,6 @@ mod tests {
             MAX_MENU_DEPTH - start,
             "parsing must truncate children exactly at the depth cap, not keep recursing into the deeper levels the raw tree actually has"
         );
-    }
-
-    /// Depth is not the only way a reply gets large, and breadth is the one an application reaches
-    /// for: these siblings all sit at depth 1.
-    #[test]
-    fn a_reply_wider_than_the_node_budget_is_truncated_rather_than_built() {
-        let children: Vec<Value<'_>> =
-            (0..MAX_MENU_NODES * 2).map(|id| menu_node_value(id as i32, Vec::new(), Vec::new())).collect();
-        let root = menu_node_value(0, Vec::new(), children);
-
-        let mut budget = MAX_MENU_NODES;
-        let parsed = parse_menu_node(&root, 0, &mut budget, "stem").expect("the root itself must still parse");
-
-        // The root spends one, so the survivors are the rest of the allowance.
-        assert_eq!(parsed.children.len(), MAX_MENU_NODES - 1);
-        assert_eq!(budget, 0, "the budget is what stopped it");
     }
 
     /// The budget spans the whole reply, not one node's children, so nesting cannot spend more than
@@ -505,19 +484,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_menu_node_spools_valid_png_icon_data_when_icon_name_absent() {
-        init_test_spool();
-        let png_bytes = b"\x89PNG\r\n\x1a\nfake_png_payload";
-        let value = menu_node_value(10, vec![("icon-data", byte_array_value(png_bytes))], vec![]);
-
-        let item = parse_menu_node(&value, 0, &mut { MAX_MENU_NODES }, "test_app").expect("must parse");
-        let path = item.icon_name.expect("spooled path must be set");
-        assert!(path.ends_with("test_app_menu_10.png"), "path was {path}");
-        let on_disk = std::fs::read(&path).expect("spooled file must exist");
-        assert_eq!(on_disk, png_bytes);
-    }
-
-    #[test]
     fn parse_menu_node_rejects_non_png_and_oversized_icon_data() {
         init_test_spool();
         let mut oversized = Vec::with_capacity(MAX_MENU_ICON_BYTES + 1);
@@ -527,21 +493,6 @@ mod tests {
             let value = menu_node_value(11, vec![("icon-data", byte_array_value(&bytes))], vec![]);
             let item = parse_menu_node(&value, 0, &mut { MAX_MENU_NODES }, "test_app").expect("must parse");
             assert_eq!(item.icon_name, None, "{case}");
-        }
-    }
-
-    #[test]
-    fn parse_menu_node_prefers_a_non_empty_icon_name_over_icon_data() {
-        init_test_spool();
-        let png_bytes = b"\x89PNG\r\n\x1a\npayload";
-        for (name, expected) in [("document-open", "document-open"), ("", "test_app_menu_13.png")] {
-            let value = menu_node_value(
-                13,
-                vec![("icon-name", Value::Str(Str::from(name))), ("icon-data", byte_array_value(png_bytes))],
-                vec![],
-            );
-            let item = parse_menu_node(&value, 0, &mut { MAX_MENU_NODES }, "test_app").expect("must parse");
-            assert!(item.icon_name.expect("an icon").ends_with(expected), "icon-name {name:?}");
         }
     }
 

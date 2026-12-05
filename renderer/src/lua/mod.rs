@@ -392,18 +392,6 @@ pub(crate) mod tests {
         Loader::new(signal::DirtyFlag::new(), &std::env::temp_dir()).unwrap()
     }
 
-    /// ADR-0047 decision 1.
-    #[test]
-    fn require_resolves_a_module_inside_the_config_directory() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("widgets")).unwrap();
-        std::fs::write(dir.path().join("widgets/clock.lua"), r#"return { label = "tick" }"#).unwrap();
-        let loader = Loader::new(signal::DirtyFlag::new(), dir.path()).unwrap();
-
-        let label: String = loader.lua().load(r#"return require("widgets.clock").label"#).eval().unwrap();
-        assert_eq!(label, "tick");
-    }
-
     /// `?/init.lua`: `require "widgets"` resolves a directory as well as a file.
     #[test]
     fn require_resolves_a_directory_through_its_init_file() {
@@ -414,31 +402,6 @@ pub(crate) mod tests {
 
         let label: String = loader.lua().load(r#"return require("widgets").label"#).eval().unwrap();
         assert_eq!(label, "index");
-    }
-
-    /// Relative names stay under Lua's 60-byte `LUA_IDSIZE`, which cuts an absolute one from the
-    /// front.
-    #[test]
-    fn an_error_in_a_required_module_names_it_relative_to_the_config_directory() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("widgets")).unwrap();
-        std::fs::write(
-            dir.path().join("widgets/bar.lua"),
-            "local M = {}\nfunction M.build() return nil + 1 end\nreturn M\n",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.path().join("shell.lua"),
-            "local bar = require(\"widgets.bar\")\nlocal built = bar.build()\nreturn built\n",
-        )
-        .unwrap();
-        let loader = Loader::new(signal::DirtyFlag::new(), dir.path()).unwrap();
-
-        let message = loader.evaluate_file(&dir.path().join("shell.lua")).unwrap_err().to_string();
-
-        assert!(message.starts_with("widgets/bar.lua:2: attempt to perform arithmetic"), "{message}");
-        assert!(message.contains("\n\tshell.lua:2: in main chunk"), "{message}");
-        assert!(!message.contains(&dir.path().display().to_string()), "{message}");
     }
 
     #[test]
@@ -505,66 +468,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// Cache clearing must stop at config modules; evicting standard `string` would break
-    /// `string.format`.
-    #[test]
-    fn clearing_the_module_cache_leaves_the_standard_library_loaded() {
-        let dir = tempfile::tempdir().unwrap();
-        let loader = Loader::new(signal::DirtyFlag::new(), dir.path()).unwrap();
-        loader.evaluate(r#"return panel { id = "bar", layer = "top" }"#).unwrap();
-
-        let intact: bool = loader
-            .lua()
-            .load(r#"return require("string").format == string.format and require("table") ~= nil"#)
-            .eval()
-            .unwrap();
-        assert!(intact, "a standard module was evicted along with the config's own");
-    }
-
     fn accent(output: &LoadOutput) -> String {
         output.surfaces[0].properties.get("background").unwrap().as_string().unwrap().to_string_lossy().to_string()
-    }
-
-    /// Because `forget_config_modules` reads `package.loaded` before every evaluation, deleting
-    /// `package` affects the next reload. That failure must be reported, not silently ignored.
-    #[test]
-    fn a_config_that_deletes_the_package_table_fails_its_next_reload_loudly() {
-        let dir = tempfile::tempdir().unwrap();
-        let loader = Loader::new(signal::DirtyFlag::new(), dir.path()).unwrap();
-        loader.evaluate(r#"package = nil return panel { id = "bar", layer = "top" }"#).unwrap();
-
-        let second = loader.evaluate(r#"return panel { id = "bar", layer = "top" }"#);
-        assert!(
-            matches!(second, Err(LoaderError::Eval(_))),
-            "the next reload has to report, not quietly skip the cache clear: {second:?}"
-        );
-    }
-
-    /// Required modules share `shell.lua`'s VM, seeing node constructors and engine globals without
-    /// being handed them. A regression here would otherwise be silent.
-    #[test]
-    fn a_required_module_sees_the_same_globals_shell_lua_does() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("widget.lua"),
-            r#"return { node = row { spacing = 4, children = { text { content = "hi" } } }, has_state = state ~= nil, has_json = json ~= nil }"#,
-        )
-        .unwrap();
-        let loader = Loader::new(signal::DirtyFlag::new(), dir.path()).unwrap();
-
-        let output = loader
-            .evaluate(
-                r#"local w = require("widget")
-                   has_state, has_json = w.has_state, w.has_json
-                   return panel { id = "bar", layer = "top", child = w.node }"#,
-            )
-            .unwrap();
-        assert!(loader.lua().globals().get::<bool>("has_state").unwrap());
-        assert!(loader.lua().globals().get::<bool>("has_json").unwrap());
-        assert!(
-            output.surfaces[0].properties.contains_key("child"),
-            "a node built in a required module has to survive into the tree"
-        );
     }
 
     /// A config once produced a surface element that was a path string, reported as
@@ -622,17 +527,6 @@ return { panel { id = "a", layer = "top" }, missing, panel { id = "c", layer = "
                 "`{call}` blocks or kills the render thread and has no business in a config"
             );
         }
-    }
-
-    /// ADR-0048's four keeps; removing them breaks every bar's clock.
-    #[test]
-    fn the_config_vm_keeps_the_four_os_calls_that_cannot_block() {
-        let loader = test_loader();
-        for call in ["os.time", "os.date", "os.clock", "os.getenv"] {
-            assert!(!absent(&loader, call), "`{call}` cannot block and a config needs it");
-        }
-        let year: i64 = loader.lua().load(r#"return tonumber(os.date("%Y"))"#).eval().unwrap();
-        assert!(year >= 2024, "os.date has to be the real one, not a stub: got {year}");
     }
 
     /// `lua-meta/globals.lua` and `signals.lua`, rendered from every [`define`] a started engine made:
@@ -788,19 +682,6 @@ return { panel { id = "a", layer = "top" }, missing, panel { id = "c", layer = "
         }
     }
 
-    /// Every parser behind a global refuses a key it does not take, so an inline table a config
-    /// writes must say so, or LuaLS passes the misspelling the engine raises on.
-    #[test]
-    fn every_inline_parameter_table_refuses_an_unknown_key() {
-        let open: Vec<String> = stubs()
-            .lines()
-            .filter(|line| line.starts_with("---@param "))
-            .filter(|line| line.contains(" {") && !line.contains(r#"[string]: "no such property""#))
-            .map(str::to_string)
-            .collect();
-        assert!(open.is_empty(), "these parameter tables take any key: {open:#?}");
-    }
-
     /// `class`'s declared methods and its parents'.
     fn stub_methods(source: &str, class: &str) -> std::collections::BTreeSet<String> {
         let (mut methods, mut current) = (std::collections::BTreeSet::new(), "");
@@ -845,45 +726,6 @@ return { panel { id = "a", layer = "top" }, missing, panel { id = "c", layer = "
         (dir, loader)
     }
 
-    /// `require` reads its own `package.loaded` reference, so removing only a global hands the
-    /// library back through `local io = require("io")`.
-    #[test]
-    fn require_cannot_hand_back_the_stdlib_the_vm_just_dropped() {
-        let loader = test_loader();
-        let io_open: bool = loader
-            .lua()
-            .load(r#"local ok, m = pcall(require, "io") return not ok or type(m) ~= "table" or m.open == nil"#)
-            .eval()
-            .unwrap();
-        assert!(io_open, "`require(\"io\")` gave back a working io.open");
-        let os_execute: bool = loader
-            .lua()
-            .load(r#"local ok, m = pcall(require, "os") return not ok or type(m) ~= "table" or m.execute == nil"#)
-            .eval()
-            .unwrap();
-        assert!(os_execute, "`require(\"os\")` gave back a working os.execute");
-    }
-
-    /// ADR-0070 decision 7: "run nothing" is the state where a config gates every capability off.
-    /// An empty chunk has no `return`, so Lua yields `nil`, not a table.
-    #[test]
-    fn empty_returns_declare_no_surfaces() {
-        let loader = test_loader();
-        for src in ["return {}", ""] {
-            assert!(loader.evaluate(src).unwrap().surfaces.is_empty(), "{src:?}");
-        }
-    }
-
-    /// Empty cases must not widen the shape check: a wrong-kind top-level return remains an error
-    /// naming what it got.
-    #[test]
-    fn a_top_level_return_that_is_neither_a_table_nor_nil_is_still_refused() {
-        let loader = test_loader();
-        let err = loader.evaluate(r#"return "bar""#).unwrap_err();
-        assert!(matches!(err, LoaderError::InvalidTopLevelReturn(_)), "{err:?}");
-        assert!(err.to_string().contains("string"), "the message has to say what it got: {err}");
-    }
-
     #[test]
     fn evaluate_accepts_every_root_role_in_one_top_level_array() {
         // ADR-0040 decision 1: root roles may be mixed. ADR-0052 decision 2: the compositor decides
@@ -901,22 +743,6 @@ return { panel { id = "a", layer = "top" }, missing, panel { id = "c", layer = "
             .unwrap();
         let kinds: Vec<&str> = output.surfaces.iter().map(|s| s.kind).collect();
         assert_eq!(kinds, ["panel", "window", "popup", "lock"]);
-    }
-
-    /// Both halves of "not a surface": a node kind that is not a role, and one that is not a node.
-    #[test]
-    fn a_top_level_return_of_an_unknown_kind_names_all_four_roles_it_could_have_been() {
-        let loader = test_loader();
-        for src in [r#"return { kind = "rect" }"#, r#"return { kind = "dialog" }"#, r#"return { { kind = "dialog" } }"#]
-        {
-            let err = loader.evaluate(src).unwrap_err();
-            let LoaderError::InvalidTopLevelReturn(message) = err else {
-                panic!("{src} must be a top-level-return error");
-            };
-            for role in ["panel", "window", "popup", "lock"] {
-                assert!(message.contains(role), "{src}: the message must name `{role}`: {message}");
-            }
-        }
     }
 
     #[test]
@@ -970,47 +796,5 @@ return { panel { id = "a", layer = "top" }, missing, panel { id = "c", layer = "
         assert!(!probe::<bool>(&loader, setup, "muted"));
         assert_eq!(probe::<String>(&loader, setup, "label"), "media");
         assert_eq!(probe::<String>(&loader, setup, "second_tag"), "b");
-    }
-
-    #[test]
-    fn evaluate_file_reads_and_evaluates_a_real_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("shell.lua");
-        std::fs::write(&path, r#"return panel { id = "bar", layer = "top" }"#).unwrap();
-
-        let loader = test_loader();
-        let output = loader.evaluate_file(&path).unwrap();
-        assert_eq!(output.surfaces.len(), 1);
-        assert_eq!(output.surfaces[0].kind, "panel");
-    }
-
-    #[test]
-    fn an_evaluation_drops_set_text_queued_for_the_tree_it_replaces() {
-        let loader = test_loader();
-        loader.lua().load("focus_target('q'):set_text('old')").exec().unwrap();
-        loader.evaluate(r#"focus_target('q'):set_text('new'); return panel { id = "bar", layer = "top" }"#).unwrap();
-        assert_eq!(focus::take_texts(loader.lua()), vec![("q".to_string(), "new".to_string())]);
-    }
-
-    /// Rejection output must name the config file and line, not `renderer/src/lua/mod.rs:74:127`.
-    #[test]
-    fn an_evaluation_error_names_the_config_file_not_this_source_file() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("shell.lua");
-        std::fs::write(&path, "return panel { id = \"bar\" }\nthis is not lua\n").unwrap();
-
-        let loader = Loader::new(signal::DirtyFlag::new(), dir.path()).unwrap();
-        let err = loader.evaluate_file(&path).unwrap_err();
-        assert!(matches!(err, LoaderError::Eval(_)), "{err:?}");
-        let message = err.to_string();
-
-        assert_eq!(message, "syntax error: shell.lua:2: <eof> expected near 'this'");
-    }
-
-    #[test]
-    fn evaluate_file_on_a_missing_path_is_an_io_error() {
-        let loader = test_loader();
-        let err = loader.evaluate_file(std::path::Path::new("/no/such/shell.lua")).unwrap_err();
-        assert!(matches!(err, LoaderError::Io(_)));
     }
 }

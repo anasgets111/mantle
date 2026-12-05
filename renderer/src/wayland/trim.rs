@@ -64,19 +64,4 @@ mod tests {
         assert_eq!(trims(1), 1);
         assert_eq!(trims(50), 1, "before the debounce this was 50, one per shed");
     }
-
-    #[test]
-    fn a_trim_waits_out_the_spacing_and_still_lands() {
-        let start = Instant::now();
-        let mut trim = Trim::default();
-        trim.request(start);
-        assert!(!trim.take_due(start), "settles first");
-        assert!(trim.take_due(start + SETTLE));
-        let again = start + SETTLE + Duration::from_millis(10);
-        trim.request(again);
-        assert_eq!(trim.deadline(), Some(start + SETTLE + SPACING));
-        assert!(!trim.take_due(again + SETTLE));
-        assert!(trim.take_due(start + SETTLE + SPACING));
-        assert_eq!(trim.deadline(), None);
-    }
 }

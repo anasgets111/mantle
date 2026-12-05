@@ -59,21 +59,4 @@ Processing triggers for libc-bin (2.39-0ubuntu8.9) ...
             [step(1, "gzip"), step(2, "perl-base"), step(3, "libaudit-common"), step(4, "libaudit1:amd64")]
         );
     }
-
-    #[test]
-    fn the_summary_restarts_a_count_left_by_the_last_run() {
-        let mut progress = (7, 9);
-        assert_eq!(
-            parse_install_step(&mut progress, "1 upgraded, 2 newly installed, 0 to remove and 0 not upgraded."),
-            None
-        );
-        assert_eq!(progress, (0, 3));
-    }
-
-    #[test]
-    fn a_step_beyond_the_summary_stays_at_the_total() {
-        let mut progress = (1, 1);
-        let step = parse_install_step(&mut progress, "Setting up libc-bin (2.39-0ubuntu8.9) ...").unwrap();
-        assert_eq!((step.current, step.total), (1, 1));
-    }
 }

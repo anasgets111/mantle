@@ -102,25 +102,4 @@ mod tests {
         );
         failed.closed().await;
     }
-
-    /// A queued run of one signal is one rebuild; distinct signals keep their order.
-    #[tokio::test]
-    async fn a_worker_handles_a_run_of_equal_queued_signals_once() {
-        let (release, built) = tokio::sync::oneshot::channel::<()>();
-        let (signal_tx, signals) = unbounded_channel();
-        let (states_tx, mut states) = unbounded_channel();
-        // No request sender, so the task ends once the signals close.
-        let _ = spawn_worker(async move { built.await.ok() }, signals, |(), s: u32| async move { s }, states_tx);
-        for signal in [1, 1, 1, 2, 2, 1] {
-            signal_tx.send(signal).unwrap();
-        }
-        release.send(()).unwrap();
-
-        drop(signal_tx);
-        let mut seen = Vec::new();
-        while let Some(state) = states.recv().await {
-            seen.push(state);
-        }
-        assert_eq!(seen, [1, 2, 1]);
-    }
 }

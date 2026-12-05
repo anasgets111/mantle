@@ -143,8 +143,7 @@ fn seeded_member(
 fn version_table(loader: &Loader) -> mlua::Result<mlua::Table> {
     let table = loader.lua().create_table()?;
     // `expect`, not `0`: a non-numeric `CARGO_PKG_VERSION_*` is a broken build, while a silent `0.0.0`
-    // makes config guards take the wrong branch forever. The socket test
-    // `mantle_version_is_three_integers_a_config_can_compare` reaches this through [`build`].
+    // makes config guards take the wrong branch forever.
     for (key, part) in [
         ("major", env!("CARGO_PKG_VERSION_MAJOR")),
         ("minor", env!("CARGO_PKG_VERSION_MINOR")),

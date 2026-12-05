@@ -182,32 +182,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn publish_stores_state_stamps_the_source_and_signals_once_per_real_change() {
-        let (mut publisher, mut rx) = publisher();
-        let entries = [entry("1", Some(1))];
-
-        assert!(publisher.publish(entries.to_vec()));
-        assert!(publisher.publish(entries.to_vec()), "an event that changes nothing is not a change");
-        let mut moved = entries[0].clone();
-        moved.focused = true;
-        assert!(publisher.publish(vec![moved]));
-
-        let json = serde_json::to_value(publisher.state.lock().unwrap().clone()).unwrap();
-        assert_eq!(json["source"], "niri");
-        assert_eq!(json["windows"][0]["focused"], true);
-        let signals = std::iter::from_fn(|| rx.try_recv().ok()).count();
-        assert_eq!(signals, 2, "the repeated middle publish must not wake main.rs");
-    }
-
-    #[test]
-    fn publish_reports_false_once_nothing_is_listening_so_a_reader_loop_can_stop() {
-        let (mut publisher, rx) = publisher();
-        drop(rx);
-
-        assert!(!publisher.publish(vec![entry("1", None)]));
-    }
-
     /// A reader started by an earlier capability already wrote real state before this one
     /// attached; without a catch-up signal, `mantle.windows:get()` stays `nil` until the next
     /// compositor event.

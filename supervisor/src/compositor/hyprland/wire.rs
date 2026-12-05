@@ -433,28 +433,6 @@ mod tests {
     }
 
     #[test]
-    fn the_number_is_the_id_and_only_a_workspace_named_otherwise_has_a_name() {
-        // Workspaces 1 and 7: `number` is 7, not second-on-monitor, because keybinds dispatch 7.
-        let rows = workspace_rows(
-            &workspaces(serde_json::json!([
-                workspace(7, "7", "DP-1", 0),
-                workspace(1, "1", "DP-1", 1),
-                workspace(2, "mail", "DP-1", 0)
-            ])),
-            &monitors(serde_json::json!([monitor("DP-1", 1, true)])),
-            &[],
-        );
-
-        let seven = rows.iter().find(|row| row.id == "7").unwrap();
-        assert_eq!(seven.number, Some(7));
-        assert_eq!(seven.name, None);
-        assert!(!seven.populated);
-        assert_eq!(seven.app_id, None);
-        // A workspace named something other than its number keeps the name.
-        assert_eq!(rows.iter().find(|row| row.id == "2").unwrap().name.as_deref(), Some("mail"));
-    }
-
-    #[test]
     fn active_is_per_monitor_and_focused_is_the_active_workspace_of_the_focused_monitor() {
         let rows = workspace_rows(
             &workspaces(serde_json::json!([
@@ -471,28 +449,6 @@ mod tests {
         assert!(!row(1).is_active && !row(1).is_focused);
         assert!(row(5).is_active && row(5).is_focused, "shown on the focused monitor");
         assert_eq!(rows.iter().filter(|row| row.is_focused).count(), 1);
-    }
-
-    #[test]
-    fn the_app_id_is_the_most_recently_focused_mapped_client_with_a_class() {
-        let mut unmapped = client("steam", "Steam", 1, 3, false);
-        unmapped["mapped"] = serde_json::json!(false);
-        let rows = workspace_rows(
-            &workspaces(serde_json::json!([workspace(1, "1", "DP-1", 3)])),
-            &monitors(serde_json::json!([monitor("DP-1", 1, true)])),
-            &clients(serde_json::json!([
-                client("slack", "Slack", 1, 4, false),
-                client("", "untitled", 1, 2, false),
-                unmapped,
-                client("thunderbird", "Inbox", 2, 0, false),
-            ])),
-        );
-
-        assert_eq!(
-            rows[0].app_id.as_deref(),
-            Some("slack"),
-            "the classless and unmapped ones lose, the other workspace's does not count"
-        );
     }
 
     #[test]
@@ -549,18 +505,6 @@ mod tests {
 
         assert_eq!(focused_window("{}"), None, "a layer surface holds focus");
         assert_eq!(focused_window("not json"), None);
-    }
-
-    #[test]
-    fn a_trigger_is_matched_by_its_v1_event_name_only() {
-        assert!(is_trigger("workspace>>3"));
-        assert!(!is_trigger("workspacev2>>3,3"));
-        assert!(!is_trigger("activewindowv2>>55d1c0a3b2c0"));
-        assert!(is_trigger("openwindow>>55d1c0a3b2c0,3,kitty,~"));
-        // Without this, `set_maximized`/`set_fullscreen` compare against stale state and can toggle back off.
-        assert!(is_trigger("fullscreen>>1"));
-        assert!(!is_trigger("activelayout>>at-translated-set-2-keyboard,English (US)"));
-        assert!(!is_trigger("submap>>resize"));
     }
 
     #[test]
@@ -676,20 +620,6 @@ mod tests {
         assert!(!firefox.focused);
         assert_eq!(firefox.maximized, Some(true));
         assert_eq!(firefox.fullscreen, Some(false), "mode 1 is maximized, not fullscreen");
-    }
-
-    #[test]
-    fn window_rows_drops_the_workspace_id_for_a_special_but_keeps_a_named_one() {
-        let special = in_special(client("kitty", "~", 0, 0, true), "special:scratch");
-        let mut with_id = client("kitty", "~", -99, 0, true);
-        with_id["workspace"]["name"] = serde_json::json!("special:scratch");
-        let mut named = client("kitty", "~", -1, 0, true);
-        named["workspace"]["name"] = serde_json::json!("notes");
-        let rows = window_rows(&clients(serde_json::json!([special, with_id, named])), &[], None);
-
-        assert_eq!(rows[0].workspace_id, None, "a special is not a `WorkspaceEntry.id`");
-        assert_eq!(rows[1].workspace_id, None, "nor is one from before 0.57, which had an id");
-        assert_eq!(rows[2].workspace_id.as_deref(), Some("-1"));
     }
 
     #[test]

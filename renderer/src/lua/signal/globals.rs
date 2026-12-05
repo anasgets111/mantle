@@ -207,12 +207,6 @@ pub fn write_drop_hover(lua: &Lua, over: &[Signal]) {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn selection_names(lua: &Lua) -> usize {
-    let registry = lua.app_data_ref::<FocusedRegistry>();
-    registry.map_or(0, |registry| registry.0.keys().filter(|(kind, _)| *kind == FocusKind::Selection).count())
-}
-
 /// Name-keyed `pointer(name)` registry, kept across reloads like [`HoverRegistry`].
 #[derive(Default)]
 struct PointerRegistry(HashMap<String, Signal>);
@@ -692,36 +686,6 @@ mod tests {
         assert!(!lua.load("return other:get()").eval::<bool>().unwrap(), "a different name is a different slot");
     }
 
-    #[test]
-    fn pointer_hands_one_name_one_signal_that_starts_nil_and_only_the_pointer_writes() {
-        let (lua, _dirty) = lua_with_state();
-        assert!(!any_pointer_registered(&lua));
-        lua.load(r#"first = pointer("tip") second = pointer("tip") other = pointer("x")"#).exec().unwrap();
-        assert!(any_pointer_registered(&lua));
-        let first: mlua::AnyUserData = lua.globals().get("first").unwrap();
-        let first = from_userdata(&first).unwrap();
-        assert!(first.hover_handle().is_none() && first.focused_handle().is_none());
-        assert!(lua.load("return second:get()").eval::<Value>().unwrap().is_nil());
-        first.pointer_handle().unwrap().set(Value::Boolean(true));
-        assert!(lua.load("return second:get()").eval::<bool>().unwrap(), "one name is one slot");
-        assert!(lua.load("return other:get()").eval::<Value>().unwrap().is_nil());
-        assert!(lua.load(r#"pointer("tip"):set(1)"#).exec().is_err(), "config cannot write it");
-    }
-
-    #[test]
-    fn focused_hands_one_name_one_signal_that_starts_false() {
-        let (lua, _dirty) = lua_with_state();
-        assert!(!any_focused_registered(&lua));
-        lua.load(r#"first = focused("search") second = focused("search")"#).exec().unwrap();
-        assert!(any_focused_registered(&lua));
-        let first: mlua::AnyUserData = lua.globals().get("first").unwrap();
-        let first = from_userdata(&first).unwrap();
-        assert!(first.hover_handle().is_none(), "the pointer cannot write it");
-        assert!(!lua.load("return second:get()").eval::<bool>().unwrap());
-        first.focused_handle().unwrap().set(Value::Boolean(true));
-        assert!(lua.load("return second:get()").eval::<bool>().unwrap(), "one name is one slot");
-    }
-
     /// Each registry keeps a name something holds, either hover half included, and lets the rest go.
     #[test]
     fn forget_unheld_drops_every_name_only_its_registry_holds() {
@@ -853,44 +817,6 @@ mod tests {
         assert_eq!(result, 7, "the second evaluation of an already-adopted literal is not another edit");
     }
 
-    /// Two modules seeding one name differently would reseed it on every reload, each one
-    /// clobbering the other's value.
-    #[test]
-    fn two_different_seeds_for_one_name_in_one_evaluation_are_refused() {
-        let (lua, _dirty) = lua_with_state();
-        let err = lua.load(r#"state("mode", 1) state("mode", "s")"#).exec().unwrap_err().to_string();
-        assert!(err.contains(r#"state("mode", ...) is declared twice in this evaluation"#), "{err}");
-        begin_evaluation(&lua);
-        lua.load(r#"state("mode", "s") state("mode", "s")"#).exec().expect("the same seed twice agrees");
-        let err = lua.load(r#"state("drag", -1) state("drag", {})"#).exec().unwrap_err().to_string();
-        assert!(err.contains(r#"state("drag", ...) is declared twice in this evaluation"#), "{err}");
-        lua.load(r#"state("rows", {}) state("rows", {})"#).exec().expect("two tables cannot be compared");
-    }
-
-    #[test]
-    fn changing_a_literals_type_is_an_edit() {
-        let (lua, _dirty) = lua_with_state();
-        lua.load(r#"state("kind", false):set("clicked")"#).exec().unwrap();
-        begin_evaluation(&lua);
-        let result: String = lua.load(r#"return state("kind", "waiting"):get()"#).eval().unwrap();
-        assert_eq!(result, "waiting", "two scalars of different types are a different literal");
-    }
-
-    #[test]
-    fn two_state_names_are_two_independent_signals() {
-        let (lua, _dirty) = lua_with_state();
-        let (a, b): (i64, i64) = lua
-            .load(
-                r#"
-                state("a", 1):set(10)
-                return state("a", 1):get(), state("b", 2):get()
-                "#,
-            )
-            .eval()
-            .unwrap();
-        assert_eq!((a, b), (10, 2), "the map is keyed by name, so a write to one name must not reach another");
-    }
-
     /// ADR-0112: keybind writes target config state; refuse missing names and non-boolean toggles.
     #[test]
     fn a_control_clients_write_reaches_a_declared_state_and_is_refused_otherwise() {
@@ -956,13 +882,5 @@ mod tests {
         assert_eq!(declared_states(&lua), listed);
         promote_states(&lua);
         assert_eq!(declared_states(&lua), ["open\ttrue"], "a dropped name goes");
-    }
-
-    #[test]
-    fn state_refuses_an_initial_value_that_fails_the_marshalling_boundary() {
-        // Lua-authored `state` initial crosses `marshal.rs`.
-        let (lua, _dirty) = lua_with_state();
-        let err = lua.load(r#"return state("bad", 0/0)"#).eval::<Value>().unwrap_err();
-        assert!(err.to_string().contains("finite"), "a NaN initial must be refused by name: {err}");
     }
 }

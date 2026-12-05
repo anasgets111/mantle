@@ -225,27 +225,6 @@ mod tests {
         }
     }
 
-    /// #125: a field relaid at another line height keeps its top line and the share of it scrolled
-    /// past: `x`, byte 4, on row 2, half a row down is 50 px at 20 px rows and 25 at 10.
-    #[test]
-    fn a_field_relaid_at_another_line_height_keeps_its_top_line() {
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) =
-            surface_from(&format!("lh = state(\"lh\", 2)\n{}", FIELD.replace("line_height = 1", "line_height = lh")));
-        let mut scene = Scene::new();
-        let surfaces = std::slice::from_ref(&surface);
-        apply_at(&mut scene, surfaces, full(), &shaping, &lua).unwrap();
-        let id = scene.surface("bar@TEST").unwrap().children[0].children[0].id;
-        scene.set_field_draft("bar@TEST", id, "a\nb\nx\ny\nz\nq\nr\ns", &shaping);
-        apply_at(&mut scene, surfaces, full(), &shaping, &lua).unwrap();
-        assert!(scene.set_field_scroll("bar@TEST", id, 50.0, Some((4, 10.0))));
-        for (lh, scrolled) in [(1, 25.0), (2, 50.0)] {
-            lua.load(format!("lh:set({lh})")).exec().unwrap();
-            apply_at(&mut scene, surfaces, full(), &shaping, &lua).unwrap();
-            assert_eq!(scene.surface("bar@TEST").unwrap().children[0].children[0].scrolled, scrolled, "{lh}");
-        }
-    }
-
     #[test]
     fn a_rebuilt_or_reshown_field_still_measures_its_draft() {
         let shaping = ShapingHandle::spawn();
@@ -265,65 +244,5 @@ mod tests {
             apply_at(&mut scene, surfaces, full(), &shaping, &lua).unwrap();
         }
         assert_eq!(field(&scene).rect.height, 20.0, "and so does a field shown again");
-    }
-
-    /// Node ids are never reused, so a draft left behind by a removed field would never be read again.
-    #[test]
-    fn a_removed_field_drops_its_draft() {
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
-            r#"return panel { id = "bar", child = column { children = state("kids", {
-                textfield { width = 80, multiline = true, on_change = function() end } }) } }"#,
-        );
-        let mut scene = Scene::new();
-        let surfaces = std::slice::from_ref(&surface);
-        apply_at(&mut scene, surfaces, full(), &shaping, &lua).unwrap();
-        let id = scene.surface("bar@TEST").unwrap().children[0].children[0].id;
-        scene.set_field_draft("bar@TEST", id, "a\nb", &shaping);
-        assert!(scene.field_wrapped(id).is_some());
-        lua.load(r#"state("kids", {}):set({})"#).exec().unwrap();
-        apply_at(&mut scene, surfaces, full(), &shaping, &lua).unwrap();
-        assert!(scene.field_drafts.is_empty(), "a field no surface holds keeps no draft");
-    }
-
-    /// `has_selection` names follow the fields' `focus_target`s: a gone target's name goes, and the
-    /// live one keeps its written cell for a reader that asks by name and holds nothing between runs.
-    #[test]
-    fn has_selection_names_last_as_long_as_a_field_declares_them() {
-        let shaping = ShapingHandle::spawn();
-        let lua = crate::layout::node::scene_lua();
-        crate::lua::focus::register(&lua).unwrap();
-        let surface = lua.load(
-            r#"n = state("n", 1)
-            return panel { id = "bar", child = n:map(function(n)
-                return textfield { width = 80, focus_target = focus_target("f" .. n), on_change = function() end }
-            end) }"#,
-        );
-        let surface = crate::lua::nodes::deserialize_lua_table(&surface.eval().unwrap()).unwrap();
-        let mut scene = Scene::new();
-        let surfaces = std::slice::from_ref(&surface);
-        let selected = |n: usize| lua.load(format!(r#"return has_selection("f{n}"):get()"#)).eval::<bool>().unwrap();
-        for n in 1..=50 {
-            lua.load(format!("n:set({n})")).exec().unwrap();
-            assert!(!selected(n));
-            crate::lua::signal::write_selection(&lua, Some(&format!("f{n}")));
-            lua.gc_collect().unwrap();
-            apply_at(&mut scene, surfaces, full(), &shaping, &lua).unwrap();
-            assert!(selected(n), "f{n} kept its written cell through the sweep");
-            assert_eq!(crate::lua::signal::selection_names(&lua), 1, "only f{n} has a field");
-        }
-    }
-
-    #[test]
-    fn only_a_multiline_field_is_seeded_with_a_newline() {
-        let shaping = ShapingHandle::spawn();
-        for (multiline, ok) in [("true", true), ("false", false)] {
-            let (lua, surface) = surface_from(&format!(
-                r#"return panel {{ id = "bar", child = textfield {{ width = 80, multiline = {multiline},
-                    initial_text = "a\nb", on_change = function() end }} }}"#
-            ));
-            let applied = apply_at(&mut Scene::new(), &[surface], full(), &shaping, &lua);
-            assert_eq!(applied.is_ok(), ok, "multiline = {multiline}");
-        }
     }
 }

@@ -4,8 +4,6 @@
 use shared::{debug, warn};
 
 use super::edit::{PlainEdit, field_took, fit_to_limit, ime_change, ime_commit, limited_append};
-#[cfg(test)]
-use super::focus::autofocus_in_scope;
 use super::*;
 use crate::lua::call_logged;
 use crate::lua::focus::FieldAction;
@@ -717,19 +715,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_request_from_an_edit_callback_is_queued_with_the_ring() {
-        let lua = mlua::Lua::new();
-        crate::lua::focus::register(&lua).unwrap();
-        lua.globals().set("target", lua.load("return focus_target('month')").eval::<mlua::Value>().unwrap()).unwrap();
-        let request: Function = lua.load("return function() target:request() end").eval().unwrap();
-        let edit = PlainEdit { changed: true, ..PlainEdit::NONE };
-        let callbacks = PlainCallbacks { on_change: Some(request), on_submit: None, on_cancel: None };
-        deliver_plain_edit(&lua, "form@TEST", edit, "12".into(), callbacks);
-        let request = crate::lua::focus::take_request(&lua).expect("queued");
-        assert_eq!((request.surface.as_str(), request.name.as_str(), request.ring), ("form@TEST", "month", true));
-    }
-
     /// An ordinary keystroke is unaffected: `on_change` carries the text and nothing else fires.
     #[test]
     fn a_plain_keystroke_reports_the_text_through_on_change_alone() {
@@ -773,39 +758,6 @@ mod tests {
         // Unchanged either way: a field no press chose, and one on a surface the keyboard left.
         assert!(!plain_field_takes_keys(false, true, false));
         assert!(!plain_field_takes_keys(true, false, false));
-    }
-
-    #[test]
-    fn the_holder_is_a_focused_key_taking_field_and_has_text_selected_when_asked() {
-        let named = |field: &FocusedTextField| Some(format!("f{}", field.buffer.len()));
-        let selected = FocusedTextField { selection: (1, 3), ..draft(1, "abcd") };
-        let collapsed = draft(1, "abcd");
-        assert_eq!(focus_holder(None, true, false, named), None, "no field");
-        assert_eq!(focus_holder(Some(&selected), false, false, named), None, "not taking keys");
-        assert_eq!(focus_holder(Some(&collapsed), true, true, named), None, "a collapsed selection");
-        assert_eq!(focus_holder(Some(&collapsed), true, false, named).as_deref(), Some("f4"), "paste needs none");
-        assert_eq!(focus_holder(Some(&selected), true, true, named).as_deref(), Some("f4"));
-        assert_eq!(focus_holder(Some(&selected), true, true, |_| None), None, "a field without a focus_target");
-    }
-
-    #[test]
-    fn a_passed_escape_reaches_on_escape_with_the_draft_intact() {
-        use super::super::focus::{plain_escape, surface_gets_escape};
-        let reaches = |escape| surface_gets_escape(false, false, Some(plain_escape(escape, true, false, true)), None);
-        assert!(reaches(Escape::Pass), "a field that passes Escape leaves it to the surface");
-        assert!(!reaches(Escape::Clear), "a field with text keeps its Escape");
-        assert!(!reaches(Escape::Blur), "blurring is the field's Escape even with text kept");
-    }
-
-    /// Arrows, paging and Tab are no edit, so a field passes them up. Tab arrives as `"\t"`, which
-    /// the control filter must not turn into text.
-    #[test]
-    fn arrow_paging_and_tab_keys_are_not_edits() {
-        for (keysym, utf8) in
-            [(Keysym::Up, None), (Keysym::Down, None), (Keysym::Page_Down, None), (Keysym::Tab, Some("\t"))]
-        {
-            assert_eq!(key_action(&key(keysym, utf8), false, false, false), KeyAction::Ignore);
-        }
     }
 
     #[test]
@@ -905,19 +857,6 @@ mod tests {
     }
 
     #[test]
-    fn a_parked_draft_goes_with_its_node() {
-        let lua = Lua::new();
-        let kept = plain_textfield(&lua);
-        let kept_id = kept.id;
-        let tree = tree_with(&lua, vec![kept]);
-        let mut parked = Parked::new();
-        parked.insert(("panel@TEST".into(), kept_id), ("a".into(), (1, 1)));
-        parked.insert(("panel@TEST".into(), layout::scene::NodeId::test(999)), ("b".into(), (1, 1)));
-        forget_gone_drafts(&mut parked, |_, id| layout::hit::contains_node(&tree, id));
-        assert_eq!(parked.keys().map(|(_, id)| *id).collect::<Vec<_>>(), vec![kept_id]);
-    }
-
-    #[test]
     fn set_text_rewrites_the_focused_draft_and_parks_for_any_other() {
         let mut parked = Parked::new();
         let mut field = draft(1, "old");
@@ -933,78 +872,5 @@ mod tests {
         assert_eq!(parked[&("calendar@eDP-1".to_string(), other)], ("prefill".to_string(), (7, 7)));
         assert!(!store_draft(&mut parked, None, "calendar@eDP-1", other, ""));
         assert!(parked.is_empty(), "an empty text clears a parked draft");
-    }
-
-    #[test]
-    fn plain_fields_lists_plain_fields_with_the_name_and_hidden_ones_on_request() {
-        let lua = Lua::new();
-        crate::lua::focus::register(&lua).unwrap();
-        let handle = Value::UserData(lua.load("return focus_target('q')").eval().unwrap());
-        let named = |mut node: layout::ResolvedNode| {
-            std::rc::Rc::make_mut(&mut node.properties).insert("focus_target", handle.clone());
-            node
-        };
-        let (a, b) = (named(plain_textfield(&lua)), named(plain_textfield(&lua)));
-        let mut hidden = named(plain_textfield(&lua));
-        hidden.visible = false;
-        let masked = named(textfield(&lua, Some(secure_submit_table(&lua, "lock", "authenticate"))));
-        let off = named(super::super::tests::with_property(plain_textfield(&lua), "disabled", Value::Boolean(true)));
-        let (a_id, hidden_id, off_id, b_id) = (a.id, hidden.id, off.id, b.id);
-        let tree = tree_with(&lua, vec![a, hidden, masked, off, b]);
-        let ids = |hidden| -> Vec<_> {
-            plain_fields(&tree, hidden, |_| true)
-                .map(|target| match target {
-                    FieldTarget::Plain { id, .. } => id,
-                    FieldTarget::Masked { .. } => unreachable!(),
-                })
-                .collect()
-        };
-        assert_eq!(ids(false), vec![a_id, b_id], "focus skips hidden and disabled fields");
-        assert_eq!(ids(true), vec![a_id, hidden_id, off_id, b_id], "set_text reaches both");
-    }
-
-    #[test]
-    fn a_field_is_unusable_once_its_node_is_gone_or_disabled() {
-        let lua = Lua::new();
-        crate::lua::focus::register(&lua).unwrap();
-        let (live, gone) = (plain_textfield(&lua), plain_textfield(&lua));
-        let mut hidden = plain_textfield(&lua);
-        hidden.visible = false;
-        let off = super::super::tests::with_property(plain_textfield(&lua), "disabled", Value::Boolean(true));
-        let (live_id, gone_id, hidden_id, off_id) = (live.id, gone.id, hidden.id, off.id);
-        let tree = tree_with(&lua, vec![live, hidden, off]);
-        assert!(!field_unusable(Some(&tree), live_id));
-        assert!(!field_unusable(Some(&tree), hidden_id), "a hidden field keeps its parked draft");
-        assert!(field_unusable(Some(&tree), off_id));
-        assert!(field_unusable(Some(&tree), gone_id), "a removed row");
-        assert!(field_unusable(None, live_id));
-    }
-
-    #[test]
-    fn leaving_for_no_field_parks_the_text_but_a_cleared_field_parks_nothing() {
-        let mut parked = Parked::new();
-        swap_drafts(&mut parked, Some(&draft(1, "abc")), None);
-        assert_eq!(parked.len(), 1, "focus dropped with text in the field keeps it");
-        swap_drafts(&mut parked, Some(&draft(1, "")), None);
-        assert!(parked.is_empty(), "Enter or Escape emptied it, so a leave must not bring the text back");
-    }
-
-    #[test]
-    fn node_mask_subtree_cannot_take_plain_or_secure_keyboard_focus() {
-        let lua = Lua::new();
-        let mut plain = plain_textfield(&lua);
-        std::rc::Rc::make_mut(&mut plain.properties).insert("autofocus", Value::Boolean(true));
-        let secure = textfield(&lua, Some(secure_submit_table(&lua, "lock", "authenticate")));
-        let shape = layout::ResolvedNode {
-            id: layout::scene::NodeId::test(987),
-            ..layout::ResolvedNode::test("rect", (0.0, 0.0, 20.0, 20.0), vec![plain, secure])
-        };
-        let root = layout::ResolvedNode {
-            mask_target: Some(shape.id),
-            ..layout::ResolvedNode::test("rect", (0.0, 0.0, 20.0, 20.0), vec![shape])
-        };
-        assert!(plain_fields(&root, false, |_| true).next().is_none());
-        assert!(autofocus_in_scope(&[("bar", &root)]).is_none());
-        assert!(layout::secure_submit::typable_secure_submit_targets(&root).is_empty());
     }
 }

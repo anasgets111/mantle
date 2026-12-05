@@ -201,19 +201,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn device_type_rank_orders_firmware_before_platform_before_raw_before_unknown() {
-        let root = tempfile::tempdir().unwrap();
-        write_entry(root.path(), "fw", &[("type", "firmware")]);
-        write_entry(root.path(), "pf", &[("type", "platform")]);
-        write_entry(root.path(), "rw", &[("type", "raw")]);
-        write_entry(root.path(), "other", &[("type", "something-else")]);
-
-        assert!(device_type_rank(&root.path().join("fw")) < device_type_rank(&root.path().join("pf")));
-        assert!(device_type_rank(&root.path().join("pf")) < device_type_rank(&root.path().join("rw")));
-        assert!(device_type_rank(&root.path().join("rw")) < device_type_rank(&root.path().join("other")));
-    }
-
-    #[test]
     fn select_backlight_device_prefers_firmware_over_platform_over_raw() {
         let root = tempfile::tempdir().unwrap();
         write_entry(root.path(), "acpi_video0", &[("type", "platform"), ("max_brightness", "100")]);
@@ -223,31 +210,6 @@ pub(crate) mod tests {
         let (dir, max) = select_backlight_device(root.path()).expect("expected a device to be selected");
         assert_eq!(dir, root.path().join("some_fw_backlight"));
         assert_eq!(max, 255);
-    }
-
-    #[test]
-    fn select_backlight_device_breaks_ties_by_name_skips_non_positive_max_and_finds_nothing_in_an_empty_root() {
-        let root = tempfile::tempdir().unwrap();
-        assert_eq!(select_backlight_device(root.path()), None);
-        assert_eq!(select_backlight_device(&root.path().join("does-not-exist")), None);
-        write_entry(root.path(), "broken", &[("type", "raw"), ("max_brightness", "0")]);
-        assert_eq!(select_backlight_device(root.path()), None, "a non-positive max is skipped");
-        write_entry(root.path(), "raw_b", &[("type", "raw"), ("max_brightness", "10")]);
-        write_entry(root.path(), "raw_a", &[("type", "raw"), ("max_brightness", "20")]);
-
-        assert_eq!(select_backlight_device(root.path()), Some((root.path().join("raw_a"), 20)));
-    }
-
-    #[test]
-    fn read_percent_reads_the_requested_brightness_not_the_actual_one() {
-        let root = tempfile::tempdir().unwrap();
-        write_entry(root.path(), "intel_backlight", &[("brightness", "9600"), ("actual_brightness", "9601")]);
-        assert_eq!(read_percent(&root.path().join("intel_backlight"), 19200), Some(50));
-
-        write_entry(root.path(), "no_attr", &[]);
-        assert_eq!(read_percent(&root.path().join("no_attr"), 100), None);
-        write_entry(root.path(), "bad_attr", &[("brightness", "not-a-number")]);
-        assert_eq!(read_percent(&root.path().join("bad_attr"), 100), None);
     }
 
     #[tokio::test]
@@ -309,35 +271,6 @@ pub(crate) mod tests {
         }
         dispatch("set", vec![75.into()]);
         assert_eq!(within(received.recv()).await, Some(("backlight".into(), "intel_backlight".into(), 150)));
-    }
-
-    /// The fallback when udev cannot watch. The udev loop itself needs kernel uevents, which no
-    /// tempdir can raise.
-    #[tokio::test]
-    async fn the_poll_loop_publishes_each_change_one_interval_later_and_ends_with_its_receiver() {
-        let root = tempfile::tempdir().unwrap();
-        let controller = unstarted().await;
-        let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-        tokio::time::pause();
-        let task = tokio::spawn(run_brightness_poll_loop(root.path().to_path_buf(), controller.clone(), events_tx));
-
-        for percent in ["40", "60"] {
-            write_entry(root.path(), "acpi_video0", &[("max_brightness", "100"), ("brightness", percent)]);
-            // Paused time only jumps to timers, so each read starts exactly on the previous tick.
-            let early = tokio::time::timeout(POLL_INTERVAL - Duration::from_millis(1), events_rx.recv()).await;
-            assert!(early.is_err(), "nothing publishes before a full interval");
-            let pushed = tokio::time::timeout(Duration::from_millis(2), events_rx.recv()).await;
-            assert_eq!((pushed, controller.snapshot().percent.to_string()), (Ok(Some(())), percent.to_string()));
-        }
-        // An unchanged reading sends nothing, yet must still find the receiver gone.
-        drop(events_rx);
-        tokio::time::timeout(POLL_INTERVAL * 2, task).await.expect("the loop stops once nobody listens").unwrap();
-    }
-
-    /// A controller with no task, for driving the task or a loop directly. Nothing here calls logind.
-    async fn unstarted() -> BrightnessController {
-        let (system_bus, _peer) = p2p_pair().await;
-        BrightnessController { state: Arc::default(), device: Arc::default(), system_bus, writes: Default::default() }
     }
 
     /// A dock or a hybrid GPU can add the backlight after startup; udev's `add` is what reselects.

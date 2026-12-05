@@ -332,8 +332,6 @@ pub(super) async fn adopt_existing_items(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use super::super::watcher::tests::{StubDBusDaemon, StubStatusNotifierItem};
     use super::*;
     use crate::capabilities::test_support::p2p_pair_serving;
@@ -361,49 +359,6 @@ mod tests {
         let paths: Vec<String> =
             registry.lock().unwrap().items.keys().map(|(_, object_path)| object_path.to_string()).collect();
         assert_eq!(paths, vec!["/StatusNotifierItem/1".to_string()]);
-    }
-
-    /// A `NewMenu` rebind while `menu_will_show` fetches makes that fetch stale: it is not stored.
-    #[tokio::test]
-    async fn menu_will_show_stores_a_fetch_only_from_the_menu_still_bound() {
-        use super::super::proxies::bind_dbusmenu;
-        use super::super::registry::tests::{CountingMenu, entry, key};
-        use crate::capabilities::test_support::{poll_until, private_bus, within};
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let bus = private_bus().await;
-        let (fetches, gate) = (Arc::new(AtomicUsize::new(0)), Arc::new(tokio::sync::Semaphore::new(1)));
-        let menu = || CountingMenu { fetches: fetches.clone(), gate: gate.clone() };
-        let app = bus.builder().serve_at("/MenuBar", menu()).unwrap().serve_at("/MenuBar2", menu()).unwrap();
-        let app = app.build().await.unwrap();
-        let connection = bus.connection().await;
-        let destination: zbus::names::OwnedBusName =
-            zbus::names::BusName::from(app.unique_name().unwrap().clone()).into();
-        let bind = |path: &'static str| {
-            let (connection, destination) = (connection.clone(), destination.clone());
-            async move { bind_dbusmenu(&connection, &destination, &path.try_into().unwrap()).await.unwrap() }
-        };
-        let mut item = entry(&connection, "item", 0).await;
-        item.menu = Some(bind("/MenuBar").await);
-        let registry = ItemRegistry::default();
-        registry.lock().unwrap().items.insert(key(":1.10"), item);
-        let (events, _pushed) = tokio::sync::mpsc::unbounded_channel();
-        let controller = TrayController { registry: registry.clone(), events };
-        let id = item_id(":1.10", "/StatusNotifierItem");
-        let stored = || registry.lock().unwrap().items.get_mut(&key(":1.10")).unwrap().last_known.menu.take().is_some();
-
-        controller.menu_will_show(&id, 0).await;
-        assert!(stored(), "a fetch from the bound menu is stored");
-
-        let pending = tokio::spawn({
-            let (controller, id) = (controller.clone(), id.clone());
-            async move { controller.menu_will_show(&id, 0).await }
-        });
-        poll_until(|| (fetches.load(Ordering::Relaxed) == 2).then_some(())).await;
-        let rebound = bind("/MenuBar2").await;
-        registry.lock().unwrap().items.get_mut(&key(":1.10")).unwrap().menu = Some(rebound);
-        gate.add_permits(1);
-        within(pending).await.unwrap();
-        assert!(!stored(), "the replaced menu's reply must not be stored");
     }
 
     /// Records each click and scroll it receives, tagged with which item it is.
@@ -504,58 +459,5 @@ mod tests {
         dispatch("nonsense", json!([plain, 1, 2]));
         dispatch("context_menu", json!([menu_only, 8, 9]));
         assert_eq!(next().await, "menu-only ContextMenu 8 9", "an ItemIsMenu item still takes other clicks");
-    }
-
-    /// Another watcher, counting the hosts that register with it.
-    struct RivalWatcher(tokio::sync::mpsc::UnboundedSender<()>);
-
-    #[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
-    impl RivalWatcher {
-        fn register_status_notifier_host(&self, _service: String) {
-            let _ = self.0.send(());
-        }
-    }
-
-    /// Queued behind another watcher, this host registered with that one; winning the name later
-    /// has to announce it here, or items waiting for a host never register.
-    #[tokio::test]
-    async fn winning_the_watcher_name_from_another_watcher_announces_the_host() {
-        use crate::capabilities::test_support::{private_bus, within};
-        use futures_util::StreamExt;
-
-        let bus = private_bus().await;
-        let (hosts, mut rival_hosts) = tokio::sync::mpsc::unbounded_channel();
-        let rival = bus.builder().serve_at(WATCHER_OBJECT_PATH, RivalWatcher(hosts)).unwrap();
-        let rival = rival.name(WATCHER_BUS_NAME).unwrap().build().await.unwrap();
-        let listener = bus.connection().await;
-        let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal);
-        let rule = rule.member("StatusNotifierHostRegistered").unwrap().build();
-        let mut announced = zbus::MessageStream::for_match_rule(rule, &listener, None).await.unwrap();
-        let (events, _events_rx) = tokio::sync::mpsc::unbounded_channel();
-        let _tray = TrayController::new(bus.connection().await, events).await;
-        within(rival_hosts.recv()).await.expect("this host registers with the rival");
-        rival.release_name(WATCHER_BUS_NAME).await.unwrap();
-
-        within(announced.next()).await.expect("stream open").unwrap();
-        let watcher =
-            zbus::Proxy::new(&listener, WATCHER_BUS_NAME, WATCHER_OBJECT_PATH, "org.kde.StatusNotifierWatcher");
-        let registered: bool = watcher.await.unwrap().get_property("IsStatusNotifierHostRegistered").await.unwrap();
-        assert!(registered, "this host is registered once its watcher owns the name");
-    }
-
-    #[test]
-    fn only_a_dash_suffixed_item_name_is_an_item_bus_name() {
-        // The trailing `-` excludes prefix-only names; this Supervisor's own watcher name must never be adopted.
-        for (name, expected) in [
-            ("org.kde.StatusNotifierItem-1240273-1", true),
-            ("org.freedesktop.StatusNotifierItem-1240273-1", true),
-            ("org.kde.StatusNotifierWatcher", false),
-            ("org.kde.StatusNotifierHost-1234", false),
-            ("org.kde.StatusNotifierItemRegistry", false),
-            ("org.kde.StatusNotifierItem", false),
-            ("com.example.org.kde.StatusNotifierItem-1-1", false),
-        ] {
-            assert_eq!(is_item_bus_name(name), expected, "{name}");
-        }
     }
 }

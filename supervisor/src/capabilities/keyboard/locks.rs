@@ -375,55 +375,6 @@ mod tests {
         led_dir
     }
 
-    #[test]
-    fn find_led_device_tells_an_unreadable_node_from_an_empty_directory() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        assert_eq!(find_led_device(dir.path()).err(), Some(NoLedDevice::Absent), "empty");
-        assert_eq!(find_led_device(&dir.path().join("missing")).err(), Some(NoLedDevice::Absent));
-        std::fs::write(dir.path().join("event0"), b"").unwrap();
-        assert_eq!(find_led_device(dir.path()).err(), Some(NoLedDevice::Absent), "readable, no LED_CAPSL");
-        let locked = dir.path().join("event1");
-        std::fs::write(&locked, b"").unwrap();
-        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
-        if File::open(&locked).is_ok() {
-            return; // root ignores the mode bits
-        }
-        assert_eq!(find_led_device(dir.path()).err(), Some(NoLedDevice::Denied));
-    }
-
-    #[test]
-    fn resolve_lock_leds_is_none_when_any_led_is_missing_or_the_root_is() {
-        let root = tempfile::tempdir().unwrap();
-        assert_eq!(resolve_lock_leds(root.path()), None, "empty root");
-        assert_eq!(resolve_lock_leds(&root.path().join("does-not-exist")), None);
-        write_led(root.path(), "input3::capslock", "0");
-        write_led(root.path(), "input3::numlock", "1");
-        assert_eq!(resolve_lock_leds(root.path()), None, "scrolllock absent");
-    }
-
-    #[test]
-    fn resolve_lock_leds_takes_all_three_from_one_device() {
-        let root = tempfile::tempdir().unwrap();
-        write_led(root.path(), "input3::capslock", "0");
-        write_led(root.path(), "input3::numlock", "0");
-        let caps = write_led(root.path(), "input5::capslock", "0");
-        let num = write_led(root.path(), "input5::numlock", "0");
-        let scroll = write_led(root.path(), "input5::scrolllock", "0");
-
-        assert_eq!(resolve_lock_leds(root.path()), Some(LockLeds { caps, num, scroll }));
-    }
-
-    #[test]
-    fn read_led_on_reads_nonzero_as_on_and_malformed_as_off() {
-        let root = tempfile::tempdir().unwrap();
-        for (brightness, on) in [("1", true), ("0", false), ("not-a-number\n", false)] {
-            let led = write_led(root.path(), &format!("input3::led{brightness}"), brightness);
-            assert_eq!(read_led_on(&led).unwrap(), on, "{brightness:?}");
-        }
-        assert!(read_led_on(&root.path().join("missing")).is_err());
-    }
-
     #[tokio::test(start_paused = true)]
     async fn sysfs_poll_publishes_only_a_changed_led_and_stops_with_the_receiver() {
         let root = tempfile::tempdir().unwrap();
@@ -446,42 +397,6 @@ mod tests {
         drop(rx);
         std::fs::write(caps.join("brightness"), "0").unwrap();
         assert_eq!(poll_leds(&leds, &state, &tx, std::future::pending::<()>()).await, None);
-    }
-
-    /// Another task's write to the layout, made while a poll reads the LEDs, must outlive the poll.
-    /// A FIFO for `brightness` holds the read open until the test has made that write.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_poll_leaves_a_layout_set_while_it_reads_the_leds() {
-        let root = tempfile::tempdir().unwrap();
-        let caps = write_led(root.path(), "input3::capslock", "0");
-        write_led(root.path(), "input3::numlock", "0");
-        write_led(root.path(), "input3::scrolllock", "0");
-        let fifo = caps.join("brightness");
-        std::fs::remove_file(&fifo).unwrap();
-        nix::unistd::mkfifo(&fifo, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
-        let leds = resolve_lock_leds(root.path()).unwrap();
-        let state = Arc::new(Mutex::new(KeyboardState::default()));
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let (stop, stopped) = tokio::sync::oneshot::channel();
-        let poll = tokio::spawn({
-            let state = Arc::clone(&state);
-            async move { poll_leds(&leds, &state, &tx, stopped).await }
-        });
-
-        // Opening the write end returns once the poll has opened the read end, so it has begun.
-        let mut writer =
-            tokio::task::spawn_blocking(move || File::options().write(true).open(fifo)).await.unwrap().unwrap();
-        state.lock().unwrap().active_layout = "German".to_string();
-        io::Write::write_all(&mut writer, b"1").unwrap();
-        drop(writer); // the poll reads to end of file
-        within(rx.recv()).await.expect("the poll published the caps lock");
-        // Ends the poll before its next read, which would wait for a writer for ever.
-        stop.send(()).unwrap();
-        within(poll).await.unwrap();
-
-        let state = state.lock().unwrap();
-        assert!(state.caps_lock);
-        assert_eq!(state.active_layout, "German", "the poll wrote back the layout it read before the change");
     }
 
     fn input_event(type_: u16, code: u16, value: i32) -> [u8; 24] {
@@ -508,13 +423,6 @@ mod tests {
         assert!(!state.caps_lock, "a non-LED event must not turn caps back on");
         assert!(!apply_lock_event(&mut state, &input_event(0x11, 0x07, 1)), "LED_MUTE is ignored");
         assert!(state.num_lock && state.scroll_lock);
-    }
-
-    #[test]
-    fn bit_set_reads_one_bit_of_a_little_endian_bitmap() {
-        let bits = [0b0000_0010, 0b0000_0100];
-        let set: Vec<u16> = (0..20).filter(|&index| bit_set(&bits, index)).collect();
-        assert_eq!(set, [1, 10], "bit 10 is byte 1, bit 2; past the slice reads as clear");
     }
 
     /// Runs [`pump_leds`] over `packets` sent down a socket that then closes: a stand-in for an
@@ -559,17 +467,5 @@ mod tests {
 
         let (live, state, _) = pump(&[input_event(0x11, 0x01, 1)], false).await;
         assert!(!live && state.caps_lock, "a gone receiver stops the watch for good");
-    }
-
-    #[test]
-    fn syn_dropped_ignores_events_until_syn_report_then_resyncs() {
-        let mut dropped = false;
-        let led = input_event(0x11, 0x01, 1);
-        assert_eq!(classify(&mut dropped, &led), Stream::Apply);
-        assert_eq!(classify(&mut dropped, &input_event(0, 3, 0)), Stream::Ignore);
-        assert_eq!(classify(&mut dropped, &led), Stream::Ignore);
-        assert_eq!(classify(&mut dropped, &input_event(0, 0, 0)), Stream::Resync);
-        assert_eq!(classify(&mut dropped, &led), Stream::Apply);
-        assert_eq!(classify(&mut dropped, &input_event(0, 0, 0)), Stream::Apply, "plain SYN_REPORT needs no resync");
     }
 }

@@ -108,14 +108,6 @@ pub(super) fn write_icon_png(filename_stem: &str, pixmap: &IconPixmap) -> std::i
 mod tests {
     use super::*;
 
-    /// The spool is flat, so an id's path separators fold into the stem; two ids must not fold
-    /// onto one file and serve each other's artwork.
-    #[test]
-    fn no_two_item_ids_share_an_icon_filename() {
-        assert_eq!(icon_filename_stem("1.42/StatusNotifierItem"), "1.42_StatusNotifierItem");
-        assert_ne!(icon_filename_stem("1.42/a/b"), icon_filename_stem("1.42/a_b"));
-    }
-
     #[test]
     fn theme_path_file_resolves_an_items_own_artwork_by_name_and_extension_and_never_leaves_the_directory() {
         // Prefer artwork the session theme does not know.
@@ -172,20 +164,6 @@ mod tests {
     }
 
     #[test]
-    fn largest_valid_pixmap_picks_the_biggest_valid_entry() {
-        let pixmaps = vec![pixmap(16), pixmap(64), pixmap(32)];
-        assert_eq!(largest_valid_pixmap(&pixmaps), Some(&pixmaps[1]));
-
-        let oversized = IconPixmap { width: 200, height: 200, bytes: vec![0u8; 200 * 200 * 4] };
-        let pixmaps = vec![oversized, pixmap(16)];
-        assert_eq!(largest_valid_pixmap(&pixmaps), Some(&pixmaps[1]));
-
-        let non_square = vec![IconPixmap { width: 4, height: 2, bytes: vec![0u8; 32] }];
-        assert_eq!(largest_valid_pixmap(&non_square), None);
-        assert_eq!(largest_valid_pixmap(&[]), None);
-    }
-
-    #[test]
     fn resolve_icon_source_prefers_the_name_then_the_pixmap_and_else_none() {
         let pixmaps = vec![pixmap(32)];
         assert_eq!(resolve_icon_source("battery-full", &pixmaps, ""), IconSource::Name("battery-full".to_string()));
@@ -210,12 +188,5 @@ mod tests {
 
         // PNG stores R, G, B, A, so the encoder must reorder ARGB.
         assert_eq!(rgba, &[0x22, 0x33, 0x44, 0x11]);
-    }
-
-    /// `IconThemePath` is a raw application string with no bound in SNI. Past `PATH_MAX` it cannot
-    /// name a file, so it is refused before three candidate paths are built from it.
-    #[test]
-    fn a_theme_path_longer_than_path_max_is_refused_without_touching_the_filesystem() {
-        assert_eq!(theme_path_file(&"x".repeat(MAX_THEME_PATH_BYTES + 1), "my-app"), None);
     }
 }

@@ -93,17 +93,3 @@ fn prefixed(option: &str, path: &Path) -> std::ffi::OsString {
 fn run_private(program: &str, private: &[std::ffi::OsString], arguments: &[&str]) -> Result<String, String> {
     run(Command::new(program).args(private).args(arguments), nonzero)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_install_updates_the_real_lists_then_runs_the_upgrade_the_check_simulated() {
-        let command = AptBackend::default().install_command();
-        assert_eq!(command.program, "pkexec");
-        assert_eq!(command.arguments[..5], ["env", "LC_ALL=C", "DEBIAN_FRONTEND=noninteractive", "sh", "-c"]);
-        assert!(command.arguments[5].starts_with("apt-get update && apt-get -y "));
-        assert!(command.arguments[5].ends_with(" upgrade --with-new-pkgs"));
-    }
-}

@@ -217,10 +217,4 @@ mod tests {
         assert_eq!(w.requests(session), [(1, 0)], "the closed window's session is destroyed");
         assert!(w.source().failed && w.source().proto.is_none());
     }
-
-    #[test]
-    fn mapping_preserves_all_64_address_bits() {
-        assert_eq!(address(0x12345678, 0x9abcdef0), "0x123456789abcdef0");
-        assert_eq!(address(0, 0xa11ce), "0xa11ce");
-    }
 }

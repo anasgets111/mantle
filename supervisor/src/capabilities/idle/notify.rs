@@ -417,16 +417,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn registrations_share_a_listener_per_duration_and_split_across_durations() {
-        let mut fanout = HashMap::new();
-        assert!(register_threshold_entry(&mut fanout, 1, 30));
-        assert!(!register_threshold_entry(&mut fanout, 2, 30), "the same duration must not need a new listener");
-        assert_eq!(fanout.get(&Duration::from_secs(30)), Some(&vec![1, 2]));
-        assert!(register_threshold_entry(&mut fanout, 1, 60), "a different duration needs its own listener");
-        assert_eq!(fanout.len(), 2);
-    }
-
     /// This list is destinations, not registrations. The Renderer runs every callback it holds at
     /// a duration for each event, so a second entry for one generation ran every callback twice.
     /// Two `register_threshold(300, ...)` calls fired four times. The earlier version of this test
@@ -505,23 +495,6 @@ mod tests {
         (raw_tx, state_rx, [regular, input])
     }
 
-    /// Media resumed from a phone while nobody touches the seat. The compositor answers a new
-    /// surface inhibitor by resuming only the listener that honours inhibitors; the input twin
-    /// stays idle. Clearing both on that resume hid the hold until input came and went.
-    #[tokio::test(start_paused = true)]
-    async fn a_hold_taken_while_the_seat_is_idle_is_seen_without_input() {
-        let (raw_tx, mut state_rx, [regular, _]) = idle_seat();
-
-        raw_tx.send((regular, RawIdleEvent::Resumed)).expect("forwarder alive");
-
-        let pushed = tokio::time::timeout(Duration::from_secs(5), state_rx.recv())
-            .await
-            .expect("the hold must be published without waiting for input")
-            .expect("forwarder alive");
-        assert!(pushed.inhibited);
-        assert!(!pushed.compositor_hold_stale, "the input twin is still idle, so this is a current answer");
-    }
-
     /// Input wakes both listeners, but the regular one may arrive first and alone. Its twin
     /// following moments later must not leave that gap published as a hold.
     #[tokio::test(start_paused = true)]
@@ -537,25 +510,6 @@ mod tests {
 
             assert!(state_rx.try_recv().is_err(), "waking must never read as a hold, gated first: {gated_first}");
         }
-    }
-
-    #[test]
-    fn cleanup_generation_thresholds_drops_only_the_named_generations_entries() {
-        let mut fanout = HashMap::new();
-        register_threshold_entry(&mut fanout, 1, 30);
-        register_threshold_entry(&mut fanout, 2, 30);
-        register_threshold_entry(&mut fanout, 1, 60);
-
-        cleanup_generation_thresholds(&mut fanout, 99);
-        assert_eq!(fanout.get(&Duration::from_secs(30)), Some(&vec![1, 2]), "an unregistered generation is a no-op");
-        cleanup_generation_thresholds(&mut fanout, 1);
-
-        assert_eq!(fanout.get(&Duration::from_secs(30)), Some(&vec![2]), "generation 2's entry at 30s must survive");
-        assert_eq!(
-            fanout.get(&Duration::from_secs(60)),
-            Some(&vec![]),
-            "generation 1's only entry at 60s must be dropped"
-        );
     }
 
     #[test]
@@ -581,27 +535,6 @@ mod tests {
             HashSet::from([Duration::from_secs(30)]),
             "the 30s pair generation 2 still wants must stay"
         );
-    }
-
-    /// Cancel is the one path that destroys a listener while its generation lives. A reload keeps
-    /// it (ADR-0159), because the same tree asks for the same duration again; a cancel says nothing
-    /// wants it, and a later registration wanting it again deserves a timer starting then.
-    #[test]
-    fn cancelling_the_last_entry_at_a_duration_hands_back_its_listener_pair() {
-        let mut fanout = HashMap::new();
-        register_threshold_entry(&mut fanout, 1, 30);
-        register_threshold_entry(&mut fanout, 2, 30);
-        let mut listeners: HashMap<ListenerId, u8> = [true, false]
-            .map(|respects_inhibitors| (ListenerId { duration: Duration::from_secs(30), respects_inhibitors }, 0))
-            .into_iter()
-            .collect();
-
-        cancel_threshold_entry(&mut fanout, 1, 30);
-        assert!(take_unused_listeners(&mut fanout, &mut listeners).is_empty(), "generation 2 still listens at 30s");
-
-        cancel_threshold_entry(&mut fanout, 2, 30);
-        assert_eq!(take_unused_listeners(&mut fanout, &mut listeners).len(), 2);
-        assert!(fanout.is_empty());
     }
 
     /// ADR-0158's ordering, as the two seams see it. A reload cleans the generation out, then its

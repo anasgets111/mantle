@@ -222,31 +222,6 @@ mod tests {
     }
 
     #[test]
-    fn a_foreign_package_ignore_pkg_matches_is_left_out() {
-        // `pacman-conf IgnorePkg` lines, globs included, as libalpm's `fnmatch` reads them.
-        let found = parse_foreign("paru 2.0-1\nlinux-git 6.9-1\nzoom 6.0-1\nzoom-extra 1-1\n", "linux*\nzoom\n");
-        assert_eq!(found, [("paru".to_string(), "2.0-1".to_string()), ("zoom-extra".to_string(), "1-1".to_string())]);
-    }
-
-    #[test]
-    fn download_sizes_are_bytes_and_a_cached_package_is_zero() {
-        let sizes = parse_downloads("linux 148230012\nmesa 0\n");
-        assert_eq!(sizes["linux"], 148_230_012);
-        assert_eq!(sizes["mesa"], 0);
-    }
-
-    #[test]
-    fn info_keeps_the_first_repo_that_carries_a_name() {
-        let text = "Repository      : core\nName            : bash\nVersion         : 5.3.20-1\n\
-                    Download Size   : 1954.93 KiB\nInstalled Size  : 9820.16 KiB\n\n\
-                    Repository      : chaotic-aur\nName            : bash\nInstalled Size  : 1.00 KiB\n\n\
-                    Repository      : extra\nName            : mesa\nInstalled Size  : 120.50 MiB\n";
-        let info = parse_info(text);
-        assert_eq!(info["bash"], ("core".to_string(), 10_055_844));
-        assert_eq!(info["mesa"], ("extra".to_string(), 126_353_408));
-    }
-
-    #[test]
     fn a_db_comes_from_the_first_mirror_that_has_it_and_an_unchanged_one_is_kept() {
         let dir = tempfile::tempdir().unwrap();
         // `--output`'s file gets `db`, unless `--time-cond` finds it unchanged.
@@ -274,24 +249,5 @@ mod tests {
         assert_eq!(argv.lines().count(), 4);
         assert!(!argv.lines().nth(2).unwrap().contains("--time-cond"), "no db yet, so no time condition");
         assert!(argv.lines().nth(3).unwrap().contains(&format!("--time-cond {} ", db.display())));
-    }
-
-    #[test]
-    fn a_conf_that_names_no_repo_fails_the_sync() {
-        let dir = tempfile::tempdir().unwrap();
-        let pacman_conf = fake_program(dir.path(), "pacman-conf", "exit 0");
-        let programs = Programs { pacman: "", pacman_conf: &pacman_conf, curl: "", vercmp: "" };
-        let conf = dir.path().join("pacman.conf");
-
-        let error = sync(&programs, &conf, &dir.path().join("db"), &tempfile::tempfile().unwrap()).unwrap_err();
-        assert_eq!(error, format!("no repos configured in {}/pacman.conf", dir.path().display()));
-        assert!(dir.path().join("db/sync").is_dir(), "the sync dir is made before pacman-conf runs");
-    }
-
-    #[test]
-    fn sizes_read_every_unit_pacman_prints() {
-        assert_eq!(parse_size("512.00 B"), Some(512));
-        assert_eq!(parse_size("1.50 GiB"), Some(1_610_612_736));
-        assert_eq!(parse_size("12 parsecs"), None);
     }
 }

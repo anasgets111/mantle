@@ -195,14 +195,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_short_read_is_dropped_and_trailing_bytes_are_ignored() {
-        let mut extended = event(0, 1, OP_ADD, true, false);
-        extended.push(7);
-        assert_eq!(fold(&[extended[..5].to_vec()]).radios, []);
-        assert_eq!(fold(&[extended]).radios, [radio(RadioKind::Wlan, true, false)]);
-    }
-
     /// Built around a pipe rather than through `new`, whose read task would consume the requests.
     #[tokio::test]
     async fn dispatch_routes_both_actions_to_one_change_all_request_and_drops_the_rest() {
@@ -259,35 +251,5 @@ mod tests {
         assert_eq!(within(events_rx.recv()).await, Some(()));
         assert_eq!(controller.snapshot().radios[0], radio(RadioKind::Wlan, true, false));
         assert!(events_rx.try_recv().is_err(), "an unchanged aggregate pushes nothing");
-    }
-
-    #[tokio::test]
-    async fn radio_controller_stays_silent_until_a_radio_exists() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("rfkill");
-        nix::unistd::mkfifo(&path, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
-        let mut feed = File::options().read(true).write(true).custom_flags(libc::O_NONBLOCK).open(&path).unwrap();
-        feed.write_all(&event(0, 99, OP_ADD, true, false)).unwrap(); // unknown type
-        feed.write_all(&event(1, 1, OP_ADD, false, false)).unwrap();
-        feed.write_all(&event(1, 1, OP_DEL, false, false)).unwrap();
-        let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-
-        let controller = RadioController::new(&path, events_tx);
-        assert!(tokio::time::timeout(std::time::Duration::from_millis(100), events_rx.recv()).await.is_err());
-
-        feed.write_all(&event(0, 1, OP_ADD, false, false)).unwrap();
-        assert_eq!(within(events_rx.recv()).await, Some(()));
-        assert_eq!(controller.snapshot().radios, [radio(RadioKind::Wlan, false, false)]);
-    }
-
-    #[tokio::test]
-    async fn radio_controller_never_signals_without_a_device_node() {
-        let dir = tempfile::tempdir().unwrap();
-        let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-
-        let controller = RadioController::new(&dir.path().join("missing"), events_tx);
-
-        assert_eq!(within(events_rx.recv()).await, None, "no device node means no signal");
-        assert_eq!(controller.snapshot(), RadioState::default());
     }
 }

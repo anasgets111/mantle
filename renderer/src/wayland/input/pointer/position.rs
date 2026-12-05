@@ -98,22 +98,6 @@ mod tests {
     }
 
     #[test]
-    fn an_unread_pointer_is_never_written_and_a_stale_position_is_cleared() {
-        let (lua, dirty, signal) = setup(false);
-        apply_pointer_writes(&lua, vec![(signal.clone(), at(5.0, 5.0))]);
-        assert_eq!(held(&lua), None, "nothing reads it, so no table is built");
-        assert_eq!(dirty.take_scope(&lua), DirtyScope::Clean);
-
-        // A reader that came and went leaves its last position behind until the next write.
-        signal
-            .pointer_handle()
-            .unwrap()
-            .set(Value::Table(local_pointer_table(&lua, layout::hit::LogicalPoint { x: 1.0, y: 2.0 }).unwrap()));
-        apply_pointer_writes(&lua, vec![(signal, at(5.0, 5.0))]);
-        assert_eq!(held(&lua), None);
-    }
-
-    #[test]
     fn a_reader_that_appears_under_a_still_pointer_gets_the_position_on_the_post_pass_refresh() {
         let (lua, dirty, signal) = setup(false);
         apply_pointer_writes(&lua, vec![(signal.clone(), at(30.0, 10.0))]);

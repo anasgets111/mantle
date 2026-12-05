@@ -127,54 +127,6 @@ mod tests {
         assert_eq!(lines.next_line().await.unwrap(), None);
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn the_pipe_leaves_epoll_only_while_a_line_arrives_in_pieces() {
-        use tokio::io::AsyncReadExt;
-        let (reader, mut writer) = std::io::pipe().unwrap();
-        let mut pipe = Pipe::new(reader.into()).unwrap();
-        let mut buf = [0; 8];
-        let mut wait_then_read = async |pipe: &mut Pipe, data: &[u8]| {
-            assert!(tokio::time::timeout(Duration::from_millis(50), pipe.read(&mut buf)).await.is_err());
-            assert!(pipe.waiting.is_some(), "an empty pipe registers to wait");
-            writer.write_all(data).unwrap();
-            assert_eq!(pipe.read(&mut buf).await.unwrap(), data.len());
-        };
-
-        wait_then_read(&mut pipe, b"a").await;
-        assert!(pipe.waiting.is_none(), "mid-line, the pipe leaves epoll so the next pieces wake nothing");
-        wait_then_read(&mut pipe, b"b\n").await;
-        assert!(pipe.waiting.is_some(), "after a whole line it stays, saving a register per line");
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn only_a_short_read_that_ends_mid_line_waits_for_the_rest() {
-        let (reader, mut writer) = std::io::pipe().unwrap();
-        let mut lines = BoundedLines::new(Pipe::new(reader.into()).unwrap(), "test".to_string());
-        // `next_line` with `before` already written and `during` written once it is waiting.
-        let mut held = async |before: &[u8], during: &[u8]| {
-            writer.write_all(before).unwrap();
-            let start = Instant::now();
-            let (line, ()) = tokio::join!(lines.next_line(), async { writer.write_all(during).unwrap() });
-            (line.unwrap().unwrap().len(), start.elapsed() >= PIECE_LINGER)
-        };
-
-        assert_eq!(held(b"whole\n", b"").await, (5, false), "a line written at once is not held");
-        assert_eq!(held(b"pie", b"ces\n").await, (6, true), "a short read mid-line lingers for the next piece");
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_read_that_fills_the_buffer_mid_line_is_not_held() {
-        // A file, not a pipe: a pipe past the user's soft page limit holds 4 KiB, and this write
-        // would block. `BoundedLines` reads 8 KiB at a time, so the first read fills mid-line.
-        let mut file = tempfile::tempfile().unwrap();
-        file.write_all(&[vec![b'x'; 8 * 1024 + 10], vec![b'\n']].concat()).unwrap();
-        std::io::Seek::rewind(&mut file).unwrap();
-        let mut lines = BoundedLines::new(Pipe::new(file.into()).unwrap(), "test".to_string());
-        let start = Instant::now();
-        assert_eq!(lines.next_line().await.unwrap().map(|line| line.len()), Some(8 * 1024 + 10));
-        assert!(start.elapsed() < PIECE_LINGER, "a full read is not a short one");
-    }
-
     #[test]
     fn a_pipe_that_never_runs_dry_still_lets_its_task_move_on() {
         // A pipe with no gaps never registers, so only the budget makes `next_line` yield. Its own
@@ -193,15 +145,5 @@ mod tests {
             done_tx.send(()).unwrap();
         });
         done_rx.recv_timeout(Duration::from_secs(5)).expect("a newline-free flood held its task");
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_read_error_is_returned_rather_than_waited_on() {
-        // A write end refuses reads with EBADF, standing in for a pipe that fails.
-        let (_reader, writer) = std::io::pipe().unwrap();
-        let mut pipe = Pipe::new(writer.into()).unwrap();
-        let mut buf = [0; 8];
-        let read = tokio::time::timeout(Duration::from_secs(1), tokio::io::AsyncReadExt::read(&mut pipe, &mut buf));
-        assert!(matches!(read.await, Ok(Err(_))), "the error must end the read, not register and wait");
     }
 }

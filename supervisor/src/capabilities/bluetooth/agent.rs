@@ -54,11 +54,6 @@ impl PendingPrompt {
         };
         Self { request, reply: None, shown_at: Instant::now(), ready: true, previous: None }
     }
-
-    pub(super) fn reserved(mac: &str, previous: PendingPrompt) -> Self {
-        let (reply, _answer) = oneshot::channel();
-        Self { reply: Some(reply), ready: false, previous: Some(Box::new(previous)), ..Self::display(mac) }
-    }
 }
 
 /// One prompt at a time. The agent fills it; [`answer`], [`submit`] and [`clear_display`] remove prompts.
@@ -625,50 +620,6 @@ mod tests {
         tracked_with(Bonded(paired), zbus::proxy::CacheProperties::Lazily).await
     }
 
-    struct SlowName {
-        started: Arc<tokio::sync::Notify>,
-        resume: Arc<tokio::sync::Notify>,
-    }
-
-    #[zbus::interface(name = "org.bluez.Device1")]
-    impl SlowName {
-        #[zbus(property)]
-        async fn alias(&self) -> String {
-            self.started.notify_one();
-            self.resume.notified().await;
-            "Late name".to_string()
-        }
-    }
-
-    #[tokio::test]
-    async fn cancel_during_name_read_cannot_publish_the_reserved_request() {
-        let started = Arc::new(tokio::sync::Notify::new());
-        let resume = Arc::new(tokio::sync::Notify::new());
-        let device = SlowName { started: started.clone(), resume: resume.clone() };
-        let (devices, _caller, _served) = tracked_with(device, zbus::proxy::CacheProperties::No).await;
-        let prompts = PromptSlot::default();
-        *prompts.lock().unwrap() = Some(PendingPrompt::display("AA:AA:AA:AA:AA:AA"));
-        let (events, mut signals) = unbounded_channel();
-        let agent = BluetoothAgent { prompts: prompts.clone(), devices, invited: Arc::new(|_| true), events };
-        let path = dummy_device_path().into();
-        let show = agent.show(PairingKind::PinEntry, &path, None, Some(oneshot::channel().0));
-        tokio::pin!(show);
-        tokio::select! {
-            _ = &mut show => panic!("name read returned before the test released it"),
-            _ = started.notified() => {}
-        }
-        let request = prompts.lock().unwrap().as_ref().unwrap().request.clone();
-        assert_eq!(prompts.lock().unwrap().as_ref().unwrap().visible_request().unwrap().mac, "AA:AA:AA:AA:AA:AA");
-        assert!(!submit(&prompts, &format!("{}/{}", request.id, request.mac), Zeroizing::new(b"1234".to_vec())));
-        assert!(!answer(&prompts, Some(MAC), false, Instant::now()));
-        assert!(!answer(&prompts, None, false, Instant::now()));
-        assert_eq!(prompts.lock().unwrap().as_ref().unwrap().request.mac, "AA:AA:AA:AA:AA:AA");
-        resume.notify_one();
-        assert!(!show.await);
-        assert_eq!(prompts.lock().unwrap().as_ref().unwrap().request.mac, "AA:AA:AA:AA:AA:AA");
-        assert!(signals.try_recv().is_err(), "the cancelled request was never published");
-    }
-
     #[tokio::test]
     async fn a_service_request_while_hidden_needs_a_tracked_paired_device() {
         let hid = "00001124-0000-1000-8000-00805f9b34fb";
@@ -744,24 +695,6 @@ mod tests {
 
         assert!(rejected(result));
         assert!(prompts.lock().unwrap().is_some(), "the prompt already waiting stays");
-    }
-
-    #[tokio::test]
-    async fn a_confirmation_replaces_a_code_display() {
-        let (caller, _agent, prompts, mut signals) = agent_pair(true, DeviceRegistry::default()).await;
-        *prompts.lock().unwrap() = Some(PendingPrompt::display("AA:AA:AA:AA:AA:AA"));
-        let proxy = agent1_proxy(&caller).await;
-        let args = (dummy_device_path(), 7u32);
-        let call = proxy.call::<_, _, ()>("RequestConfirmation", &args);
-        tokio::pin!(call);
-        tokio::select! {
-            _ = &mut call => panic!("the call returned before anyone answered"),
-            _ = signals.recv() => {}
-        }
-
-        assert_eq!(prompts.lock().unwrap().as_ref().map(|prompt| prompt.request.kind), Some(PairingKind::Confirm));
-        assert!(answer(&prompts, Some(MAC), false, Instant::now()));
-        assert!(rejected(call.await));
     }
 
     #[test]

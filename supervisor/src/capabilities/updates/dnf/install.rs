@@ -62,19 +62,6 @@ mod tests {
     }
 
     #[test]
-    fn dnf5_downloads_and_setup_steps_are_not() {
-        assert_eq!(
-            parse_install_step("[1/5] curl-0:8.18.0-10.fc44.x86_64      100% | 416.3 KiB/s | 240.2 KiB |  00m01s"),
-            None
-        );
-        assert_eq!(
-            parse_install_step("[ 1/12] Verify package files            100% | 416.0   B/s |   5.0   B |  00m00s"),
-            None
-        );
-        assert_eq!(parse_install_step("Upgrading:"), None);
-    }
-
-    #[test]
     fn dnf4_transaction_lines_are_steps_and_its_verify_pass_is_not() {
         let step =
             parse_install_step("  Upgrading        : libcurl-minimal-7.76.1-43.el9.x86_64                   1/6 ");

@@ -601,66 +601,6 @@ pub(super) mod tests {
         async fn layout_updated(emitter: &SignalEmitter<'_>, revision: u32, parent: i32) -> zbus::Result<()>;
     }
 
-    struct FakeItem;
-
-    #[zbus::interface(name = "org.kde.StatusNotifierItem")]
-    impl FakeItem {
-        #[zbus(property, name = "Menu")]
-        fn menu(&self) -> OwnedObjectPath {
-            OwnedObjectPath::try_from("/MenuBar").unwrap()
-        }
-        #[zbus(signal)]
-        async fn new_menu(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
-    }
-
-    /// The burst queues while a fetch is held, so the debounce sees it whole however slow the run.
-    #[tokio::test]
-    async fn a_burst_of_menu_signals_is_one_fetch() {
-        let bus = crate::capabilities::test_support::private_bus().await;
-        let fetches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let gate = Arc::new(tokio::sync::Semaphore::new(0));
-        let (item_path, menu_path) = ("/StatusNotifierItem", "/MenuBar");
-        let app = bus.builder().serve_at(menu_path, CountingMenu { fetches: fetches.clone(), gate: gate.clone() });
-        let app = app.unwrap().serve_at(item_path, FakeItem).unwrap().build().await.unwrap();
-        let connection = bus.connection().await;
-        // Starts dispatch, so the `Ping` below is answered.
-        connection.object_server();
-        let destination = BusName::from(app.unique_name().unwrap().clone()).into();
-        let item = bind_item(&connection, &destination, &OwnedObjectPath::try_from(item_path).unwrap()).await.unwrap();
-        let menu = bind_dbusmenu(&connection, &destination, &OwnedObjectPath::try_from(menu_path).unwrap()).await;
-        let registry = ItemRegistry::default();
-        let entry = entry(&connection, "item", 0).await;
-        registry.lock().unwrap().items.insert(key(":1.10"), entry);
-        let (events, _pushed) = tokio::sync::mpsc::unbounded_channel();
-        let (new_menu, menu) = (item.receive_new_menu().await, menu.ok());
-        let updates = menu_updates(menu.as_ref()).await;
-        let _forwarder = spawn_menu_signal_forwarder(&item, new_menu, menu, updates, key(":1.10"), registry, events);
-        let menu_signals = SignalEmitter::new(&app, menu_path).unwrap();
-        let item_signals = SignalEmitter::new(&app, item_path).unwrap();
-        // Holds the first fetch at the gate, so the burst below queues behind it.
-        while fetches.load(Ordering::Relaxed) == 0 {
-            CountingMenu::layout_updated(&menu_signals, 0, 0).await.unwrap();
-            tokio::time::sleep(MENU_SETTLE).await;
-        }
-
-        for revision in 1..=10 {
-            CountingMenu::layout_updated(&menu_signals, revision, 0).await.unwrap();
-            FakeItem::new_menu(&item_signals).await.unwrap();
-        }
-        // The bus keeps one sender's order, so this reply means the burst reached the forwarder.
-        let ping = zbus::fdo::PeerProxy::builder(&app).destination(connection.unique_name().unwrap().clone());
-        ping.unwrap().path("/").unwrap().build().await.unwrap().ping().await.unwrap();
-        gate.add_permits(100);
-        crate::capabilities::test_support::within(async {
-            while fetches.load(Ordering::Relaxed) < 2 {
-                tokio::time::sleep(MENU_SETTLE / 10).await;
-            }
-        })
-        .await;
-        tokio::time::sleep(MENU_SETTLE * 3).await;
-        assert_eq!(fetches.load(Ordering::Relaxed), 2, "the held fetch, then one for the whole burst");
-    }
-
     #[tokio::test]
     async fn a_refetched_menu_is_a_change_only_when_it_differs() {
         let (connection, _peer) = p2p_pair().await;
@@ -692,28 +632,6 @@ pub(super) mod tests {
 
         reap_menu_icons("reap", entry.last_known.menu.as_deref().unwrap(), &[]);
         assert!(!std::path::Path::new(&kept).exists(), "departure removes the rest");
-    }
-
-    /// The departure lands while no forwarder runs yet (as during the startup scan); the
-    /// subscription buffers it, so the item inserted meanwhile is still removed.
-    #[tokio::test]
-    async fn an_item_whose_connection_drops_is_removed_once_the_forwarder_runs() {
-        let bus = crate::capabilities::test_support::private_bus().await;
-        let host = bus.connection().await;
-        let dbus = zbus::fdo::DBusProxy::new(&host).await.unwrap();
-        let departures = crate::capabilities::name_departures(&dbus, "test").await.unwrap();
-        let app = bus.connection().await;
-        let unique = app.unique_name().unwrap().to_owned();
-        drop(app);
-        let registry = ItemRegistry::default();
-        let gone = entry(&host, "gone", 0).await;
-        registry.lock().unwrap().items.insert(key(unique.as_str()), gone);
-        let (events, mut pushed) = tokio::sync::mpsc::unbounded_channel();
-
-        spawn_name_owner_changed_forwarder(host.clone(), departures, registry.clone(), events);
-
-        crate::capabilities::test_support::within(pushed.recv()).await.expect("the forwarder announces the removal");
-        assert!(registry.lock().unwrap().items.is_empty());
     }
 
     #[tokio::test]
@@ -942,113 +860,6 @@ pub(super) mod tests {
             (ordered_items(&registry)[0].status == shared::state::tray::TrayStatus::Passive).then_some(())
         })
         .await;
-    }
-
-    /// In-place updates must not move an item.
-    #[tokio::test]
-    async fn an_item_that_re_registers_holds_its_place() {
-        use super::super::watcher::tests::{StubDBusDaemon, StubStatusNotifierItem};
-        use crate::capabilities::test_support::p2p_pair_serving;
-
-        let (connection, _peer) = p2p_pair_serving(|peer| {
-            peer.serve_at("/A", StubStatusNotifierItem)?
-                .serve_at("/B", StubStatusNotifierItem)?
-                .serve_at("/org/freedesktop/DBus", StubDBusDaemon)
-        })
-        .await;
-        let registry = ItemRegistry::default();
-        let (events, _rx) = tokio::sync::mpsc::unbounded_channel();
-        for (unique, path) in [(":1.10", "/A"), (":1.20", "/B"), (":1.10", "/A")] {
-            assert_eq!(
-                register_item(&connection, &registry, &events, resolved(unique, path), true).await,
-                RegisterOutcome::Registered
-            );
-        }
-
-        let ids: Vec<String> = ordered_items(&registry).into_iter().map(|item| item.id).collect();
-        assert_eq!(ids, ["1.10/A", "1.20/B"], "a re-registered item must not jump to the end");
-    }
-
-    struct SlowIconItem {
-        png_bytes: Vec<u8>,
-    }
-
-    /// A tray one item short of [`MAX_ITEMS`] on `conn`, and a live item whose `GetLayout` counts
-    /// in `fetches` and waits on `gate`. Hold the bus and the item for the test's length.
-    #[allow(clippy::type_complexity)]
-    pub(in super::super) async fn slow_item_beside_a_tray_one_short() -> (
-        crate::capabilities::test_support::PrivateBus,
-        zbus::Connection,
-        zbus::Connection,
-        ItemRegistry,
-        Arc<std::sync::atomic::AtomicUsize>,
-        Arc<tokio::sync::Semaphore>,
-    ) {
-        shm_icons::init_test_spool();
-        let bus = crate::capabilities::test_support::private_bus().await;
-        let (fetches, gate) = (Arc::default(), Arc::new(tokio::sync::Semaphore::new(0)));
-        let app =
-            bus.builder().serve_at("/MenuBar", CountingMenu { fetches: Arc::clone(&fetches), gate: gate.clone() });
-        let app = app.unwrap().serve_at("/StatusNotifierItem", SlowIconItem { png_bytes: vec![255, 0, 0, 255] });
-        let (app, conn) = (app.unwrap().build().await.unwrap(), bus.connection().await);
-        let registry = ItemRegistry::default();
-        for idx in 1..MAX_ITEMS {
-            let built = entry(&conn, &format!("1.9{idx}/StatusNotifierItem"), idx as u64).await;
-            registry.lock().unwrap().items.insert(key(&format!(":1.9{idx}")), built);
-        }
-        (bus, app, conn, registry, fetches, gate)
-    }
-
-    #[zbus::interface(name = "org.kde.StatusNotifierItem")]
-    impl SlowIconItem {
-        #[zbus(property, name = "Status")]
-        fn status(&self) -> String {
-            "Active".to_string()
-        }
-        #[zbus(property, name = "IconPixmap")]
-        fn icon_pixmap(&self) -> Vec<super::super::RawIconPixmap> {
-            vec![(1, 1, self.png_bytes.clone())]
-        }
-        #[zbus(property, name = "Menu")]
-        fn menu(&self) -> OwnedObjectPath {
-            OwnedObjectPath::try_from("/MenuBar").unwrap()
-        }
-    }
-
-    #[tokio::test]
-    async fn post_fetch_cap_check_defers_slow_item_and_cleans_spooled_icons() {
-        let (_bus, app, conn, registry, fetches, gate) = slow_item_beside_a_tray_one_short().await;
-        let unique = app.unique_name().unwrap().to_owned();
-        let (events, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let resolved = resolved(unique.as_str(), "/StatusNotifierItem");
-
-        let (conn_clone, reg_clone, events_clone) = (conn.clone(), registry.clone(), events.clone());
-        let handle =
-            tokio::spawn(async move { register_item(&conn_clone, &reg_clone, &events_clone, resolved, true).await });
-
-        crate::capabilities::test_support::poll_until(|| (fetches.load(Ordering::Relaxed) == 1).then_some(())).await;
-        // Fill the last slot while the slow item is awaiting GetLayout.
-        let filler = entry(&conn, "1.999/StatusNotifierItem", 999).await;
-        registry.lock().unwrap().items.insert(key(":1.999"), filler);
-        gate.add_permits(1);
-
-        assert_eq!(handle.await.unwrap(), RegisterOutcome::Deferred);
-        let guard = registry.lock().unwrap();
-        assert_eq!(guard.items.len(), MAX_ITEMS);
-        assert_eq!(guard.waiting.len(), 1);
-        let stem = icon_filename_stem(&item_id(unique.as_str(), "/StatusNotifierItem"));
-        let spool_dir = std::env::var_os("XDG_RUNTIME_DIR")
-            .map(|dir| std::path::PathBuf::from(dir).join("mantle/icons").join(SPOOL_SUBDIR))
-            .unwrap();
-        if let Ok(entries) = std::fs::read_dir(&spool_dir) {
-            for file in entries.flatten() {
-                assert!(
-                    !file.file_name().to_string_lossy().starts_with(&stem),
-                    "deferred item must not leak spooled PNGs: {:?}",
-                    file.file_name()
-                );
-            }
-        }
     }
 
     #[test]

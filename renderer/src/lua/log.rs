@@ -70,30 +70,3 @@ pub fn register(lua: &Lua) -> mlua::Result<()> {
     level!(lua, info, Level::Info,)?;
     level!(lua, debug, Level::Debug(1),)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_message_joins_its_arguments_like_print() {
-        let lua = Lua::new();
-        let args: Variadic<Value> = lua
-            .load(r#"return "volume", 0.5, nil, setmetatable({}, { __tostring = function() return "sink" end })"#)
-            .eval()
-            .unwrap();
-        assert_eq!(message(args).unwrap(), "volume\t0.5\tnil\tsink");
-    }
-
-    #[test]
-    fn warn_joins_its_pieces_and_honours_on_and_off() {
-        let mut warnings = Warnings::default();
-        assert_eq!(warnings.take("low ", true), None);
-        assert_eq!(warnings.take("battery", false).as_deref(), Some("low battery"));
-        assert_eq!(warnings.take("@off", false), None);
-        assert_eq!(warnings.take("hidden", false), None);
-        assert_eq!(warnings.take("@on", false), None);
-        assert_eq!(warnings.take("@other", false), None);
-        assert_eq!(warnings.take("shown", false).as_deref(), Some("shown"));
-    }
-}

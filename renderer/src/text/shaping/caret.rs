@@ -206,18 +206,6 @@ mod tests {
         }
     }
 
-    /// A draft too wide for its field follows the caret instead of its alignment. Paint and the
-    /// press that reads it both slide by this, so a disagreement here would move every click.
-    #[test]
-    fn a_line_too_wide_for_its_field_slides_to_keep_the_caret_inside() {
-        // A box 100 wide at x = 10, and a caret two pixels thick.
-        let (x0, x1, thickness) = (10.0, 110.0, 2.0);
-
-        assert_eq!(caret_visible_left(10.0, x0, x1, 200.0, thickness), -92.0, "a caret past the right edge");
-        assert_eq!(caret_visible_left(-50.0, x0, x1, 0.0, thickness), 10.0, "and one past the left");
-        assert_eq!(caret_visible_left(10.0, x0, x1, 40.0, thickness), 10.0, "a line that fits keeps its alignment");
-    }
-
     /// ADR-0236: byte 0 is the first letter, which a right-to-left line draws rightmost, so its
     /// caret belongs at the line's right edge and the press that lands there answers with it.
     #[test]

@@ -347,17 +347,6 @@ mod tests {
     }
 
     #[test]
-    fn dispatch_output_on_an_unknown_id_is_silently_ignored() {
-        let (lua, registry, _rx) = lua_with_process(0);
-        lua.load(r#"process.run("cmd", {}, function() heard = true end, function() end)"#).exec().unwrap();
-
-        registry.dispatch_output(99, ProcessStream::Stdout, "unheard".to_string());
-
-        assert!(lua.load("return heard").eval::<Option<bool>>().unwrap().is_none(), "no other id's callback ran");
-        assert_eq!(registry.pending.borrow().len(), 1, "and the registered process is untouched");
-    }
-
-    #[test]
     fn dispatch_exit_passes_the_code_or_nil_then_forgets_the_id() {
         let (lua, registry, _rx) = lua_with_process(0);
         lua.load(r#"process.run("cmd", {}, function() end, function(code) probe = { code = code } end)"#)

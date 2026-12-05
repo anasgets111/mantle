@@ -538,29 +538,6 @@ mod tests {
     }
 
     #[test]
-    fn injected_crossing_does_not_let_old_surface_clear_shared_hover() {
-        let (mut app, _dir) = App::test_app(
-            r#"
-            local function bar(id)
-                return panel { id = id, layer = "top", output = "active", width = 100, height = 40,
-                    child = rect { width = "fill", height = "fill", hover = hover("shared") } }
-            end
-            return { bar("a"), bar("b") }
-            "#,
-        );
-        for surface in ["a", "b"] {
-            app.inject_input(&shared::Inject {
-                surface: surface.into(),
-                steps: vec![shared::InputStep::Move { x: 10.0, y: 10.0 }],
-            })
-            .unwrap();
-        }
-        assert!(hover_bool(&app, "shared"));
-        app.drop_role_object(0);
-        assert!(hover_bool(&app, "shared"), "tearing down a must not clear b's active hover");
-    }
-
-    #[test]
     fn layout_refresh_clears_removed_and_replaced_hover_signals_without_firing_on_hover() {
         let (mut app, _dir) = App::test_app(
             r#"

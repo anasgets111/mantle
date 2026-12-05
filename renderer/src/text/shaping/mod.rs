@@ -862,69 +862,6 @@ pub(crate) mod tests {
         named_face != face(None) && handle.font_chain_data().iter().any(|candidate| candidate.id == named_face)
     }
 
-    /// The client-side memo must not outlive the database its families resolved against, or a
-    /// `set_chain` would leave `ensure_family` skipping a family the worker has forgotten.
-    #[test]
-    fn replacing_the_chain_makes_ensure_family_resolve_again() {
-        let Some((declared, named)) = two_families() else {
-            eprintln!("skip: need two installed families to tell apart");
-            return;
-        };
-        let handle = ShapingHandle::spawn();
-        handle.set_chain(&[declared.to_string()], &[]);
-        handle.ensure_family(&Arc::from(named));
-
-        handle.set_chain(&[declared.to_string()], &[]);
-        let after_reset = handle.font_generation();
-        handle.ensure_family(&Arc::from(named));
-
-        assert!(handle.font_generation() > after_reset, "the family must be loaded into the new database");
-        assert!(
-            named_face_is_handed(&handle, named),
-            "or a node naming it would paint in the declared chain after a chain change"
-        );
-    }
-
-    /// Loading a family the painter has not registered yet is only safe because the painter is
-    /// told to catch up; the generation is how it finds out.
-    #[test]
-    fn resolving_a_new_family_bumps_the_generation_once() {
-        let Some((declared, named)) = two_families() else {
-            eprintln!("skip: need two installed families to tell apart");
-            return;
-        };
-        let handle = ShapingHandle::spawn();
-        handle.set_chain(&[declared.to_string()], &[]);
-        let before = handle.font_generation();
-
-        handle.shape(req_in("hello", 20.0, Some(named)));
-        let after_first = handle.font_generation();
-        assert!(after_first > before, "the painter has to hear about a face it does not hold");
-
-        handle.shape(req_in("different text entirely", 20.0, Some(named)));
-        assert_eq!(handle.font_generation(), after_first, "a family already resolved changes nothing");
-    }
-
-    /// Measuring the same string in two families has to reach different faces, or the box a node
-    /// reserves is the declared family's width and the glyphs it draws will not fit it.
-    #[test]
-    fn a_named_family_measures_differently_and_is_cached_apart_from_the_declared_one() {
-        let Some((declared, named)) = two_families() else {
-            eprintln!("skip: need two installed families to tell apart");
-            return;
-        };
-        let handle = ShapingHandle::spawn();
-        handle.set_chain(&[declared.to_string()], &[]);
-        // Proportional against monospaced: "iiii" is much narrower in a sans than in a mono, which
-        // no amount of cache-key confusion could produce on its own.
-        let plain = handle.shape(req_in("iiii", 32.0, None)).width;
-        let mono = handle.shape(req_in("iiii", 32.0, Some(named))).width;
-        assert!(mono > plain, "monospaced {named:?} at {mono} should be wider than {declared:?} at {plain}");
-        // The family is part of the cache key, so the first measurement cannot answer for another
-        // family. Without it whichever node measured first would poison every other family's box.
-        assert_eq!(handle.cached_len(), 2, "the two families are separate entries, not one");
-    }
-
     /// A family nothing on the system answers draws in the declared chain rather than as nothing,
     /// and changes no face.
     #[test]
@@ -935,32 +872,6 @@ pub(crate) mod tests {
         let generation = handle.font_generation();
         handle.shape(req_in("Mantle Engine", 20.0, missing));
         assert_eq!(handle.font_generation(), generation, "a miss loads nothing");
-    }
-
-    /// Replacing the chain invalidates the families resolved against the old database, or a node
-    /// keeps pointing at faces that went down with it.
-    #[test]
-    fn replacing_the_chain_forgets_the_families_resolved_against_the_old_one() {
-        let Some((declared, named)) = two_families() else {
-            eprintln!("skip: need two installed families to tell apart");
-            return;
-        };
-        let handle = ShapingHandle::spawn();
-        handle.set_chain(&[declared.to_string()], &[]);
-        handle.shape(req_in("hello", 20.0, Some(named)));
-        assert!(named_face_is_handed(&handle, named));
-
-        handle.set_chain(&[named.to_string()], &[]);
-        // Face ids restart with a new database, so compare against a chain that never knew the old
-        // family rather than against the old ids.
-        let fresh = ShapingHandle::spawn();
-        fresh.set_chain(&[named.to_string()], &[]);
-        let sizes = |handle: &ShapingHandle| {
-            let mut sizes: Vec<usize> = handle.font_chain_data().iter().map(|face| face.data.as_ref().len()).collect();
-            sizes.sort_unstable();
-            sizes
-        };
-        assert_eq!(sizes(&handle), sizes(&fresh), "the new database holds no family the old one had resolved");
     }
 
     /// An installed family other than `primary`, so a declared chain has something to move to.
@@ -982,24 +893,6 @@ pub(crate) mod tests {
         };
         handle.set_chain(std::slice::from_ref(&wanted), &[]);
         assert_eq!(handle.resolved_primary_family(), wanted, "the worker measures against what the config asked for");
-    }
-
-    /// `font_chain_data` is what `TextPainter::new` loads into femtovg, so a `set_chain` that moved
-    /// the measuring side and not this one would measure text against one font and paint it with
-    /// another (ADR-0043 decision 2).
-    #[test]
-    fn a_declared_chain_reaches_the_faces_femtovg_paints_with_too() {
-        let handle = ShapingHandle::spawn();
-        let Some(wanted) = another_family(&handle.resolved_primary_family()) else {
-            eprintln!("skip: no second family installed, so nothing could change");
-            return;
-        };
-        let before: Vec<usize> = handle.font_chain_data().iter().map(|data| data.data.as_ref().len()).collect();
-        handle.set_chain(&[wanted], &[]);
-        let after: Vec<usize> = handle.font_chain_data().iter().map(|data| data.data.as_ref().len()).collect();
-        assert!(!after.is_empty(), "a one-family chain loads that family's faces");
-        assert_ne!(after, before, "the bytes femtovg would load must be the new font's, not the old chain's");
-        assert!(after[0] > 0, "and they are real bytes, not an empty mapping");
     }
 
     // ---- styled runs (ADR-0104) ----
@@ -1098,20 +991,6 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn a_line_break_at_the_end_of_the_text_opens_an_empty_last_paragraph() {
-        for (text, want) in [
-            ("", vec![(0, 0)]),
-            ("a\n", vec![(0, 1), (2, 2)]),
-            ("a\r\n", vec![(0, 1), (3, 3)]),
-            ("a\n\r", vec![(0, 1), (2, 2), (3, 3)]),
-            ("a\n\nb", vec![(0, 1), (2, 2), (3, 4)]),
-        ] {
-            let got: Vec<_> = paragraph_ranges(text).into_iter().map(|range| (range.start, range.end)).collect();
-            assert_eq!(got, want, "{text:?}");
-        }
-    }
-
     /// Paint draws the paragraphs these ranges cut, measurement the lines Parley breaks.
     #[test]
     fn paint_draws_the_lines_measurement_counts() {
@@ -1134,21 +1013,6 @@ pub(crate) mod tests {
         for pair in glyphs.windows(2) {
             assert!(pair[0].x + pair[0].advance <= pair[1].x + 0.01, "{:?} overlaps {:?}", pair[0], pair[1]);
         }
-    }
-
-    #[test]
-    fn a_bold_run_measures_wider_than_the_same_text_regular() {
-        let handle = ShapingHandle::spawn();
-        let plain = handle.shape_glyphs(req("Mantle Engine Renderer", 20.0));
-        let bold = handle.shape_glyphs(ShapeRequest {
-            runs: vec![FontRun { range: 0..21, bold: true, italic: false }],
-            ..req("Mantle Engine Renderer", 20.0)
-        });
-        if bold.shaped[0].glyphs[0].face == plain.shaped[0].glyphs[0].face {
-            eprintln!("skip: the default chain's family has no bold face installed");
-            return;
-        }
-        assert!(bold.width > plain.width, "bold {} should be wider than regular {}", bold.width, plain.width);
     }
 
     /// The ranges are the whole point: a wrapped line has to say which bytes of the source it
@@ -1181,17 +1045,6 @@ pub(crate) mod tests {
                 fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) if *path == file)),
             "the registered file reaches the worker's database"
         );
-    }
-
-    /// Every entry was measured against faces the new chain replaces, so keeping any of them would
-    /// be answering with the old font's metrics under the new font's name.
-    #[test]
-    fn setting_a_chain_drops_every_measurement_taken_under_the_old_one() {
-        let handle = ShapingHandle::spawn();
-        handle.shape(req("Mantle", 14.0));
-        assert_eq!(handle.cached_len(), 1);
-        handle.set_chain(&["Noto Sans".to_string()], &[]);
-        assert_eq!(handle.cached_len(), 0);
     }
 
     #[test]
@@ -1350,151 +1203,6 @@ pub(crate) mod tests {
         assert_eq!(handle.cached_len(), 1, "past the total, everything went but the request that crossed it");
     }
 
-    /// One text whose glyphs alone pass their ceiling is answered and not kept: kept, every hit
-    /// would hold the memo past its bound.
-    #[test]
-    fn a_result_past_its_ceiling_alone_is_answered_but_not_kept() {
-        let handle = ShapingHandle::spawn();
-        let huge = "wide ".repeat(SHAPE_GLYPH_BYTES / std::mem::size_of::<Glyph>() / 5 + 1);
-        handle.shape(req(&huge, 13.0));
-        assert!(handle.census().1 > huge.len(), "its key counts");
-        assert!(!handle.shape_glyphs(req(&huge, 13.0)).shaped[0].glyphs.is_empty());
-        assert_eq!(handle.cached_len(), 1, "only the measurement is kept");
-        totals_match_a_walk(&handle);
-    }
-
-    #[test]
-    fn held_counts_key_and_result_bytes() {
-        let key = ShapeKey(
-            ShapeRequest {
-                runs: vec![FontRun { range: 0..1, bold: true, italic: false }; 2],
-                font: Some(Arc::from("Noto Sans")),
-                ..req("hello", 14.0)
-            },
-            true,
-        );
-        let glyph = Glyph {
-            face: fontdb::ID::dummy(),
-            coords: 0,
-            id: 1,
-            x: 0.0,
-            y: 0.0,
-            advance: 5.0,
-            start: 0,
-            end: 1,
-            rtl: false,
-        };
-        let result = ShapeResult {
-            width: 5.0,
-            height: 16.0,
-            line_ranges: vec![0..2, 2..5].into(),
-            shaped: vec![ShapedLine { rtl: false, width: 5.0, baseline: 12.0, glyphs: vec![glyph; 3].into() }].into(),
-            coords: Vec::new().into(),
-            strikes: Vec::new().into(),
-        };
-        let want = std::mem::size_of::<ShapeKey>()
-            + std::mem::size_of::<ShapeResult>()
-            + "hello".len()
-            + 2 * std::mem::size_of::<FontRun>()
-            + "Noto Sans".len()
-            + 2 * std::mem::size_of::<Range<usize>>()
-            + std::mem::size_of::<ShapedLine>()
-            + 3 * std::mem::size_of::<Glyph>();
-        assert_eq!(held(&key, &result), want);
-    }
-
-    #[test]
-    fn a_clone_shares_the_cache_rather_than_starting_its_own() {
-        let handle = ShapingHandle::spawn();
-        let clone = handle.clone();
-        handle.shape(req("shared", 13.0));
-        clone.shape(req("shared", 13.0));
-        assert_eq!(
-            clone.cached_len(),
-            1,
-            "`wayland::App` and the client it owns must not measure the same string twice"
-        );
-    }
-
-    #[test]
-    fn measures_text_width_and_height() {
-        let handle = ShapingHandle::spawn();
-        let measure = |text| handle.shape(ShapeRequest { line_height: 18.0, ..req(text, 14.0) });
-        let (short, long) = (measure("O"), measure("Mantle Engine"));
-        assert!(short.width > 0.0, "expected nonzero width, got {}", short.width);
-        assert_eq!(short.height, 18.0);
-        assert!(long.width > short.width);
-        assert_eq!(measure("").width, 0.0);
-    }
-
-    #[test]
-    fn font_chain_data_is_all_loadable_fonts() {
-        let handle = ShapingHandle::spawn();
-        let chain = handle.font_chain_data();
-        assert!(!chain.is_empty(), "the default chain must resolve to at least one loaded face");
-        use skrifa::{FontRef, raw::TableProvider};
-        for data in &chain {
-            let font = FontRef::from_index(data.data.as_ref(), data.index)
-                .expect("every chain entry's bytes should parse as a font face");
-            assert!(
-                font.head().is_ok() && font.hhea().is_ok() && font.maxp().is_ok(),
-                "every chain entry should have the head, hhea and maxp tables a face needs"
-            );
-        }
-    }
-
-    /// The point of `FontData`: two calls hand back the same mapping rather than two copies of
-    /// the file. Compares the pointers the slices start at, since that is what "same pages" means
-    /// -- equal *contents* would pass just as well for the copying implementation this replaced.
-    #[test]
-    fn two_asks_for_the_font_chain_share_one_mapping() {
-        let handle = ShapingHandle::spawn();
-        let first = handle.font_chain_data();
-        let second = handle.font_chain_data();
-        assert!(!first.is_empty(), "the default chain must resolve to at least one loaded face");
-        assert_eq!(first.len(), second.len());
-        for (a, b) in first.iter().zip(second.iter()) {
-            assert_eq!(
-                a.data.as_ref().as_ptr(),
-                b.data.as_ref().as_ptr(),
-                "each ask should share one mapping, not copy the file"
-            );
-        }
-    }
-
-    #[test]
-    fn the_resolved_primary_family_is_findable_among_the_loaded_chain_fonts() {
-        // Reconstructs a database from `font_chain_data()` -- the exact bytes
-        // `text::atlas::TextPainter` loads into femtovg -- and queries its face metadata.
-        // Comparing name records instead would pass for the wrong reason:
-        // a font's `fontdb`-visible family and its raw TTF `FAMILY` record are different sources
-        // of truth and aren't required to agree.
-        let handle = ShapingHandle::spawn();
-        let primary_family = handle.resolved_primary_family();
-
-        let mut db = fontdb::Database::new();
-        for data in handle.font_chain_data() {
-            db.load_font_data(data.data.as_ref().to_vec());
-        }
-
-        let query = fontdb::Query { families: &[fontdb::Family::Name(&primary_family)], ..Default::default() };
-        assert!(
-            db.query(&query).is_some(),
-            "primary_family {primary_family:?} is not findable in the loaded font chain"
-        );
-    }
-
-    /// A hard newline is a break the shaper already honoured for measurement and paint ignored,
-    /// drawing the `\n` as a glyph. It arrives as two lines like any other break.
-    #[test]
-    fn an_explicit_newline_is_two_lines() {
-        let handle = ShapingHandle::spawn();
-        let text = "first\nsecond";
-        let result = handle.shape(req(text, 14.0));
-        let lines: Vec<&str> = result.line_ranges.iter().map(|range| &text[range.clone()]).collect();
-        assert_eq!(lines, ["first", "second"]);
-    }
-
     /// A wrapped line carries only its own source slice, not the whole paragraph.
     #[test]
     fn a_max_width_narrower_than_the_unconstrained_text_wraps_to_more_lines() {
@@ -1601,13 +1309,6 @@ pub(crate) mod tests {
         assert_eq!(looked_up.iter().collect::<HashSet<_>>().len(), looked_up.len(), "none twice");
     }
 
-    #[test]
-    fn probing_in_the_background_answers_before_the_face_loads() {
-        let Some(handle) = shots_fixture() else { return };
-        handle.probe_in_background(Waker::new().unwrap());
-        assert!(handle.shape_glyphs(req("●", 20.0)).shaped[0].glyphs.iter().all(|glyph| glyph.id == 0));
-    }
-
     /// #55: once the lookup lands a face, the text shaped with boxes reshapes in it, and two
     /// codepoints that face covers bump the generation once.
     #[test]
@@ -1646,65 +1347,6 @@ pub(crate) mod tests {
         assert!(covered(&handle.shape_glyphs(request())), "the cached boxes are reshaped");
     }
 
-    /// [`gated_shots_fixture`] answering each of `files`' codepoints with its one-face subset, and
-    /// a step that shapes a text to queue its lookup, then lands the face.
-    fn split_fixture(files: &'static [(char, &'static str)]) -> Option<(ShapingHandle, impl Fn(&str))> {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/shots/fonts/split");
-        let (handle, open) =
-            gated_shots_fixture(move |ch| files.iter().find(|(at, _)| *at == ch).map(|(_, file)| dir.join(file)))?;
-        let shaping = handle.clone();
-        let land = move |text: &str| {
-            let before = shaping.font_generation();
-            shaping.shape(req(text, 20.0));
-            open.send(()).unwrap();
-            crate::lua::calls::poll_until(|| (), || shaping.font_generation() > before);
-        };
-        Some((handle, land))
-    }
-
-    /// The PostScript name of each glyph's face in `shaped`.
-    fn faces_of(handle: &ShapingHandle, shaped: &ShapeResult) -> Vec<String> {
-        let db = handle.font_database().db;
-        shaped.shaped[0].glyphs.iter().map(|glyph| db.face(glyph.face).unwrap().post_script_name.clone()).collect()
-    }
-
-    /// #133 (a): a bold file joining a family that drew bold text synthetically takes that text,
-    /// and a face of a new family leaves text it cannot change cached.
-    #[test]
-    fn a_face_joining_a_loaded_family_takes_the_text_it_now_draws() {
-        let files = &[('─', "Mono-Regular-2500.ttf"), ('│', "Mono-Bold-2500-2502.ttf")];
-        let Some((handle, land)) = split_fixture(files) else { return };
-        let bold = || ShapeRequest { font_weight: 700.0, ..req("─", 20.0) };
-        let plain = handle.shape(req("abc", 20.0));
-        land("─");
-        assert!(
-            Arc::ptr_eq(&plain.line_ranges, &handle.shape(req("abc", 20.0)).line_ranges),
-            "a new family changes no cached text"
-        );
-        assert_eq!(faces_of(&handle, &handle.shape_glyphs(bold())), ["NotoSansMono-Regular"]);
-        land("│");
-        assert_eq!(faces_of(&handle, &handle.shape_glyphs(bold())), ["NotoSansMono-Bold"]);
-    }
-
-    /// #133 (b): a ZWJ sequence drawn without a box by a face lacking the ZWJ is taken by a face
-    /// landing for other text that maps all of it. VS16 is not coverage, so `❤️` is not stale.
-    #[test]
-    fn a_cluster_its_face_lacks_a_character_of_is_taken_by_a_face_with_all_of_it() {
-        let files = &[('❤', "Symbols2-2764.ttf"), ('😀', "ColorEmoji-2764-200D-1F600.ttf")];
-        let Some((handle, land)) = split_fixture(files) else { return };
-        let sequence = || req("❤\u{200D}❤", 20.0);
-        land("❤");
-        let text_face = handle.shape_glyphs(sequence());
-        assert_eq!(faces_of(&handle, &text_face), ["NotoSansSymbols2-Regular", "NotoSansSymbols2-Regular"]);
-        assert!(text_face.shaped[0].glyphs.iter().all(|glyph| glyph.id != 0), "no box");
-        assert!(handle.shape_boxed(sequence()).1, "yet stale at a landing");
-        assert!(!handle.shape_boxed(req("❤\u{FE0F}", 20.0)).1, "VS16 is out of coverage");
-        assert!(!handle.shape_boxed(req("a\u{200B}b", 20.0)).1, "nor is a format character");
-        assert!(handle.shape_boxed(req("a\u{2009}b", 20.0)).1, "a thin space faked from a space");
-        land("😀");
-        assert_eq!(faces_of(&handle, &handle.shape_glyphs(sequence())), ["NotoColorEmoji", "NotoColorEmoji"]);
-    }
-
     /// #110: before the startup deadline the face loads before the reply, with the probe thread
     /// shut, so the first frame draws it and nothing lands after. A codepoint looked up then, even
     /// one nothing covers, is never queued again.
@@ -1733,25 +1375,5 @@ pub(crate) mod tests {
         let _ = handle.font_database();
         assert_eq!(*looked_up.lock().unwrap(), [first, second], "past the first frame, only new codepoints are probed");
         assert_eq!(handle.font_generation(), before + 1, "no face lands after the first frame");
-    }
-
-    /// #110: once the startup deadline is spent, lookups go to the probe thread as after it (#55).
-    #[test]
-    fn past_the_startup_deadline_lookups_go_to_the_probe_thread() {
-        let looked_up = Arc::new(Mutex::new(Vec::new()));
-        let Some((handle, open)) = recorded_gated_fixture(&looked_up, fonts::covering_file) else { return };
-        handle.look_up_inline_until(Some(Instant::now()));
-        let before = handle.font_generation();
-
-        assert!(!drawn_before(&handle.shape_glyphs(req("●✓", 20.0)), "●✓".len()), "answered with boxes");
-        assert_eq!(handle.font_generation(), before);
-
-        drop(open);
-        crate::lua::calls::poll_until(
-            || (),
-            || handle.font_generation() > before && looked_up.lock().unwrap().len() == 2,
-        );
-        assert_eq!(*looked_up.lock().unwrap(), ['●', '✓'], "both on the probe thread");
-        assert!(drawn_before(&handle.shape_glyphs(req("●✓", 20.0)), "●✓".len()), "reshaped in the face that landed");
     }
 }

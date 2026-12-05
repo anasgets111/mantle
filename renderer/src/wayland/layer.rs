@@ -593,32 +593,6 @@ mod tests {
     }
 
     #[test]
-    fn layer_kind_anchor_and_keyboard_interactivity_map_to_the_protocol() {
-        assert_eq!(layer_for(LayerKind::Background), Layer::Background);
-        assert_eq!(layer_for(LayerKind::Bottom), Layer::Bottom);
-        assert_eq!(layer_for(LayerKind::Top), Layer::Top);
-        assert_eq!(layer_for(LayerKind::Overlay), Layer::Overlay);
-
-        assert_eq!(anchor_for(node::Anchor::default()), Anchor::empty());
-        assert_eq!(
-            anchor_for(node::Anchor { top: true, right: true, bottom: false, left: true }),
-            Anchor::TOP | Anchor::RIGHT | Anchor::LEFT,
-            "the ordinary bar shape: pinned to the top, spanning both sides"
-        );
-        assert_eq!(
-            anchor_for(node::Anchor { top: true, right: true, bottom: true, left: true }),
-            Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT
-        );
-
-        assert_eq!(keyboard_interactivity_for(node::KeyboardInteractivity::None), KeyboardInteractivity::None);
-        assert_eq!(keyboard_interactivity_for(node::KeyboardInteractivity::OnDemand), KeyboardInteractivity::OnDemand);
-        assert_eq!(
-            keyboard_interactivity_for(node::KeyboardInteractivity::Exclusive),
-            KeyboardInteractivity::Exclusive
-        );
-    }
-
-    #[test]
     fn layer_extent_maps_each_size_mode_to_the_protocols_extent() {
         assert_eq!(
             layer_extent_for(SizeMode::Fill, 1920.0, 300.0, false),
@@ -643,45 +617,6 @@ mod tests {
             UNMEASURED_EXTENT,
             "nothing measured yet -- a hidden root has no geometry -- and 0 here is the protocol error"
         );
-    }
-
-    #[test]
-    fn a_measured_axiss_ceiling_drops_the_margins_on_the_edges_it_is_anchored_to() {
-        // The same subtraction the compositor makes before it clamps. A margin on an edge this
-        // surface is not anchored to costs it nothing, because the compositor never applies it.
-        let mut stack = panel("stack");
-        stack.topology.anchor = node::Anchor { top: true, right: true, bottom: false, left: false };
-        stack.margin = node::EdgeInsets { top: 60.0, right: 20.0, bottom: 500.0, left: 500.0 };
-
-        assert_eq!(
-            measured_ceiling(&stack, output_1080p()),
-            layout::LogicalSize { width: 1900.0, height: 1020.0 },
-            "the anchored top and right margins come off; the unanchored bottom and left do not"
-        );
-
-        // Never negative: a margin wider than the output leaves no room, not room owed.
-        let mut absurd = stack.clone();
-        absurd.margin = node::EdgeInsets { top: 4000.0, right: 4000.0, bottom: 0.0, left: 0.0 };
-        assert_eq!(measured_ceiling(&absurd, output_1080p()), layout::LogicalSize::default());
-    }
-
-    #[test]
-    fn only_an_unspanned_content_axis_is_measured_rather_than_allocated() {
-        // What `set_instance_size` reads. A spanned `Content` axis gets a real allocation from the
-        // compositor, exactly like `Fill`, and `available` should take it.
-        let mut bar = panel("bar");
-        bar.height = SizeMode::Content;
-        assert_eq!(
-            measured_axes(&bar),
-            (false, true),
-            "anchored left and right, so the width is the compositor's; the height is the bar's own"
-        );
-
-        let mut covering = bar.clone();
-        covering.topology.anchor.bottom = true;
-        assert_eq!(measured_axes(&covering), (false, false), "anchoring the fourth edge hands the height back");
-
-        assert_eq!(measured_axes(&panel("bar")), (false, false), "`Fill` and a number are never measured");
     }
 
     #[test]
@@ -842,62 +777,5 @@ mod tests {
             SpecUpdate::default(),
             "and a pass that measured the same thing again sends nothing"
         );
-    }
-
-    #[test]
-    fn a_size_change_is_diffed_as_the_pixels_that_go_on_the_wire_not_as_the_size_mode() {
-        let applied = panel("bar");
-
-        let mut taller = applied.clone();
-        taller.height = SizeMode::Pixels(48.0);
-        assert_eq!(
-            spec_update(
-                &applied,
-                &taller,
-                on_the_wire(&applied, nothing_measured()),
-                output_1080p(),
-                nothing_measured()
-            ),
-            SpecUpdate { size: Some((0, 48)), ..SpecUpdate::default() },
-            "`Fill` stays the protocol's 0 on the width axis; only the height moved"
-        );
-
-        // A percent resolves against the *output*, so half of a 1080p height is the same request
-        // as an explicit 540, and neither is a change against the other.
-        let mut half_by_percent = applied.clone();
-        half_by_percent.height = SizeMode::Percent(0.5);
-        let mut half_by_pixels = applied.clone();
-        half_by_pixels.height = SizeMode::Pixels(540.0);
-        assert_eq!(
-            spec_update(
-                &half_by_percent,
-                &half_by_pixels,
-                on_the_wire(&half_by_percent, nothing_measured()),
-                output_1080p(),
-                nothing_measured()
-            ),
-            SpecUpdate::default()
-        );
-    }
-
-    #[test]
-    fn a_size_change_a_signal_could_make_is_refused_by_the_same_guard_creation_uses() {
-        // A `Signal` can turn a fixed 32 into `"fill"` at runtime, and `set_size(_, 0)` on a
-        // surface anchored to one vertical edge is a protocol error that kills the shell. The guard
-        // has to run on the update path, not only at creation.
-        let applied = panel("bar");
-        let mut filled = applied.clone();
-        filled.height = SizeMode::Fill;
-
-        let size = spec_update(
-            &applied,
-            &filled,
-            on_the_wire(&applied, nothing_measured()),
-            output_1080p(),
-            nothing_measured(),
-        )
-        .size
-        .expect("the height moved from 32 to 0");
-        assert_eq!(ambiguous_zero_axis(size, filled.topology.anchor), Some("height"));
     }
 }

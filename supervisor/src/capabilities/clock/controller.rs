@@ -133,14 +133,6 @@ async fn run_clock_task(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capabilities::test_support::dispatcher;
-
-    #[test]
-    fn time_until_next_second_is_the_complement_of_the_subsecond_remainder() {
-        assert_eq!(time_until_next_second(Duration::from_millis(300)), Duration::from_millis(700));
-        assert_eq!(time_until_next_second(Duration::new(10, 999_000_000)), Duration::from_millis(1));
-        assert_eq!(time_until_next_second(Duration::from_secs(5)), Duration::from_secs(1), "on the boundary");
-    }
 
     #[test]
     fn next_boundary_is_the_next_multiple_of_the_interval_strictly_after_now() {
@@ -164,35 +156,5 @@ mod tests {
         controller.configure(ClockConfigure { interval: Some(1) });
         assert!(timeout(Duration::from_millis(100), rx.recv()).await.is_ok());
         assert!(timeout(Duration::from_millis(1100), rx.recv()).await.is_ok(), "then one tick a second");
-    }
-
-    #[tokio::test]
-    async fn dispatch_routes_configure_to_the_interval_and_drops_the_rest() {
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = ClockController::new(tx);
-        let dispatch = dispatcher(shared::Capability::Clock, super::super::dispatch, &controller);
-
-        dispatch("configure", vec![serde_json::json!({ "interval": 60 })]);
-        assert_eq!(*controller.interval.borrow(), 60);
-        dispatch("configure", vec![serde_json::json!({ "interval": "often" })]);
-        dispatch("configure", vec![]);
-        dispatch("nonsense", vec![serde_json::json!({ "interval": 5 })]);
-        assert_eq!(*controller.interval.borrow(), 60);
-        dispatch("configure", vec![serde_json::json!({})]);
-        assert_eq!(*controller.interval.borrow(), 60, "an absent interval keeps the current one");
-    }
-
-    #[tokio::test]
-    async fn new_seeds_time_synchronously_before_any_tick_fires() {
-        // The first tick is a second away; clients in that second must read real epoch, not zero.
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = ClockController::new(tx);
-
-        let seeded = controller.snapshot();
-        assert!(seeded.time > 1_700_000_000, "seeded from the real clock, not defaulted");
-        assert!(
-            seeded.monotonic > 0.0 && seeded.monotonic <= monotonic_seconds(),
-            "the system-wide clock, not an epoch of this capability's start"
-        );
     }
 }

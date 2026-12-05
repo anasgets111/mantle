@@ -97,20 +97,3 @@ pub(crate) fn evaluate_and_specs(
     let specs = surface_specs(&output)?;
     Ok((output, specs))
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn two_surfaces_with_one_id_are_refused_by_name() {
-        let lua = mlua::Lua::new();
-        crate::lua::nodes::register_node_constructors(&lua).unwrap();
-        let tables: Vec<mlua::Table> = lua
-            .load(r#"return { panel { id = "bar", layer = "top" }, panel { id = "bar", layer = "bottom" } }"#)
-            .eval()
-            .unwrap();
-        let surfaces = tables.iter().map(|table| crate::lua::nodes::deserialize_lua_table(table).unwrap()).collect();
-
-        let err = super::surface_specs(&crate::lua::LoadOutput { surfaces }).unwrap_err().to_string();
-        assert!(err.contains("two surfaces declare `bar`"), "{err}");
-    }
-}

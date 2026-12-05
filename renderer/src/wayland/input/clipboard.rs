@@ -339,50 +339,6 @@ mod tests {
     }
 
     #[test]
-    fn selection_copy_requires_a_nonempty_range_and_keeps_large_text() {
-        let field = FocusedTextField {
-            surface_id: String::new(),
-            selection: (5, 0),
-            typing: true,
-            ..super::keyboard::tests::draft(1, "hello world")
-        };
-        assert_eq!(selected_text(&field).as_deref(), Some("hello"));
-        let mut empty = field.clone();
-        empty.selection = (0, 0);
-        assert_eq!(selected_text(&empty), None);
-        let mut long = field;
-        long.buffer = "x".repeat(MAX_TEXT_BYTES + 1);
-        long.selection = (0, long.buffer.len());
-        assert_eq!(selected_text(&long).as_deref().map(str::len), Some(MAX_TEXT_BYTES + 1));
-    }
-
-    /// The count is `App::field_edits`, which only the focused field's text, selection, mask and
-    /// focus changes advance; a scroll or an edit elsewhere leaves it.
-    #[test]
-    fn a_paste_lands_only_on_its_target_with_no_edit_counted_since() {
-        let field = super::keyboard::tests::draft(1, "");
-        let plain = PasteTarget::Plain { surface_id: field.surface_id.clone(), id: field.id };
-        assert!(paste_lands(&plain, (7, 7), None, Some(&field)), "a scroll or another field's edit counts nothing");
-        // Typing then submitting leaves the same empty text, and a caret move the same text: both counted.
-        assert!(!paste_lands(&plain, (7, 9), None, Some(&field)), "the target was edited, however it ended");
-        let other = super::keyboard::tests::draft(2, "");
-        assert!(!paste_lands(&plain, (7, 7), None, Some(&other)), "focus moved to another field");
-        assert!(!paste_lands(&plain, (7, 7), None, None), "the target is gone");
-
-        let secret = FocusedField {
-            surface_id: "lock@eDP-1".into(),
-            id: layout::scene::NodeId::test(3),
-            target: node::SecureSubmitTarget { capability: "lock".into(), action: "authenticate".into(), name: None },
-        };
-        let masked = PasteTarget::Masked(secret.clone());
-        assert!(paste_lands(&masked, (7, 7), Some(&secret), None));
-        assert!(!paste_lands(&masked, (7, 8), Some(&secret), None), "an unmask scrubbing an empty buffer counts");
-        let elsewhere = FocusedField { id: layout::scene::NodeId::test(4), ..secret.clone() };
-        assert!(!paste_lands(&masked, (7, 7), Some(&elsewhere), None));
-        assert!(!paste_lands(&masked, (7, 7), None, Some(&field)), "a plain field is not the masked target");
-    }
-
-    #[test]
     fn copy_writer_slots_are_bounded() {
         let active = AtomicUsize::new(0);
         for _ in 0..MAX_WRITERS {

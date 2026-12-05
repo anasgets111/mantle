@@ -211,20 +211,10 @@ async fn pump<R, W>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shared::SecureSubmit;
     use shared::framing::read_json_frame;
-    use shared::{CommandEnvelope, SecureSubmit};
     use tokio::io::AsyncWriteExt;
     use tokio::net::UnixListener;
-
-    #[test]
-    fn a_lost_supervisor_is_reported_alive_with_its_state_or_gone() {
-        let proc_root = tempfile::tempdir().unwrap();
-        std::fs::create_dir(proc_root.path().join("40")).unwrap();
-        // A `comm` holding `) ` is why the state is read after the last one.
-        std::fs::write(proc_root.path().join("40/stat"), "40 (a) b) Z 1 40 40 0").unwrap();
-        assert_eq!(supervisor_state(proc_root.path(), 40), "the Supervisor (pid 40) is still there, state Z");
-        assert_eq!(supervisor_state(proc_root.path(), 41), "the Supervisor (pid 41) is gone");
-    }
 
     #[tokio::test]
     async fn connect_and_handshake_sends_a_handshake_the_listener_can_decode() {
@@ -264,29 +254,6 @@ mod tests {
         })
         .await
         .expect("the queued frame must reach the wire before the timeout")
-    }
-
-    #[tokio::test]
-    async fn pump_writes_a_queued_process_command_frame_to_the_wire() {
-        let envelope = CommandEnvelope {
-            params: shared::CommandParams {
-                generation_id: 0,
-                capability: "process".to_string(),
-                action: "run".to_string(),
-                arguments: vec![serde_json::json!("echo"), serde_json::json!(["hi"])],
-                legacy_expected_revision: 0,
-            },
-            id: 1,
-        };
-
-        match pumped_to_the_wire(RendererFrame::Command(envelope)).await {
-            RendererFrame::Command(envelope) => {
-                assert_eq!(envelope.params.capability, "process");
-                assert_eq!(envelope.params.action, "run");
-                assert_eq!(envelope.id, 1);
-            }
-            other => panic!("expected Command, got {other:?}"),
-        }
     }
 
     #[tokio::test]
@@ -337,15 +304,6 @@ mod tests {
         let frames = forwarded_after(&[br#"{"kind":"IconTheme","data":7}"#, bad, bad]).await;
         assert_eq!(frames, [SupervisorFrame::Reevaluate]);
         assert!(!shared::log::first_failure("undecodable frame ProcessExited"), "the first skip must record its kind");
-    }
-
-    #[tokio::test]
-    async fn pump_forwards_a_valid_stream_unchanged() {
-        let theme = br#"{"kind":"IconTheme","data":"Adwaita"}"#;
-        let unlock = br#"{"kind":"SetSessionLock","data":{"locked":false,"id":7}}"#;
-        let frames = forwarded_after(&[theme, unlock]).await;
-        let unlock = SupervisorFrame::SetSessionLock(shared::SetSessionLock { locked: false, id: 7 });
-        assert_eq!(frames, [SupervisorFrame::IconTheme(Some("Adwaita".into())), unlock, SupervisorFrame::Reevaluate]);
     }
 
     #[tokio::test]

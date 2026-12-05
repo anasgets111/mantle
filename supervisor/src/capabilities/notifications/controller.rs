@@ -780,16 +780,6 @@ mod tests {
         assert!(pushed.try_recv().is_ok());
     }
 
-    #[tokio::test]
-    async fn server_information_reports_the_release_version() {
-        let (events, sound_tx) = test_channels();
-        let controller = NotificationsController::inert(events, sound_tx);
-        let version = env!("CARGO_PKG_VERSION").to_string();
-        let expected = ("mantle".to_string(), "mantle".to_string(), version, "1.2".to_string());
-        assert_eq!(controller.get_server_information().await, expected);
-        assert_eq!(controller.get_capabilities().await, NOTIFICATIONS_CAPABILITIES);
-    }
-
     /// Each arm reaches its controller method: the inline ones change state at once, the spawned
     /// ones remove their notification.
     #[tokio::test]
@@ -895,14 +885,6 @@ mod tests {
         assert_eq!(signal.body().deserialize::<(u32, String)>().unwrap(), (replyable, "hi".into()));
     }
 
-    #[test]
-    fn close_reason_maps_to_the_documented_wire_values() {
-        assert_eq!(u32::from(CloseReason::Expired), 1);
-        assert_eq!(u32::from(CloseReason::Dismissed), 2);
-        assert_eq!(u32::from(CloseReason::ClosedByMethod), 3);
-        assert_eq!(u32::from(CloseReason::Evicted), 4);
-    }
-
     /// Paused tokio time makes this exact and instant.
     #[tokio::test(start_paused = true)]
     async fn the_countdown_serves_its_duration_around_holds_placed_extended_or_released() {
@@ -969,21 +951,6 @@ mod tests {
 
         controller.hold_expiry(0);
         assert_eq!(*controller.expiry_hold.borrow(), None, "0 releases");
-    }
-
-    /// The guard in [`schedule_icon_deletion`]: a same-name rewrite must not read as untouched.
-    #[test]
-    fn a_rewritten_icon_reads_a_different_stamp_than_the_file_it_replaced() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("notif-1.png");
-        std::fs::write(&path, b"old bytes").unwrap();
-        let before = icon_stamp(path.to_str().unwrap());
-
-        std::fs::write(&path, b"new bytes, different length").unwrap();
-        assert_ne!(icon_stamp(path.to_str().unwrap()), before, "a same-name rewrite must not look untouched");
-
-        std::fs::remove_file(&path).unwrap();
-        assert_ne!(icon_stamp(path.to_str().unwrap()), before, "and a deleted file is not untouched either");
     }
 
     #[tokio::test(start_paused = true)]

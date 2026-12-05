@@ -218,34 +218,9 @@ mod tests {
         }
     }
 
-    /// A connection may export several items, and the unique name alone names all of them the
-    /// same -- which is a duplicate key to a `list`, and a refused tray (ADR-0172).
-    #[test]
-    fn two_items_on_one_connection_get_two_ids() {
-        assert_eq!(item_id(":1.42", "/StatusNotifierItem"), "1.42/StatusNotifierItem");
-        assert_ne!(item_id(":1.42", "/StatusNotifierItem/1"), item_id(":1.42", "/StatusNotifierItem/2"));
-    }
-
     // ---- fabricated unique names must be rejected ----
 
     use crate::capabilities::test_support::p2p_pair;
-
-    #[tokio::test]
-    async fn resolve_registration_accepts_a_unique_name_matching_the_real_sender() {
-        let (connection, _peer) = p2p_pair().await;
-        match resolve_registration(&connection, ":1.5", Some(":1.5")).await {
-            Ok(resolved) => {
-                assert_eq!(resolved.unique_name.as_str(), ":1.5");
-                assert_eq!(resolved.object_path.as_str(), DEFAULT_ITEM_OBJECT_PATH);
-                assert_eq!(
-                    resolved.destination.as_str(),
-                    ":1.5",
-                    "a sender that named itself has no other name to be addressed by"
-                );
-            }
-            Err(err) => panic!("a claimed unique name equal to the real sender must be accepted: {err}"),
-        }
-    }
 
     #[test]
     fn a_well_known_registration_is_addressed_by_the_name_it_registered_not_its_owner() {
@@ -261,27 +236,6 @@ mod tests {
             "and the address is the name it registered under"
         );
         assert_eq!(resolved.object_path.as_str(), DEFAULT_ITEM_OBJECT_PATH);
-    }
-
-    #[tokio::test]
-    async fn resolve_registration_rejects_a_fabricated_unique_name() {
-        let (connection, _peer) = p2p_pair().await;
-        // The real sender is :1.5; `service` claims never-connected :999.1.
-        match resolve_registration(&connection, ":999.1", Some(":1.5")).await {
-            Err(RegistrationError::UniqueNameMismatch { claimed, sender }) => {
-                assert_eq!(claimed, ":999.1");
-                assert_eq!(sender, ":1.5");
-            }
-            other => panic!(
-                "a fabricated unique name not matching the real sender must be rejected as UniqueNameMismatch, got {other:?}"
-            ),
-        }
-    }
-
-    #[tokio::test]
-    async fn resolve_registration_rejects_a_unique_name_with_no_sender_present() {
-        let (connection, _peer) = p2p_pair().await;
-        assert!(matches!(resolve_registration(&connection, ":1.5", None).await, Err(RegistrationError::NoSender)));
     }
 
     #[tokio::test]

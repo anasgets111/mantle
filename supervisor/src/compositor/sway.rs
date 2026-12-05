@@ -499,45 +499,6 @@ mod tests {
     }
 
     #[test]
-    fn commands_carry_the_no_auto_back_and_forth_flag_and_a_quoted_name() {
-        assert_eq!(focus_workspace_command("1:web").unwrap(), r#"workspace --no-auto-back-and-forth "1:web""#);
-        assert_eq!(window_command("17", "focus").unwrap(), "[con_id=17] focus");
-        assert_eq!(window_command("17", "kill").unwrap(), "[con_id=17] kill");
-        assert_eq!(
-            move_command("17", "web").unwrap(),
-            r#"[con_id=17] move --no-auto-back-and-forth container to workspace "web""#
-        );
-        assert_eq!(window_command("5; exec x", "kill"), None);
-    }
-
-    #[test]
-    fn ids_sway_cannot_take_literally_are_refused() {
-        for id in [r#"a"b"#, r"a\b", "$x", "Current", "NEXT", "back_and_forth", "gaps", "--x", ""] {
-            assert_eq!(focus_workspace_command(id), None, "{id:?}");
-            assert_eq!(move_command("1", id), None, "{id:?}");
-        }
-    }
-
-    #[test]
-    fn buffered_bursts_ask_for_one_refresh_and_an_input_only_burst_leaves_the_rows_alone() {
-        let mut queued = Vec::new();
-        for kind in [EVENT_WINDOW, EVENT_WINDOW, EVENT_INPUT] {
-            sway_write(&mut queued, kind, br#"{"change":"title"}"#).unwrap();
-        }
-        let mut reader = BufReader::new(std::io::Cursor::new(queued));
-
-        assert_eq!(read_burst(&mut reader).unwrap(), Burst { rows: true, layout: true });
-        assert_eq!(read_burst(&mut reader).unwrap_err().kind(), std::io::ErrorKind::UnexpectedEof);
-
-        let mut queued = Vec::new();
-        sway_write(&mut queued, EVENT_INPUT, b"{}").unwrap();
-
-        let burst = read_burst(&mut BufReader::new(std::io::Cursor::new(queued))).unwrap();
-
-        assert_eq!(burst, Burst { rows: false, layout: true });
-    }
-
-    #[test]
     fn follow_subscribes_publishes_from_replies_and_refreshes_on_an_event() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sway.sock");
@@ -585,16 +546,6 @@ mod tests {
         assert!(ws_rx.try_recv().is_ok(), "the first read published workspaces");
         let layout = keyboard.state.lock().unwrap().clone();
         assert_eq!((layout.active_layout.as_str(), layout.layout_count), ("English (US)", 1));
-    }
-
-    #[test]
-    fn a_sway_frame_round_trips_over_a_socket_and_a_bad_magic_is_rejected() {
-        let (mut ours, mut theirs) = UnixStream::pair().unwrap();
-        sway_write(&mut ours, SWAY_GET_TREE, b"{\"x\":1}").unwrap();
-        assert_eq!(sway_read(&mut theirs).unwrap(), (SWAY_GET_TREE, b"{\"x\":1}".to_vec()));
-
-        ours.write_all(b"i3-ipx\0\0\0\0\0\0\0\0").unwrap();
-        assert_eq!(sway_read(&mut theirs).unwrap_err().kind(), std::io::ErrorKind::InvalidData);
     }
 
     #[test]

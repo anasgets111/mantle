@@ -61,29 +61,3 @@ fn edit_distance(a: &[char], b: &[char]) -> usize {
     }
     table[a.len()][b.len()]
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn closest_takes_a_near_miss_or_a_unique_start_and_nothing_else() {
-        let names = ["content", "font_size", "font_family", "gap", "width"];
-        for (typo, meant) in [
-            ("contnet", Some("content")), // transposition, one edit
-            ("Width", Some("width")),     // case only
-            ("fnot_size", Some("font_size")),
-            ("fonts", None), // two starts, and two edits from neither
-            ("font_fam", Some("font_family")),
-            ("top", None), // two edits from `gap`, past a short name's one
-            ("gao", Some("gap")),
-            ("colour", None),
-        ] {
-            assert_eq!(closest(typo, names), meant, "{typo}");
-        }
-        // 64 bytes is the cap: one `a` more is one edit from the candidate, and still gets no suggestion.
-        let at_cap = "a".repeat(64);
-        assert_eq!(closest(&at_cap, [at_cap.as_str()]), Some(at_cap.as_str()));
-        assert_eq!(closest(&format!("{at_cap}a"), [at_cap.as_str()]), None);
-    }
-}

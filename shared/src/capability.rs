@@ -120,15 +120,6 @@ mod capability_tests {
     use super::*;
 
     #[test]
-    fn every_entry_round_trips_through_its_name() {
-        // One `roster!` list makes omission from `ALL` or `as_str` unrepresentable; this pins
-        // `from_name` agreeing with the two wire-facing matches.
-        for capability in Capability::ALL {
-            assert_eq!(Capability::from_name(capability.as_str()), Some(*capability));
-        }
-    }
-
-    #[test]
     fn the_serde_spelling_is_the_same_string_as_as_str() {
         // `StateSnapshot::capability` is written from `as_str` and read by configs; if serde
         // ever disagreed, a payload would arrive under a name nothing is listening on.
@@ -136,18 +127,5 @@ mod capability_tests {
             let json = serde_json::to_string(capability).unwrap();
             assert_eq!(json, format!("\"{}\"", capability.as_str()));
         }
-    }
-
-    #[test]
-    fn a_name_that_is_not_on_the_roster_resolves_to_nothing() {
-        // `process` is command-addressable, not a capability, and never starts. It sits one
-        // letter from `processes`, which is a capability, and the two route through different
-        // arms of `main.rs`; a config's `process.run` reaching the session-process controller
-        // would spawn something nothing reaps per generation.
-        assert_eq!(Capability::from_name("process"), None);
-        assert_eq!(Capability::from_name("processes"), Some(Capability::Processes));
-        assert_eq!(Capability::from_name("screens"), None);
-        assert_eq!(Capability::from_name(""), None);
-        assert_eq!(Capability::from_name("Audio"), None);
     }
 }

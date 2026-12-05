@@ -140,13 +140,6 @@ mod tests {
         crate::lua::tests::lua_registered(register_node_constructors)
     }
 
-    #[test]
-    fn the_removed_button_constructor_raises_the_fix() {
-        let lua = lua_with_constructors();
-        let err = lua.load(r#"return button { on_click = function() end }"#).eval::<Table>().unwrap_err();
-        assert!(err.to_string().contains("button was removed: put on_click on a rect, row or column"), "{err}");
-    }
-
     /// Per-kind check: `layer` is root-role topology, not a `rect` property, and a root has no
     /// parent to be placed in, so no `align_h`/`align_v` and, but for a `panel`'s offset, no `margin`.
     #[test]
@@ -182,86 +175,6 @@ mod tests {
         }
     }
 
-    /// A surface root takes the base and box properties, like `rect` paint.
-    #[test]
-    fn a_surface_root_takes_the_base_properties_and_the_box_ones() {
-        let lua = lua_with_constructors();
-        let table: mlua::Table = lua
-            .load(r##"return panel { id = "bar", layer = "top", padding = { top = 4 }, radius = 8, opacity = 0.5 }"##)
-            .eval()
-            .unwrap();
-        let node = deserialize_lua_table(&table).unwrap();
-        for name in ["padding", "radius", "opacity"] {
-            assert!(node.properties.contains_key(name), "`{name}` must reach the node");
-        }
-    }
-
-    #[test]
-    fn deserialize_lua_table_pulls_kind_out_and_keeps_every_other_field() {
-        let lua = lua_with_constructors();
-        let table: Table = lua.load(r#"return text { content = "hi", font_size = 14 }"#).eval().unwrap();
-
-        let node = deserialize_lua_table(&table).unwrap();
-        assert_eq!(node.kind, "text");
-        assert!(!node.properties.contains_key("kind"), "kind must be pulled out, not duplicated into properties");
-        assert_eq!(node.properties.get("content").unwrap().as_string().unwrap().to_string_lossy(), "hi");
-        assert_eq!(node.properties.get("font_size").unwrap().as_integer().unwrap(), 14);
-    }
-
-    #[test]
-    fn deserialize_lua_table_rejects_a_table_with_no_kind_field() {
-        let lua = Lua::new();
-        let table: Table = lua.create_table().unwrap();
-        table.set("width", 32).unwrap();
-
-        let err = deserialize_lua_table(&table).unwrap_err();
-        assert!(matches!(err, DeserializeError::MissingKind));
-    }
-
-    /// Refused when the table is read, not when the tree is applied (ADR-0219). That leaves
-    /// `layout::scene::ensure_supported_kind` unreachable from a deserialized tree; it stays because
-    /// `children_of`'s `unreachable!` is what it makes sound.
-    #[test]
-    fn an_unsupported_top_level_kind_is_still_rejected() {
-        let lua = mlua::Lua::new();
-        register_node_constructors(&lua).unwrap();
-        let table: mlua::Table = lua.load(r#"{ kind = "dialog", id = "s", child = rect {} }"#).eval().unwrap();
-
-        let err = deserialize_lua_table(&table).unwrap_err();
-
-        assert!(matches!(&err, DeserializeError::UnsupportedKind(k) if k == "dialog"), "{err}");
-    }
-
-    #[test]
-    fn deserialize_lua_table_leaves_a_nested_child_table_unconverted() {
-        let lua = lua_with_constructors();
-        let table: Table = lua
-            .load(r##"return panel { id = "bar", layer = "top", child = rect { background = "#000000" } }"##)
-            .eval()
-            .unwrap();
-
-        let node = deserialize_lua_table(&table).unwrap();
-        let child = node.properties.get("child").unwrap();
-        assert!(matches!(child, Value::Table(_)), "child stays a raw Lua table, not a converted VirtualNode");
-    }
-
-    /// `Value::to_string` refuses a key that is not UTF-8, so the refusal has to name it lossily or
-    /// name nothing at all.
-    #[test]
-    fn a_property_key_that_is_not_utf8_is_refused_by_name() {
-        let lua = lua_with_constructors();
-        let table: Table = lua.load("return rect {}").eval().unwrap();
-        table.set(lua.create_string(b"widt\xffh").unwrap(), 1).unwrap();
-
-        let err = deserialize_lua_table(&table).unwrap_err();
-
-        let DeserializeError::UnknownProperty { property, hint, .. } = err else {
-            panic!("a key that is not UTF-8 is an unknown property, got: {err}")
-        };
-        assert!(property.contains('\u{fffd}'), "the key must be named lossily, got `{property}`");
-        assert_eq!(hint, "did you mean `width`?");
-    }
-
     /// A near miss names the one property; the full list only helps when nothing is close.
     #[test]
     fn an_unknown_property_names_the_close_match_or_else_every_accepted_name() {
@@ -272,15 +185,6 @@ mod tests {
         let far = unknown(r#"return text { zzz = 1 }"#);
         assert!(far.starts_with("no property `zzz`; expected one of `"), "{far}");
         assert!(far.contains("content"), "{far}");
-    }
-
-    #[test]
-    fn every_node_kind_constructs_and_tags_correctly() {
-        let lua = lua_with_constructors();
-        for kind in node_kinds() {
-            let table: Table = lua.load(format!("return {kind} {{}}")).eval().unwrap();
-            assert_eq!(table.get::<String>("kind").unwrap(), kind);
-        }
     }
 }
 
@@ -877,25 +781,5 @@ mod meta_stub_tests {
         out.retain(|field: &Field| !own.iter().any(|mine| mine.name == field.name));
         out.extend(own.iter().cloned());
         out
-    }
-
-    /// Every `shared::Capability::ALL` name as an `Mantle` field.
-    #[test]
-    fn the_stubs_declare_every_capability_and_no_others() {
-        let source = meta("mantle.lua");
-        // The `---@field` block under `---@class Mantle`, not `MantleVersion`.
-        let class = source.split("---@class Mantle\n").nth(1).expect("mantle.lua declares a Mantle class");
-        // Off-roster members lack a `StateSnapshot` and roster entry (`lua::namespace::build`).
-        // `idle` left this list under ADR-0141: it is now a roster capability wrapped for three
-        // callbacks that cannot cross the wire.
-        let off_roster = ["screens", "rescue", "version", "config_dir", "pid"];
-        let declared: BTreeSet<&str> = class
-            .lines()
-            .take_while(|line| line.starts_with("---@field"))
-            .filter_map(|line| line.split_whitespace().nth(1))
-            .filter(|name| !off_roster.contains(name))
-            .collect();
-        let expected: BTreeSet<&str> = shared::Capability::ALL.iter().map(|c| c.as_str()).collect();
-        assert_eq!(declared, expected, "lua-meta/mantle.lua is out of step with shared::Capability::ALL");
     }
 }

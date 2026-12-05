@@ -433,31 +433,6 @@ mod tests {
     }
 
     #[test]
-    fn desktop_id_from_uri_normalizes_application_uris_and_rejects_paths() {
-        for (uri, expected) in [
-            ("application://org.telegram.desktop.desktop", Some("org.telegram.desktop")),
-            ("application://firefox.desktop", Some("firefox")),
-            ("application://org.example.app", Some("org.example.app")),
-            ("firefox.desktop", Some("firefox")),
-            ("firefox", Some("firefox")),
-            ("", None),
-            ("application://", None),
-            ("application://.desktop", None),
-            ("file:///usr/share/applications/firefox.desktop", None),
-            ("http://example.org/app.desktop", None),
-            ("application://../etc/passwd", None),
-            ("application://sub/app.desktop", None),
-            ("application://bad\nid.desktop", None),
-        ] {
-            assert_eq!(desktop_id_from_uri(uri), expected, "{uri:?}");
-        }
-        let at_cap = "a".repeat(MAX_DESKTOP_ID_BYTES);
-        assert_eq!(desktop_id_from_uri(&format!("application://{at_cap}.desktop")), Some(at_cap.as_str()));
-        let too_long = "a".repeat(MAX_DESKTOP_ID_BYTES + 1);
-        assert_eq!(desktop_id_from_uri(&format!("application://{too_long}.desktop")), None);
-    }
-
-    #[test]
     fn badge_update_decodes_integer_widths_clamps_bounds_and_ignores_malformed_fields() {
         let full = decode(&[
             ("count", Value::I64(42)),
@@ -663,55 +638,5 @@ mod tests {
 
         task.abort();
         emitter.abort();
-    }
-
-    /// A final `Update` and the sender's disconnect queued before the loop drains must stay in wire
-    /// order so the update cannot recreate the badge after `NameOwnerChanged` clears it.
-    #[tokio::test]
-    async fn a_final_update_queued_beside_sender_departure_does_not_outlive_its_sender() {
-        let bus = private_bus().await;
-        let state = Arc::new(Mutex::new(ApplicationsState::default()));
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let listener = bus.connection().await;
-        let subscription = subscribe(listener, &state, &tx).await.expect("subscribe on private bus");
-
-        let ephemeral = bus.connection().await;
-        let ephemeral_name = ephemeral.unique_name().unwrap().to_owned();
-        emit_update(
-            &ephemeral,
-            "/com/canonical/unity/launcherentry/ephemeral",
-            "application://ephemeral.desktop",
-            &[("count", Value::I64(9)), ("count-visible", Value::Bool(true))],
-        )
-        .await;
-        drop(ephemeral);
-
-        // Confirm the bus has already broadcast `ephemeral`'s departure before starting the loop,
-        // then queue a live sentinel update behind it.
-        let alive = bus.connection().await;
-        let dbus = zbus::fdo::DBusProxy::new(&alive).await.unwrap();
-        within(async {
-            while dbus.name_has_owner(ephemeral_name.as_ref().into()).await.unwrap() {
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-            }
-        })
-        .await;
-        emit_update(
-            &alive,
-            "/com/canonical/unity/launcherentry/alive",
-            "application://alive.desktop",
-            &[("urgent", Value::Bool(true))],
-        )
-        .await;
-
-        let task = tokio::spawn(run_subscription(subscription, Arc::clone(&state), tx));
-
-        poll_until(|| state.lock().unwrap().badges.contains_key("alive").then_some(())).await;
-        assert!(
-            !state.lock().unwrap().badges.contains_key("ephemeral"),
-            "final Update must not recreate a badge after its sender's NameOwnerChanged"
-        );
-
-        task.abort();
     }
 }

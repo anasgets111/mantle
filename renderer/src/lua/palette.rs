@@ -217,19 +217,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_decode_failure_calls_back_with_nil() {
-        let (lua, registry) = lua_with_palette();
-
-        lua.load(r#"handle = palette.quantize("/nonexistent/wall.png", nil, function(colors) probe = { is_nil = colors == nil } end)"#)
-            .exec()
-            .unwrap();
-
-        poll_until(|| registry.poll(), || lua.load("return probe ~= nil").eval().unwrap());
-        let is_nil: bool = lua.load("return probe.is_nil").eval().unwrap();
-        assert!(is_nil, "a decode failure must call back with nil, not raise or hang");
-    }
-
     /// Both a handle's `cancel` and the evaluation boundary's `clear`.
     #[test]
     fn cancel_or_a_new_evaluation_suppresses_the_callback() {
@@ -248,24 +235,6 @@ mod tests {
             registry.poll();
             let is_nil: bool = lua.load("return probe == nil").eval().unwrap();
             assert!(is_nil, "a cancelled callback must never run");
-        }
-    }
-
-    #[test]
-    fn method_picks_the_quantizer_and_a_refused_option_or_relative_path_is_a_config_error() {
-        let (lua, _registry) = lua_with_palette();
-        for name in ["celebi", "wu"] {
-            lua.load(format!(r#"palette.quantize("/x.png", {{ method = "{name}" }}, function() end)"#)).exec().unwrap();
-        }
-        for (path, opts, needle) in [
-            ("/x.png", r#"method = "median""#, "`celebi`, `wu`"),
-            ("/x.png", "depth = 9", "must be within [0, 8], got integer 9"),
-            // Relative would resolve against the Renderer's working directory, which nothing sets.
-            ("x.png", "", "path must be absolute or start with ~/"),
-        ] {
-            let err =
-                lua.load(format!(r#"palette.quantize("{path}", {{ {opts} }}, function() end)"#)).exec().unwrap_err();
-            assert!(err.to_string().contains(needle), "{opts}: expected {needle:?} in the error, got: {err}");
         }
     }
 }

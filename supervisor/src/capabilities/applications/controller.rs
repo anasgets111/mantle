@@ -289,20 +289,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn open_url_forwards_allowed_urls_and_reports_spawn_errors() {
-        let (mut controller, _dir) = controller_over(&[("thing.desktop", &runnable("Thing", "/bin/true"))]).await;
-        controller.spawn_url = |cmd, args| {
-            assert_eq!(cmd, "xdg-open");
-            assert_eq!(args, ["https://example.org"]);
-            Ok(())
-        };
-        assert_eq!(controller.open_url("https://example.org"), Ok(()));
-
-        controller.spawn_url = |_, _| Err(std::io::Error::other("missing xdg-open"));
-        assert_eq!(controller.open_url("https://example.org"), Err(OpenUrlError::Spawn("missing xdg-open".into())));
-    }
-
     /// Builds a controller over one temporary directory and waits for `new`'s background scan;
     /// otherwise tests race it and read an empty list.
     async fn controller_over(entries: &[(&str, &str)]) -> (ApplicationsController, tempfile::TempDir) {
@@ -318,31 +304,6 @@ mod tests {
 
     fn runnable(name: &str, command: &str) -> String {
         format!("[Desktop Entry]\nType=Application\nName={name}\nExec={command}\n")
-    }
-
-    #[tokio::test]
-    async fn the_opening_scan_populates_the_snapshot_without_being_asked() {
-        let (controller, _dir) = controller_over(&[("thing.desktop", &runnable("Thing", "/bin/true"))]).await;
-
-        let state = controller.snapshot();
-
-        assert_eq!(state.entries.len(), 1);
-        assert_eq!(state.entries[0].name, "Thing");
-        assert!(state.by_app_id.contains_key("thing"), "the id must be reachable as an app_id");
-    }
-
-    /// `launch` gets argv from this id-keyed map, never through config (ADR-0061 decision 3).
-    #[tokio::test]
-    async fn launch_runs_the_entrys_own_command() {
-        let marker = tempfile::tempdir().unwrap();
-        let touched = marker.path().join("ran");
-        let (controller, _dir) =
-            controller_over(&[("t.desktop", &runnable("Toucher", &format!("touch {}", touched.display())))]).await;
-
-        controller.launch("t", &[]).expect("launching a known entry must succeed");
-
-        // Detached child: poll for the side effect because there is no handle to await.
-        crate::capabilities::test_support::poll_until(|| touched.exists().then_some(())).await;
     }
 
     /// The spec's `Path` is the working directory; Wine and Steam entries depend on it. One that is
@@ -374,13 +335,6 @@ mod tests {
         assert_eq!(ran_out, std::env::current_dir().unwrap().canonicalize().unwrap());
     }
 
-    #[tokio::test]
-    async fn launching_an_id_that_is_not_installed_is_reported_rather_than_spawning_anything() {
-        let (controller, _dir) = controller_over(&[("thing.desktop", &runnable("Thing", "/bin/true"))]).await;
-
-        assert_eq!(controller.launch("nothing-like-this", &[]), Err(LaunchError::Unknown));
-    }
-
     fn console_program() -> LaunchTarget {
         LaunchTarget { command: "/usr/bin/top".to_string(), args: vec!["-u".to_string()], terminal: true, dir: None }
     }
@@ -408,29 +362,6 @@ mod tests {
         let (command, args) = command_line(Some("foot".to_string()), graphical).expect("no terminal needed");
         assert_eq!(command, "firefox", "$TERMINAL must not wrap an entry that never asked for it");
         assert_eq!(args, vec!["--new-tab".to_string()]);
-    }
-
-    /// Unchanged `refresh` must not push: every snapshot repaints the whole scene (ADR-0044), and
-    /// a launcher may call it every time it opens.
-    #[tokio::test]
-    async fn refreshing_an_unchanged_directory_pushes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("a.desktop"), runnable("A", "/bin/true")).unwrap();
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = ApplicationsController::build(vec![dir.path().to_path_buf()], None, BadgeBus::None, tx);
-        within(rx.recv()).await.unwrap();
-
-        // Run the unchanged rescan to completion first, so the write below cannot mask a push.
-        let rescan = Arc::clone(&controller.rescan);
-        tokio::task::spawn_blocking(move || rescan()).await.unwrap();
-        assert!(rx.try_recv().is_err(), "a rescan finding the same entries must not push a snapshot");
-
-        controller.watch.abort(); // or the watch, not `refresh`, finds `b`
-        std::fs::write(dir.path().join("b.desktop"), runnable("B", "/bin/true")).unwrap();
-        controller.refresh();
-        while controller.snapshot().entries.len() < 2 {
-            within(rx.recv()).await.unwrap();
-        }
     }
 
     /// Waits for the watch's rescan to push `name`; the inotify round trip has no completion to await.

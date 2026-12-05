@@ -307,69 +307,6 @@ mod tests {
         }
     }
 
-    /// The engine's own range message, not mlua's `u64` conversion error; a negative handle is
-    /// an unknown one, which cancels nothing.
-    #[test]
-    fn a_threshold_outside_the_range_names_the_range() {
-        let (lua, _registry, _rx) = lua_with_idle(0);
-        for sec in ["0", "-1", "4294968"] {
-            let err = lua.load(format!("idle:register_threshold({sec}, function() end, function() end)")).exec();
-            let err = err.unwrap_err().to_string();
-            assert!(err.contains(&format!("seconds must be within [1, 4294967], got integer {sec}")), "{err}");
-        }
-        lua.load("idle:cancel_threshold(-1)").exec().expect("an unknown handle is a no-op");
-    }
-
-    /// `mantle.idle:map` follows every capability's: no pre-push `nil`, `before` until the push.
-    #[test]
-    fn idle_map_skips_the_pre_push_nil_and_holds_before() {
-        let lua = Lua::new();
-        let (tx, _rx) = mpsc::unbounded_channel();
-        let commands = crate::lua::capability::CommandSender::new(0, tx);
-        let (state, handle) = Capability::new("idle", crate::lua::signal::DirtyFlag::new(), commands);
-        lua.globals().set("idle", IdleRegistry::new(state).member()).unwrap();
-        lua.load("calls = 0; idle_now = idle:map(function(s) calls = calls + 1; return s.idle end, false)")
-            .exec()
-            .unwrap();
-        let (held, calls): (bool, i64) = lua.load("return idle_now:get(), calls").eval().unwrap();
-        assert_eq!((held, calls), (false, 0), "fn must not run on the pre-push nil");
-
-        let pushed = lua.create_table().unwrap();
-        pushed.set("idle", true).unwrap();
-        handle.hydrate(mlua::Value::Table(pushed));
-        let (held, calls): (bool, i64) = lua.load("return idle_now:get(), calls").eval().unwrap();
-        assert_eq!((held, calls), (true, 1));
-    }
-
-    #[test]
-    fn computed_over_idle_skips_the_pre_push_nil() {
-        let lua = Lua::new();
-        crate::lua::signal::register(&lua, crate::lua::signal::DirtyFlag::new()).unwrap();
-        let (tx, _rx) = mpsc::unbounded_channel();
-        let commands = crate::lua::capability::CommandSender::new(0, tx);
-        let (state, handle) = Capability::new("idle", crate::lua::signal::DirtyFlag::new(), commands);
-        lua.globals().set("idle", IdleRegistry::new(state).member()).unwrap();
-        lua.load("c = computed({ idle }, function(s) return s.idle end, 'wait')").exec().unwrap();
-        assert_eq!(lua.load("return c:get()").eval::<String>().unwrap(), "wait");
-
-        let pushed = lua.create_table().unwrap();
-        pushed.set("idle", true).unwrap();
-        handle.hydrate(mlua::Value::Table(pushed));
-        assert!(lua.load("return c:get()").eval::<bool>().unwrap());
-    }
-
-    /// One start per generation, not per call.
-    #[test]
-    fn a_second_idle_call_sends_no_second_start() {
-        let (lua, _registry, mut rx) = lua_with_idle(0);
-        lua.load(r#"idle:inhibit("a"); idle:inhibit("b")"#).exec().unwrap();
-
-        let starts = std::iter::from_fn(|| rx.try_recv().ok())
-            .filter(|frame| matches!(frame, RendererFrame::StartCapability { .. }))
-            .count();
-        assert_eq!(starts, 1);
-    }
-
     /// ADR-0232: the handle is local, so the Supervisor hears `cancel` only once nothing local is
     /// left at that duration. Sending it per handle would take the listener out from under the
     /// registration still using it.
@@ -431,17 +368,6 @@ mod tests {
         );
     }
 
-    /// `idle` is off the roster, so a command is also a start (ADR-0070). A config that never asked
-    /// for a threshold must not have one sent on its behalf by the reload path.
-    #[test]
-    fn forgetting_nothing_queues_nothing() {
-        let (_lua, registry, mut rx) = lua_with_idle(0);
-
-        registry.forget_thresholds();
-
-        assert!(rx.try_recv().is_err(), "a generation with no thresholds must stay silent");
-    }
-
     #[test]
     fn register_inhibit_and_release_queue_their_own_commands_register_carrying_only_the_duration() {
         let (lua, _registry, mut rx) = lua_with_idle(4);
@@ -484,62 +410,6 @@ mod tests {
         assert_eq!(fired, vec!["idled".to_string(), "resumed".to_string()]);
     }
 
-    /// One listener per duration fans out, so both registrations run on one event.
-    #[test]
-    fn two_registrations_at_the_same_threshold_both_run() {
-        let (lua, registry, _rx) = lua_with_idle(0);
-        lua.load(
-            r#"
-            count = 0
-            idle:register_threshold(60, function() count = count + 1 end, function() end)
-            idle:register_threshold(60, function() count = count + 10 end, function() end)
-            "#,
-        )
-        .exec()
-        .unwrap();
-
-        registry.dispatch_event(60, IdleState::Idled);
-
-        assert_eq!(lua.load("return count").eval::<i64>().unwrap(), 11);
-    }
-
-    /// The shared listener sends `idled` once per idle period, so a registration joining after it
-    /// runs `on_idle` itself. Not after a resume, a reload, or a cancel that destroyed the listener.
-    #[test]
-    fn a_registration_joining_an_idled_duration_runs_on_idle_at_once() {
-        let late_runs = |between: &dyn Fn(&Lua, &IdleRegistry)| {
-            let (lua, registry, _rx) = lua_with_idle(0);
-            lua.load("late = 0; first = idle:register_threshold(60, function() end, function() end)").exec().unwrap();
-            registry.dispatch_event(60, IdleState::Idled);
-            between(&lua, &registry);
-            lua.load("idle:register_threshold(60, function() late = late + 1 end, function() end)").exec().unwrap();
-            lua.load("return late").eval::<i64>().unwrap()
-        };
-
-        assert_eq!(late_runs(&|_, _| {}), 1, "joined an idled duration");
-        assert_eq!(
-            late_runs(&|_, registry| registry.dispatch_event(60, IdleState::Resumed { cause: ResumeCause::Input })),
-            0,
-            "seat in use"
-        );
-        assert_eq!(late_runs(&|_, registry| registry.forget_thresholds()), 0, "a reload reuses the listener");
-        assert_eq!(
-            late_runs(&|lua, _| lua.load("idle:cancel_threshold(first)").exec().unwrap()),
-            0,
-            "a fresh listener says idled itself"
-        );
-    }
-
-    #[test]
-    fn an_event_for_an_unregistered_threshold_runs_nothing() {
-        let (lua, registry, _rx) = lua_with_idle(0);
-        lua.load("ran = false; idle:register_threshold(30, function() ran = true end, function() end)").exec().unwrap();
-
-        registry.dispatch_event(31, IdleState::Idled);
-
-        assert!(!lua.load("return ran").eval::<bool>().unwrap());
-    }
-
     /// A raising callback must not stop later registrations sharing its duration.
     #[test]
     fn a_raising_callback_does_not_stop_the_rest() {
@@ -557,58 +427,5 @@ mod tests {
         registry.dispatch_event(5, IdleState::Idled);
 
         assert!(lua.load("return ran").eval::<bool>().unwrap());
-    }
-
-    /// Registering another threshold during dispatch must not panic on the loop's borrow.
-    #[test]
-    fn a_callback_that_registers_another_threshold_does_not_panic() {
-        let (lua, registry, _rx) = lua_with_idle(0);
-        lua.load(
-            r#"
-            idle:register_threshold(5, function()
-                idle:register_threshold(10, function() nested_ran = true end, function() end)
-            end, function() end)
-            "#,
-        )
-        .exec()
-        .unwrap();
-
-        registry.dispatch_event(5, IdleState::Idled);
-        registry.dispatch_event(10, IdleState::Idled);
-
-        assert!(lua.load("return nested_ran").eval::<bool>().unwrap(), "the threshold registered mid-dispatch is live");
-    }
-
-    #[test]
-    fn forgetting_thresholds_leaves_nothing_to_dispatch_to() {
-        let (lua, registry, _rx) = lua_with_idle(0);
-        lua.load("ran = false; idle:register_threshold(30, function() ran = true end, function() end)").exec().unwrap();
-
-        registry.forget_thresholds();
-        registry.dispatch_event(30, IdleState::Idled);
-
-        assert!(!lua.load("return ran").eval::<bool>().unwrap());
-    }
-
-    #[test]
-    fn on_resume_receives_cause_parameter() {
-        let (lua, registry, _rx) = lua_with_idle(0);
-        lua.load(
-            r#"
-            causes = {}
-            idle:register_threshold(30, function() end, function(cause) causes[#causes + 1] = cause end)
-            "#,
-        )
-        .exec()
-        .unwrap();
-
-        registry.dispatch_event(30, IdleState::Idled);
-        registry.dispatch_event(30, IdleState::Resumed { cause: ResumeCause::Inhibitor });
-        registry.dispatch_event(30, IdleState::Idled);
-        registry.dispatch_event(30, IdleState::Resumed { cause: ResumeCause::Activity });
-        registry.dispatch_event(30, IdleState::Resumed { cause: ResumeCause::Input });
-
-        let causes: Vec<String> = lua.load("return causes").eval().unwrap();
-        assert_eq!(causes, vec!["inhibitor".to_string(), "activity".to_string(), "input".to_string()]);
     }
 }

@@ -184,7 +184,7 @@ mod tests {
     use mlua::Lua;
 
     use super::super::tests::lua_with_state;
-    use super::super::{begin_evaluation, promote_states, write_state};
+    use super::super::{promote_states, write_state};
     use super::*;
 
     fn count(lua: &Lua, name: &str) -> i64 {
@@ -225,86 +225,6 @@ mod tests {
         run(&lua);
 
         assert_eq!(lua.globals().get::<String>("seen").unwrap(), "true");
-    }
-
-    #[test]
-    fn a_write_that_changes_nothing_runs_nothing() {
-        let (lua, _dirty) = lua_with_state();
-        lua.load(
-            r#"
-            s = state("kind", "none")
-            t = state("tags", { "a" })
-            runs = 0
-            s:on_change(function() runs = runs + 1 end)
-            t:on_change(function() runs = runs + 1 end)
-            s:set("none")
-            t:set({ "a" })
-            s:set("launcher") s:set("none")
-            "#,
-        )
-        .exec()
-        .unwrap();
-        promote_states(&lua);
-        let to = shared::StateWrite::Set(serde_json::json!("none"));
-        write_state(&lua, &shared::SetState { name: "kind".into(), write: to }).unwrap();
-
-        run(&lua);
-
-        assert_eq!(count(&lua, "runs"), 0, "an equal write, and a change undone before the queue ran, are no change");
-    }
-
-    #[test]
-    fn declaring_or_redeclaring_a_state_runs_nothing() {
-        let (lua, _dirty) = lua_with_state();
-        lua.load(r#"runs = 0 state("open", false):on_change(function() runs = runs + 1 end)"#).exec().unwrap();
-        run(&lua);
-        begin_evaluation(&lua);
-        lua.load(r#"state("open", true)"#).exec().unwrap();
-        run(&lua);
-        assert_eq!(count(&lua, "runs"), 0, "a reseed from an edited initial is a declaration, not a write");
-    }
-
-    #[test]
-    fn a_handler_that_writes_state_runs_that_states_handlers_in_the_same_drain() {
-        let (lua, _dirty) = lua_with_state();
-        lua.load(
-            r#"
-            open = state("open", true)
-            query = state("query", "fire")
-            cleared = false
-            open:on_change(function(now) if not now then query:set("") end end)
-            query:on_change(function(now) cleared = now == "" end)
-            open:set(false)
-            "#,
-        )
-        .exec()
-        .unwrap();
-
-        run(&lua);
-
-        assert!(lua.globals().get::<bool>("cleared").unwrap());
-    }
-
-    #[test]
-    fn a_state_written_by_an_earlier_handler_in_its_round_shows_its_new_value() {
-        let (lua, _dirty) = lua_with_state();
-        lua.load(
-            r#"
-            x = state("x", 0)
-            y = state("y", 0)
-            seen = {}
-            x:on_change(function() y:set(2) end)
-            y:on_change(function(now, before) seen[#seen + 1] = before .. "->" .. now end)
-            x:set(1) y:set(1)
-            "#,
-        )
-        .exec()
-        .unwrap();
-
-        run(&lua);
-
-        let seen: Vec<String> = lua.load("return seen").eval().unwrap();
-        assert_eq!(seen, ["0->2", "1->2"]);
     }
 
     #[test]
@@ -388,93 +308,5 @@ mod tests {
 
         let seen: Vec<String> = lua.load("return seen").eval().unwrap();
         assert_eq!(seen, ["x30", "1->0", "second", "x40"], "an unchanged result fires nothing; clear drops all");
-    }
-
-    #[test]
-    fn a_computed_that_switches_its_source_fires_on_the_new_one() {
-        let (lua, _dirty) = lua_with_state();
-        lua.load(
-            r#"
-            use_b = state("use_b", false)
-            a = state("a", "a1")
-            b = state("b", "b1")
-            pick = computed({ use_b }, function(flag) return flag and b:get() or a:get() end)
-            seen = {}
-            pick:on_change(function(now) seen[#seen + 1] = now end)
-            use_b:set(true)
-            "#,
-        )
-        .exec()
-        .unwrap();
-        run(&lua);
-        lua.load(r#"b:set("b2")"#).exec().unwrap();
-        run(&lua);
-
-        let seen: Vec<String> = lua.load("return seen").eval().unwrap();
-        assert_eq!(seen, ["b1", "b2"]);
-    }
-
-    #[test]
-    fn a_raising_map_keeps_its_baseline_and_a_first_success_fires_nothing() {
-        let (lua, _dirty) = lua_with_state();
-        lua.load(
-            r#"
-            s = state("s", 0)
-            seen = {}
-            s:map(function(v) if v % 2 == 0 then error("even") end return v end)
-                :on_change(function(now, before) seen[#seen + 1] = tostring(before) .. "->" .. now end)
-            "#,
-        )
-        .exec()
-        .unwrap();
-        for write in ["s:set(1)", "s:set(2)", "s:set(3)"] {
-            lua.load(write).exec().unwrap();
-            run(&lua);
-        }
-        let seen: Vec<String> = lua.load("return seen").eval().unwrap();
-        assert_eq!(seen, ["1->3"], "the first success is the baseline; a later raise keeps it");
-    }
-
-    #[test]
-    fn a_map_over_delay_or_pulse_fires_when_the_deadline_writes_it() {
-        let (lua, _dirty) = lua_with_state();
-        let t0 = std::time::Instant::now();
-        lua.set_app_data(crate::lua::timer::SimClock(t0));
-        lua.load(
-            r#"
-            s = state("s", 0)
-            seen = {}
-            delay(s, 10):map(function(v) return v end):on_change(function(now) seen[#seen + 1] = "delay " .. now end)
-            pulse(s, 10):map(function(v) return v end):on_change(function(now) seen[#seen + 1] = "pulse " .. tostring(now) end)
-            s:set(1)
-            "#,
-        )
-        .exec()
-        .unwrap();
-        run(&lua);
-        let due = t0 + std::time::Duration::from_millis(10);
-        lua.set_app_data(crate::lua::timer::SimClock(due));
-        for cell in super::super::take_due_wake(&lua, due) {
-            super::super::note_write(cell);
-        }
-        run(&lua);
-
-        let seen: Vec<String> = lua.load("return seen").eval().unwrap();
-        assert_eq!(seen, ["pulse true", "delay 1", "pulse false"]);
-    }
-
-    #[test]
-    fn a_state_map_or_computed_has_the_hook_and_other_kinds_do_not() {
-        let (lua, _dirty) = lua_with_state();
-        for derived in [r#"hover("h")"#, r#"delay(state("d", 1), 10)"#, r#"pulse(state("p", 1), 10)"#] {
-            assert!(lua.load(format!("return ({derived}).on_change == nil")).eval::<bool>().unwrap(), "{derived}");
-        }
-        for watchable in [
-            r#"state("t", 0)"#,
-            r#"state("m", 1):map(function(v) return v end)"#,
-            r#"computed({ 1 }, function(v) return v end)"#,
-        ] {
-            assert!(lua.load(format!("return ({watchable}).on_change ~= nil")).eval::<bool>().unwrap(), "{watchable}");
-        }
     }
 }

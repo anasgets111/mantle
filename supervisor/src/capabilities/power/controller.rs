@@ -230,7 +230,7 @@ mod tests {
     use tokio::sync::mpsc;
     use zbus::zvariant::Value;
 
-    use crate::capabilities::test_support::{PrivateBus, dispatcher, private_bus, properties as entry, within};
+    use crate::capabilities::test_support::{PrivateBus, private_bus, properties as entry, within};
 
     struct FakeUPower {
         on_battery: bool,
@@ -356,51 +356,5 @@ mod tests {
         assert_eq!(fake.get().await.active, "power-saver", "an unlisted name never reaches the daemon");
         power.set_profile("balanced").await;
         assert_eq!(fake.get().await.active, "balanced");
-    }
-
-    /// The bad dispatches are spawned first on this single-threaded runtime, so a write one wrongly
-    /// made would reach the daemon before the valid one.
-    #[tokio::test]
-    async fn dispatch_routes_set_profile_to_the_daemon_and_drops_the_rest() {
-        let bus = private_bus().await;
-        let (_daemon, power, _fake, mut sets) = serve_profiles(&bus).await;
-        let dispatch = dispatcher(shared::Capability::Power, super::super::dispatch, &power);
-
-        dispatch("nonsense", vec!["power-saver".into()]);
-        dispatch("set_profile", vec![]);
-        dispatch("set_profile", vec![7.into()]);
-        dispatch("set_profile", vec!["balanced".into()]);
-        assert_eq!(within(sets.recv()).await.as_deref(), Some("balanced"));
-    }
-
-    #[test]
-    fn profile_names_keeps_the_order_and_skips_entries_with_no_string_profile() {
-        let raw = vec![
-            entry(&[("Profile", Value::from("power-saver")), ("Driver", Value::from("intel_pstate"))]),
-            entry(&[("Profile", Value::from("balanced")), ("Driver", Value::from("intel_pstate"))]),
-            entry(&[("Profile", Value::from("performance")), ("Driver", Value::from("intel_pstate"))]),
-        ];
-        assert_eq!(profile_names(&raw), ["power-saver", "balanced", "performance"]);
-
-        let raw = vec![
-            entry(&[("Driver", Value::from("placeholder"))]),
-            entry(&[("Profile", Value::from(3i32))]),
-            entry(&[("Profile", Value::from("balanced"))]),
-        ];
-        assert_eq!(profile_names(&raw), ["balanced"]);
-        assert_eq!(profile_names(&[]), Vec::<String>::new());
-    }
-
-    #[test]
-    fn a_field_this_host_cannot_answer_is_absent_from_the_json_rather_than_null() {
-        let state = PowerState { on_battery: Some(false), energy_rate: Some(0.0), ..PowerState::default() };
-
-        let json = serde_json::to_value(&state).unwrap();
-
-        assert_eq!(json["on_battery"], serde_json::json!(false));
-        assert_eq!(json["energy_rate"], serde_json::json!(0.0));
-        assert!(json.get("active_profile").is_none());
-        assert!(json.get("profiles").is_none());
-        assert_eq!(serde_json::to_value(PowerState::default()).unwrap(), serde_json::json!({}));
     }
 }

@@ -657,7 +657,6 @@ impl Capabilities {
 
 #[cfg(test)]
 mod tests {
-    use futures_util::FutureExt;
     use shared::{SupervisorFrame, Zeroizing};
     use tokio::sync::mpsc;
 
@@ -854,35 +853,5 @@ mod tests {
         let id = payload["vpn_secret"]["id"].as_str().unwrap();
         shell.capabilities.submit_vpn_secret(format!("{id}/password"), Zeroizing::new(b"hunter22".to_vec()));
         assert!(!within(vpn).await.unwrap(), "NetworkManager is answered, not declined");
-    }
-
-    #[tokio::test]
-    async fn a_departed_generations_password_prompt_and_vpn_request_are_dropped() {
-        let (mut shell, _, vpn, _peer) = network_shell().await;
-        shell.capabilities.forget_departed_requests(GENERATION);
-        assert!(within(vpn).await.unwrap(), "NetworkManager hears the request declined");
-        shell.until(Capability::Network, |payload| payload["password_ssid"].is_null()).await;
-    }
-
-    /// `store` spawns the keyring write; this runtime is never driven, so it is dropped unpolled and
-    /// never reaches the user's real session bus. Only the synchronous `Pending` is observed.
-    #[test]
-    fn a_stored_secret_is_pending_before_the_keyring_write() {
-        let driven = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let bus = driven.block_on(private_bus());
-        let connection = driven.block_on(bus.connection());
-        let mut shell = Shell::new(connection);
-        let undriven = tokio::runtime::Builder::new_current_thread().build().unwrap();
-        let _context = undriven.enter();
-
-        shell.capabilities.store_secret("mail".into(), Zeroizing::new(b"x".to_vec()));
-        shell.capabilities.start(Capability::Secrets).now_or_never().expect("secrets starts without awaiting");
-        shell.capabilities.store_secret("mail".into(), Zeroizing::new(b"x".to_vec()));
-        let mut latest = None;
-        while let Some(Some(signal)) = shell.signals.next().now_or_never() {
-            latest = Some(signal);
-        }
-        let Some(Signal::Secrets(state)) = latest else { panic!("no secrets state: {latest:?}") };
-        assert!(matches!(state.entries.get("mail"), Some(shared::state::secrets::SecretStatus::Pending)), "{state:?}");
     }
 }

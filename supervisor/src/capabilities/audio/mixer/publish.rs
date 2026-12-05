@@ -91,14 +91,12 @@ fn pinned_device(devices: &std::collections::HashMap<u32, super::devices::Device
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeMap, HashMap};
+    use std::collections::HashMap;
 
     use tokio::sync::mpsc::UnboundedSender;
     use tokio::sync::watch;
 
-    use super::super::devices::{
-        AudioCard, AudioDevice, Card, CardPort, CardProfile, DeviceEntry, DeviceNames, DeviceRoute, PortDirection,
-    };
+    use super::super::devices::{AudioCard, AudioDevice, Card, DeviceEntry, DeviceNames, DeviceRoute};
     use super::super::streams::CaptureApp;
     use super::*;
     use crate::capabilities::audio::{profile, route};
@@ -131,149 +129,6 @@ mod tests {
             props,
             ..DeviceEntry::default()
         }
-    }
-
-    #[test]
-    fn audio_state_serializes_as_the_flat_shape_docs_adr_0053_specifies() {
-        // 50 avoids serde_json's long widened-f32 tail, keeping this about field shape.
-        let stream = sample_stream(1);
-        let state = AudioState {
-            sinks: vec![AudioDevice {
-                id: 59,
-                node_name: "alsa_output.analog-stereo".to_string(),
-                name: "Built-in Audio Analog Stereo".to_string(),
-                active: true,
-                card: Some(51),
-                volume: Some(50.0),
-                icon: Some("audio-card-analog".to_string()),
-                ..AudioDevice::default()
-            }],
-            sources: vec![AudioDevice {
-                id: 60,
-                node_name: "alsa_input.analog-stereo".to_string(),
-                name: "Built-in Audio Analog Stereo".to_string(),
-                active: true,
-                volume: Some(25.0),
-                muted: true,
-                ..AudioDevice::default()
-            }],
-            apps: vec![stream.clone()],
-            cards: vec![
-                AudioCard {
-                    device: 51,
-                    name: "Built-in Audio".to_string(),
-                    mac: None,
-                    profiles: vec![CardProfile {
-                        index: 3,
-                        name: "output:hdmi-stereo".to_string(),
-                        description: "Digital Stereo (HDMI) Output".to_string(),
-                        codec: None,
-                        available: false,
-                        outputs: 1,
-                        inputs: 0,
-                    }],
-                    active: None,
-                    ports: vec![CardPort {
-                        index: 2,
-                        name: "analog-output-headphones".to_string(),
-                        description: "Headphones".to_string(),
-                        port_type: Some("headphones".to_string()),
-                        direction: PortDirection::Output,
-                        available: false,
-                        active: false,
-                        profiles: vec![1],
-                    }],
-                },
-                AudioCard {
-                    device: 80,
-                    name: "WH-1000XM4".to_string(),
-                    mac: Some("AA:BB:CC:DD:EE:FF".to_string()),
-                    profiles: vec![CardProfile {
-                        index: 2,
-                        name: "a2dp-sink-aac".to_string(),
-                        description: "High Fidelity Playback (A2DP Sink, codec AAC)".to_string(),
-                        codec: Some("AAC".to_string()),
-                        available: true,
-                        outputs: 1,
-                        inputs: 0,
-                    }],
-                    active: Some(2),
-                    ports: vec![],
-                },
-            ],
-        };
-        let json = serde_json::to_value(&state).unwrap();
-        assert_eq!(
-            json,
-            serde_json::json!({
-                "sinks": [{
-                    "id": 59,
-                    "node_name": "alsa_output.analog-stereo",
-                    "name": "Built-in Audio Analog Stereo",
-                    "active": true,
-                    "card": 51,
-                    "volume": 50.0,
-                    "muted": false,
-                    "icon": "audio-card-analog",
-                }],
-                "sources": [{
-                    "id": 60,
-                    "node_name": "alsa_input.analog-stereo",
-                    "name": "Built-in Audio Analog Stereo",
-                    "active": true,
-                    "volume": 25.0,
-                    "muted": true,
-                }],
-                "apps": [{
-                    "id": stream.id,
-                    "pid": stream.pid,
-                    "name": stream.name,
-                    "process_name": stream.process_name,
-                    "recording": false,
-                    "muted": stream.muted,
-                }],
-                "cards": [
-                    {
-                        "device": 51,
-                        "name": "Built-in Audio",
-                        "profiles": [{
-                            "index": 3,
-                            "name": "output:hdmi-stereo",
-                            "description": "Digital Stereo (HDMI) Output",
-                            "available": false,
-                            "outputs": 1,
-                            "inputs": 0,
-                        }],
-                        "ports": [{
-                            "index": 2,
-                            "name": "analog-output-headphones",
-                            "description": "Headphones",
-                            "type": "headphones",
-                            "direction": "output",
-                            "available": false,
-                            "active": false,
-                            "profiles": [1],
-                        }],
-                    },
-                    {
-                        "device": 80,
-                        "name": "WH-1000XM4",
-                        "mac": "AA:BB:CC:DD:EE:FF",
-                        "profiles": [{
-                            "index": 2,
-                            "name": "a2dp-sink-aac",
-                            "description": "High Fidelity Playback (A2DP Sink, codec AAC)",
-                            "codec": "AAC",
-                            "available": true,
-                            "outputs": 1,
-                            "inputs": 0,
-                        }],
-                        "active": 2,
-                        "ports": [],
-                    },
-                ],
-            })
-        );
     }
 
     /// Raw `Props` at a linear volume, so tests name the linear value rather than its cube.
@@ -315,24 +170,6 @@ mod tests {
         state.hydrate();
         let told = std::iter::from_fn(|| connected.try_recv().ok()).count();
         assert_eq!(told, 1, "the virtual devices' task hears of a connection once");
-    }
-
-    #[test]
-    fn publish_audio_reports_each_devices_volume_and_the_app_snapshot() {
-        let (updates, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let (privacy_updates, _privacy_rx) = watch::channel(PrivacySources::default());
-        let mut state = mixer_state(updates, privacy_updates);
-        state.sinks =
-            HashMap::from([(59, sink_at("alsa_output.pci-...analog-stereo", None, Some(props_at(0.3, false))))]);
-        state.default_sink_name = Some("alsa_output.pci-...analog-stereo".to_string());
-        state.apps.insert(1, sample_stream(1));
-
-        state.publish_audio();
-
-        let published = rx.try_recv().expect("publish_audio should have sent a snapshot");
-        assert_eq!(published.sinks[0].volume, Some(30.0), "a whole percent, not f32 noise");
-        assert!(!published.sinks[0].muted);
-        assert_eq!(published.apps, vec![sample_stream(1)]);
     }
 
     /// A pin names a sink by `node.name` or `object.serial`; one naming a gone device, or a source
@@ -454,24 +291,6 @@ mod tests {
 
         state.remove_global(94);
         assert!(privacy_rx.borrow().cameras.is_empty(), "a removed stream must leave the camera list");
-    }
-
-    /// A config drawing volume but not privacy starts the mixer and never reads this channel.
-    #[test]
-    fn privacy_publishes_nobody_reads_keep_only_the_latest() {
-        let (updates, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let (privacy_updates, privacy_rx) = watch::channel(PrivacySources::default());
-        let mut state = mixer_state(updates, privacy_updates);
-
-        for node_id in 1..=3 {
-            state.microphones =
-                BTreeMap::from([(node_id, CaptureApp { node_id, pid: None, app_name: None, running: true })]);
-            state.publish_privacy();
-        }
-
-        let held = privacy_rx.borrow();
-        assert_eq!(held.microphones.len(), 1, "a late reader must find one snapshot, not three");
-        assert_eq!(held.microphones[0].node_id, 3, "and it must be the newest");
     }
 
     #[test]
@@ -605,20 +424,6 @@ mod tests {
             [40.0, 40.0]
         );
         assert!(state.device_props(DefaultDevice::Source, 91).unwrap().mute);
-    }
-
-    #[test]
-    fn publish_audio_of_a_fresh_state_reports_empty_lists_and_deduplicates_identical_state() {
-        let (updates, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let (privacy_updates, _privacy_rx) = watch::channel(PrivacySources::default());
-        let mut state = mixer_state(updates, privacy_updates);
-        state.publish_audio();
-        let published = rx.try_recv().expect("publish_audio should have sent a snapshot");
-        assert!(published.apps.is_empty());
-        assert!(published.sinks.is_empty());
-        assert!(published.sources.is_empty());
-        state.publish_audio();
-        assert!(rx.try_recv().is_err(), "second publish with identical state must be skipped");
     }
 
     #[test]

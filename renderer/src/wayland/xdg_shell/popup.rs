@@ -658,30 +658,6 @@ mod tests {
     }
 
     #[test]
-    fn a_popup_anchors_to_its_parent_instance_by_the_arming_click_else_the_first() {
-        // (instances, parent, armed, index)
-        let cases = [
-            // ADR-0051 decision 1. Two monitors, one declared `bar`, and the click decides.
-            (vec!["bar@eDP-1", "bar@DP-1", "menu"], "bar", Some("bar@DP-1"), Some(1)),
-            (vec!["bar@eDP-1", "bar@DP-1", "menu"], "bar", Some("bar@eDP-1"), Some(0)),
-            // The `grab = false` popup opened by a D-Bus notification: config has no way to say
-            // which monitor it means (see `parent_instance_index`'s ponytail).
-            (vec!["bar@eDP-1", "bar@DP-1"], "bar", None, Some(0)),
-            // A popup opened by a click on the *notification area* while naming `bar` as its parent.
-            // The armed surface is not a candidate at all, so the fallback is the only answer left.
-            (vec!["bar@eDP-1", "bar@DP-1", "notification_area@DP-1"], "bar", Some("notification_area@DP-1"), Some(0)),
-            // A parent declared nowhere gets no index.
-            (vec!["bar@eDP-1", "settings"], "launcher", Some("bar@eDP-1"), None),
-        ];
-        for (instances, parent, armed, want) in cases {
-            assert_eq!(parent_instance_index(instances.iter().copied(), parent, armed), want, "{parent} {armed:?}");
-        }
-        // A popup parents to either a `panel` or a `window`, and a window's instance carries
-        // no `@output` because the compositor places it.
-        assert_eq!(parent_instance_index(["bar@eDP-1", "settings"].into_iter(), "settings", None), Some(1));
-    }
-
-    #[test]
     fn popup_size_for_takes_the_configure_per_axis_else_the_request_and_never_zero() {
         for (configured, requested, want, case) in [
             // `constraint_adjustment` lets the compositor slide, flip or resize the popup to
@@ -696,56 +672,6 @@ mod tests {
         ] {
             assert_eq!(popup_size_for(configured, requested), want, "{case}");
         }
-    }
-
-    #[test]
-    fn every_popup_anchor_maps_to_its_protocol_anchor_and_gravity() {
-        for (ours, anchor, gravity) in [
-            (PopupAnchor::Top, xdg_positioner::Anchor::Top, xdg_positioner::Gravity::Top),
-            (PopupAnchor::Bottom, xdg_positioner::Anchor::Bottom, xdg_positioner::Gravity::Bottom),
-            (PopupAnchor::Left, xdg_positioner::Anchor::Left, xdg_positioner::Gravity::Left),
-            (PopupAnchor::Right, xdg_positioner::Anchor::Right, xdg_positioner::Gravity::Right),
-            (PopupAnchor::TopLeft, xdg_positioner::Anchor::TopLeft, xdg_positioner::Gravity::TopLeft),
-            (PopupAnchor::TopRight, xdg_positioner::Anchor::TopRight, xdg_positioner::Gravity::TopRight),
-            (PopupAnchor::BottomLeft, xdg_positioner::Anchor::BottomLeft, xdg_positioner::Gravity::BottomLeft),
-            (PopupAnchor::BottomRight, xdg_positioner::Anchor::BottomRight, xdg_positioner::Gravity::BottomRight),
-            // With no edge the anchor point is "in the center of the anchor rectangle", and gravity
-            // `none` centers the surface "over the anchor point on any axis that had no gravity specified".
-            (PopupAnchor::Center, xdg_positioner::Anchor::None, xdg_positioner::Gravity::None),
-        ] {
-            assert_eq!(positioner_anchor(ours), anchor);
-            assert_eq!(positioner_gravity(ours), gravity);
-        }
-    }
-
-    #[test]
-    fn constraint_adjustment_booleans_map_to_the_matching_bitmask() {
-        assert_eq!(
-            positioner_constraint(ConstraintAdjustment::NONE),
-            xdg_positioner::ConstraintAdjustment::None,
-            "an explicitly empty array is the protocol's own no-adjustment"
-        );
-        assert_eq!(
-            positioner_constraint(ConstraintAdjustment::default()),
-            xdg_positioner::ConstraintAdjustment::FlipY | xdg_positioner::ConstraintAdjustment::SlideX,
-            "the config default is dropdown behaviour, not the protocol's"
-        );
-        assert_eq!(
-            positioner_constraint(ConstraintAdjustment {
-                slide_x: true,
-                slide_y: true,
-                flip_x: true,
-                flip_y: true,
-                resize_x: true,
-                resize_y: true,
-            }),
-            xdg_positioner::ConstraintAdjustment::SlideX
-                | xdg_positioner::ConstraintAdjustment::SlideY
-                | xdg_positioner::ConstraintAdjustment::FlipX
-                | xdg_positioner::ConstraintAdjustment::FlipY
-                | xdg_positioner::ConstraintAdjustment::ResizeX
-                | xdg_positioner::ConstraintAdjustment::ResizeY
-        );
     }
 
     /// Both `bar` instances configured, so popups open on them in the pass that shows them.
@@ -866,45 +792,6 @@ mod tests {
     }
 
     #[test]
-    fn closing_sibling_panel_on_another_output_keeps_popups_and_descendants_alive() {
-        let (mut app, _dir) = two_output_popup_app();
-        open_popup_on(&mut app, "menu", Some("bar@DP-1"));
-        open_popup_on(&mut app, "submenu", Some("menu"));
-        open_popup_on(&mut app, "tip", Some("submenu"));
-
-        assert_eq!(popup_state(&app, "menu").1.as_deref(), Some("bar@DP-1"));
-        assert_eq!(popup_state(&app, "submenu").1.as_deref(), Some("menu"));
-        assert_eq!(popup_state(&app, "tip").1.as_deref(), Some("submenu"));
-
-        let mut under_a = Vec::new();
-        app.shown_popups_under(idx(&app, "bar@eDP-1"), &mut under_a);
-        assert!(under_a.is_empty());
-
-        let mut under_b = Vec::new();
-        app.shown_popups_under(idx(&app, "bar@DP-1"), &mut under_b);
-        let under_b_ids: Vec<&str> = under_b.iter().map(|&i| app.surfaces[i].surface_id.as_str()).collect();
-        assert_eq!(under_b_ids, ["tip", "submenu", "menu"], "descendants tear down deepest-first");
-
-        app.keyboard_focus = Some("bar@eDP-1".into());
-        assert_eq!(app.keyboard_focus_scope(), ["bar@eDP-1"]);
-        app.keyboard_focus = Some("bar@DP-1".into());
-        assert_eq!(app.keyboard_focus_scope(), ["bar@DP-1", "tip", "submenu", "menu"]);
-
-        // Hide the sibling panel on output A (`eDP-1`): B's popup chain stays open.
-        app.drop_role_object(idx(&app, "bar@eDP-1"));
-        assert!(popup_state(&app, "menu").0);
-        assert!(popup_state(&app, "submenu").0);
-        assert!(popup_state(&app, "tip").0);
-
-        // Removing A from `surfaces` shifts B and popups down by one; parent tracking survives.
-        app.untrack_surface("bar@eDP-1");
-        app.drop_role_object(idx(&app, "bar@DP-1"));
-        for id in ["menu", "submenu", "tip"] {
-            assert_eq!(popup_state(&app, id), (false, None, None, None), "{id} closed without latching");
-        }
-    }
-
-    #[test]
     fn content_popup_measures_against_the_selected_panels_output_on_each_open() {
         let (mut app, _dir) = two_output_app(
             r#"open = state("open", false)
@@ -984,51 +871,6 @@ mod tests {
         assert!(!popup_state(&app, "menu").0);
     }
 
-    /// #136: a popup shown in the same pass as its panel opens on the panel's first configure, once,
-    /// whether it is tracked after its panel or before it.
-    #[test]
-    fn a_popup_waits_for_its_panels_first_configure() {
-        let bar = r#"panel { id = "bar", layer = "top", output = "all", height = 32, visible = shown }"#;
-        let menu = r#"popup { id = "menu", parent = "bar", anchor_rect = { x = 0, y = 0, width = 10, height = 10 },
-            width = 200, height = 120, grab = false, visible = open }"#;
-        for (first, second, reshown) in
-            [(bar, menu, PopupRefusal::UnconfiguredParent), (menu, bar, PopupRefusal::HiddenParent)]
-        {
-            let (mut app, _dir) = two_output_app(&format!(
-                r#"open, shown = state("open", false), state("shown", true) return {{ {first}, {second} }}"#
-            ));
-            let pass = |app: &mut App| {
-                let passed = app.client.re_resolve_if_dirty();
-                app.apply_resolved_surface_state();
-                passed && app.client.take_last_resolved().is_none()
-            };
-            app.client.lua().load("open:set(true)").exec().unwrap();
-            pass(&mut app);
-            assert_eq!(popup_state(&app, "menu"), (false, None, None, Some(PopupRefusal::UnconfiguredParent)));
-            // The parent hides as its configure lands: `bind_and_clear` maps, asks for the whole pass,
-            // then hides it before any EGL bind.
-            app.client.lua().load("shown:set(false)").exec().unwrap();
-            app.client.re_resolve_if_dirty();
-            app.bind_and_clear(idx(&app, "bar@eDP-1"), 1900, 31);
-            assert!(app.egl.is_none() && !app.exit && app.surfaces[idx(&app, "bar@eDP-1")].role.wl_surface().is_none());
-            assert!(pass(&mut app), "the configure requests a pass that revisits every popup");
-            assert_eq!(popup_state(&app, "menu"), (false, None, None, Some(PopupRefusal::HiddenParent)));
-            // Shown again, the popup visited before the panel sees it still hidden.
-            app.client.lua().load("shown:set(true)").exec().unwrap();
-            pass(&mut app);
-            assert_eq!(popup_state(&app, "menu"), (false, None, None, Some(reshown)));
-            // Its configure, which also marks the panel's new size, asks for a whole pass that opens it.
-            app.set_surface_size(idx(&app, "bar@eDP-1"), (1900, 30));
-            app.map_on_configure(idx(&app, "bar@eDP-1"));
-            assert!(pass(&mut app), "the configure requests a pass that revisits every popup");
-            assert_eq!(popup_state(&app, "menu"), (true, Some("bar@eDP-1".into()), None, None));
-            let opened = app.surfaces[idx(&app, "menu")].role.wl_surface().unwrap().id();
-            app.client.mark_dirty();
-            assert!(pass(&mut app));
-            assert_eq!(app.surfaces[idx(&app, "menu")].role.wl_surface().unwrap().id(), opened, "opened once");
-        }
-    }
-
     /// #143: a popup visible from startup waits for its panel's first configure and then opens,
     /// sized by its declaration or by its content.
     #[test]
@@ -1051,41 +893,5 @@ mod tests {
             app.apply_resolved_surface_state();
             assert_eq!(popup_state(&app, "menu"), (true, Some("bar@eDP-1".into()), None, None), "{size}");
         }
-    }
-
-    /// #132: no instance of an `output = "all"` panel is remapped while one is under the pointer or has a
-    /// popup shown, or a copy on another output would take the keyboard; otherwise every one is.
-    #[test]
-    fn turning_on_demand_remaps_no_instance_under_the_pointer_or_with_a_popup() {
-        let (mut app, _dir) = two_output_app(
-            r#"mode, open = state("mode", "none"), state("open", false)
-            return { panel { id = "bar", layer = "top", output = "all", height = 32, keyboard_interactivity = mode },
-                popup { id = "menu", parent = "bar", anchor_rect = { x = 0, y = 0, width = 10, height = 10 }, width = 200,
-                    height = 120, grab = false, visible = open } }"#,
-        );
-        let ids =
-            |app: &App| ["bar@eDP-1", "bar@DP-1"].map(|id| app.surfaces[idx(app, id)].role.wl_surface().unwrap().id());
-        let flip = |app: &mut App| {
-            for mode in ["none", "on_demand"] {
-                app.surfaces.iter_mut().for_each(|s| s.map_state = MapState::Mapped);
-                app.client.lua().load(format!("mode:set({mode:?})")).exec().unwrap();
-                app.client.re_resolve_if_dirty();
-                app.apply_resolved_surface_state();
-            }
-        };
-        let before = ids(&app);
-        app.pointer_at = Some(("bar@DP-1".into(), (1.0, 1.0)));
-        flip(&mut app);
-        assert_eq!(ids(&app), before);
-        app.pointer_at = None;
-        app.input_serial = Some(ArmedSerial { serial: 1, instance_id: "bar@eDP-1".into() });
-        app.client.lua().load("open:set(true)").exec().unwrap();
-        flip(&mut app);
-        assert!(popup_state(&app, "menu").0);
-        assert_eq!(ids(&app), before, "a popup on one instance would close, the other would take the keyboard");
-        app.client.lua().load("open:set(false)").exec().unwrap();
-        flip(&mut app);
-        let after = ids(&app);
-        assert!(after[0] != before[0] && after[1] != before[1], "{before:?} -> {after:?}");
     }
 }

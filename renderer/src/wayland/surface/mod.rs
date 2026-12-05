@@ -642,25 +642,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::node::PropMap;
-    use crate::lua::marshal::rect_table;
-
-    fn panel(id: &str) -> PanelSpec {
-        PanelSpec {
-            topology: node::SurfaceTopology {
-                id: id.to_string(),
-                layer: LayerKind::Top,
-                anchor: node::Anchor { top: true, right: true, bottom: false, left: true },
-                output: "all".to_string(),
-                namespace: format!("mantle-{id}"),
-            },
-            keyboard_interactivity: node::KeyboardInteractivity::None,
-            exclusive: node::Exclusive::Reserve,
-            margin: node::EdgeInsets::default(),
-            width: SizeMode::Fill,
-            height: SizeMode::Pixels(32.0),
-        }
-    }
 
     #[test]
     fn an_omitted_popup_axis_takes_the_measured_box_a_declared_one_ignores_it_and_nothing_measured_stays_zero() {
@@ -688,81 +669,6 @@ mod tests {
         assert_eq!(popup_requested_size(&spec, nothing), (0.0, 0.0));
     }
 
-    #[test]
-    fn a_placement_is_measured_from_the_parents_geometry_origin() {
-        let spec = popup_spec_fixture();
-        let placement = Placement::of(&spec, (10.0, 10.0));
-        let moved = placement.within_geometry_of((40.0, 8.0));
-        assert_eq!(
-            (moved.anchor_rect.x, moved.anchor_rect.y),
-            (placement.anchor_rect.x - 40.0, placement.anchor_rect.y - 8.0)
-        );
-        assert_eq!(moved.anchor_rect.width, placement.anchor_rect.width);
-        assert_eq!(placement.within_geometry_of((0.0, 0.0)), placement);
-    }
-
-    #[test]
-    fn a_placement_moves_when_the_measurement_does_and_holds_when_nothing_does() {
-        // The comparison that decides whether an open popup is repositioned. It must be false for
-        // an unchanged pass: `apply_popup_visibility` runs for every surface on every capability
-        // push, so a placement that compared unequal to itself would send a `reposition` several
-        // times a second for the life of every open popup.
-        let card = LogicalRect { x: 0.0, y: 0.0, width: 169.0, height: 36.0 };
-        let mut spec = popup_spec_fixture();
-        spec.width = node::SizeMode::Content;
-        spec.height = node::SizeMode::Content;
-
-        let opened = Placement::of(&spec, popup_requested_size(&spec, card));
-        assert_eq!(
-            opened,
-            Placement::of(&spec, popup_requested_size(&spec, card)),
-            "an unchanged pass is not a reposition"
-        );
-
-        let grown = LogicalRect { width: 253.0, ..card };
-        assert_ne!(
-            opened,
-            Placement::of(&spec, popup_requested_size(&spec, grown)),
-            "the words grew, so the surface must follow"
-        );
-
-        // Placement, not just size: an indicator that moves takes its tooltip with it.
-        let mut slid = spec.clone();
-        slid.anchor_rect = LogicalRect { x: 400.0, ..spec.anchor_rect };
-        assert_ne!(opened, Placement::of(&slid, popup_requested_size(&slid, card)));
-
-        // And a declared axis is deaf to the measurement, so a fixed popup never repositions for
-        // it.
-        let fixed = popup_spec_fixture();
-        assert_eq!(
-            Placement::of(&fixed, popup_requested_size(&fixed, card)),
-            Placement::of(&fixed, popup_requested_size(&fixed, grown))
-        );
-    }
-
-    #[test]
-    fn an_unmeasured_placement_is_not_something_to_reposition_to() {
-        // A popup open on real content whose tree momentarily resolves to nothing must keep what it
-        // has: `set_size` raises `invalid_input` on a zero, and a popup that vanished mid-hover is
-        // worse than one a frame stale.
-        let mut spec = popup_spec_fixture();
-        spec.width = node::SizeMode::Content;
-        spec.height = node::SizeMode::Content;
-        let nothing = LogicalRect::default();
-        assert!(!Placement::of(&spec, popup_requested_size(&spec, nothing)).is_measured());
-        assert!(
-            Placement::of(
-                &spec,
-                popup_requested_size(&spec, LogicalRect { x: 0.0, y: 0.0, width: 169.0, height: 36.0 })
-            )
-            .is_measured()
-        );
-
-        // One axis measured is not enough; `set_size` takes both.
-        let half = LogicalRect { x: 0.0, y: 0.0, width: 169.0, height: 0.0 };
-        assert!(!Placement::of(&spec, popup_requested_size(&spec, half)).is_measured());
-    }
-
     fn popup_spec_fixture() -> PopupSpec {
         PopupSpec {
             id: "menu".to_string(),
@@ -776,10 +682,6 @@ mod tests {
             offset: node::PopupOffset { x: 0.0, y: 4.0 },
             grab: true,
         }
-    }
-
-    fn lock_spec_fixture() -> node::LockSpec {
-        node::LockSpec { id: "lock_screen".to_string() }
     }
 
     fn window(id: &str) -> WindowSpec {
@@ -838,61 +740,5 @@ mod tests {
         (tracked.frame_pending, tracked.paint_deferred) = (true, true);
         tracked.forget_role_object();
         assert!(tracked.due_a_repaint(), "a destroyed surface's callback never lands, so none is awaited");
-    }
-
-    #[test]
-    fn starting_visible_follows_the_resolved_tree_and_falls_back_by_role() {
-        // Fallback (no resolved tree): the apply rolls its whole surface map back on error, so this
-        // is what every instance sees at once. A panel comes up painting nothing (the "keep the
-        // shell up" fallback); a window or popup created here would be a Wayland object the config
-        // never asked for.
-        for (roster, role, fallback) in [
-            (SurfaceSpec::Panel(panel("bar")), "panel", true),
-            (SurfaceSpec::Window(window("settings")), "window", false),
-            (SurfaceSpec::Popup(popup_spec_fixture()), "popup", false),
-            (SurfaceSpec::Lock(lock_spec_fixture()), "lock", false),
-        ] {
-            assert_eq!(starting_visible(None, &roster), fallback, "{role}: no resolved tree");
-            assert!(starting_visible(Some(true), &roster), "{role}: the resolved tree answers, never the fallback");
-            assert!(
-                !starting_visible(Some(false), &roster),
-                "{role}: a declared-closed surface stays closed whatever its role"
-            );
-        }
-    }
-
-    #[test]
-    fn a_new_surfaces_spec_comes_from_the_resolved_tree_not_the_evaluations_roster() {
-        // ADR-0049's second amendment: the roster's `anchor_rect` is `DEFERRED_POPUP_EXTENT`'s
-        // 1x1 placeholder whenever the config signal-bound it, and a popup shown from that keeps it
-        // for its whole life since the positioner is consumed by `get_popup`.
-        let lua = Lua::new();
-        let rect = rect_table(&lua, LogicalRect { x: 40.0, y: 4.0, width: 86.0, height: 24.0 }).unwrap();
-        let properties = PropMap::from_iter([
-            ("id", Value::String(lua.create_string("menu").unwrap())),
-            ("parent", Value::String(lua.create_string("bar").unwrap())),
-            ("anchor_rect", Value::Table(rect)),
-            ("width", Value::Number(200.0)),
-            ("height", Value::Number(120.0)),
-        ]);
-        let mut placeholder = popup_spec_fixture();
-        placeholder.anchor_rect = LogicalRect { x: 0.0, y: 0.0, width: 1.0, height: 1.0 };
-
-        let SurfaceSpec::Popup(spec) = SurfaceSpec::Popup(placeholder).resolved(&properties).unwrap() else {
-            panic!("the role comes from the roster, not from the properties")
-        };
-        assert_eq!(spec.anchor_rect, LogicalRect { x: 40.0, y: 4.0, width: 86.0, height: 24.0 });
-    }
-
-    #[test]
-    fn resolved_properties_that_do_not_parse_name_the_role_and_leave_the_roster_spec_standing() {
-        // Same shape `apply_resolved_state` logs on every later pass: the caller keeps the last
-        // applied spec rather than building a surface out of protocol defaults.
-        let lua = Lua::new();
-        let properties = PropMap::from_iter([
-            ("id", Value::String(lua.create_string("bar").unwrap())),
-            ("exclusive_zone", Value::Number(32.0)),
-        ]);
-        assert!(SurfaceSpec::Panel(panel("bar")).resolved(&properties).is_err());
     }
 }

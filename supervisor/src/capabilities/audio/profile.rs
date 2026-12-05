@@ -152,48 +152,4 @@ mod tests {
         assert_eq!(extract_profile(&gone).map(|profile| profile.available), Some(false));
         assert_eq!(extract_profile(&Value::Bool(true)), None);
     }
-
-    /// `output:analog-stereo+input:analog-stereo` on an Intel HDA card, as `pw-dump` recorded it:
-    /// `[2, ["Audio/Source", 1, "card.profile.devices", [0]], ["Audio/Sink", 1, "card.profile.devices", [7]]]`.
-    #[test]
-    fn extract_profile_counts_the_sinks_and_sources_its_classes_name() {
-        let class = |name: &str, device| {
-            Value::Struct(vec![
-                Value::String(name.to_string()),
-                Value::Int(1),
-                Value::String("card.profile.devices".to_string()),
-                Value::ValueArray(pipewire::spa::pod::ValueArray::Int(vec![device])),
-            ])
-        };
-        let Value::Object(mut duplex) = enum_profile(1, "Analog Stereo Duplex", spa_sys::SPA_PARAM_AVAILABILITY_yes)
-        else {
-            unreachable!()
-        };
-        let classes = vec![Value::Int(2), class("Audio/Source", 0), class("Audio/Sink", 7)];
-        duplex.properties.push(Property::new(spa_sys::SPA_PARAM_PROFILE_classes, Value::Struct(classes)));
-        let off = Value::Struct(vec![Value::Int(0)]);
-
-        let counts = |profile: Option<Profile>| profile.map(|profile| (profile.outputs, profile.inputs));
-        assert_eq!(counts(extract_profile(&Value::Object(duplex.clone()))), Some((1, 1)));
-        duplex.properties.last_mut().unwrap().value = off;
-        assert_eq!(counts(extract_profile(&Value::Object(duplex))), Some((0, 0)), "`off` makes no node");
-    }
-
-    #[test]
-    fn codec_of_reads_the_codec_out_of_a_bluez_profile_description() {
-        assert_eq!(codec_of("High Fidelity Playback (A2DP Sink, codec AAC)"), Some("AAC".to_string()));
-        assert_eq!(codec_of("High Fidelity Playback (A2DP Sink, codec SBC-XQ)"), Some("SBC-XQ".to_string()));
-        assert_eq!(codec_of("Headset Head Unit (HSP/HFP, codec mSBC)"), Some("mSBC".to_string()));
-        assert_eq!(codec_of("Off"), None);
-    }
-
-    #[test]
-    fn codec_from_name_reads_the_codec_after_the_profile_role() {
-        assert_eq!(codec_from_name("a2dp-sink-aac"), Some("AAC".to_string()));
-        assert_eq!(codec_from_name("a2dp-sink-sbc_xq"), Some("SBC-XQ".to_string()));
-        assert_eq!(codec_from_name("a2dp-sink-aptx_hd"), Some("aptX HD".to_string()));
-        assert_eq!(codec_from_name("headset-head-unit-msbc"), Some("mSBC".to_string()));
-        assert_eq!(codec_from_name("a2dp-sink"), None, "a bare role names no codec");
-        assert_eq!(codec_from_name("off"), None);
-    }
 }

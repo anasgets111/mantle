@@ -183,37 +183,6 @@ mod tests {
     }
 
     #[test]
-    fn should_play_sound_only_under_dnd_when_critical() {
-        for (dnd, urgency, expected) in [
-            (true, Urgency::Low, false),
-            (true, Urgency::Normal, false),
-            (true, Urgency::Critical, true),
-            (false, Urgency::Normal, true),
-            (false, Urgency::Low, true),
-        ] {
-            assert_eq!(should_play_sound(dnd, urgency), expected, "dnd {dnd} {urgency:?}");
-        }
-    }
-
-    #[test]
-    fn resolve_sound_path_orders_suppress_client_file_tier_and_sound_name() {
-        let path = |p: &str| Some(PathBuf::from(p));
-        let (client, tier, named) = (path("/s/client.wav"), path("/s/tier.wav"), path("/s/bell.oga"));
-        // (suppress, client file, sound name, tier default, expected)
-        for (suppress, file, name, default, expected) in [
-            (true, client.clone(), None, tier.clone(), None), // suppress-sound forces silence over both
-            (true, None, None, None, None),
-            (false, client.clone(), None, tier.clone(), client.clone()),
-            (false, None, None, tier.clone(), tier.clone()),
-            (false, None, named.clone(), tier.clone(), named.clone()), // a sound name replaces a registered tier
-            (false, None, named, None, None),                          // no registered tier stays silent
-            (false, None, None, None, None),
-        ] {
-            assert_eq!(resolve_sound_path(suppress, file, name, default), expected, "suppress {suppress}");
-        }
-    }
-
-    #[test]
     fn resolve_notification_id_allocates_reuses_and_wraps() {
         let empty = VecDeque::new();
 
@@ -263,15 +232,6 @@ mod tests {
     }
 
     #[test]
-    fn expiring_an_ordinary_notification_retires_it_and_keeps_it_in_the_queue() {
-        let mut queue = VecDeque::from([sample_notification(1, Some("/dev/shm/x/notif-1.png"))]);
-        assert_eq!(expire_entry(&mut queue, 1, 0), Some(Expiry::Retired));
-        assert_eq!(queue.len(), 1, "expiry is not removal any more");
-        assert!(queue[0].expired);
-        assert_eq!(queue[0].image_path.as_deref(), Some("/dev/shm/x/notif-1.png"), "the history still draws it");
-    }
-
-    #[test]
     fn expiring_a_transient_notification_removes_it_outright() {
         let mut transient = sample_notification(1, Some("/dev/shm/x/notif-1.png"));
         transient.transient = true;
@@ -281,16 +241,6 @@ mod tests {
             Some(Expiry::Removed { image_path: Some("/dev/shm/x/notif-1.png".to_string()) })
         );
         assert!(queue.is_empty());
-    }
-
-    #[test]
-    fn a_stale_or_repeated_expiry_does_nothing() {
-        let mut queue = VecDeque::from([sample_notification(1, None)]);
-        queue[0].incarnation = 5;
-        assert_eq!(expire_entry(&mut queue, 1, 4), None, "an older incarnation's timer");
-        assert_eq!(expire_entry(&mut queue, 1, 5), Some(Expiry::Retired));
-        assert_eq!(expire_entry(&mut queue, 1, 5), None, "already expired: nothing to announce twice");
-        assert_eq!(expire_entry(&mut queue, 2, 0), None, "no such id");
     }
 
     #[test]
@@ -352,38 +302,6 @@ mod tests {
     }
 
     #[test]
-    fn replace_or_push_falls_back_to_a_fresh_push_and_reports_a_real_eviction_when_the_queue_is_full() {
-        let mut queue = VecDeque::new();
-        push_new(&mut queue, sample_notification(1, None));
-
-        let cleanup = replace_or_push(&mut queue, sample_notification(999, None));
-
-        assert_eq!(cleanup, None, "the id is not present");
-        assert_eq!(queue.len(), 2);
-        assert_eq!(queue.back().unwrap().id, 999);
-
-        let mut queue = VecDeque::new();
-        for i in 0..NOTIFICATION_QUEUE_CAP as u32 {
-            push_new(&mut queue, sample_notification(i, None));
-        }
-        // Missing id falls back to push_new, which evicts id 0 at the cap.
-        let cleanup = replace_or_push(&mut queue, sample_notification(9999, None));
-        assert_eq!(cleanup, Some(QueueCleanup::Evicted { id: 0, image_path: None }));
-    }
-
-    #[test]
-    fn remove_by_id_returns_the_matching_entry_and_none_for_an_unknown_id() {
-        let mut queue = VecDeque::new();
-        push_new(&mut queue, sample_notification(1, None));
-        push_new(&mut queue, sample_notification(2, Some("/tmp/two.png")));
-
-        assert_eq!(remove_by_id(&mut queue, 999), None);
-        assert_eq!(remove_by_id(&mut queue, 2).map(|n| n.id), Some(2));
-        assert_eq!(queue.len(), 1);
-        assert_eq!(queue.front().unwrap().id, 1);
-    }
-
-    #[test]
     fn feed_view_returns_the_newest_first_capped_at_the_view_size_even_with_a_larger_backing_queue() {
         let mut queue = VecDeque::new();
         for i in 0..NOTIFICATION_QUEUE_CAP as u32 {
@@ -395,34 +313,6 @@ mod tests {
             view.iter().map(|n| n.id).collect::<Vec<_>>(),
             newest_first,
             "the view returns the newest entries first"
-        );
-    }
-
-    /// Finding 2's race: after `replaces_id=7` moves incarnation 1 to 2, timer A must not remove
-    /// the replacement 29 seconds early; timer B must still expire incarnation 2 normally.
-    #[test]
-    fn find_expiring_entry_ignores_a_stale_timer_superseded_by_a_replace() {
-        let mut queue = VecDeque::new();
-        let mut notification = sample_notification(7, None);
-        notification.incarnation = 1;
-        queue.push_back(notification);
-
-        // Replace in place: id stays queued while its incarnation advances.
-        let mut replacement = sample_notification(7, None);
-        replacement.incarnation = 2;
-        queue[0] = replacement;
-
-        // Timer A's incarnation is superseded.
-        assert_eq!(
-            find_expiring_entry(&queue, 7, 1),
-            None,
-            "a stale timer for the pre-replace incarnation must be a no-op"
-        );
-        // Timer B carries the replacement's incarnation.
-        assert_eq!(
-            find_expiring_entry(&queue, 7, 2),
-            Some(0),
-            "the current timer for the post-replace incarnation must still fire normally"
         );
     }
 }

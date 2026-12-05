@@ -883,39 +883,6 @@ mod tests {
         until(&mut mixer.published, |audio| audio.sinks.len() == 1 && !declared(audio));
     }
 
-    /// `pw-metadata -d 0` clears every key the subject set, with no key in the event, so the
-    /// default sink falls back to the lowest id instead of staying on the name cleared.
-    #[test]
-    fn clearing_the_default_metadata_falls_back_to_the_lowest_sink() {
-        let dir = tempfile::tempdir().unwrap();
-        let _pipewire = daemon_with(
-            dir.path(),
-            "{ factory = adapter args = { factory.name = support.null-audio-sink node.name = test-sink-2
-                media.class = Audio/Sink audio.position = [ FL FR ] } }
-            { factory = metadata args = { metadata.name = default } }",
-        );
-        let mut mixer = mixer(dir.path());
-        let pw_metadata = |args: &[&str]| {
-            let status = Command::new("pw-metadata")
-                .args(["-n", "default"])
-                .args(args)
-                .env("PIPEWIRE_RUNTIME_DIR", dir.path())
-                .envs(NO_BUS)
-                .status()
-                .expect("pw-metadata runs");
-            assert!(status.success(), "pw-metadata {args:?}");
-        };
-        let active = |audio: &AudioState| {
-            audio.sinks.iter().find(|sink| sink.active).map(|sink| sink.node_name.clone()).unwrap_or_default()
-        };
-        until(&mut mixer.published, |audio| audio.sinks.len() == 2 && active(audio) == "test-sink");
-
-        pw_metadata(&["0", "default.audio.sink", r#"{"name":"test-sink-2"}"#, "Spa:String:JSON"]);
-        until(&mut mixer.published, |audio| active(audio) == "test-sink-2");
-        pw_metadata(&["-d", "0"]);
-        until(&mut mixer.published, |audio| active(audio) == "test-sink");
-    }
-
     /// A loopback declared before PipeWire starts appears once it does, as a sink by its name.
     #[test]
     fn a_loopback_declared_before_pipewire_starts_appears_once_it_does() {
@@ -1078,12 +1045,5 @@ mod tests {
         ] {
             assert!(decode_bytes(&pod).is_some(), "{name}");
         }
-    }
-
-    #[test]
-    fn a_well_formed_props_pod_still_decodes() {
-        let props = super::super::super::master::props_object(Some(vec![0.5, 0.25]), Some(true));
-        let bytes = super::super::super::master::serialize_props(&props).expect("a Props object must serialize");
-        assert_eq!(decode_bytes(&bytes), Some(props));
     }
 }

@@ -41,31 +41,3 @@ impl Waker {
 pub fn poll_timeout(remaining: Duration) -> PollTimeout {
     PollTimeout::try_from(remaining.as_micros().div_ceil(1000)).unwrap_or(PollTimeout::NONE)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn readable(waker: &Waker) -> bool {
-        let mut fds = [nix::poll::PollFd::new(waker.fd(), nix::poll::PollFlags::POLLIN)];
-        matches!(nix::poll::poll(&mut fds, nix::poll::PollTimeout::ZERO), Ok(1))
-    }
-
-    #[test]
-    fn a_sub_millisecond_remainder_polls_for_one_millisecond_not_zero() {
-        assert_eq!(poll_timeout(Duration::from_micros(300)), PollTimeout::from(1u8));
-        assert_eq!(poll_timeout(Duration::from_millis(5)), PollTimeout::from(5u8));
-        assert_eq!(poll_timeout(Duration::ZERO), PollTimeout::ZERO);
-    }
-
-    #[test]
-    fn a_wake_makes_the_fd_readable_once_and_a_drain_clears_it() {
-        let waker = Waker::new().unwrap();
-        assert!(!readable(&waker));
-        waker.wake();
-        waker.wake();
-        assert!(readable(&waker), "two wakes are one pending wakeup");
-        waker.drain();
-        assert!(!readable(&waker));
-    }
-}

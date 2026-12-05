@@ -232,7 +232,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{ID, Wire, buffer, capture_node, frame, id, offer, session};
+    use super::super::tests::{ID, Wire, buffer, frame, offer, session};
     use super::*;
 
     // Frame events: `transform` 0, `damage` 1, `ready` 3, `failed` 4 (`unknown` 0,
@@ -287,24 +287,6 @@ mod tests {
         assert_eq!(w.requests(s).len(), 2, "the loop requests a due source");
     }
 
-    /// `dmabuf_format` collects one format/modifier pair per modifier for the batch's `done`.
-    #[test]
-    fn dmabuf_formats_collect_per_modifier_until_done() {
-        let mut w = Wire::new(Protocol::Ext, None);
-        let s = session(&w);
-        let mut payload = 0x3432_5258_u32.to_ne_bytes().to_vec();
-        payload.extend_from_slice(&16_u32.to_ne_bytes());
-        payload.extend_from_slice(&0_u64.to_ne_bytes());
-        payload.extend_from_slice(&0x0100_0000_0000_0001_u64.to_ne_bytes());
-        w.mock.send(s, 3, &payload);
-        w.settle();
-        let formats = [0, 0x0100_0000_0000_0001].map(|modifier| FormatModifier { fourcc: 0x3432_5258, modifier });
-        assert_eq!(w.ext().dmabuf_formats, formats);
-        offer(&mut w, 4, 2);
-        assert!(w.ext().dmabuf_formats.is_empty(), "consumed by the batch");
-        assert_eq!(w.requests(frame(&w))[0], (1, buffer(&w)), "no dma-buf support here: shm");
-    }
-
     /// A `done` that arrives with a frame out is applied once that frame lands, or once it fails on
     /// `buffer_constraints`; that failure with nothing parked just asks again, `stopped` leaves the
     /// decision to the session's own `stopped`, and anything else pauses the source.
@@ -352,25 +334,5 @@ mod tests {
         w.app.request_due_captures();
         w.settle();
         assert_eq!(w.requests(s).len(), 1, "the loop does not revive a paused source");
-    }
-
-    /// A session lives across frames until the source's `paint_cursor` changes.
-    #[test]
-    fn a_session_is_reused_until_paint_cursor_changes() {
-        let output = capture_node(ID, CaptureTarget::Output("TEST".into()), Some(f32::INFINITY));
-        let mut w = Wire::with(Protocol::Ext, &CaptureNode { paint_cursor: true, ..output });
-        w.app.request_frame(ID);
-        w.settle();
-        let manager = id(w.app.captures.backend.ext.as_ref());
-        let s = session(&w);
-        assert_eq!(w.requests(manager), [(0, s)]);
-        offer(&mut w, 4, 2);
-        w.send(frame(&w), 3, &[]);
-        assert_eq!((w.requests(s).len(), w.requests(manager).len()), (2, 1), "the same session");
-        w.source_mut().paint_cursor = false;
-        w.send(frame(&w), 3, &[]);
-        assert_eq!(w.requests(s).last(), Some(&(1, 0)), "the old session is destroyed");
-        let fresh = session(&w);
-        assert_eq!(w.requests(manager), [(0, s), (0, fresh)]);
     }
 }

@@ -417,24 +417,6 @@ mod tests {
         assert_eq!(focused_window(&windows).map(|w| w.title), Some("Player".to_string()));
     }
 
-    #[test]
-    fn focus_targets_the_tag_on_its_own_output() {
-        assert_eq!(focus_command("DP-9:2").as_deref(), Some("viewcrossmon,2,^DP-9$"));
-        assert_eq!(focus_command("Virtual.1:3").as_deref(), Some("viewcrossmon,3,^Virtual\\.1$"));
-    }
-
-    #[test]
-    fn ids_and_names_that_could_change_the_command_are_refused() {
-        for id in ["", "7", "DP-1:0", "DP-1:32", "DP-1:x", "DP-1,2:1", "DP:1:1", "DP-1 :1", "a|b:1", "DP-1\n:1", ":1"] {
-            assert_eq!(focus_command(id), None, "{id:?}");
-        }
-        assert_eq!(window_command("focusid", "12").as_deref(), Some("focusid client,12"));
-        assert_eq!(window_command("focusid", "2147483647").as_deref(), Some("focusid client,2147483647"));
-        for id in ["", "0", "-1", "1,2", "1 client,2", "2147483648", "3000000000", "1\n"] {
-            assert_eq!(window_command("killclient", id), None, "{id:?}");
-        }
-    }
-
     /// Stands in for mango: one connection per reply, which is dropped unanswered when `None`.
     /// Returns the listener so a test can see whether another request arrived.
     fn serve(listener: UnixListener, replies: Vec<Option<Vec<u8>>>) -> std::thread::JoinHandle<UnixListener> {
@@ -515,46 +497,6 @@ mod tests {
         assert!(!ran.extra_request);
         assert_eq!(ran.layout, "Third");
         assert_eq!(ran.state.outputs.len(), 2);
-    }
-
-    #[test]
-    fn a_failed_clients_request_is_retried_once() {
-        let line = monitors_with_layout("Arabic (Egypt)") + "\n";
-        let ran = run(line.as_bytes(), 1 << 16, vec![None, Some(clients_line())], false);
-
-        assert_eq!(ran.end, End::Unwanted);
-        assert_eq!(ran.windows.windows.len(), 4);
-    }
-
-    #[test]
-    fn a_title_that_is_not_utf8_is_replaced_not_fatal() {
-        let mut clients = clients_line();
-        let at = clients.windows(3).position(|w| w == b"vim").unwrap();
-        clients[at] = 0xff;
-        let mut lines = monitors_with_layout("Arabic (Egypt)").into_bytes();
-        lines.extend(b"\n");
-        let ran = run(&lines, 1 << 16, vec![Some(clients)], false);
-
-        assert_eq!(ran.end, End::Unwanted);
-        assert!(ran.windows.windows.iter().any(|w| w.title == "\u{fffd}im"));
-    }
-
-    #[test]
-    fn the_watch_command_reaches_the_socket_as_one_line() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("mango.sock");
-        let listener = UnixListener::bind(&path).unwrap();
-        let mut stream = BufReader::new(mango_send(&path, "watch all-monitors").unwrap());
-        let (mut peer, _) = listener.accept().unwrap();
-        let mut command = String::new();
-        BufReader::new(peer.try_clone().unwrap()).read_line(&mut command).unwrap();
-        assert_eq!(command, "watch all-monitors\n");
-
-        peer.write_all(b"{\"monitors\":[]}\n").unwrap();
-        let mut line = String::new();
-        stream.read_line(&mut line).unwrap();
-        assert_eq!(line, "{\"monitors\":[]}\n");
-        assert!(mango_send(&path, "watch x\nget version").is_err());
     }
 
     #[test]

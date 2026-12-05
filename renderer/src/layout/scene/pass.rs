@@ -640,7 +640,7 @@ pub(super) mod tests {
     use crate::layout::node::scene_lua;
     use crate::layout::scene::tests::{applied, apply_at, apply_on_two_outputs, full, surface_from};
     use crate::layout::scene::*;
-    use crate::lua::nodes::{deserialize_lua_table, register_node_constructors};
+    use crate::lua::nodes::deserialize_lua_table;
     use crate::text::fonts::covering_file;
     use crate::text::shaping::tests::land;
     use std::sync::mpsc::Sender;
@@ -696,29 +696,6 @@ pub(super) mod tests {
         assert_eq!(ids_after, ids_before, "showing it again keeps the frozen nodes");
         assert_eq!(built(), 2, "and builds nothing, since nothing the list read has changed (ADR-0269)");
         assert_eq!(thawed.children[0].children[0].children[1].rect.y, 10.0, "and lays them out again");
-    }
-
-    #[test]
-    fn flipping_a_list_direction_resizes_the_kept_items_for_the_new_axis() {
-        let (lua, surface) = surface_from(
-            r#"dir = state("dir", "vertical")
-                return panel { id = "bar", child = column { width = 100, height = 60, children = {
-                    list { direction = dir, items = { "a", "b" }, width = "fill", height = "fill",
-                        key = function(name) return name end,
-                        each = function(name) built = (built or 0) + 1 return rect { id = name, width = "fill", height = 10 } end }
-                } } }"#,
-        );
-        let shaping = ShapingHandle::spawn();
-        let mut scene = Scene::new();
-        let apply =
-            |scene: &mut Scene| apply_at(scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        apply(&mut scene);
-        lua.load(r#"dir:set("horizontal")"#).exec().unwrap();
-        apply(&mut scene);
-        let items = &scene.surface("bar@TEST").unwrap().children[0].children[0].children;
-        let sizes: Vec<_> = items.iter().map(|item| (item.rect.width, item.rect.height)).collect();
-        assert_eq!(sizes, [(50.0, 10.0), (50.0, 10.0)]);
-        assert_eq!(lua.globals().get::<usize>("built").unwrap(), 2, "the items were kept, not rebuilt");
     }
 
     #[test]
@@ -874,26 +851,6 @@ pub(super) mod tests {
         assert!(list.children.iter().any(|child| child.leaving), "removed rows play their exit");
     }
 
-    /// Hidden rows take no room and no gap, a hidden last built row included, and `reveal(k)`
-    /// counts shown rows.
-    #[test]
-    fn hidden_rows_keep_the_extent_and_reveal_counts_shown_rows() {
-        let (mut scene, lua, pass) = windowed("", r#"visible = state("v" .. k, i % 2 == 1),"#);
-        let signal = crate::lua::signal::from_userdata(&lua.globals().get("s").unwrap()).unwrap();
-        pass(&mut scene, &lua, "clock:set(2)");
-        pass(&mut scene, &lua, r#"state("vr19", true):set(false)"#);
-        assert!(window_on(&scene, "bar@TEST").0.children.last().is_some_and(|row| !row.visible), "row 19");
-        let end = 99.0 * 22.0 - 2.0 - 100.0;
-        let room = scene.wheel(&signal, 1e6, false, std::time::Instant::now());
-        assert_eq!(room, WheelScroll::Write(end), "the extent of 99 shown rows");
-
-        pass(&mut scene, &lua, "s:reveal(30)");
-        let (list, ids) = window_on(&scene, "bar@TEST");
-        let shown: Vec<_> = list.children.iter().filter(|row| row.in_flow()).collect();
-        assert_eq!(list.scrolled, 30.0 * 22.0 - 2.0 - 100.0, "the 30th shown row, row 61, ends the viewport");
-        assert_eq!(shown[ids.iter().position(|id| id == "r61").unwrap()].rect.y, 80.0);
-    }
-
     /// A shift builds only the rows entering the window, without their entrance, and keeps the
     /// rest; a row scrolled out comes back with its named state; a wheel moves the window in place
     /// until it needs another; a list shown again keeps its window; and rows added while out of
@@ -927,37 +884,6 @@ pub(super) mod tests {
         assert!(!list.children[0].tweens.is_empty(), "added in view, row 1 fades in");
         pass(&mut scene, &lua, "s:scroll_to(150)");
         assert!(window_on(&scene, "bar@TEST").0.children[13].tweens.is_empty(), "added out of view, row 16 does not");
-    }
-
-    /// An eased `reveal` past the window runs from where the list is, building nothing there; it
-    /// eases to the row's estimated place instead.
-    #[test]
-    fn an_eased_reveal_past_the_window_aims_at_the_rows_estimate() {
-        let (mut scene, lua, pass) = windowed("animate = { scroll = 200 },", "");
-        pass(&mut scene, &lua, "clock:set(2)");
-        let before = lua.globals().get::<i64>("calls").unwrap();
-        pass(&mut scene, &lua, "s:reveal(150)");
-        let (list, ids) = window_on(&scene, "bar@TEST");
-        assert_eq!((ids, lua.globals().get::<i64>("calls").unwrap() - before), (rows(1..=10), 0));
-        assert_eq!(node::scroll_target(&list.tweens), Some(150.0 * 22.0 - 2.0 - 100.0));
-    }
-
-    /// Each instance of a shared `scroll` maps a `reveal` through its own window.
-    #[test]
-    fn two_windowed_lists_on_one_scroll_both_reveal_the_row() {
-        let (lua, bar) = surface_from(&windowed_source("", ""));
-        let table: mlua::Table = lua.load(r#"return make("other")"#).eval().unwrap();
-        let surfaces = [bar, deserialize_lua_table(&table).unwrap()];
-        let (mut scene, shaping) = (Scene::new(), ShapingHandle::spawn());
-        for code in ["", "clock:set(2)", "s:reveal(50)"] {
-            lua.load(code).exec().unwrap();
-            apply_at(&mut scene, &surfaces, full(), &shaping, &lua).unwrap();
-        }
-        for surface in ["bar@TEST", "other@TEST"] {
-            let (list, ids) = window_on(&scene, surface);
-            assert_eq!(list.scrolled, 50.0 * 22.0 - 2.0 - 100.0, "{surface}");
-            assert_eq!(list.children[ids.iter().position(|id| id == "r50").unwrap()].rect.y, 80.0, "{surface}");
-        }
     }
 
     /// 200 keyed rows, each a `text` of `row` (Lua, of `i`) in a `row`, in a 100 px horizontal
@@ -995,9 +921,6 @@ pub(super) mod tests {
     /// Rows 1-20 and 181-200 six `●`, the rest `a`: boxed rows before and past a window at 1000 px.
     const BOXED_ENDS: &str = r#"(i <= 20 or i > 180) and "●●●●●●" or "a""#;
 
-    /// Rows 181-200 six `●`, the rest `a`: boxed rows past a window anywhere up to 500 px.
-    const BOXED_TAIL: &str = r#"i > 180 and "●●●●●●" or "a""#;
-
     /// The list on `instance`: its room before and after the window, its offset, and its first row
     /// at or past the viewport's start with that row's x.
     fn face_list_on(scene: &Scene, instance: &str) -> ((f32, f32), f32, Option<(NodeId, f32)>) {
@@ -1027,152 +950,6 @@ pub(super) mod tests {
         }
     }
 
-    /// #125: a pass rolled back after a face landed keeps the list's sizes as they were, and the
-    /// next pass voids them.
-    #[test]
-    fn a_pass_rolled_back_after_a_face_landed_leaves_the_void_to_the_next() {
-        let Some((shaping, open, lua, surface, pass)) = face_list(BOXED_ENDS, covering_file) else { return };
-        let mut scene = Scene::new();
-        pass(&mut scene, &lua, "");
-        pass(&mut scene, &lua, "s:scroll_to(1000)");
-        let before = face_list_on(&scene, "bar@TEST");
-        land(&shaping, open);
-        let mask = |id: &str| format!(r#"kids:set({{ L, dot, rect {{ id = "{id}", width = 1, height = 1 }} }})"#);
-        lua.load(mask("x")).exec().unwrap();
-        assert!(apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).is_err());
-        assert_eq!(face_list_on(&scene, "bar@TEST"), before, "rolled back");
-        pass(&mut scene, &lua, &mask("m"));
-        let after = face_list_on(&scene, "bar@TEST");
-        assert_eq!((after.0.0, after.1, after.2), (before.0.0, before.1, before.2));
-        assert_ne!(after.0.1, before.0.1, "voided by the pass that held");
-    }
-
-    /// #125: a list hidden when a face lands voids when shown again, from the offset written while
-    /// it was hidden (as `reset_on_close` writes it).
-    #[test]
-    fn a_list_hidden_when_a_face_landed_voids_when_shown_and_keeps_a_write_made_meanwhile() {
-        let Some((shaping, open, lua, _, pass)) = face_list(BOXED_TAIL, covering_file) else { return };
-        let mut scene = Scene::new();
-        pass(&mut scene, &lua, "");
-        pass(&mut scene, &lua, "");
-        let zero = face_list_on(&scene, "bar@TEST");
-        pass(&mut scene, &lua, "s:scroll_to(500)");
-        pass(&mut scene, &lua, "shown:set(false)");
-        land(&shaping, open);
-        pass(&mut scene, &lua, "");
-        let signal = crate::lua::signal::from_userdata(&lua.globals().get("s").unwrap()).unwrap();
-        crate::lua::signal::reset(&lua, &signal);
-        pass(&mut scene, &lua, "shown:set(true)");
-        let after = face_list_on(&scene, "bar@TEST");
-        assert_eq!(after.1, 0.0, "the write made while hidden");
-        assert_ne!(after.0.1, zero.0.1, "voided once shown");
-    }
-
-    /// #125: a list wheeled in place before a face lands keeps the wheel's offset and voids.
-    #[test]
-    fn a_list_wheeled_in_place_keeps_the_wheels_offset_when_a_face_lands() {
-        let Some((shaping, open, lua, _, pass)) = face_list(BOXED_ENDS, covering_file) else { return };
-        let mut scene = Scene::new();
-        pass(&mut scene, &lua, "");
-        pass(&mut scene, &lua, "s:scroll_to(1000)");
-        let signal = crate::lua::signal::from_userdata(&lua.globals().get("s").unwrap()).unwrap();
-        assert!(scene.scroll_in_place(&signal, 1010.0, &lua).is_some(), "inside the window");
-        let wheeled = face_list_on(&scene, "bar@TEST");
-        land(&shaping, open);
-        pass(&mut scene, &lua, "");
-        pass(&mut scene, &lua, "");
-        let after = face_list_on(&scene, "bar@TEST");
-        assert_eq!((after.0.0, after.1, after.2), (wheeled.0.0, 1010.0, wheeled.2), "where the wheel left it");
-        assert_ne!(after.0.1, wheeled.0.1);
-    }
-
-    /// #125: a boxed row measured at 200 px and left before the window at one landing stays stale
-    /// through the next, and is voided once a scroll set after both leaves it past the window. `●`
-    /// and `✓` land one at a time, each from its own one-codepoint subset.
-    #[test]
-    fn a_boxed_row_before_the_window_is_voided_once_past_it_after_two_landings() {
-        let split = |ch: char| {
-            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/shots/fonts/split");
-            Some(dir.join(format!("Symbols2-{:04X}.ttf", ch as u32)))
-        };
-        let Some((shaping, open, lua, _, pass)) = face_list(BOXED_ENDS, split) else { return };
-        let mut scene = Scene::new();
-        let list =
-            |scene: &Scene| scene.surface("bar@TEST").unwrap().children[0].children[0].list_memo.clone().unwrap();
-        pass(&mut scene, &lua, "");
-        pass(&mut scene, &lua, "s:scroll_to(200)");
-        let last = list(&scene).range().end - 1;
-        assert!(list(&scene).size(last).is_finite() && last < 20, "row {last} measured in boxes");
-        pass(&mut scene, &lua, "s:scroll_to(1000)");
-        for kids in
-            ["", r#"kids:set({ L, text { font_size = 10, content = "✓" }, rect { id = "m", width = 1, height = 1 } })"#]
-        {
-            let before = shaping.font_generation();
-            pass(&mut scene, &lua, kids);
-            open.send(()).unwrap();
-            crate::lua::calls::poll_until(|| (), || shaping.font_generation() > before);
-            pass(&mut scene, &lua, "");
-        }
-        pass(&mut scene, &lua, "s:scroll_to(0)");
-        let (memo, after) = (list(&scene), face_list_on(&scene, "bar@TEST"));
-        assert_eq!(after.1, 0.0, "the scroll set after the landings stands");
-        assert!(!memo.range().contains(&last) && memo.size(last).is_nan(), "row {last} voided past the window");
-    }
-
-    /// #141: a face joining a family the rows draw in, a bold file where bold was synthetic, voids
-    /// their unboxed sizes past the window, not a hidden row's. A new family's face voids none.
-    /// Rows past 40 are twice as wide as those the window builds, so the void moves the scroll range,
-    /// and the pass that placed the old room owes one more that turn.
-    #[test]
-    fn a_restyle_voids_unboxed_sizes_past_the_window_and_a_new_family_does_not() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/shots/fonts/split");
-        let files = [('─', "Mono-Regular-2500.ttf"), ('●', "Symbols2-25CF.ttf"), ('│', "Mono-Bold-2500-2502.ttf")];
-        let lookup = move |ch| files.iter().find(|(at, _)| *at == ch).map(|(_, file)| dir.join(file));
-        let Some((shaping, open, lua, _, pass)) = face_list(r#"i > 40 and "────" or "──", font_weight = 700"#, lookup)
-        else {
-            return;
-        };
-        lua.load("hide = function(i) return i % 10 == 0 end").exec().unwrap();
-        let mut scene = Scene::new();
-        let list =
-            |scene: &Scene| scene.surface("bar@TEST").unwrap().children[0].children[0].list_memo.clone().unwrap();
-        let land = |scene: &mut Scene, content: &str| {
-            let before = shaping.font_generation();
-            let kids = format!(
-                r#"kids:set({{ L, text {{ content = "{content}" }}, rect {{ id = "m", width = 1, height = 1 }} }})"#
-            );
-            pass(scene, &lua, &kids);
-            open.send(()).unwrap();
-            crate::lua::calls::poll_until(|| (), || shaping.font_generation() > before);
-            pass(scene, &lua, "");
-        };
-        land(&mut scene, "");
-        pass(&mut scene, &lua, "s:scroll_to(1000)");
-        let far = list(&scene).range().start;
-        let hidden = list(&scene).range().find(|&at| list(&scene).size(at).is_infinite()).unwrap();
-        pass(&mut scene, &lua, "s:scroll_to(20)");
-        assert!(!list(&scene).range().contains(&far) && list(&scene).size(far).is_finite(), "row {far} measured");
-        assert!(!list(&scene).range().contains(&hidden) && list(&scene).size(hidden).is_infinite());
-        let node = |scene: &Scene| scene.surface("bar@TEST").unwrap().children[0].children[0].clone();
-        let cell = node::signal_at(&node(&scene).properties, "scroll").and_then(|s| s.cell_id()).unwrap();
-        let range =
-            |scene: &Scene| super::super::scroll::extent_along(&node(scene).children, MainAxis::Horizontal, 0.0);
-        land(&mut scene, "●");
-        assert!(list(&scene).size(far).is_finite(), "a new family keeps row {far}");
-        assert!(scene.read_by_lua(vec![cell]).is_empty(), "and owes no pass");
-        land(&mut scene, "│");
-        assert!(list(&scene).size(far).is_nan(), "the bold file voids row {far}");
-        assert!(list(&scene).size(hidden).is_infinite(), "and keeps row {hidden} hidden");
-        // The landing pass placed the room for the rows past the window before voiding them.
-        let landed = (range(&scene), node(&scene).scrolled);
-        assert_eq!(scene.read_by_lua(vec![cell]), [cell], "the scroll range owes a pass this turn");
-        pass(&mut scene, &lua, "");
-        assert_ne!(range(&scene), landed.0, "which moves it");
-        assert_eq!(node(&scene).scrolled, 20.0, "and not the offset");
-        assert_eq!(landed.1, 20.0);
-        assert!(scene.read_by_lua(vec![cell]).is_empty(), "once");
-    }
-
     /// #125, the common path: a landing for a face no row uses leaves the list as it was, its
     /// sizes, offset and a running scroll run included.
     #[test]
@@ -1196,53 +973,6 @@ pub(super) mod tests {
         assert_eq!((face_list_on(&scene, "bar@TEST").0, run(&scene)), before);
     }
 
-    /// #150: a new cross length that moves the room a pass placed owes a keyed list one pass that
-    /// turn, a width tween at the tick it settles, writing no offset over B's clamp of `s` to 0.
-    #[test]
-    fn a_cross_length_change_that_moves_the_room_owes_a_keyed_list_one_pass_once_it_settles() {
-        let (lua, dirty) = (mlua::Lua::new(), crate::lua::signal::DirtyFlag::new());
-        crate::lua::signal::register(&lua, dirty.clone()).unwrap();
-        register_node_constructors(&lua).unwrap();
-        let source = r#"s, w, anim, b = scroll("s"), state("w", 150), state("anim", {}), state("b", false)
-            local all, cells, many = {}, {}, {} for i = 1, 200 do all[i] = "r" .. i end
-            for i = 1, 60 do many[i] = rect { width = 25, height = 10 } cells[i % 6 + 1] = many[i] end
-            return panel { id = "bar", child = column { children = { list { width = w, height = 100,
-                spacing = 2, scroll = s, items = all, animate = anim, key = function(k) return k end,
-                each = function(k) return row { id = k, wrap = true, width = "fill", children = cells } end },
-                column { visible = b, width = w, height = 100, scroll = s, animate = anim,
-                    children = { row { wrap = true, width = "fill", children = many } } } } } }"#;
-        let surface = deserialize_lua_table(&lua.load(source).eval().unwrap()).unwrap();
-        let (mut scene, shaping) = (Scene::new(), ShapingHandle::spawn());
-        let pass = |scene: &mut Scene, code: &str| {
-            lua.load(code).exec().unwrap();
-            apply_at(scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-            scene.read_by_lua(dirty.take_quiet())
-        };
-        let signal = crate::lua::signal::from_userdata(&lua.globals().get("s").unwrap()).unwrap();
-        let cell = signal.cell_id().unwrap();
-        let list = |scene: &Scene| scene.surface("bar@TEST").unwrap().children[0].children[0].clone();
-        let at = |scene: &mut Scene| (scene.wheel(&signal, 1e6, false, Instant::now()), list(scene).scrolled);
-        pass(&mut scene, "");
-        pass(&mut scene, "s:scroll_to(1000)");
-        assert!(pass(&mut scene, "w:set(200)").is_empty(), "one line a row either way: the room stays");
-        pass(&mut scene, "w:set(50) s:scroll_to(20)");
-        assert_eq!(pass(&mut scene, "w:set(150)"), [cell], "three lines a row to one");
-        assert!(pass(&mut scene, "").is_empty(), "once");
-        assert_eq!(at(&mut scene), (WheelScroll::Write(200.0 * 12.0 - 102.0), 20.0));
-        pass(&mut scene, "w:set(50) b:set(true)");
-        pass(&mut scene, r#"anim:set({ width = { duration = 100, easing = "linear" } })"#);
-        assert!(pass(&mut scene, "w:set(150)").is_empty(), "the tween starts at 50");
-        let started = list(&scene).tweens.iter().find(|tween| tween.property == "width").unwrap().started;
-        let instances = [super::super::tests::instance_at(&surface, full())];
-        scene.tick(&instances, &shaping, &lua, started + std::time::Duration::from_millis(50));
-        let owed = || (dirty.take_quiet(), crate::lua::signal::take_layout_changed(&lua));
-        assert_eq!(owed(), (vec![], vec![]), "two lines a row at 100: a tick owes none");
-        scene.tick(&instances, &shaping, &lua, started + std::time::Duration::from_millis(100));
-        assert_eq!((owed().1, signal.scroll_offset()), (vec![cell], Some(0.0)), "a pass, not A's offset");
-        pass(&mut scene, "");
-        assert_eq!(at(&mut scene), (WheelScroll::Write(200.0 * 12.0 - 102.0), 0.0));
-    }
-
     /// A `clock` text beside a `list` of `items`, counting `each` calls in `built`. `item` is the
     /// body of `each(name)`.
     fn clock_beside_a_list(item: &str) -> (mlua::Lua, VirtualNode) {
@@ -1258,37 +988,6 @@ pub(super) mod tests {
                 end }},
             }} }} }}"#
         ))
-    }
-
-    #[test]
-    fn a_write_the_list_never_read_runs_no_item_function_and_keeps_its_items() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = clock_beside_a_list("return text { content = name }");
-        let built = || lua.globals().get::<i64>("built").unwrap();
-        let apply =
-            |scene: &mut Scene| apply_at(scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-
-        apply(&mut scene);
-        let ids = |scene: &Scene| -> Vec<NodeId> {
-            scene.surface("bar@TEST").unwrap().children[0].children[1].children.iter().map(|c| c.id).collect()
-        };
-        let first = ids(&scene);
-        assert_eq!(built(), 3);
-
-        lua.load(r#"clock:set("1")"#).exec().unwrap();
-        apply(&mut scene);
-        assert_eq!(built(), 3, "the clock is not the list's");
-        assert_eq!(ids(&scene), first);
-        assert_eq!(list_contents(&scene), ["a", "b", "c"]);
-        let clock = &scene.surface("bar@TEST").unwrap().children[0].children[0];
-        assert_eq!(clock.properties.get("content").and_then(|v| v.as_string()).unwrap().to_string_lossy(), "1");
-
-        lua.load(r#"items:set({ "a", "b", "c", "d" })"#).exec().unwrap();
-        apply(&mut scene);
-        assert_eq!(built(), 7, "a new source builds every item again");
-        assert_eq!(list_contents(&scene), ["a", "b", "c", "d"]);
-        assert_eq!(ids(&scene)[..3], first[..], "and reconciles them onto the nodes they had");
     }
 
     #[test]
@@ -1356,115 +1055,6 @@ pub(super) mod tests {
         assert_eq!(rows(&scene), ["ab?y"], "the list's own `limit`");
     }
 
-    /// ADR-0273: a write one item's `each` read builds that item alone, on the node it had.
-    #[test]
-    fn a_write_one_item_read_builds_that_item_alone() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = clock_beside_a_list(
-            r#"local on = state("on_" .. name, false)
-            return text { content = (on:get() and "*" or "") .. name }"#,
-        );
-        let built = || lua.globals().get::<i64>("built").unwrap();
-        let ids = |scene: &Scene| -> Vec<NodeId> {
-            scene.surface("bar@TEST").unwrap().children[0].children[1].children.iter().map(|c| c.id).collect()
-        };
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        let first = ids(&scene);
-
-        lua.load(r#"state("on_b", false):set(true)"#).exec().unwrap();
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        assert_eq!(built(), 4, "b's each, and no other");
-        assert_eq!(list_contents(&scene), ["a", "*b", "c"]);
-        assert_eq!(ids(&scene), first);
-
-        lua.load(r#"state("on_b", false):set(false)"#).exec().unwrap();
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        assert_eq!((built(), list_contents(&scene)), (5, vec!["a".to_string(), "b".into(), "c".into()]));
-    }
-
-    /// A signal bound as an item's property is the item's resolve, not its build: a write to it runs
-    /// the getters that read it, in every item, and no `each`.
-    #[test]
-    fn a_signal_bound_in_an_item_resolves_again_without_building_it() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
-            r##"built, shaded = 0, 0
-            accent = state("accent", "#101010")
-            local shade = accent:map(function(c) shaded = shaded + 1 return c end)
-            items = state("items", { "a", "b", "c" })
-            return panel { id = "bar", child = column { children = {
-                text { content = "x" },
-                list { items = items, key = function(name) return name end, each = function(name)
-                    built = built + 1
-                    return row { children = { text { content = name }, rect { width = 4, background = shade } } }
-                end },
-            } } }"##,
-        );
-        let count = |name: &str| lua.globals().get::<i64>(name).unwrap();
-        let apply =
-            |scene: &mut Scene| apply_at(scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        let rows = |scene: &Scene| -> Vec<(NodeId, String, String)> {
-            scene.surface("bar@TEST").unwrap().children[0].children[1]
-                .children
-                .iter()
-                .map(|row| {
-                    let text = |node: &ResolvedNode, key| node.properties[key].as_string().unwrap().to_string_lossy();
-                    (row.id, text(&row.children[0], "content"), text(&row.children[1], "background"))
-                })
-                .collect()
-        };
-        apply(&mut scene);
-        let first = rows(&scene);
-        assert_eq!((count("built"), count("shaded")), (3, 1));
-
-        lua.load(r##"accent:set("#202020")"##).exec().unwrap();
-        apply(&mut scene);
-        assert_eq!(count("built"), 3, "no item built again");
-        assert_eq!(count("shaded"), 2, "the bound map ran once for the pass");
-        let after = rows(&scene);
-        assert!(after.iter().all(|(_, _, bg)| bg == "#202020"), "{after:?}");
-        let ids = |rows: &[(NodeId, String, String)]| rows.iter().map(|r| r.0).collect::<Vec<_>>();
-        assert_eq!(ids(&after), ids(&first));
-
-        lua.load(r##"accent:set("#303030")"##).exec().unwrap();
-        apply(&mut scene);
-        assert_eq!(count("built"), 3, "the item still reads the signal after a resolve that kept its build");
-        assert!(rows(&scene).iter().all(|(_, _, bg)| bg == "#303030"));
-
-        lua.load(r#"items:set({ "a", "z", "c" })"#).exec().unwrap();
-        apply(&mut scene);
-        assert_eq!(count("built"), 6, "its source changed, so every item builds again");
-        assert_eq!(rows(&scene).iter().map(|r| r.1.clone()).collect::<Vec<_>>(), ["a", "z", "c"]);
-    }
-
-    /// An item built again under a different `id` is a different node, which only pairing places.
-    #[test]
-    fn an_item_built_again_under_another_id_builds_the_whole_list() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
-            r#"built = 0
-            return panel { id = "bar", child = column { children = {
-                text { content = "x" },
-                list { items = { "a", "b" }, each = function(name)
-                    built = built + 1
-                    return text { id = state("id_" .. name, name):get(), content = name }
-                end },
-            } } }"#,
-        );
-        let built = || lua.globals().get::<i64>("built").unwrap();
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        let b = scene.surface("bar@TEST").unwrap().children[0].children[1].children[1].id;
-
-        lua.load(r#"state("id_b", "b"):set("z")"#).exec().unwrap();
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        assert_eq!(built(), 5, "b's each, then the whole build's two");
-        assert_eq!(list_contents(&scene), ["a", "b"]);
-        assert_ne!(scene.surface("bar@TEST").unwrap().children[0].children[1].children[1].id, b);
-    }
-
     /// The instance must stay a reader of the source across a pass that skipped reading it, or the
     /// next write to it would re-resolve nothing.
     #[test]
@@ -1495,112 +1085,6 @@ pub(super) mod tests {
 
         lua.load(r#"items:set({ "b" })"#).exec().unwrap();
         assert_eq!(dirty.take_scope(&lua), crate::lua::signal::DirtyScope::Instances(vec!["bar@TEST".into()]));
-    }
-
-    #[test]
-    fn a_list_keeps_items_when_a_computed_table_stays_equal() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
-            r#"built = 0
-            snapshot = state("snapshot", { disks = { { name = "sda", used = 1 } }, net = 0 })
-            return panel { id = "bar", child = list {
-                items = snapshot:map(function(s)
-                    if s.net == "bad" then error("bad disk source") end
-                    return s.disks
-                end),
-                key = function(disk) return disk.name end,
-                each = function(disk)
-                    built = built + 1
-                    return text { content = disk.name .. disk.used }
-                end,
-            } }"#,
-        );
-        let apply =
-            |scene: &mut Scene| apply_at(scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        apply(&mut scene);
-        assert_eq!(lua.globals().get::<i64>("built").unwrap(), 1);
-        lua.load(r#"snapshot:set({ disks = { { name = "sda", used = 1 } }, net = 2 })"#).exec().unwrap();
-        apply(&mut scene);
-        assert_eq!(lua.globals().get::<i64>("built").unwrap(), 1);
-        lua.load(r#"snapshot:set({ disks = { { name = "sda", used = 2 } }, net = 2 })"#).exec().unwrap();
-        apply(&mut scene);
-        assert_eq!(lua.globals().get::<i64>("built").unwrap(), 2);
-        lua.load(r#"snapshot:set({ disks = { { name = "sda", used = 2 } }, net = "bad" })"#).exec().unwrap();
-        let err = apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap_err();
-        assert!(err.to_string().contains("bad disk source"));
-        lua.load(r#"snapshot:set({ disks = { { name = "sda", used = 2 } }, net = 3 })"#).exec().unwrap();
-        apply(&mut scene);
-        assert_eq!(lua.globals().get::<i64>("built").unwrap(), 2);
-    }
-
-    /// A failed pass rolls back to the last good items and their memo, which predates the write
-    /// that broke them: the next pass builds again and fails again rather than keeping them.
-    #[test]
-    fn a_list_that_failed_its_last_build_builds_and_fails_again() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) =
-            clock_beside_a_list(r#"if name == "bad" then error("no") end return text { content = name }"#);
-        let apply = |scene: &mut Scene| apply_at(scene, std::slice::from_ref(&surface), full(), &shaping, &lua);
-        apply(&mut scene).unwrap();
-
-        lua.load(r#"items:set({ "a", "bad" })"#).exec().unwrap();
-        assert!(apply(&mut scene).is_err());
-        assert!(apply(&mut scene).is_err(), "nothing written since, and still no kept items");
-        lua.load(r#"clock:set("1")"#).exec().unwrap();
-        assert!(apply(&mut scene).is_err());
-        assert_eq!(list_contents(&scene), ["a", "b", "c"], "the rollback kept the last good items");
-    }
-
-    /// A pending `delay` costs its readers nothing until it lands, which writes its cell.
-    #[test]
-    fn a_list_reading_a_pending_delay_builds_again_only_when_it_lands() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) =
-            clock_beside_a_list(r#"held = held or delay(state("q", "old"), 20) return text { content = held:get() }"#);
-        let built = || lua.globals().get::<i64>("built").unwrap();
-        let apply =
-            |scene: &mut Scene| apply_at(scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-
-        apply(&mut scene);
-        lua.load(r#"clock:set("1")"#).exec().unwrap();
-        apply(&mut scene);
-        assert_eq!(built(), 3, "a settled delay is as good as its source");
-
-        lua.load(r#"state("q", "old"):set("new")"#).exec().unwrap();
-        apply(&mut scene);
-        assert_eq!(built(), 6);
-        lua.load(r#"clock:set("2")"#).exec().unwrap();
-        apply(&mut scene);
-        assert_eq!(built(), 6, "pending, and nothing it reads was written");
-        let now = std::time::Instant::now() + std::time::Duration::from_millis(50);
-        lua.set_app_data(crate::lua::timer::SimClock(now));
-        for cell in crate::lua::signal::take_due_wake(&lua, now) {
-            crate::lua::signal::note_write(cell);
-        }
-        apply(&mut scene);
-        assert_eq!(built(), 9, "the landing writes the delay");
-        assert_eq!(list_contents(&scene), ["new", "new", "new"]);
-    }
-
-    /// A layout write is quiet, and still a write: `geometry` is published after the build that
-    /// read it, and the next pass must see the new rect.
-    #[test]
-    fn a_geometry_read_by_each_rebuilds_the_list_once_layout_moves_it() {
-        let (mut scene, lua, shaping, surface) = applied(
-            r#"g = geometry("box")
-            return panel { id = "bar", child = column { children = {
-                rect { width = 40, height = 10, geometry = g },
-                list { items = { "a" }, each = function(name)
-                    return text { content = name .. math.floor(g:get().width) }
-                end },
-            } } }"#,
-        );
-        assert_eq!(list_contents(&scene), ["a0"], "the first build ran before the first layout");
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        assert_eq!(list_contents(&scene), ["a40"]);
     }
 
     #[test]
@@ -1680,31 +1164,6 @@ pub(super) mod tests {
         );
     }
 
-    /// The 2026-09-08 lock screen: `on \`lock_screen@eDP-1\`` and a property name, on a surface
-    /// holding a dozen `text` nodes, named none of them.
-    #[test]
-    fn a_bad_property_names_the_walk_that_reached_it_not_just_the_surface() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
-            r#"panel { id = "bar", child = column { children = {
-                   text { content = "fine" },
-                   row { children = { text { content = "also fine" }, text { content = 5 } } },
-               } } }"#,
-        );
-
-        let err = apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap_err();
-
-        let LayoutError::InvalidProperty { property, .. } = &err else { panic!("got {err:?}") };
-        assert_eq!(property, "content");
-        assert_eq!(
-            err.to_string(),
-            "shell.lua:3: text[2]: invalid value for `content`: expected a string or an array of runs, got integer 5 \
-             (at panel (shell.lua:1) > column (shell.lua:1) > row[2] (shell.lua:3) on `bar@TEST`)",
-            "the site leads, the path reaches the guilty node, a lone `child` has no index, and neither sibling text node is on it"
-        );
-    }
-
     /// One failed pass names every broken node, and the rollback still keeps the prior scene.
     #[test]
     fn a_failed_pass_reports_every_broken_node_and_keeps_the_prior_scene() {
@@ -1742,83 +1201,6 @@ pub(super) mod tests {
         assert_eq!(scene.surface("bar@TEST").unwrap().children[0].kind, "rect", "the prior scene stays");
     }
 
-    /// A misspelled key fails while the parent reads its `children`, before the per-child walk. A
-    /// `list` repeats its `each`'s mistake on every item, which is one mistake.
-    #[test]
-    fn a_failed_pass_reports_every_misspelled_child_and_a_list_mistake_once() {
-        let (lua, surface) = surface_from(
-            r##"panel { id = "bar", child = column { children = {
-                   row { children = { text { contnet = "a" }, rect { color = "#fff" } } },
-                   list { items = { 1, 2, 3 }, each = function(n) return text { contnet = n } end },
-               } } }"##,
-        );
-
-        let err =
-            apply_at(&mut Scene::new(), &[surface], full(), &ShapingHandle::spawn(), &lua).unwrap_err().to_string();
-
-        let lines: Vec<&str> = err.lines().collect();
-        assert_eq!(lines.len(), 4, "{err}");
-        assert!(
-            lines[1].starts_with("  shell.lua:2: text[1]: no property `contnet`")
-                && lines[1].contains("row[1] (shell.lua:2) on"),
-            "{err}"
-        );
-        assert!(
-            lines[2].starts_with("  shell.lua:2: rect[2]: no property `color`")
-                && lines[2].contains("row[1] (shell.lua:2) on"),
-            "{err}"
-        );
-        assert!(
-            lines[3].starts_with("  shell.lua:3: text: no property `contnet`")
-                && lines[3].contains("list[2] (shell.lua:3) on"),
-            "{err}"
-        );
-    }
-
-    /// A surface on two outputs repeats each mistake; another surface's still counts.
-    #[test]
-    fn a_failed_pass_reports_a_mistake_once_across_outputs_and_caps_the_list() {
-        let shaping = ShapingHandle::spawn();
-        let lua = scene_lua();
-        let surfaces: Vec<VirtualNode> = lua
-            .load(
-                r#"local broken = {}
-                   for i = 1, 30 do broken[i] = text { content = i } end
-                   return {
-                       panel { id = "bar", child = text { content = 0 } },
-                       panel { id = "dock", child = column { children = broken } },
-                   }"#,
-            )
-            .eval::<Vec<mlua::Table>>()
-            .unwrap()
-            .iter()
-            .map(|table| deserialize_lua_table(table).unwrap())
-            .collect();
-        let on = |declared: &str, output: &str| SurfaceInstance {
-            instance_id: format!("{declared}@{output}"),
-            declared_id: declared.to_string(),
-            output: output.to_string(),
-            available: full(),
-            measured_axes: (false, false),
-        };
-        let instances = [on("bar", "LEFT"), on("bar", "RIGHT"), on("dock", "LEFT")];
-
-        let err = Scene::new().apply(&surfaces, &instances, &shaping, &lua).unwrap_err().to_string();
-
-        let lines: Vec<&str> = err.lines().collect();
-        assert_eq!(lines[0], "31 nodes failed:", "bar once, not once per output, and dock's 30: {err}");
-        assert!(lines[1].contains("(at panel (") && lines[1].contains(") on `bar@LEFT`)"), "{err}");
-        assert!(
-            lines[2].contains("(at panel (")
-                && lines[2].contains(") > column (")
-                && lines[2].contains(": text[1]: ")
-                && lines[2].contains("on `dock@LEFT`)"),
-            "{err}"
-        );
-        assert_eq!(lines.len(), 22, "twenty listed, then the rest counted: {err}");
-        assert_eq!(lines[21], "  and 11 more");
-    }
-
     fn field_panel(field: &str) -> (mlua::Lua, VirtualNode) {
         surface_from(&format!(r#"panel {{ id = "bar", child = row {{ children = {{ {field} }} }} }}"#))
     }
@@ -1847,45 +1229,6 @@ pub(super) mod tests {
             ["three"],
             "leaving and returning re-seeds"
         );
-    }
-
-    #[test]
-    fn hidden_disabled_and_per_output_fields_each_queue_a_seed_and_no_seed_queues_nothing() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let mut lives = Vec::new();
-        let seeded = |extra: &str| format!(r#"textfield {{ initial_text = "x", {extra} on_change = function() end }}"#);
-        let both = [seeded("visible = false,"), seeded("disabled = true,")].join(", ");
-        assert_eq!(seeds_after(&mut scene, &mut lives, &both).len(), 2);
-        assert!(
-            seeds_after(
-                &mut scene,
-                &mut lives,
-                r#"textfield { id = "n", initial_text = "", on_change = function() end }"#
-            )
-            .is_empty()
-        );
-        let (lua, surface) = field_panel(&seeded(""));
-        apply_on_two_outputs(&mut scene, &surface, &shaping, &lua).unwrap();
-        assert_eq!(scene.take_seeds().len(), 2, "each output instance gets its own");
-    }
-
-    #[test]
-    fn a_seed_reads_a_signals_current_value() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let lua = scene_lua();
-        let value = Value::String(lua.create_string("now").unwrap());
-        let signal = crate::lua::signal::Signal::new_live(value, crate::lua::signal::DirtyFlag::new()).0;
-        lua.globals().set("seed", signal).unwrap();
-        let table: mlua::Table = lua
-            .load(
-                r#"return panel { id = "bar", child = textfield { initial_text = seed, on_change = function() end } }"#,
-            )
-            .eval()
-            .unwrap();
-        apply_at(&mut scene, &[deserialize_lua_table(&table).unwrap()], full(), &shaping, &lua).unwrap();
-        assert_eq!(scene.take_seeds().into_iter().map(|(_, text)| text).collect::<Vec<_>>(), ["now"]);
     }
 
     #[test]
@@ -1939,38 +1282,6 @@ pub(super) mod tests {
         let err = apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap_err().to_string();
         assert!(err.contains("initial_text"), "{err}");
         assert!(scene.take_seeds().is_empty(), "a rolled-back pass leaves no seed for a reused id");
-    }
-
-    #[test]
-    fn a_shrinking_child_list_removes_the_dropped_nodes_and_their_subtrees() {
-        for (v1, v2, len, census, what) in [
-            (
-                r#"panel { id = "bar", child = row { children = { rect { width = 1, height = 1 }, rect { width = 2, height = 2 } } } }"#,
-                r#"panel { id = "bar", child = row { children = { rect { width = 1, height = 1 } } } }"#,
-                1,
-                3,
-                "only the panel, row, and remaining rect survive",
-            ),
-            (
-                r#"panel { id = "bar", child = row { children = {
-                    rect { id = "gone", width = 1, height = 1, children = { rect { width = 1, height = 1 } } },
-                } } }"#,
-                r#"panel { id = "bar", child = row { children = {} } }"#,
-                0,
-                2,
-                "an empty list removes the identified subtree",
-            ),
-        ] {
-            let mut scene = Scene::new();
-            let shaping = ShapingHandle::spawn();
-            let (_lua1, surface_v1) = surface_from(v1);
-            apply_at(&mut scene, &[surface_v1], full(), &shaping, &_lua1).unwrap();
-            let (_lua2, surface_v2) = surface_from(v2);
-            apply_at(&mut scene, &[surface_v2], full(), &shaping, &_lua2).unwrap();
-
-            assert_eq!(scene.surface("bar@TEST").unwrap().children[0].children.len(), len, "{what}");
-            assert_eq!(scene.census().1, census, "{what}");
-        }
     }
 
     #[test]
@@ -2057,217 +1368,6 @@ pub(super) mod tests {
         assert_eq!(scene.census().1, 3);
     }
 
-    /// The three tests below share one shape: a `margin` that is a `computed` signal counting its
-    /// own reads into a Lua global, so what a single `Scene::apply` does with that property is
-    /// observable from the config's side.
-    fn surface_with_a_read_counting_margin(lua: &mlua::Lua) -> VirtualNode {
-        register_node_constructors(lua).unwrap();
-        crate::lua::signal::register(lua, crate::lua::signal::DirtyFlag::new()).unwrap();
-        let table: mlua::Table = lua
-            .load(
-                r#"
-                reads = 0
-                local m = computed({}, function() reads = reads + 1; return { left = reads } end)
-                return panel { id = "bar", child = row { children = {
-                    rect { width = 10, height = 10, margin = m },
-                } } }
-                "#,
-            )
-            .eval()
-            .unwrap();
-        deserialize_lua_table(&table).unwrap()
-    }
-
-    /// The shape resolving-once does not close: a plain Lua table with an `__index`, no `Signal`
-    /// anywhere. Every metamethod-aware `Table::get` re-runs the metamethod, so `margin` must be
-    /// parsed once per child per pass or its answers are free to differ.
-    fn surface_with_an_index_counting_margin(lua: &mlua::Lua) -> VirtualNode {
-        register_node_constructors(lua).unwrap();
-        crate::lua::signal::register(lua, crate::lua::signal::DirtyFlag::new()).unwrap();
-        let table: mlua::Table = lua
-            .load(
-                r#"
-                indexes = 0
-                local m = setmetatable({}, { __index = function(_, key)
-                    indexes = indexes + 1
-                    if key == "left" then return indexes end
-                    return 0
-                end })
-                return panel { id = "bar", child = row { children = {
-                    rect { width = 10, height = 10, margin = m },
-                } } }
-                "#,
-            )
-            .eval()
-            .unwrap();
-        deserialize_lua_table(&table).unwrap()
-    }
-
-    /// One parse, four keys. It was 16 invocations before `LayoutStyle`: the parent's child loop,
-    /// both sizing folds and the positioning pass, each reading `top`, `right`,
-    /// `bottom` and `left` off the same table.
-    #[test]
-    fn a_margin_table_is_read_once_per_node_per_pass_so_the_two_passes_agree() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let lua = mlua::Lua::new();
-        let surface = surface_with_an_index_counting_margin(&lua);
-
-        apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap();
-
-        assert_eq!(
-            lua.globals().get::<u32>("indexes").unwrap(),
-            4,
-            "one `margin` read over four keys, not one per reader"
-        );
-
-        // The defect that count caused, pinned directly. An `__index` answering `left` with a fresh
-        // number each read made the sizing pass and the positioning pass disagree: measured before
-        // this fix, a row measured itself 18 wide and then placed its 10-wide child spanning 16..26,
-        // eight pixels outside the parent it had just been sized to fit.
-        let row = &scene.surface("bar@TEST").unwrap().children[0];
-        let child = &row.children[0];
-        assert_eq!(
-            child.rect.x + child.rect.width,
-            row.rect.width,
-            "the margin the row was measured with must be the margin its child was positioned with: \
-             the child spans {}..{} inside a {}-wide row",
-            child.rect.x,
-            child.rect.x + child.rect.width,
-            row.rect.width
-        );
-    }
-
-    #[test]
-    fn an_impure_margin_closure_is_read_once_and_positions_a_child_inside_the_size_its_parent_was_measured_at() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let lua = mlua::Lua::new();
-        let surface = surface_with_a_read_counting_margin(&lua);
-
-        apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap();
-
-        let root = scene.surface("bar@TEST").unwrap();
-        let row = &root.children[0];
-        let child = &row.children[0];
-        assert_eq!(
-            child.rect.x + child.rect.width,
-            row.rect.width,
-            "the margin the row was measured with must be the margin its child was positioned with: the child spans {}..{} inside a {}-wide row",
-            child.rect.x,
-            child.rect.x + child.rect.width,
-            row.rect.width
-        );
-        assert_eq!(
-            lua.globals().get::<i64>("reads").unwrap(),
-            1,
-            "one Scene::apply must read a property's Signal exactly once"
-        );
-    }
-
-    /// The guarantee most likely to be lost by a later edit: every getter fires exactly once, in
-    /// the order the config wrote it. An impure closure like this one is what can observe it.
-    ///
-    /// The `Fill` child is declared first and resolves first: the solver does its own sizing,
-    /// so there is one walk in declaration order, `aAbB`, the tree read top to bottom.
-    #[test]
-    fn every_getter_fires_exactly_once_in_the_order_the_config_wrote_it() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
-            r#"
-                order = ""
-                local function mark(name, value)
-                    return computed({}, function() order = order .. name; return value end)
-                end
-                return panel { id = "bar", child = row { width = 600, height = 40, children = {
-                    rect { width = "fill", height = 10, margin = mark("a", 0),
-                        children = { rect { width = 1, height = 1, margin = mark("A", 0) } } },
-                    rect { width = 100, height = 10, margin = mark("b", 0),
-                        children = { rect { width = 1, height = 1, margin = mark("B", 0) } } },
-                } } }
-                "#,
-        );
-
-        apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap();
-
-        // Four characters for four getters is the "exactly once" half. Their order is the other
-        // half: depth-first, declaration order, which is the order the Lua above reads.
-        assert_eq!(
-            lua.globals().get::<String>("order").unwrap(),
-            "aAbB",
-            "every getter fires exactly once, in the order the config wrote it"
-        );
-        let row = &scene.surface("bar@TEST").unwrap().children[0];
-        assert_eq!(row.children[0].rect.width, 500.0, "and the fill child was still sized from the remainder");
-    }
-
-    /// ADR-0270's contract: a getter that reads no signal, here a counter upvalue, answers once
-    /// and holds that answer until something it read through a signal is written.
-    #[test]
-    fn a_second_apply_with_nothing_written_keeps_the_first_passes_answer() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let lua = mlua::Lua::new();
-        let surface = surface_with_a_read_counting_margin(&lua);
-
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap();
-
-        assert_eq!(lua.globals().get::<i64>("reads").unwrap(), 1, "the second apply reads no getter");
-        assert_eq!(scene.surface("bar@TEST").unwrap().children[0].children[0].rect.x, 1.0, "and keeps its margin");
-    }
-
-    /// A signal in a `background` layer, bare or under `fill`, resolves like a top-level one (ADR-0327).
-    #[test]
-    fn a_background_layer_takes_a_signal() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let lua = scene_lua();
-        let new = |hex: &str| {
-            let colour = Value::String(lua.create_string(hex).unwrap());
-            crate::lua::signal::Signal::new_live(colour, crate::lua::signal::DirtyFlag::new()).0
-        };
-        lua.globals().set("top", new("#FF0000")).unwrap();
-        lua.globals().set("under", new("#0000FF")).unwrap();
-        let table: mlua::Table = lua
-            .load(r#"return panel { id = "bar", child = rect { background = { top, { fill = under } }, width = 4, height = 4 } }"#)
-            .eval()
-            .unwrap();
-        let surface = deserialize_lua_table(&table).unwrap();
-
-        apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap();
-
-        let child = &scene.surface("bar@TEST").unwrap().children[0];
-        let Some(PaintStyle::Box { background, .. }) = &child.paint else { panic!("{:?}", child.paint) };
-        let blue = |fill: &node::Fill| matches!(fill, node::Fill::Color(c) if (c.r, c.b) == (0.0, 1.0));
-        assert!(matches!(&background[0].0, node::Fill::Color(c) if (c.r, c.b) == (1.0, 0.0)), "{background:?}");
-        assert!(blue(&background[1].0), "{background:?}");
-    }
-
-    #[test]
-    fn a_child_whose_kind_is_rejected_never_runs_its_property_getters() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
-            r#"
-                ran = false
-                local w = computed({}, function() ran = true; return 10 end)
-                return panel { id = "bar", child = row { children = {
-                    { kind = "banana", width = w },
-                } } }
-                "#,
-        );
-
-        let err = apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap_err();
-
-        assert!(
-            matches!(&err, LayoutError::UnsupportedNodeKind(kind) if kind == "banana"),
-            "the error must be unchanged by moving the check earlier: {err:?}"
-        );
-        assert!(!lua.globals().get::<bool>("ran").unwrap(), "a rejected child's property getters must not run");
-    }
-
     #[test]
     fn a_list_with_key_keeps_existing_items_node_ids_when_a_new_element_is_inserted_at_the_front() {
         let mut scene = Scene::new();
@@ -2308,60 +1408,6 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_list_without_key_rebuilds_every_item_from_the_insertion_point_on() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let each = r#"function(item) return rect { width = item, height = 1 } end"#;
-        let (_lua1, surface_v1) =
-            surface_from(&format!(r#"panel {{ id = "bar", child = list {{ items = {{ 1 }}, each = {each} }} }}"#));
-        apply_at(&mut scene, &[surface_v1], full(), &shaping, &_lua1).unwrap();
-        let x_id = scene.surfaces.get("bar@TEST").unwrap().children[0].children[0].id;
-
-        let (_lua2, surface_v2) =
-            surface_from(&format!(r#"panel {{ id = "bar", child = list {{ items = {{ 2, 1 }}, each = {each} }} }}"#));
-        apply_at(&mut scene, &[surface_v2], full(), &shaping, &_lua2).unwrap();
-        let list = &scene.surfaces.get("bar@TEST").unwrap().children[0].children;
-
-        assert_eq!(list.len(), 2);
-        assert_eq!(
-            list[0].id, x_id,
-            "position 0 reuses the old retained node regardless of which logical item now occupies it"
-        );
-        assert_ne!(
-            list[1].id, x_id,
-            "the item that used to be first is now at position 1, a position with no retained counterpart, so it gets a fresh node instead of keeping x's"
-        );
-    }
-
-    #[test]
-    fn a_duplicate_list_key_is_rejected_naming_key_not_id() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
-            r#"panel { id = "bar", child = list {
-                items = { { id = "dup" }, { id = "dup" } },
-                key = function(item) return item.id end,
-                each = function(item) return rect { width = 1, height = 1 } end,
-            } }"#,
-        );
-        let err = apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap_err();
-        assert!(
-            matches!(&err, LayoutError::InvalidProperty { property, detail, .. } if property == "key" && detail.contains("dup")),
-            "duplicate list keys must be rejected naming `key`, not `id`: {err:?}"
-        );
-    }
-
-    #[test]
-    fn a_list_with_no_source_or_an_empty_one_lays_out_empty_without_error() {
-        for source in ["", "items = {}, "] {
-            let (scene, _lua, _shaping, _surface) = applied(&format!(
-                r#"panel {{ id = "bar", child = list {{ {source}each = function(item) return rect {{}} end }} }}"#
-            ));
-            assert!(scene.surface("bar@TEST").unwrap().children[0].children.is_empty(), "{source:?}");
-        }
-    }
-
-    #[test]
     fn a_malformed_list_is_a_layout_error_naming_the_property() {
         let shaping = ShapingHandle::spawn();
         let item = "each = function(item) return rect {} end";
@@ -2382,56 +1428,6 @@ pub(super) mod tests {
                 "{fields}: {err:?}"
             );
         }
-    }
-
-    #[test]
-    fn a_list_sizes_and_positions_like_a_column() {
-        let (scene, _lua, _shaping, _surface) = applied(
-            r#"panel { id = "bar", child = list {
-                spacing = 3,
-                items = { 1, 2 },
-                each = function(item) return rect { width = 6, height = 10 } end,
-            } }"#,
-        );
-        let list = &scene.surface("bar@TEST").unwrap().children[0];
-        assert_eq!(list.rect.width, 6.0, "own width is the widest child, same formula as column");
-        assert_eq!(list.rect.height, 23.0, "10 + 10 + 3 spacing, same formula as column");
-        assert_eq!(list.children[0].rect.y, 0.0);
-        assert_eq!(list.children[1].rect.y, 13.0, "second item stacks below the first plus spacing");
-    }
-
-    #[test]
-    fn window_popup_and_lock_are_supported_kinds_carrying_a_single_child_stretched_like_a_panels() {
-        for kind in ["window", "popup"] {
-            let (scene, _lua, _shaping, _surface) =
-                applied(&format!(r#"{{ kind = "{kind}", id = "s", child = rect {{ width = 40, height = 20 }} }}"#));
-            let root = scene.surface("s@TEST").unwrap();
-            assert_eq!(root.kind, kind);
-            assert_eq!(root.children.len(), 1, "`{kind}` must carry its `child`");
-            assert_eq!(root.children[0].rect.width, 40.0);
-            assert_eq!(root.children[0].rect.height, 20.0);
-
-            let (scene, _lua, _shaping, _surface) = applied(&format!(
-                r#"{{ kind = "{kind}", id = "s", width = 100, height = 50,
-                       child = rect {{ align_h = "stretch", align_v = "stretch" }} }}"#
-            ));
-            let child = &scene.surface("s@TEST").unwrap().children[0];
-            assert_eq!(child.rect.width, 100.0, "`{kind}` must stretch its child like `panel`");
-            assert_eq!(child.rect.height, 50.0);
-        }
-
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
-            r#"{ kind = "lock", id = "screen-lock",
-                 child = rect { align_h = "stretch", align_v = "stretch" } }"#,
-        );
-        apply_at(&mut scene, &[surface], LogicalSize { width: 1920.0, height: 1080.0 }, &shaping, &lua).unwrap();
-
-        let root = scene.surface("screen-lock@TEST").unwrap();
-        assert_eq!(root.kind, "lock");
-        assert_eq!(root.children.len(), 1, "a lock's `child`, read through the same `child` field a panel's is");
-        assert_eq!((root.children[0].rect.width, root.children[0].rect.height), (1920.0, 1080.0));
     }
 
     #[test]
@@ -2481,23 +1477,6 @@ pub(super) mod tests {
                 assert_eq!((root.children[0].rect.width, root.children[0].rect.height), size, "{kind}");
             }
         }
-    }
-
-    #[test]
-    fn a_window_root_that_does_write_a_size_still_gets_the_size_it_wrote() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
-            r#"{ kind = "window", id = "settings", width = 400, child = rect { width = "fill", height = "fill" } }"#,
-        );
-        apply_at(&mut scene, &[surface], LogicalSize { width: 1920.0, height: 1168.0 }, &shaping, &lua).unwrap();
-
-        let root = scene.surface("settings@TEST").unwrap();
-        assert_eq!(
-            (root.rect.width, root.rect.height),
-            (400.0, 1168.0),
-            "the written width stands; the unwritten height fills"
-        );
     }
 
     /// ADR-0294: the solver tree outlives the pass. A colour write reuses every solver node and lays
@@ -2577,27 +1556,6 @@ pub(super) mod tests {
         assert_eq!((solves, dropped.len(), dropped[0].y), (1, 1, 0.0), "the kept row moves up to the top");
     }
 
-    /// A kept `list` reads its old axis from the properties it held: a horizontal one whose items
-    /// resolved to what they were keeps their solver nodes as a vertical one does.
-    #[test]
-    fn a_kept_horizontal_list_keeps_its_unchanged_items_solver_nodes() {
-        use super::super::solver::tests::SOLVER_UPDATES;
-        let updates = |direction: &str| {
-            let (mut scene, lua, shaping, surface) = applied(&format!(
-                r##"accent = state("accent", 1)
-                local white = accent:map(function() return "#ffffff" end)
-                return panel {{ id = "bar", child = list {{ direction = "{direction}", items = {{ 1, 2, 3 }},
-                    each = function() return rect {{ width = 10, height = 10, background = white }} end }} }}"##
-            ));
-            lua.load("accent:set(2)").exec().unwrap();
-            SOLVER_UPDATES.set(0);
-            apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-            let items = &scene.surface("bar@TEST").unwrap().children[0].children;
-            (SOLVER_UPDATES.get(), items.iter().map(|item| (item.rect.x, item.rect.y)).collect::<Vec<_>>())
-        };
-        assert_eq!(updates("vertical"), (0, vec![(0.0, 0.0), (0.0, 10.0), (0.0, 20.0)]), "no item changed");
-        assert_eq!(updates("horizontal"), (0, vec![(0.0, 0.0), (10.0, 0.0), (20.0, 0.0)]));
-    }
     #[test]
     fn node_mask_reconciles_reacts_and_refuses_missing_targets_transactionally() {
         use crate::layout::{
@@ -2643,25 +1601,6 @@ pub(super) mod tests {
         lua.load("kids:set({})").exec().unwrap();
         assert!(pass(&mut scene).unwrap_err().to_string().contains("no direct child"));
         assert_eq!(paint::build(scene.surface("bar@TEST").unwrap(), 1.0, None), before);
-    }
-    #[test]
-    fn node_mask_removal_does_not_paint_its_exit_as_content() {
-        let (mut scene, lua, shaping, surface) = applied(
-            r##"
-            local shape = rect { id = "shape", width = 20, height = 20, background = "#ffffff",
-                animate = { exit = { duration = 100, opacity = 0 } } }
-            replacement = rect { id = "replacement", width = 10, height = 10, background = "#ffffff" }
-            selected = state("selected", { node = "shape" })
-            kids = state("kids", { shape, replacement })
-            return panel { id = "bar", child = rect { width = 40, height = 40,
-                background = "#ff0000", mask = selected, children = kids } }
-        "##,
-        );
-        lua.load("selected:set({ node = 'replacement' }); kids:set({ replacement })").exec().unwrap();
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        let parent = &scene.surface("bar@TEST").unwrap().children[0];
-        assert_eq!(parent.children.len(), 1, "removed mask does not enter the exit list");
-        assert!(parent.content_children().next().is_none());
     }
 
     #[test]

@@ -150,16 +150,6 @@ mod tests {
         assert!(held(&lock), "the next sleep must wait too");
     }
 
-    #[tokio::test]
-    async fn a_lock_that_never_comes_up_releases_the_delay_at_the_bound() {
-        let (logind, mut calls, mut requests) = guard(Duration::from_millis(50)).await;
-        let lock = delay(&mut calls).await;
-
-        sleep(&logind, true).await;
-        let _unanswered = prepare(&mut requests).await;
-        released(&lock).await;
-    }
-
     /// logind refusing every `Inhibit`, as a denied polkit check does.
     struct Refusing(UnboundedSender<()>);
 

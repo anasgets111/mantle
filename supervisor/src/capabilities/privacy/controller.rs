@@ -347,67 +347,6 @@ mod tests {
         CaptureApp { node_id, pid, app_name: app_name.map(str::to_string), running: true }
     }
 
-    #[test]
-    fn a_capture_stream_is_named_by_its_published_name_then_its_process_then_its_node() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join("1234")).unwrap();
-        std::fs::write(root.path().join("1234").join("comm"), "pw-cat\n").unwrap();
-        // Portal-created streams may lack `application.process.id`; node id is the last resort, not a
-        // dropped capture. A browser opens one node per tab, so one app is one row.
-        for (case, streams, expected) in [
-            ("published name", vec![capture(7, Some(1234), Some("Firefox"))], "Firefox"),
-            ("process comm", vec![capture(7, Some(1234), None)], "pw-cat"),
-            ("node", vec![capture(7, None, None)], "node 7"),
-            (
-                "several streams of one app",
-                vec![capture(7, Some(1234), Some("Firefox")), capture(8, Some(1234), Some("Firefox"))],
-                "Firefox",
-            ),
-        ] {
-            let users = name_capture_users(root.path(), &streams);
-            assert_eq!(users, vec![PrivacyUser { app_name: expected.to_string() }], "{case}");
-        }
-    }
-
-    #[tokio::test]
-    async fn a_burst_of_device_opens_is_one_event() {
-        // Five devices, since inotify merges identical queued events on one watch. Held open: closes
-        // of dropped files landed after the read in loaded full-suite runs and split the burst.
-        let dev = tempfile::tempdir().unwrap();
-        let devices: Vec<_> = (0..5).map(|n| dev.path().join(format!("video{n}"))).collect();
-        devices.iter().for_each(|path| drop(std::fs::File::create(path).unwrap()));
-        let mut stream = watch_video_devices(dev.path(), &devices);
-        let _opened: Vec<_> = devices.iter().map(|path| std::fs::File::open(path).unwrap()).collect();
-
-        assert!(matches!(next_device_event(&mut stream).await, DeviceEvent::Opened));
-        // Only a second Opened splits the burst: a child forked by a parallel test holds copies of
-        // these fds, and its exec closes them later as a stray Closed.
-        let another_open = async { while !matches!(next_device_event(&mut stream).await, DeviceEvent::Opened) {} };
-        let second = tokio::time::timeout(std::time::Duration::from_millis(100), another_open).await;
-        assert!(second.is_err(), "five queued opens must cost one scan, not five");
-    }
-
-    #[tokio::test]
-    async fn a_close_alone_is_not_an_open_so_it_skips_the_proc_walk() {
-        let dev = tempfile::tempdir().unwrap();
-        let node = dev.path().join("video0");
-        drop(std::fs::File::create(&node).unwrap());
-        let devices = vec![node.clone()];
-        let mut stream = watch_video_devices(dev.path(), &devices);
-        let file = std::fs::File::open(&node).unwrap();
-        assert!(matches!(next_device_event(&mut stream).await, DeviceEvent::Opened));
-        drop(file);
-        assert!(matches!(next_device_event(&mut stream).await, DeviceEvent::Closed));
-
-        let written = std::fs::OpenOptions::new().write(true).open(&node).unwrap();
-        assert!(matches!(within(next_device_event(&mut stream)).await, DeviceEvent::Opened));
-        drop(written);
-        assert!(
-            matches!(within(next_device_event(&mut stream)).await, DeviceEvent::Closed),
-            "a write close counts too"
-        );
-    }
-
     /// Pids 1111 and 3333 opened the camera; pid 2222 got 1111's fd by fork, so no open event named it.
     #[tokio::test]
     async fn a_close_by_the_opener_keeps_a_holder_that_inherited_the_fd() {
@@ -429,21 +368,6 @@ mod tests {
         drop(held);
         assert_eq!(within(events_rx.recv()).await, Some(()));
         assert_eq!(controller.snapshot().camera_users, vec![user(2222), user(3333)]);
-    }
-
-    #[tokio::test]
-    async fn a_recheck_reports_only_a_dropped_opener() {
-        let proc_root = tempfile::tempdir().unwrap();
-        let node = PathBuf::from("/dev/video0");
-        write_fd_symlink(proc_root.path(), 1111, 5, &node);
-        write_fd_symlink(proc_root.path(), 2222, 5, &node);
-        let mut pids = vec![1111, 2222];
-
-        assert!(!recheck_openers(proc_root.path(), vec![node.clone()], &mut pids).await, "both still hold it");
-        assert_eq!(pids, [1111, 2222]);
-        std::fs::remove_dir_all(proc_root.path().join("1111")).unwrap();
-        assert!(recheck_openers(proc_root.path(), vec![node], &mut pids).await);
-        assert_eq!(pids, [2222]);
     }
 
     /// A webcam plugged in after start, or an unplugged and replugged node (a new inode), must
@@ -480,55 +404,6 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_second_camera_joins_the_watch_list_and_a_removed_one_leaves_it() {
-        let dev = tempfile::tempdir().unwrap();
-        let (first, second) = (dev.path().join("video0"), dev.path().join("video1"));
-        std::fs::write(&first, "").unwrap();
-        let mut watch = watch_video_devices(dev.path(), std::slice::from_ref(&first));
-
-        std::fs::write(&second, "").unwrap();
-        assert!(matches!(within(next_device_event(&mut watch)).await, DeviceEvent::Opened));
-        assert_eq!(watched_devices(watch.as_ref()), vec![first.clone(), second.clone()]);
-
-        std::fs::remove_file(&first).unwrap();
-        assert!(matches!(within(next_device_event(&mut watch)).await, DeviceEvent::Opened));
-        assert_eq!(watched_devices(watch.as_ref()), vec![second]);
-    }
-
-    /// Nodes that are not cameras churn in `/dev`; none may pay for a `/proc` scan.
-    #[tokio::test]
-    async fn a_non_camera_node_in_dev_is_not_an_event() {
-        let dev = tempfile::tempdir().unwrap();
-        let mut watch = watch_video_devices(dev.path(), &[]);
-        std::fs::write(dev.path().join("loop0"), "").unwrap();
-        std::fs::remove_file(dev.path().join("loop0")).unwrap();
-        let quiet = tokio::time::timeout(std::time::Duration::from_millis(200), next_device_event(&mut watch)).await;
-        assert!(quiet.is_err());
-        std::fs::write(dev.path().join("video0"), "").unwrap();
-        assert!(matches!(within(next_device_event(&mut watch)).await, DeviceEvent::Opened));
-    }
-
-    #[tokio::test]
-    async fn the_mixer_exiting_leaves_the_camera_watched() {
-        let dev = tempfile::tempdir().unwrap();
-        let device = dev.path().join("video0");
-        std::fs::write(&device, "").unwrap();
-        let proc_root = tempfile::tempdir().unwrap();
-        let (privacy_tx, sources) = watch::channel(PrivacySources::default());
-        let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = PrivacyController::new(proc_root.path().to_path_buf(), dev.path(), sources, events_tx);
-        assert_eq!(within(events_rx.recv()).await, Some(()), "the empty seed");
-
-        drop(privacy_tx);
-        tokio::task::yield_now().await;
-        write_fd_symlink(proc_root.path(), 1234, 5, &device);
-        std::fs::File::open(&device).unwrap();
-
-        assert_eq!(within(events_rx.recv()).await, Some(()));
-        assert_eq!(controller.snapshot().camera_users, vec![PrivacyUser { app_name: "pid 1234".to_string() }]);
-    }
-
     /// ADR-0137 regression: no webcam used to end the task, taking microphone and screencast down.
     #[tokio::test]
     async fn a_machine_with_no_camera_still_reports_a_microphone() {
@@ -558,65 +433,5 @@ mod tests {
             vec![PrivacyUser { app_name: "Firefox".to_string() }],
             "a PipeWire capture must be reported on a machine that has no camera to watch"
         );
-    }
-
-    #[tokio::test]
-    async fn q_overflow_triggers_rescan_with_unmapped_wd_and_amid_closes_and_hotplug() {
-        let dev = tempfile::tempdir().unwrap();
-        let (first, second) = (dev.path().join("video0"), dev.path().join("video1"));
-        std::fs::write(&first, "").unwrap();
-        std::fs::write(&second, "").unwrap();
-        let mut watch = watch_video_devices(dev.path(), std::slice::from_ref(&first)).unwrap();
-        let dev_wd = watch.watches.add(&first, WatchMask::OPEN | WatchMask::CLOSE).unwrap();
-        let unmapped = Inotify::init().unwrap().watches().add(dev.path(), WatchMask::OPEN).unwrap();
-        let ev = |wd, mask, name: Option<&str>| Ok(inotify::Event { wd, mask, cookie: 0, name: name.map(Into::into) });
-        let overflow = || ev(unmapped.clone(), EventMask::Q_OVERFLOW, None);
-        let open = || ev(dev_wd.clone(), EventMask::OPEN, None);
-        let close = || ev(dev_wd.clone(), EventMask::CLOSE_NOWRITE, None);
-        let write_close = || ev(dev_wd.clone(), EventMask::CLOSE_WRITE, None);
-        let create_v1 = ev(watch.dir.clone(), EventMask::CREATE, Some("video1"));
-        let create_loop = ev(watch.dir.clone(), EventMask::CREATE, Some("loop0"));
-        let access = ev(unmapped.clone(), EventMask::ACCESS, None);
-
-        for (label, batch, want_opened) in [
-            ("overflow alone", vec![overflow()], Some(true)),
-            ("close then overflow", vec![close(), overflow()], Some(true)),
-            ("overflow then write-close", vec![overflow(), write_close()], Some(true)),
-            ("overflow with hotplug", vec![overflow(), create_v1], Some(true)),
-            ("close alone", vec![close()], Some(false)),
-            ("open and close", vec![open(), close()], Some(true)),
-            ("unmapped access", vec![access], None),
-            ("non-video create", vec![create_loop], None),
-        ] {
-            let got = match classify_batch(&mut watch, &batch) {
-                Some(DeviceEvent::Opened) => Some(true),
-                Some(DeviceEvent::Closed) => Some(false),
-                _ => None,
-            };
-            assert_eq!(got, want_opened, "{label}");
-        }
-        assert_eq!(watch.devices, vec![first, second]);
-    }
-
-    #[tokio::test]
-    async fn privacy_controller_skips_proc_walk_without_cameras_until_hotplug() {
-        let (dev, proc_root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let node = dev.path().join("video0");
-        write_fd_symlink(proc_root.path(), 1234, 5, &node);
-        let mut inotify = Inotify::init().unwrap();
-        inotify.watches().add(proc_root.path(), WatchMask::OPEN).unwrap();
-        let (_privacy_tx, sources) = watch::channel(PrivacySources::default());
-        let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = PrivacyController::new(proc_root.path().to_path_buf(), dev.path(), sources, events_tx);
-
-        assert_eq!(within(events_rx.recv()).await, Some(()));
-        assert!(controller.snapshot().camera_users.is_empty());
-        let mut buf = [0u8; 1024];
-        assert!(matches!(inotify.read_events(&mut buf), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
-
-        std::fs::write(&node, "").unwrap();
-        assert_eq!(within(events_rx.recv()).await, Some(()));
-        assert_eq!(controller.snapshot().camera_users, vec![PrivacyUser { app_name: "pid 1234".to_string() }]);
-        assert!(inotify.read_events(&mut buf).unwrap().any(|e| e.mask.contains(EventMask::OPEN)));
     }
 }

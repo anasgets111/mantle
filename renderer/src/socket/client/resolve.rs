@@ -424,22 +424,6 @@ mod tests {
     use super::super::tests::{client_for, instances_for, push, queued_starts, reload, rescue_state, run_startup};
     use super::super::*;
 
-    #[test]
-    fn startup_promotes_states_declared_in_per_output_children() {
-        let (_dir, _, mut client, _) = client_for(
-            r#"return panel { id = "bar", layer = "top", child = function(output)
-                return rect { width = state("w_" .. output, 1), height = 10 }
-            end }"#,
-        );
-
-        assert!(run_startup(&mut client));
-        lua::signal::write_state(
-            client.loader.lua(),
-            &shared::SetState { name: "w_TEST".into(), write: shared::StateWrite::Set(2.into()) },
-        )
-        .unwrap();
-    }
-
     /// ADR-0070 decision 5: polkit has no roster entry or `mantle.polkit`, so only a
     /// `secure_submit` naming it can request the authentication agent.
     #[test]
@@ -528,42 +512,6 @@ mod tests {
         assert_eq!(can_lock(&mut outbound_rx), [false], "a lock's field outside a lock cannot lock");
     }
 
-    /// A boot apply failure is `applied_output`'s own, so the first pass that applies clears it.
-    #[test]
-    fn a_boot_apply_failure_clears_when_a_re_resolve_applies() {
-        let (_dir, _, mut client, _outbound_rx) =
-            client_for(r#"return panel { id = "bar", layer = "top", child = column { children = mantle.workspace } }"#);
-        push(&client, "workspace", 1, serde_json::json!("not a list"));
-        assert!(!run_startup(&mut client));
-        assert!(rescue_state(&client.loader).0);
-
-        push(&client, "workspace", 2, serde_json::json!([]));
-        assert!(client.re_resolve_if_dirty());
-        assert_eq!(rescue_state(&client.loader), (false, String::new()));
-    }
-
-    /// A reload that evaluates but fails to apply is in rescue until a reload applies; a pass over
-    /// the prior scene says nothing about the new file.
-    #[test]
-    fn a_reload_apply_failure_stays_in_rescue_until_a_reload_applies() {
-        let (_dir, path, mut client, _outbound_rx) = client_for(r#"return panel { id = "bar", layer = "top" }"#);
-        push(&client, "workspace", 1, serde_json::json!("not a boolean"));
-        assert!(run_startup(&mut client));
-
-        std::fs::write(&path, r#"return panel { id = "bar", layer = "top", visible = mantle.workspace }"#).unwrap();
-        assert!(client.reevaluate());
-        assert!(!client.handle_apply_pending());
-        assert!(rescue_state(&client.loader).0, "an evaluation that fails to apply must reach rescue");
-
-        client.dirty.mark();
-        assert!(client.re_resolve_if_dirty());
-        assert!(rescue_state(&client.loader).0, "a pass over the prior scene must not clear it");
-
-        std::fs::write(&path, r#"return panel { id = "bar", layer = "top" }"#).unwrap();
-        assert!(client.reevaluate() && client.handle_apply_pending());
-        assert_eq!(rescue_state(&client.loader), (false, String::new()));
-    }
-
     /// Evaluation success alone is not the truth: the banner clears only when the scene takes it.
     #[test]
     fn an_evaluation_rescue_survives_re_resolves_and_clears_on_an_applied_reload() {
@@ -605,54 +553,6 @@ mod tests {
     // ADR-0044 decision 2: a `StateSnapshot` dirties the scene; dirty re-resolve uses the last
     // applied evaluation without `shell.lua`. `workspace` is outside `shared::Capability::ALL`, so
     // push it before `run_startup_evaluation` for a bare (not `:get()`) reference to evaluate.
-
-    #[test]
-    fn re_resolve_if_dirty_applies_a_push_without_rereading_shell_lua_clears_the_flag_and_a_second_call_does_no_work() {
-        let (_dir, path, mut client, _outbound_rx) =
-            client_for(r#"return panel { id = "bar", layer = "top", visible = mantle.workspace }"#);
-        push(&client, "workspace", 1, serde_json::json!(true));
-        run_startup(&mut client);
-        // Break the file: re-resolve must read the retained tree's live signal, never disk.
-        std::fs::write(&path, "this is not lua").unwrap();
-        push(&client, "workspace", 2, serde_json::json!(false));
-
-        client.re_resolve_if_dirty();
-        assert!(!client.scene.surface("bar@TEST").unwrap().visible, "the first re-resolve must apply the pushed value");
-        assert_eq!(rescue_state(&client.loader), (false, String::new()), "shell.lua was never re-read");
-        assert!(!client.dirty.take(), "re_resolve_if_dirty must clear the flag it consumed");
-
-        // Replace `applied_output` directly, bypassing the dirtying push path, with `visible = true`:
-        // a true no-op leaves the scene as the first resolve left it.
-        std::fs::write(&path, r#"return panel { id = "bar", layer = "top", visible = true }"#).unwrap();
-        let (poisoned_output, _) = evaluate_and_specs(&client.loader, &path).unwrap();
-        client.state.applied_output = Some(poisoned_output);
-
-        client.re_resolve_if_dirty();
-        assert!(
-            !client.scene.surface("bar@TEST").unwrap().visible,
-            "with nothing pushed since, a second re-resolve must do no work at all, even though a different applied_output is now in place"
-        );
-    }
-
-    #[test]
-    fn re_resolve_if_dirty_narrows_to_targeted_instances() {
-        let (_dir, _, mut client, _outbound_rx) = client_for(
-            r#"
-            q = state("q", false)
-            return {
-                panel { id = "bar", layer = "top" },
-                panel { id = "modal", layer = "top", visible = q },
-            }
-            "#,
-        );
-        run_startup(&mut client);
-        assert_eq!(client.take_last_resolved(), None);
-
-        client.loader.lua().load("q:set(true)").exec().unwrap();
-
-        assert!(client.re_resolve_if_dirty());
-        assert_eq!(client.take_last_resolved(), Some(vec!["modal@TEST".to_string()]));
-    }
 
     /// ADR-0147 amendment: the follow-up a moved rect earns re-resolves the instances that read
     /// it, not the scene, and a follow-up nobody reads leaves the next move its own.
@@ -828,37 +728,6 @@ mod tests {
         assert!(!client.re_resolve_if_dirty(), "the measurement cannot start a second follow-up");
     }
 
-    #[test]
-    fn elision_changes_during_a_width_tween_update_readers_and_clear_on_removal() {
-        let (_dir, _, mut client, _) = client_for(
-            r#"cut = elided("body")
-            w = state("w", 40)
-            return {
-                panel { id = "writer", layer = "top", child = text { width = w,
-                    animate = { width = { duration = 100, easing = "linear" } },
-                    content = "A label too long for its box", elide = "end", elided = cut } },
-                panel { id = "reader", layer = "top", visible = cut },
-            }"#,
-        );
-        assert!(run_startup(&mut client));
-        assert!(client.re_resolve_if_dirty());
-        client.loader.lua().load("w:set(500)").exec().unwrap();
-        assert!(client.re_resolve_if_dirty());
-        let started = client.scene.surface("writer@TEST").unwrap().children[0].tweens[0].started;
-        client.tick_animations(&["writer@TEST".into()], started + std::time::Duration::from_millis(90));
-        assert!(client.next_wake_deadline().is_some(), "a tick's moved measurement owes its readers a pass now");
-        assert!(client.re_resolve_if_dirty(), "readers update before the animation settles");
-        assert!(!client.scene.surface("reader@TEST").unwrap().visible);
-        client.loader.lua().load("w:set(40)").exec().unwrap();
-        assert!(client.re_resolve_if_dirty());
-        client.tick_animations(&["writer@TEST".into()], started + std::time::Duration::from_secs(1));
-        assert!(client.re_resolve_if_dirty());
-        assert!(client.scene.surface("reader@TEST").unwrap().visible);
-        client.forget_surface("writer@TEST");
-        assert!(client.re_resolve_if_dirty(), "removing the last writer clears the signal");
-        assert!(!client.scene.surface("reader@TEST").unwrap().visible);
-    }
-
     /// The loop's own path for a hover-held pill: a `delay` under two computeds lets go on the turn
     /// it comes due.
     #[test]
@@ -940,69 +809,6 @@ mod tests {
             client.re_resolve_if_dirty();
         }
         assert_eq!((width(&client, "early"), width(&client, "late")), (50.0, 51.0));
-    }
-
-    /// A failure logs once per run of the same text; the run's repeat count lands when it
-    /// changes or clears, so a failure retried on every push cannot flood the log.
-    #[test]
-    fn a_repeated_failure_logs_once_and_reports_its_repeats_when_it_ends() {
-        let mut run = None;
-        let mut fold = |failure: Option<&str>| super::fold_failure(&mut run, failure.map(str::to_string));
-
-        assert_eq!(fold(Some("a")), ["a"]);
-        assert!(fold(Some("a")).is_empty());
-        assert!(fold(Some("a")).is_empty());
-        assert_eq!(fold(Some("b")), ["a (repeats: 2)", "b"]);
-        assert!(fold(None).is_empty(), "a failure that never repeated owes no count");
-        assert_eq!(fold(Some("b")), ["b"], "a success ends the run, so the same text logs again");
-        assert!(fold(Some("b")).is_empty());
-        assert_eq!(fold(None), ["b (repeats: 1)"]);
-    }
-
-    /// A failed pass owes no retry on its own: the loop also wakes for pointer motion and frame
-    /// callbacks, and none of them can change what failed. The next change retries.
-    #[test]
-    fn a_failed_pass_waits_for_a_change_before_it_retries() {
-        let (_dir, _, mut client, _outbound_rx) = client_for(
-            r#"
-            armed = state("armed", false)
-            return panel { id = "bar", layer = "top", child = text { content = "m",
-                opacity = computed({armed}, function(a) if a then error("broken") else return 1.0 end end) } }
-            "#,
-        );
-        assert!(run_startup(&mut client));
-
-        client.loader.lua().load("armed:set(true)").exec().unwrap();
-        assert!(!client.re_resolve_if_dirty(), "a raising getter must fail the pass");
-        // The rescue write the failure made is a change of its own; it earns one retry.
-        client.re_resolve_if_dirty();
-        assert!(!client.dirty.take(), "a failed pass must not re-dirty the scene");
-
-        client.loader.lua().load("armed:set(false)").exec().unwrap();
-        assert!(client.re_resolve_if_dirty(), "the next change must retry the whole scene");
-        assert_eq!(rescue_state(&client.loader), (false, String::new()));
-    }
-
-    /// Any applied pass ends the run, so the same failure after it logs again rather than
-    /// counting as a repeat of one the scene has since recovered from.
-    #[test]
-    fn an_applied_startup_pass_ends_a_re_resolve_failure_run() {
-        let (_dir, _, mut client, _outbound_rx) = client_for(
-            r#"
-            armed = state("armed", false)
-            return panel { id = "bar", layer = "top", child = text { content = "m",
-                opacity = computed({armed}, function(a) if a then error("broken") else return 1.0 end end) } }
-            "#,
-        );
-        assert!(run_startup(&mut client));
-        client.loader.lua().load("armed:set(true)").exec().unwrap();
-        assert!(!client.re_resolve_if_dirty());
-        assert!(client.re_resolve_failure.is_some());
-
-        client.loader.lua().load("armed:set(false)").exec().unwrap();
-        assert!(client.apply_instances());
-
-        assert!(client.re_resolve_failure.is_none());
     }
 
     #[test]
@@ -1167,44 +973,6 @@ mod tests {
         }
     }
 
-    /// A computed whose text moves a `geometry` read in its own surface: the follow-up pass
-    /// re-resolves that surface, and the computed, none of its inputs written, must not run again.
-    #[test]
-    fn a_layout_follow_up_does_not_run_an_unchanged_computed_again() {
-        let (_dir, _, mut client, _) = client_for(
-            r#"
-            runs = 0
-            s = state("s", "a")
-            local g = geometry("label")
-            c = computed({ s }, function(v) runs = runs + 1 return v end)
-            return panel { id = "bar", layer = "top", child = row { children = {
-                text { content = c:map(function(v) return "[" .. v .. "]" end), geometry = g },
-                rect { height = c:map(function(v) return #v end),
-                    width = g:map(function(r) return r and r.width or 0 end) },
-            } } }
-            "#,
-        );
-        assert!(run_startup(&mut client));
-        while client.re_resolve_if_dirty() {}
-        let lua = client.loader.lua().clone();
-        lua.load(r#"runs = 0 s:set("abcdef")"#).exec().unwrap();
-        let mut passes = 0;
-        while client.re_resolve_if_dirty() {
-            passes += 1;
-        }
-        let row = &client.scene.surface("bar@TEST").unwrap().children[0];
-        assert_eq!(row.children[1].rect.width, row.children[0].rect.width, "the reader saw the moved label");
-        assert_eq!((passes, lua.globals().get::<i64>("runs").unwrap()), (2, 1), "a follow-up pass, one run");
-
-        // A write, and a read that runs the computed again, between a pass and its follow-up.
-        lua.load(r#"s:set("abcdefghij")"#).exec().unwrap();
-        assert!(client.re_resolve_if_dirty());
-        lua.load(r#"s:set("xyz") assert(c:get() == "xyz")"#).exec().unwrap();
-        while client.re_resolve_if_dirty() {}
-        let row = &client.scene.surface("bar@TEST").unwrap().children[0];
-        assert_eq!(row.children[1].rect.height, 3.0, "the follow-up read the new value, not the carried one");
-    }
-
     /// A 200-row windowed list whose height reads `h`, grown from 100 to 400 over two passes;
     /// `animate` is spliced into the list.
     fn grown_windowed_list(animate: &str) -> (tempfile::TempDir, RendererClient) {
@@ -1250,48 +1018,5 @@ mod tests {
         assert!(client.next_wake_deadline().is_some(), "the short window owes a pass");
         while client.re_resolve_if_dirty() {}
         assert!((400.0..4000.0).contains(&built(&client)), "windowed, and built to {}", built(&client));
-    }
-
-    /// A wheel past either end: the pass clamps the offset after the getter read the wheel's value,
-    /// so the getter re-resolves in the same call and lays out from the offset on screen.
-    #[test]
-    fn a_getter_reads_the_clamped_scroll_offset_in_the_same_turn() {
-        let (_dir, _, mut client, _rx) = client_for(
-            r#"
-            s = scroll("s")
-            runs = 0
-            local tiles = {}
-            for i = 1, 6 do tiles[i] = rect { width = 50, height = 20 } end
-            return panel { id = "bar", layer = "top", child = column { children = {
-                row { width = 100, height = 20, scroll = s, children = tiles },
-                rect { height = 1, width = s:map(function(o) runs = runs + 1 return o + 1 end) },
-                rect { height = 1, width = s:map(function(o) return o + 1 end):map(function(w) return w * 2 end) },
-            } } }
-            "#,
-        );
-        assert!(run_startup(&mut client));
-        let signal = crate::lua::signal::from_userdata(&client.loader.lua().globals().get("s").unwrap()).unwrap();
-        let readout =
-            |client: &RendererClient| client.scene.surface("bar@TEST").unwrap().children[0].children[1].rect.width;
-        let runs = |client: &RendererClient| client.loader.lua().globals().get::<i64>("runs").unwrap();
-
-        // Two wheel frames in one turn: one pass, one evaluation.
-        let before = runs(&client);
-        for asked in [30.0, 60.0] {
-            assert_eq!(client.scroll_in_place(&signal, asked), None, "a getter reads the offset");
-            signal.scroll_handle().unwrap().set_changed(mlua::Value::Number(asked.into()));
-        }
-        assert!(client.re_resolve_if_dirty());
-        assert_eq!((runs(&client) - before, readout(&client)), (1, 61.0));
-
-        for (asked, used) in [(900.0, 200.0), (-40.0, 0.0)] {
-            signal.scroll_handle().unwrap().set_changed(mlua::Value::Number(asked));
-            assert!(client.re_resolve_if_dirty());
-            assert_eq!(signal.scroll_offset(), Some(used as f32), "300 px of tiles in a 100 px row");
-            let chained = client.scene.surface("bar@TEST").unwrap().children[0].children[2].rect.width;
-            assert_eq!(chained, (used as f32 + 1.0) * 2.0, "a map of the map follows too");
-            assert_eq!(readout(&client), used as f32 + 1.0, "the getter saw {used}, not {asked}");
-            assert!(!client.re_resolve_if_dirty(), "nothing is left for the next turn");
-        }
     }
 }

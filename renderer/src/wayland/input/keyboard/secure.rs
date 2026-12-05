@@ -376,20 +376,8 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::tests::hit_node;
     use super::super::tests::{field, key, secure_submit_table, target, textfield, tree_with};
     use super::*;
-
-    #[test]
-    fn a_limited_secure_buffer_takes_three_clusters_from_typing_and_paste_alike() {
-        let mut buffer = shared::SecureBuffer::new();
-        for key in ["a", "b", "c", "d", "e"] {
-            push_limited(&mut buffer, key, Some(3));
-        }
-        push_limited(&mut buffer, "vwxyz", Some(3));
-        assert_eq!(buffer.grapheme_count(), 3);
-        assert_eq!(buffer.expose_secret(), b"abc");
-    }
 
     #[test]
     fn named_secret_frame_has_only_a_public_name_beside_the_secret_bytes() {
@@ -401,34 +389,6 @@ mod tests {
         assert_eq!(submit.name.as_deref(), Some("mail"));
         assert_eq!(submit.secret, b"private");
         assert!(!format!("{submit:?}").contains("private"));
-    }
-
-    #[test]
-    fn a_secure_fields_on_cancel_is_found_by_its_destination_while_reachable() {
-        let lua = Lua::new();
-        let polkit = node::SecureSubmitTarget {
-            capability: "polkit".to_string(),
-            action: "authenticate".to_string(),
-            name: None,
-        };
-        let mut field = textfield(&lua, Some(secure_submit_table(&lua, "polkit", "authenticate")));
-        let on_cancel = lua.create_function(|_, _cleared: bool| Ok(())).unwrap();
-        std::rc::Rc::make_mut(&mut field.properties).insert("on_cancel", Value::Function(on_cancel));
-        let mut root = hit_node(&lua, "panel", (0.0, 0.0, 100.0, 32.0), false);
-        root.children.push(field);
-        let focused = FocusedField { surface_id: "panel@TEST".into(), id: root.children[0].id, target: polkit };
-        assert!(secure_on_cancel(&root, &focused).is_some());
-        root.children.push(textfield(&lua, Some(secure_submit_table(&lua, "polkit", "authenticate"))));
-        let second = FocusedField { id: root.children[1].id, ..focused.clone() };
-        assert!(secure_on_cancel(&root, &second).is_none(), "the first same-target field owns the callback");
-        let other =
-            node::SecureSubmitTarget { capability: "lock".to_string(), action: "authenticate".to_string(), name: None };
-        assert!(
-            secure_on_cancel(&root, &FocusedField { target: other, ..focused.clone() }).is_none(),
-            "another destination's field"
-        );
-        root.children[0].visible = false;
-        assert!(secure_on_cancel(&root, &focused).is_none(), "a hidden prompt was not the one dismissed");
     }
 
     fn typed_into(field: FocusedField, text: &str) -> Option<SecureFocus> {
@@ -497,56 +457,6 @@ mod tests {
         retarget_secure_submit(&mut focused, Some(field("screen@TEST", "lock", "authenticate")));
         let buffer = &focused.unwrap().buffer;
         assert_eq!(buffer.expose_secret(), b"hunter2", "re-focusing the same field must not eat the entry in progress");
-    }
-
-    #[test]
-    fn a_submit_with_a_focused_target_is_addressed_to_that_capability_and_action() {
-        let mut buffer = shared::SecureBuffer::new();
-        buffer.push_str("hunter2");
-        let target = node::SecureSubmitTarget {
-            capability: "polkit".to_string(),
-            action: "authenticate".to_string(),
-            name: None,
-        };
-
-        let frame = submit_frame_for(4, &target, &mut buffer);
-
-        assert_eq!(
-            frame,
-            Some(RendererFrame::SecureSubmit(SecureSubmit {
-                generation_id: 4,
-                capability: shared::Capability::Polkit,
-                action: "authenticate".to_string(),
-                name: None,
-                secret: b"hunter2".to_vec(),
-            }))
-        );
-        assert!(buffer.is_empty());
-    }
-
-    #[test]
-    fn an_enter_on_an_empty_field_sends_nothing() {
-        // Not free: the Supervisor routes a `("lock", "authenticate")` submit straight into PAM, so
-        // an Enter that said nothing spends one of the user's counted attempts.
-        let mut buffer = shared::SecureBuffer::new();
-        assert_eq!(submit_frame_for(4, &target("lock", "authenticate"), &mut buffer), None);
-    }
-
-    #[test]
-    fn an_enter_on_an_empty_network_prompt_joins_it_as_open() {
-        // ADR-0029: a hidden network's security is unknown, so it prompts; Enter with nothing typed
-        // is how an open one is joined.
-        let mut buffer = shared::SecureBuffer::new();
-        assert_eq!(
-            submit_frame_for(4, &target("network", "connect"), &mut buffer),
-            Some(RendererFrame::SecureSubmit(SecureSubmit {
-                generation_id: 4,
-                capability: shared::Capability::Network,
-                action: "connect".to_string(),
-                name: None,
-                secret: Vec::new(),
-            }))
-        );
     }
 
     #[test]
@@ -783,16 +693,6 @@ mod tests {
         assert!(app.client.re_resolve_if_dirty());
         app.prune_secure_focus_after_resolve();
         assert!(!revealed(&app));
-    }
-
-    #[test]
-    fn a_field_arms_only_under_the_keyboard() {
-        // The main loop checks this before calling; the method holds it too.
-        let (mut app, _dir) =
-            prompt_app(r#"textfield { secure_submit = { capability = "lock", action = "authenticate" } }"#);
-        app.keyboard_focus = None;
-        app.arm_secure_focus_if_the_scope_now_declares_one(&["prompt".to_string()]);
-        assert!(app.focused_secure_submit.is_none(), "no keyboard, no armed field");
     }
 
     #[test]

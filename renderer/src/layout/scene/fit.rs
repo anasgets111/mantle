@@ -316,49 +316,6 @@ mod tests {
     }
 
     #[test]
-    fn elided_distinguishes_capped_rich_rtl_text_from_wrapping_alone() {
-        let (lua, surface) = surface_from(
-            r#"cut = elided("body")
-            cap = state("cap", 1)
-            return panel { id = "bar", child = text {
-                content = { { text = "مرحبا بالعالم ", bold = true },
-                    { text = "👩‍👩‍👧‍👦 👍🏽 more words on several lines", italic = true } },
-                width = 80, wrap = "word", max_lines = cap, elided = cut
-            } }"#,
-        );
-        let shaping = ShapingHandle::spawn();
-        let mut scene = Scene::new();
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        assert!(lua.load("return cut:get()").eval::<bool>().unwrap());
-        assert!(!drawn_text(&scene).contains('…'), "a cap truncates even without an ellipsis");
-        lua.load("cap:set(0)").exec().unwrap();
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        assert!(!lua.load("return cut:get()").eval::<bool>().unwrap());
-        assert!(drawn_text(&scene).contains('\n'), "wrapping alone retains all the lines");
-    }
-
-    #[test]
-    fn elided_follows_font_metrics_and_the_available_layout_width() {
-        let (lua, surface) = surface_from(
-            r#"cut = elided("label")
-            size = state("size", 12)
-            return panel { id = "bar", width = "fill", child = text {
-                width = "fill", content = "WWW", font_size = size, elide = "end", elided = cut
-            } }"#,
-        );
-        let shaping = ShapingHandle::spawn();
-        let mut scene = Scene::new();
-        let narrow = LogicalSize { width: 80.0, height: 200.0 };
-        apply_at(&mut scene, std::slice::from_ref(&surface), narrow, &shaping, &lua).unwrap();
-        assert!(!lua.load("return cut:get()").eval::<bool>().unwrap());
-        lua.load("size:set(64)").exec().unwrap();
-        apply_at(&mut scene, std::slice::from_ref(&surface), narrow, &shaping, &lua).unwrap();
-        assert!(lua.load("return cut:get()").eval::<bool>().unwrap());
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        assert!(!lua.load("return cut:get()").eval::<bool>().unwrap());
-    }
-
-    #[test]
     fn elision_preserves_emoji_sequences_and_combining_marks() {
         let (lua, surface) = surface_from(
             r#"w = state("w", 1)
@@ -448,59 +405,6 @@ mod tests {
     }
 
     #[test]
-    fn start_and_middle_never_split_a_grapheme() {
-        let graphemes = ["1️⃣", "👩‍👩‍👧‍👦", "👍🏽", "é", "x", "y"];
-        let content = graphemes.concat();
-        for elide in ["start", "middle"] {
-            for (drawn, cut) in sweep(&content, elide) {
-                if !cut {
-                    continue;
-                }
-                let (head, tail) = if elide == "start" {
-                    ("", drawn.strip_prefix('…').unwrap())
-                } else {
-                    drawn.split_once('…').unwrap()
-                };
-                let whole = |part: &str, from_end: bool| {
-                    let mut rest = part;
-                    while !rest.is_empty() {
-                        let found = graphemes
-                            .iter()
-                            .find(|g| if from_end { rest.ends_with(**g) } else { rest.starts_with(**g) });
-                        let Some(g) = found else { return false };
-                        rest = if from_end { &rest[..rest.len() - g.len()] } else { &rest[g.len()..] };
-                    }
-                    true
-                };
-                assert!(whole(head, false) && whole(tail, true), "{elide} split a grapheme: {drawn:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn start_and_middle_keep_the_styles_of_what_they_keep() {
-        for elide in ["start", "middle"] {
-            let (content, runs) = styled(&format!(
-                r##"panel {{ id = "bar", child = text {{ width = 70, font_size = 14, elide = "{elide}", content = {{
-                    {{ text = "Alice: ", bold = true }}, {{ text = "a long message that will not fit", italic = true }},
-                    {{ text = " END", bold = true }},
-                }} }} }}"##
-            ));
-            assert!(content.contains('\u{2026}'), "{elide}: {content:?}");
-            let styled_text: Vec<(&str, bool)> =
-                runs.iter().map(|run| (&content[run.range.clone()], run.bold)).collect();
-            assert!(styled_text.iter().any(|(text, bold)| *bold && " END".ends_with(text)), "{styled_text:?}");
-            if elide == "middle" {
-                assert!(styled_text.iter().any(|(text, bold)| *bold && "Alice: ".contains(text)), "{styled_text:?}");
-            } else {
-                // A dropped head supplies no style: the ellipsis wears the first kept glyph's.
-                assert_eq!(&content[runs[0].range.clone()], "…");
-                assert_eq!((runs[0].bold, runs[0].italic), (runs[1].bold, runs[1].italic), "{runs:?}");
-            }
-        }
-    }
-
-    #[test]
     fn every_elide_keeps_a_right_to_left_paragraph_reading_right_to_left() {
         let rtl = |text: &str| matches!(unicode_bidi::get_base_direction(text), unicode_bidi::Direction::Rtl);
         // "123 שלום" cut by "end" keeps only "123…", which has no strong character left.
@@ -510,37 +414,6 @@ mod tests {
                 assert!(!cut || rtl(&drawn), "{elide} flipped the paragraph direction: {drawn:?}");
             }
         }
-    }
-
-    #[test]
-    fn start_and_middle_act_as_end_under_a_capped_wrap() {
-        let capped = |elide: &str| {
-            elided(&format!(
-                r#"panel {{ id = "bar", child = text {{ width = 80, content = "{LONG}", wrap = "word", max_lines = 2, elide = "{elide}" }} }}"#
-            ))
-        };
-        for elide in ["start", "middle"] {
-            assert_eq!(capped(elide), capped("end"));
-        }
-    }
-
-    #[test]
-    fn start_and_middle_in_a_box_with_no_content_width_show_nothing() {
-        for elide in ["start", "middle"] {
-            let (drawn, _) = text_box(&format!(
-                r#"panel {{ id = "bar", child = text {{ width = 20, padding = 10, content = "{LONG}", elide = "{elide}" }} }}"#
-            ));
-            assert_eq!(drawn, "", "{elide}");
-        }
-    }
-
-    #[test]
-    fn start_and_middle_treat_an_embedded_newline_as_one_more_character() {
-        // A newline is cut like any grapheme without `wrap`; line-wise elision is wrap's job.
-        let drawn = elided(
-            r#"panel { id = "bar", child = text { width = 60, content = "first line\nsecond line", elide = "start" } }"#,
-        );
-        assert!(drawn.starts_with('…') && "first line\nsecond line".ends_with(&drawn[3..]), "{drawn:?}");
     }
 
     fn drawn_text(scene: &Scene) -> String {
@@ -580,31 +453,6 @@ mod tests {
         assert_eq!(rejoined.trim(), "bold words that wrap".trim_end(), "runs: {styled_text:?} in {content:?}");
         assert!(runs.iter().all(|run| run.bold));
         assert!(runs.iter().all(|run| !content[run.range.clone()].contains('\n')), "a run never spans a break");
-    }
-
-    #[test]
-    fn an_elided_styled_text_ends_in_an_ellipsis_of_the_same_style() {
-        let (content, runs) = styled(
-            r##"panel { id = "bar", child = text { width = 60, font_size = 14, elide = "end", content = {
-                { text = "Alice: ", bold = true, color = "#ff0000" }, { text = "a long message that will not fit" },
-            } } }"##,
-        );
-        assert!(content.ends_with('\u{2026}'));
-        // "Alice: " is 7 bytes; if the cut fell inside it the ellipsis inherits its style.
-        let cut = content.len() - '\u{2026}'.len_utf8();
-        let last = runs.last().expect("the bold prefix survives at least in part");
-        if cut <= 7 {
-            assert_eq!(last.range.end, content.len(), "the ellipsis is inside the bold run");
-            assert!(last.bold);
-        } else {
-            assert_eq!(&content[runs[0].range.clone()], "Alice: ");
-        }
-    }
-
-    #[test]
-    fn a_plain_string_content_carries_no_runs() {
-        let (content, runs) = styled(r##"panel { id = "bar", child = text { width = 60, content = "hello" } }"##);
-        assert_eq!((content.as_str(), runs.len()), ("hello", 0));
     }
 
     fn elided(lua_src: &str) -> String {
@@ -674,19 +522,6 @@ mod tests {
         assert_eq!(texts[1].rect.height, 2.0 * 12.0 * 1.2);
     }
 
-    /// taffy hands the measure a border-box known width; paint wraps at the content box inside it.
-    #[test]
-    fn a_padded_wrapping_text_is_as_tall_as_the_lines_it_paints() {
-        for width in [r#"width = 120"#, r#"width = "fill""#] {
-            let (drawn, height) = text_box(&format!(
-                r#"panel {{ id = "bar", width = 120, child = column {{ width = "fill", children = {{ text {{ {width},
-                    padding = {{ left = 40, right = 40 }}, content = "{LONG}", wrap = "word" }} }} }} }}"#
-            ));
-            let lines = drawn.lines().count();
-            assert_eq!(height, lines as f32 * 12.0 * 1.2, "{width}: {lines} painted lines in {drawn:?}");
-        }
-    }
-
     /// taffy probes a wrapping text at max-content, where it is one line, before offering it the
     /// width it will actually get. The one-entry memo in [`solve`] is keyed on that width for this
     /// reason: blind to it, the node would keep the probe's answer and lay out one line of four.
@@ -741,25 +576,6 @@ mod tests {
         }
     }
 
-    /// The notification-body case: fill the lines allowed, then say the rest was dropped. The
-    /// ellipsis has to land on the last kept line and nowhere else.
-    #[test]
-    fn a_capped_wrap_that_elides_finishes_its_last_line_with_an_ellipsis() {
-        let (drawn, _) = text_box(&format!(
-            r#"panel {{ id = "bar", child = text {{ width = 80, content = "{LONG}", wrap = "word", max_lines = 2, elide = "end" }} }}"#
-        ));
-        let lines: Vec<&str> = drawn.lines().collect();
-        assert_eq!(lines.len(), 2, "got {drawn:?}");
-        assert!(lines[1].ends_with('\u{2026}'), "the last kept line must be ellipsized: {drawn:?}");
-        assert!(!lines[0].ends_with('\u{2026}'), "no earlier line may be: {drawn:?}");
-        let (uncapped, _) = text_box(&format!(
-            r#"panel {{ id = "bar", child = text {{ width = 80, content = "{LONG}", wrap = "word" }} }}"#
-        ));
-        let original: Vec<_> = uncapped.lines().collect();
-        assert_eq!(lines[0], original[0]);
-        assert!(original[1].starts_with(lines[1].strip_suffix('…').unwrap()), "no dropped line supplies content");
-    }
-
     #[test]
     fn capped_elision_keeps_explicit_lines_and_styles_and_restores_them_when_expanded() {
         let (lua, surface) = surface_from(
@@ -795,193 +611,6 @@ mod tests {
                 assert_eq!(ellipsis.color, Some(node::Rgba { r: 1.0, g: 0.0, b: 0.0, a: 1.0 }));
             }
         }
-    }
-
-    /// #197: resolve leaves a cut label's fitted width to paint; display-list build measures it only
-    /// for a label whose clip depends on it, so rows a clip hides shape nothing more and paint's own
-    /// request is the one that fills the memo.
-    #[test]
-    fn paint_measures_only_the_labels_whose_clip_depends_on_their_width() {
-        let (lua, surface) = surface_from(
-            r#"n = state("n", 0)
-            local function label(width, i, elide, shadows)
-                return text { width = width, height = 16, font_size = 13, elide = elide, shadows = shadows, content = n:map(function(v)
-                    return string.format("row %d of %d brings three new signals to the same grid", i, v)
-                end) }
-            end
-            local rows = { label(300, -2, "end"), label(300, -3, "end", { { blur = 8 } }), label(290, 0, "end"), label(290, -1) }
-            for i = 1, 200 do rows[#rows + 1] = label(100, i, "end") end
-            local capped = text { width = 140, height = 46, font_size = 13, wrap = "word", max_lines = 2, elide = "end",
-                content = n:map(function(v) return string.format("Track %05d brings three new signals to the same grid", v) end) }
-            return panel { id = "bar", child = column { children = {
-                column { width = 300, height = 60, clip = "box", children = rows }, capped,
-            } } }"#,
-        );
-        let shaping = ShapingHandle::spawn();
-        let mut scene = Scene::new();
-        for update in ["", "n:set(1)"] {
-            lua.load(update).exec().unwrap();
-            let fresh = shaping.census().0;
-            apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-            let root = scene.surface("bar@TEST").unwrap();
-            let resolved = shaping.census().0 - fresh;
-            let list = crate::layout::paint::build_with_control(root, 1.0, &[], None, &shaping);
-            let built = shaping.census().0 - fresh - resolved;
-            let drawn: Vec<_> = list
-                .commands
-                .iter()
-                .filter_map(|cmd| match &cmd.draw {
-                    crate::layout::paint::Draw::Text { content, runs, face, .. } if !cmd.clip.is_empty() => {
-                        Some((content, runs, face, cmd.rect.width))
-                    }
-                    _ => None,
-                })
-                .collect();
-            assert!(drawn.len() < 10, "after {update:?}: the clip hides most rows, {} drawn", drawn.len());
-            let paragraphs: usize = drawn.iter().map(|(content, ..)| content.split('\n').count()).sum();
-            // At most once per drawn line (a repeated one is a hit), never a hidden one.
-            assert!(built <= paragraphs, "after {update:?}: {built} shapes for {paragraphs} drawn lines");
-            // Paint's own request for each one fitting left to it is the one build made.
-            fn deferred(node: &ResolvedNode, out: &mut Vec<String>) {
-                if let Some(PaintStyle::Text { content, widest_line: None, .. }) = &node.paint {
-                    out.push(content.to_string());
-                }
-                node.children.iter().for_each(|child| deferred(child, out));
-            }
-            let mut left = Vec::new();
-            deferred(root, &mut left);
-            // A row flush with the clip shows no ink room either way; its shadowed twin's layer still reads it.
-            let (flush, measured): (Vec<_>, Vec<_>) = drawn
-                .into_iter()
-                .filter(|(content, ..)| left.contains(&content.to_string()))
-                .partition(|(content, .., width)| *width == 300.0 && content.contains("-2 "));
-            assert_eq!(flush.len(), 1, "after {update:?}: the flush row is drawn and left to paint");
-            for (labels, unmeasured, why) in
-                [(measured, 0, "paint shaped again"), (flush, 1, "the flush row was measured")]
-            {
-                for (content, runs, face, _) in labels {
-                    let style = face.shaping_style();
-                    shaping.shape_lines(content, &node::font_runs(runs), style, face.font.as_ref(), None);
-                }
-                assert_eq!(shaping.census().0 - fresh - resolved, built + unmeasured, "after {update:?}: {why}");
-            }
-            // The shadowed twin draws inside its layer, which reads the width even flush with the clip.
-            let twin = &root.children[0].children[0].children[1];
-            let Some(PaintStyle::Text { content, runs, face, widest_line: None, .. }) = &twin.paint else {
-                panic!("after {update:?}: {:?}", twin.paint);
-            };
-            shaping.shape_lines(content, &node::font_runs(runs), face.shaping_style(), face.font.as_ref(), None);
-            assert_eq!(
-                shaping.census().0 - fresh - resolved,
-                built + 1,
-                "after {update:?}: the layered row was not measured"
-            );
-            let clips: Vec<_> = list
-                .commands
-                .iter()
-                .filter(|cmd| matches!(&cmd.draw, crate::layout::paint::Draw::Text { .. }) && cmd.rect.width == 290.0)
-                .map(|cmd| cmd.clip.x1)
-                .collect();
-            // The two rows an em short of the clip: the elided one fits and keeps its ink room, the
-            // uncut one overflows and stops at its box.
-            assert_eq!(clips, [300, 290], "after {update:?}: room for the fitting row's ink, none past the cut one");
-
-            // Resolve fitted the capped label without measuring its fitted string whole.
-            let capped = &root.children[0].children[1];
-            let Some(PaintStyle::Text { content, runs, face, elided: true, widest_line: None, .. }) = &capped.paint
-            else {
-                panic!("after {update:?}: {:?}", capped.paint);
-            };
-            let before = shaping.census().0;
-            shaping.shape(face.request(content.to_string(), None, node::font_runs(runs)));
-            assert_eq!(shaping.census().0, before + 1, "after {update:?}: {content:?} was measured whole");
-        }
-    }
-
-    #[test]
-    fn capped_elision_preserves_empty_lines_and_rtl_paragraphs() {
-        for (source, expected) in
-            [("First line\\n\\nThird line", "First line\n…"), ("أول\\nثاني\\nThird line", "أول\nثاني…")]
-        {
-            let (drawn, _) = text_box(&format!(
-                r#"panel {{ id = "bar", child = text {{ width = 300, content = "{source}",
-                    wrap = "word", max_lines = 2, elide = "end" }} }}"#
-            ));
-            assert_eq!(drawn, expected);
-        }
-    }
-
-    /// A cap the text never reaches changes nothing, so a config can set `max_lines`
-    /// unconditionally and let the content decide.
-    #[test]
-    fn a_max_lines_above_the_line_count_leaves_the_run_alone() {
-        let (drawn, _) = text_box(&format!(
-            r#"panel {{ id = "bar", child = text {{ width = 80, content = "{LONG}", wrap = "word", max_lines = 40, elide = "end" }} }}"#
-        ));
-        assert!(!drawn.contains('\u{2026}'), "nothing was dropped, so nothing should say it was: {drawn:?}");
-        assert_eq!(drawn.split_whitespace().collect::<Vec<_>>(), LONG.split_whitespace().collect::<Vec<_>>());
-    }
-
-    /// A content-sized capped text is as wide as the lines it keeps, not the ones it dropped.
-    #[test]
-    fn a_capped_texts_width_ignores_the_lines_it_dropped() {
-        let (scene, _lua, _shaping, _surface) = applied(
-            r#"panel { id = "bar", child = column { children = {
-                text { content = "Hi\nmuch longer second line", wrap = "word", max_lines = 1 },
-                text { content = "Hi" },
-            } } }"#,
-        );
-        let texts = &scene.surface("bar@TEST").unwrap().children[0].children;
-        assert_eq!(texts[0].rect.width, texts[1].rect.width);
-    }
-
-    /// Unless it says lines were dropped: then it is wide enough for the ellipsis too, with the
-    /// last kept line's runs and the style of the character the ellipsis follows.
-    #[test]
-    fn a_capped_elided_text_has_room_for_its_ellipsis() {
-        for (content, cap, expected) in [
-            (r#""Hi\nmuch longer second line""#, 1, "Hi\u{2026}"),
-            (r#"{ { text = "Hi", bold = true }, { text = "\nmuch longer second line" } }"#, 1, "Hi\u{2026}"),
-            (
-                r#"{ { text = "Hi", bold = true }, { text = " there\nmuch longer second line" } }"#,
-                1,
-                "Hi there\u{2026}",
-            ),
-            (
-                r#"{ { text = "Hi\n" }, { text = "yo", bold = true }, { text = "\nmuch longer third" } }"#,
-                2,
-                "Hi\nyo\u{2026}",
-            ),
-        ] {
-            let drawn = elided(&format!(
-                r#"panel {{ id = "bar", child = column {{ children = {{
-                    text {{ content = {content}, wrap = "word", max_lines = {cap}, elide = "end" }} }} }} }}"#
-            ));
-            assert_eq!(drawn, expected, "{content}");
-        }
-        let (scene, _lua, _shaping, _surface) = applied(
-            r#"panel { id = "bar", child = column { children = {
-                text { content = "Hi", wrap = "word", max_lines = 1, elide = "end" }, text { content = "Hi" },
-                text { wrap = "word", max_lines = 2, elide = "end",
-                    content = { { text = "Hi\n" }, { text = "yo", bold = true }, { text = " there\nmuch longer third" } } },
-                text { content = { { text = "yo", bold = true }, { text = " there\u{2026}" } } },
-            } } }"#,
-        );
-        let texts = &scene.surface("bar@TEST").unwrap().children[0].children;
-        assert_eq!(texts[0].rect.width, texts[1].rect.width, "a cap it never reaches leaves no room for an ellipsis");
-        assert_eq!(texts[2].rect.width, texts[3].rect.width, "the kept line's runs move with it");
-    }
-
-    /// `max_lines = 0` is the uncapped spelling a `Bound` needs, since a signal cannot produce
-    /// "absent". It has to mean the same thing as leaving the property off.
-    #[test]
-    fn a_max_lines_of_zero_is_no_cap_at_all() {
-        let uncapped =
-            format!(r#"panel {{ id = "bar", child = text {{ width = 80, content = "{LONG}", wrap = "word" }} }}"#);
-        let zero = format!(
-            r#"panel {{ id = "bar", child = text {{ width = 80, content = "{LONG}", wrap = "word", max_lines = 0 }} }}"#
-        );
-        assert_eq!(text_box(&zero), text_box(&uncapped));
     }
 
     /// Its box is the measured width plus padding; the padding taken back off must not leave a

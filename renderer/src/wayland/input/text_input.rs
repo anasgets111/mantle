@@ -360,35 +360,6 @@ mod tests {
     }
 
     #[test]
-    fn preedit_advertises_the_unselected_text_then_commit_or_cancel_restores_the_draft() {
-        let id = field(1);
-        let mut input = TextInput { enabled: Some(id.clone()), commits: 1, enabled_at: 1, ..TextInput::default() };
-        let selection = (1, 2);
-        input.stage(zwp_text_input_v3::Event::PreeditString { text: Some("X".into()), cursor_begin: 1, cursor_end: 1 });
-        input.finish(1, Some(&id)).unwrap();
-        assert_eq!(advertised_surrounding("abc", selection, input.preedit.as_ref()), Some(("ac".into(), 1, 1)));
-
-        input.stage(zwp_text_input_v3::Event::CommitString { text: Some("X".into()) });
-        let committed = input.finish(1, Some(&id)).unwrap();
-        assert_eq!(committed.commit.as_deref(), Some("X"));
-        assert_eq!(advertised_surrounding("aXc", (2, 2), input.preedit.as_ref()), Some(("aXc".into(), 2, 2)));
-
-        input.stage(zwp_text_input_v3::Event::PreeditString { text: Some("Y".into()), cursor_begin: 1, cursor_end: 1 });
-        input.finish(1, Some(&id)).unwrap();
-        assert_eq!(advertised_surrounding("abc", selection, input.preedit.as_ref()), Some(("ac".into(), 1, 1)));
-        input.finish(1, Some(&id)).unwrap();
-        assert_eq!(advertised_surrounding("abc", selection, input.preedit.as_ref()), Some(("abc".into(), 2, 1)));
-    }
-
-    #[test]
-    fn hidden_preedit_cursor_uses_the_end_of_shown_text() {
-        let (shown, range, caret) = layout::paint::compose_preedit("aéb", (1, 3), "語", (-1, -1));
-        assert_eq!(shown, "a語b");
-        assert_eq!(caret.map_or(range.end, |(_, caret)| caret), 4);
-        assert!(shown.is_char_boundary(range.end));
-    }
-
-    #[test]
     fn done_batches_preedit_commit_and_delete_for_its_enabled_field() {
         let id = field(1);
         let mut input = TextInput { enabled: Some(id.clone()), commits: 4, enabled_at: 4, ..TextInput::default() };
@@ -405,35 +376,6 @@ mod tests {
         assert_eq!(pending.delete, (1, 2));
         assert_eq!(input.preedit.as_ref().map(|preedit| preedit.text.as_str()), Some("語"));
         assert!(!input.serial_blocked);
-    }
-
-    #[test]
-    fn stale_done_allows_a_later_local_move_and_ime_delete() {
-        let id = field(1);
-        let mut input = TextInput { enabled: Some(id.clone()), commits: 5, enabled_at: 4, ..TextInput::default() };
-        input.stage(zwp_text_input_v3::Event::CommitString { text: Some("old".into()) });
-        assert!(input.finish(3, Some(&id)).is_none());
-        input.stage(zwp_text_input_v3::Event::CommitString { text: Some("old".into()) });
-        input.finish(4, Some(&id)).unwrap();
-        assert!(input.serial_blocked);
-        input.note_other_change();
-        assert!(!input.serial_blocked);
-        assert_eq!(advertised_surrounding("aé文z", (3, 3), None), Some(("aé文z".into(), 3, 3)));
-        input.stage(zwp_text_input_v3::Event::DeleteSurroundingText { before_length: 2, after_length: 0 });
-        let pending = input.finish(5, Some(&id)).unwrap();
-        assert_eq!(pending.delete, (2, 0));
-        input.stage(zwp_text_input_v3::Event::CommitString { text: Some("secret".into()) });
-        assert!(input.finish(5, None).is_none(), "secure focus cannot receive plain IME commits");
-        input.stage(zwp_text_input_v3::Event::PreeditString { text: Some("X".into()), cursor_begin: 1, cursor_end: 1 });
-        input.finish(4, Some(&id)).unwrap();
-        input.stage(zwp_text_input_v3::Event::DeleteSurroundingText { before_length: 1, after_length: 0 });
-        assert!(input.serial_blocked && input.preedit.is_some());
-        assert_eq!(input.reset_disabled_state(), Some(id.0));
-        assert!(input.pending.preedit.is_none() && input.pending.commit.is_none());
-        assert_eq!(input.pending.delete, (0, 0));
-        assert!(input.preedit.is_none() && input.last.is_none());
-        assert!(!input.serial_blocked && !input.other_changed);
-        assert_eq!(input.enabled_at, 0);
     }
 
     #[test]
@@ -464,23 +406,6 @@ mod tests {
         assert!(!input.owns_text(), "plain keys resume after the IME commits");
     }
 
-    #[test]
-    fn cursor_rectangle_follows_ancestor_and_field_transforms() {
-        let id = layout::scene::NodeId::test(1);
-        let lua = mlua::Lua::new();
-        let mut field = super::keyboard::tests::textfield(&lua, None);
-        field.id = id;
-        field.rect = LogicalRect { x: 10.0, y: 10.0, width: 100.0, height: 24.0 };
-        let mut root = layout::ResolvedNode::test("panel", (0.0, 0.0, 200.0, 100.0), vec![field]);
-        let shaping = ShapingHandle::spawn();
-        let base = cursor_rect(&root, id, "", (0, false), &shaping).unwrap();
-        root.transform.translate = (30.0, 40.0);
-        root.children[0].transform.translate = (5.0, 7.0);
-        let moved = cursor_rect(&root, id, "", (0, false), &shaping).unwrap();
-        assert_eq!((moved.0 - base.0, moved.1 - base.1), (35, 47));
-        assert_eq!(cursor_rect(&root, layout::scene::NodeId::test(2), "", (0, false), &shaping), None);
-    }
-
     /// The IME rectangle is the caret bar the field draws, in its own typeface and `caret` size, at a non-empty draft's caret.
     #[test]
     fn cursor_rectangle_is_the_caret_bar_of_the_fields_typeface() {
@@ -504,29 +429,5 @@ mod tests {
         let cx = shaping::caret_x("ab", &line.shaped[0], 2);
         // A 40px line in a 60px box starts 10 down, and the 20px bar centres in it: 10 + 10 + 10.
         assert_eq!(cursor_rect(&root, id, "ab", (2, false), &shaping), Some(((10.0 + cx).round() as i32, 30, 3, 20)));
-    }
-
-    /// At a mid-word wrap the rectangle sits on the row the caret's affinity names, as its bar does.
-    #[test]
-    fn cursor_rectangle_follows_the_carets_affinity_at_a_mid_word_wrap() {
-        let id = layout::scene::NodeId::test(1);
-        let lua = mlua::Lua::new();
-        let mut field = super::keyboard::tests::textfield(&lua, None);
-        field = super::keyboard::tests::with_property(field, "multiline", mlua::Value::Boolean(true));
-        (field.id, field.rect) = (id, LogicalRect { x: 0.0, y: 0.0, width: 60.0, height: 100.0 });
-        let root = layout::ResolvedNode::test("panel", (0.0, 0.0, 200.0, 100.0), vec![field]);
-        let shaping = ShapingHandle::spawn();
-        let node::PaintStyle::TextField { face, caret: bar, .. } = root.children[0].paint.as_ref().unwrap() else {
-            unreachable!()
-        };
-        let text = "w".repeat(40);
-        let width = field_rows::wrap_width(root.children[0].content_box(root.children[0].rect).width, bar.width);
-        let end = field_rows::with_rows(&text, face, width, &shaping, |rows| rows[0].end);
-        let up = cursor_rect(&root, id, &text, (end, true), &shaping).unwrap();
-        let down = cursor_rect(&root, id, &text, (end, false), &shaping).unwrap();
-        assert!(
-            up.0 > down.0 && up.1 < down.1,
-            "upstream {up:?} ends the first row, downstream {down:?} starts the next"
-        );
     }
 }

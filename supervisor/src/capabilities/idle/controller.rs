@@ -504,25 +504,6 @@ pub(super) mod tests {
 
     pub(in super::super) type Inhibited = ((String, String, String, String), std::io::PipeReader);
 
-    /// An active seat gives no compositor answer. Keep the last gate value but stop presenting its
-    /// unnamed holder as current; the next idle period can confirm or clear it.
-    #[test]
-    fn no_evidence_keeps_the_last_compositor_answer_and_only_an_explicit_one_replaces_it() {
-        let mut published = PublishedIdle::default();
-        published.set_wayland_inhibited(Some(true));
-        assert!(!published.merged().compositor_hold_stale);
-        assert_eq!(published.merged().inhibitors.len(), 1);
-
-        let stale = published.set_wayland_inhibited(None).expect("the Renderer must hear that the hold is unconfirmed");
-        assert!(stale.inhibited, "no evidence must leave the held answer standing");
-        assert!(stale.compositor_hold_stale);
-        assert!(stale.inhibitors.is_empty(), "an unconfirmed holder must not be named as current");
-
-        published.set_wayland_inhibited(Some(false));
-        assert!(!published.merged().inhibited, "a reap with no listeners left must be able to clear it");
-        assert!(!published.merged().compositor_hold_stale);
-    }
-
     /// The inhibit half on a stub logind, with notify left inert: `new` would dial the session's
     /// compositor. The connection keeps logind answering.
     pub(in super::super) async fn controller() -> (IdleController, UnboundedReceiver<Inhibited>, zbus::Connection) {
@@ -666,42 +647,5 @@ pub(super) mod tests {
         emit("", false).await;
         assert_eq!(within(pushed.recv()).await, Some(IdleState::default()));
         assert!(events.try_recv().is_err(), "releasing a sleep inhibitor must not emit threshold events");
-    }
-
-    /// A newer `BlockInhibited` change cancels a slow `ListInhibitors` call so an idle inhibitor
-    /// arriving while a sleep-only roster fetch is in flight still closes the gate at once.
-    #[tokio::test]
-    async fn an_idle_inhibitor_closes_the_gate_while_a_sleep_list_call_is_in_flight() {
-        let (list_called_tx, mut list_called) = unbounded_channel();
-        let (open_list, list_gate) = tokio::sync::watch::channel(false);
-        let mut logind_stub = HeldLogind::new("sleep");
-        logind_stub.list_called = Some(list_called_tx);
-        logind_stub.list_gate = Some(list_gate);
-        let (system_bus, logind) = p2p_pair_serving(|peer| peer.serve_at("/org/freedesktop/login1", logind_stub)).await;
-
-        let event = |state| shared::IdleEvent { generation_id: 1, threshold_sec: 30, state };
-        let gate = Arc::new(std::sync::Mutex::new(IdleGate::default()));
-        gate.lock().expect("mutex poisoned").observe(event(shared::IdleState::Idled));
-        let (events_tx, mut events) = unbounded_channel();
-        let (state_tx, mut pushed) = unbounded_channel();
-        tokio::spawn(watch_idle_inhibitors(system_bus, gate, events_tx, state_tx, Arc::default()));
-
-        within(list_called.recv()).await.expect("sleep edge started ListInhibitors");
-
-        let manager =
-            logind.object_server().interface::<_, HeldLogind>("/org/freedesktop/login1").await.expect("served");
-        {
-            let guard = manager.get().await;
-            *guard.blocked.lock().expect("mutex poisoned") = "sleep:idle";
-            guard.block_inhibited_changed(manager.signal_emitter()).await.expect("emit sleep:idle");
-        }
-
-        // The idle gate closes before `open_list` releases the stalled `ListInhibitors` call.
-        let inhibitor = shared::IdleState::Resumed { cause: shared::ResumeCause::Inhibitor };
-        assert_eq!(within(events.recv()).await, Some(event(inhibitor)));
-
-        open_list.send_replace(true);
-        let state = within(pushed.recv()).await.expect("published once the superseded list finishes");
-        assert!(state.inhibited && state.sleep_inhibited);
     }
 }

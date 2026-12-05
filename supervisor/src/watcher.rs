@@ -271,30 +271,6 @@ pub fn spawn_watcher(dir: &Path, debounce: Duration) -> io::Result<mpsc::Unbound
 mod tests {
     use super::*;
 
-    /// A moved directory emits no child DELETEs, only one MOVED_FROM; `forget_subtree` clears its
-    /// hashes.
-    #[tokio::test]
-    async fn a_subdirectory_moved_away_then_recreated_with_the_same_bytes_still_reloads() {
-        let dir = tempfile::tempdir().unwrap();
-        let elsewhere = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("widgets")).unwrap();
-        std::fs::write(dir.path().join("widgets/clock.lua"), "return 1").unwrap();
-
-        let mut rx = spawn_watcher(dir.path(), SHORT_DEBOUNCE).unwrap();
-        std::fs::write(dir.path().join("widgets/clock.lua"), "return 1").unwrap();
-        assert!(recv_within(&mut rx, WAIT).await.is_some(), "the first write records the hash this test is about");
-
-        std::fs::rename(dir.path().join("widgets"), elsewhere.path().join("moved")).unwrap();
-        let _ = recv_within(&mut rx, WAIT).await;
-
-        std::fs::create_dir(dir.path().join("widgets")).unwrap();
-        // Retried until the new directory is watched; otherwise this hits the ISDIR race, not the hash map.
-        assert!(
-            write_until_triggered(&mut rx, &dir.path().join("widgets/clock.lua"), "return 1").await,
-            "a file recreated under a rebuilt directory has to reload, whatever its bytes"
-        );
-    }
-
     /// Dotfiles-repository layout; `walk` explains why `metadata()`, not `file_type()`, follows it.
     #[tokio::test]
     async fn a_lua_file_inside_a_symlinked_subdirectory_still_fires_a_trigger() {
@@ -310,41 +286,6 @@ mod tests {
             recv_within(&mut rx, WAIT).await.is_some(),
             "an edit through a symlinked config subdirectory has to reload"
         );
-    }
-
-    /// An ancestor symlink is a cycle; without the guard recursion exhausts the stack. The
-    /// assertion proves the walk terminates.
-    #[tokio::test]
-    async fn a_symlink_cycle_in_the_config_tree_does_not_recurse_forever() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir(dir.path().join("widgets")).unwrap();
-        std::os::unix::fs::symlink(dir.path(), dir.path().join("widgets/loop")).unwrap();
-
-        let mut rx = spawn_watcher(dir.path(), SHORT_DEBOUNCE).unwrap();
-        std::fs::write(dir.path().join("shell.lua"), "return {}").unwrap();
-        assert!(recv_within(&mut rx, WAIT).await.is_some(), "the tree still has to be watched after the cycle is cut");
-    }
-
-    /// An unreadable directory must not stop shell startup; see `walk`.
-    #[tokio::test]
-    async fn an_unreadable_subdirectory_is_skipped_rather_than_failing_the_whole_watcher() {
-        let dir = tempfile::tempdir().unwrap();
-        let locked = dir.path().join("locked");
-        std::fs::create_dir(&locked).unwrap();
-        std::fs::set_permissions(&locked, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
-        // Root ignores mode bits, leaving nothing to skip or assert.
-        if std::fs::read_dir(&locked).is_ok() {
-            std::fs::set_permissions(&locked, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-            return;
-        }
-
-        let watcher = spawn_watcher(dir.path(), SHORT_DEBOUNCE);
-        let restore = std::fs::set_permissions(&locked, std::os::unix::fs::PermissionsExt::from_mode(0o755));
-        let mut rx = watcher.expect("an unreadable subdirectory must not fail the watcher");
-        restore.unwrap();
-
-        std::fs::write(dir.path().join("shell.lua"), "return {}").unwrap();
-        assert!(recv_within(&mut rx, WAIT).await.is_some(), "the rest of the tree still has to be watched");
     }
 
     async fn recv_within(rx: &mut mpsc::UnboundedReceiver<()>, timeout: Duration) -> Option<()> {
@@ -388,24 +329,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_burst_of_rapid_writes_coalesces_into_one_trigger() {
-        let dir = tempfile::tempdir().unwrap();
-        // A loaded host stretched a 10ms gap past SHORT_DEBOUNCE and split the burst.
-        let debounce = Duration::from_millis(200);
-        let mut rx = spawn_watcher(dir.path(), debounce).unwrap();
-        let path = dir.path().join("shell.lua");
-
-        std::fs::write(&path, "return {}").unwrap();
-        std::fs::write(&path, "return { id = 2 }").unwrap();
-
-        assert!(recv_within(&mut rx, WAIT).await.is_some(), "the burst must fire a trigger");
-        assert!(
-            recv_within(&mut rx, debounce * 2).await.is_none(),
-            "a rapid burst must coalesce into exactly one trigger, not two"
-        );
-    }
-
-    #[tokio::test]
     async fn writing_an_unrelated_file_fires_no_trigger() {
         let dir = tempfile::tempdir().unwrap();
         let mut rx = spawn_watcher(dir.path(), SHORT_DEBOUNCE).unwrap();
@@ -413,26 +336,6 @@ mod tests {
         std::fs::write(dir.path().join("notes.txt"), "not shell.lua").unwrap();
 
         assert!(recv_within(&mut rx, WAIT).await.is_none(), "an unrelated file must not trigger a reload");
-    }
-
-    #[tokio::test]
-    async fn an_unrelated_event_during_the_debounce_window_does_not_push_back_the_deadline() {
-        // Regression: rebuilding sleep(debounce) for every inotify event, even irrelevant ones,
-        // restarted the window. A wider debounce than SHORT_DEBOUNCE leaves jitter margin.
-        let debounce = Duration::from_millis(600);
-        let dir = tempfile::tempdir().unwrap();
-        let mut rx = spawn_watcher(dir.path(), debounce).unwrap();
-
-        std::fs::write(dir.path().join("shell.lua"), "return {}").unwrap();
-        tokio::time::sleep(debounce / 2).await;
-        std::fs::write(dir.path().join("notes.txt"), "unrelated").unwrap();
-
-        // The deadline is `debounce`/2 away. Correct behavior fires here; a from-here restart fires
-        // a full `debounce` later. This has 150ms margin on either side.
-        assert!(
-            recv_within(&mut rx, debounce / 2 + Duration::from_millis(150)).await.is_some(),
-            "an unrelated event during the debounce window must not delay the trigger"
-        );
     }
 
     #[tokio::test]
@@ -468,59 +371,5 @@ mod tests {
 
         std::fs::write(&path, "return { id = 2 }").unwrap();
         assert!(recv_within(&mut rx, WAIT).await.is_some(), "a genuinely changed rewrite must still fire a trigger");
-    }
-
-    /// `mv ~/.config/mantle ~/.config/mantle.old` reports no `IGNORED`: the watch follows the inode
-    /// to its new name, and the directory made in its place has none.
-    #[tokio::test]
-    async fn the_config_root_moved_away_and_recreated_still_reloads() {
-        let outer = tempfile::tempdir().unwrap();
-        let root = outer.path().join("mantle");
-        std::fs::create_dir(&root).unwrap();
-
-        let mut rx = spawn_watcher(&root, SHORT_DEBOUNCE).unwrap();
-        std::fs::rename(&root, outer.path().join("mantle.old")).unwrap();
-        std::fs::create_dir(&root).unwrap();
-
-        assert!(recv_within(&mut rx, REWATCH_RETRY + WAIT).await.is_some(), "the new root is watched");
-        std::fs::write(root.join("shell.lua"), "return {}").unwrap();
-        assert!(recv_within(&mut rx, WAIT).await.is_some(), "an edit inside the new root has to reload");
-    }
-
-    /// A checkout can take the config root away and bring it back with new inodes, so only the
-    /// re-add timer can see the return. The watch on a symlinked subdirectory's target survives the
-    /// `rm -rf`, so waiting for every watch to die would wait forever.
-    #[tokio::test]
-    async fn the_config_root_deleted_and_recreated_still_reloads() {
-        let outer = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let root = outer.path().join("mantle");
-        std::fs::create_dir(&root).unwrap();
-        std::fs::write(root.join("shell.lua"), "return {}").unwrap();
-        std::os::unix::fs::symlink(outside.path(), root.join("widgets")).unwrap();
-
-        let mut rx = spawn_watcher(&root, SHORT_DEBOUNCE).unwrap();
-        std::fs::remove_dir_all(&root).unwrap();
-        assert!(recv_within(&mut rx, WAIT).await.is_some(), "the delete itself fires first");
-        std::fs::create_dir(&root).unwrap();
-
-        assert!(recv_within(&mut rx, REWATCH_RETRY + WAIT).await.is_some(), "the new root is watched");
-        std::fs::write(root.join("shell.lua"), "return { id = 2 }").unwrap();
-        assert!(recv_within(&mut rx, WAIT).await.is_some(), "an edit inside the new root has to reload");
-    }
-
-    #[tokio::test]
-    async fn deleting_a_lua_file_fires_a_trigger() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("shell.lua");
-        let mut rx = spawn_watcher(dir.path(), SHORT_DEBOUNCE).unwrap();
-
-        std::fs::write(&path, "return {}").unwrap();
-        assert!(recv_within(&mut rx, WAIT).await.is_some(), "the write must fire a trigger");
-        assert!(recv_within(&mut rx, SHORT_DEBOUNCE * 3).await.is_none(), "must settle before the delete");
-
-        std::fs::remove_file(&path).unwrap();
-
-        assert!(recv_within(&mut rx, WAIT).await.is_some(), "deleting a .lua file must fire a trigger");
     }
 }

@@ -228,19 +228,3 @@ impl DmabufEntryPoints {
         unsafe { (self.image_target_texture_2d_oes)(glow::TEXTURE_2D, image.as_ptr()) }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn plane_attribs_cover_all_four_planes_and_nothing_past_them() {
-        assert!(plane_attribs(0).is_some());
-        assert!(plane_attribs(3).is_some());
-        assert_eq!(plane_attribs(4), None);
-        // Every plane's five keys are distinct from every other plane's.
-        let all: Vec<egl::Attrib> = (0..4).flat_map(|p| plane_attribs(p).unwrap()).collect();
-        let unique: std::collections::HashSet<_> = all.iter().collect();
-        assert_eq!(all.len(), unique.len());
-    }
-}

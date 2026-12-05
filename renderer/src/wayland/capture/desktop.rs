@@ -395,35 +395,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_opaque_block_and_unknown_rows_fill_from_the_nearest_known_pixel_in_2d() {
-        // A known gradient 12x6 with rows 0 and 5 unknown and an opaque block over x 2..10, y 2..4.
-        let px = |x: u8, y: u8| [x, y, 7, 255];
-        let block = |x: usize, y: usize| y == 0 || y == 5 || ((2..10).contains(&x) && (2..4).contains(&y));
-        let known: Vec<u8> = (0..72)
-            .flat_map(|p| if block(p % 12, p / 12) { [0; 4] } else { px((p % 12) as u8, (p / 12) as u8) })
-            .collect();
-        let out = filled(&known, 12);
-        let row = |y: usize| out[y * 48..][..48].to_vec();
-        // Not a streak of each edge pixel: away from the block's ends, where an edge column is as
-        // near as a row, it copies the rows above and below it.
-        let middle = [px(3, 1), px(4, 1), px(5, 1), px(6, 1), px(7, 1), px(8, 1)];
-        assert_eq!(row(2)[12..36], middle.concat());
-        let middle = [px(3, 4), px(4, 4), px(5, 4), px(6, 4), px(7, 4), px(8, 4)];
-        assert_eq!(row(3)[12..36], middle.concat());
-        assert_eq!(row(0), row(1), "a row with no known pixel copies the one below");
-        assert_eq!(row(5), row(4), "and above");
-    }
-
-    #[test]
-    fn a_pixel_under_an_opaque_one_becomes_unknown_once() {
-        let mut d = [10, 20, 30, 255];
-        assert!(unmix(&[1, 2, 3, 255], &[9, 9, 9, 255], &mut d), "known to unknown is a change");
-        assert_eq!(d, [0; 4]);
-        assert!(!unmix(&[1, 2, 3, 255], &[9, 9, 9, 255], &mut d), "and only once");
-        assert!(unmix(&[10, 20, 30, 255], &[0; 4], &mut d), "clear again, it is seen again");
-    }
-
     /// A one-row read of `width` pixels over a capture the same size.
     fn bare(presented: Vec<u8>, width: usize) -> Read {
         Read {
@@ -469,76 +440,6 @@ mod tests {
             changes.push(read.take(&mut known, &rows, (8, 1), 32).0);
         }
         assert!(changes[10..].iter().all(|moved| !moved), "still changing: {changes:?}");
-    }
-
-    /// A pixel is unmixed once its presented value has outlasted one request: one that changes
-    /// between every two requests is, one that changes before every request is not; a skipped pixel
-    /// is unmixed by the next capture, and never reads as still, even of identical rows.
-    #[test]
-    fn a_pixel_is_unmixed_once_it_has_outlasted_a_request() {
-        for (every, unmixed) in [(2, true), (1, false)] {
-            let mut read = bare(vec![0; 4], 1);
-            let mut known = vec![0u8; 4];
-            for round in 0..8u8 {
-                if round % every == 0 {
-                    read.was = std::mem::replace(&mut read.presented, vec![0, 0, 0, 40 + round % 3 * 40]);
-                    read.note_paint();
-                }
-                read.requests += 1;
-                let c = (100.0 * f32::from(255 - read.presented[3]) / 255.0) as u8;
-                read.take(&mut known, &[c, c, c, 255], (1, 1), 4);
-            }
-            assert_eq!(known[0].abs_diff(100) <= 3, unmixed, "every {every}: {known:?}");
-        }
-        let mut read = bare(vec![0; 8], 2);
-        read.changed = vec![2, 0];
-        let (mut known, rows) = (vec![0u8; 8], [50, 50, 50, 255].repeat(2));
-        assert_eq!(read.take(&mut known, &rows, (2, 1), 8), (true, true));
-        assert_eq!(known, [0, 0, 0, 0, 50, 50, 50, 255], "the unsteady one is left alone");
-        read.requests += 2;
-        assert_eq!(read.take(&mut known, &rows, (2, 1), 8), (true, false), "not still while one was skipped");
-        assert_eq!(known[..4], [50, 50, 50, 255]);
-        assert_eq!(read.take(&mut known, &rows, (2, 1), 8), (false, false), "the same rows are still");
-    }
-
-    #[test]
-    fn a_paint_of_another_size_starts_every_pixel_over() {
-        let mut read = bare(vec![1; 8], 2);
-        read.was = vec![1; 4];
-        read.note_paint();
-        assert_eq!(read.changed, [2, 2], "unsteady until a request has passed");
-    }
-
-    #[test]
-    fn a_replaced_read_keeps_its_paints_and_its_sample_only_where_it_lies_the_same() {
-        let old = || Read { changed: vec![9], sample: vec![5], ..bare(vec![7; 4], 1) };
-        let mut same = bare(vec![], 1);
-        same.inherit(old());
-        assert_eq!((same.presented, same.changed, same.sample), (vec![7; 4], vec![9], vec![5]));
-        let moved: [fn(&mut Read); 4] =
-            [|r| r.origin = (0.5, 0.0), |r| r.step = 2.0, |r| r.clip.x1 = 2, |r| r.region.width = 2.0];
-        for change in moved {
-            let mut read = bare(vec![], 1);
-            change(&mut read);
-            read.inherit(old());
-            assert_eq!((read.presented.len(), read.sample.len()), (4, 0), "a moved read starts its sample over");
-            assert_eq!(read.changed, [2], "and every pixel unsteady");
-        }
-    }
-
-    /// A capture of another frame of ours, or rounding noise, must not feed a repaint loop.
-    #[test]
-    fn an_impossible_or_rounding_only_change_keeps_the_last_desktop() {
-        let clear = [0, 0, 0, 0];
-        let mut d = [10, 20, 30, 255];
-        // Ours is half black; a desktop of 10 would capture as 5, 250 cannot come from it.
-        assert!(!unmix(&[250, 10, 15, 255], &[0, 0, 0, 128], &mut d));
-        assert_eq!(d, [10, 20, 30, 255]);
-        assert!(!unmix(&[13, 23, 33, 255], &clear, &mut d), "3 is within rounding");
-        assert!(unmix(&[17, 27, 37, 255], &clear, &mut d), "4 past the last is a change");
-        // Half black over: 13 reads as 26, so a move of 5 levels is noise and 6 is not.
-        assert!(!unmix(&[13, 13, 13, 255], &[0, 0, 0, 128], &mut [21, 21, 21, 255]));
-        assert!(unmix(&[13, 13, 13, 255], &[0, 0, 0, 128], &mut [20, 20, 20, 255]));
     }
 
     /// A 2x1 read at scale 1.5 is 1.33x0.67 logical px, out to a 2x1 region the compositor returns

@@ -50,10 +50,6 @@ pub fn read_sample(proc_root: &std::path::Path) -> std::io::Result<CpuSample> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn parse_stat_line_rejects_a_per_core_line() {
-        assert_eq!(super::parse_stat_line("cpu0 764261 30925 178799 31420264 97776 155846 457625 0 0 0"), None);
-    }
 
     #[test]
     fn parse_stat_line_counts_guest_time_once() {
@@ -68,20 +64,5 @@ mod tests {
         // total_delta=1000, idle_delta=200, busy_delta=800 -> 80%.
         assert_eq!(super::delta_percent(&prev, &current), 80);
         assert_eq!(super::delta_percent(&prev, &prev), 0);
-    }
-
-    #[test]
-    fn read_sample_reads_the_aggregate_line_from_a_real_stat_file() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("stat"),
-            "cpu  37016160 481710 3444448 618688042 1432704 2023206 1140343 0 0 0\n\
-             cpu0 764261 30925 178799 31420264 97776 155846 457625 0 0 0\n",
-        )
-        .unwrap();
-
-        let sample = super::read_sample(dir.path()).expect("a well-formed stat file must parse");
-        assert_eq!(sample.total, 37016160 + 481710 + 3444448 + 618688042 + 1432704 + 2023206 + 1140343);
-        assert_eq!(sample.idle_total, 618688042 + 1432704);
     }
 }

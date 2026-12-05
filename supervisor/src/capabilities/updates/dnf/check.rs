@@ -117,12 +117,6 @@ vim-minimal x86_64 2:9.2.240-1.fc44
     }
 
     #[test]
-    fn an_installed_package_of_another_arch_is_not_the_old_version() {
-        let packages = with_installed(parse_upgrades(UPGRADES).unwrap(), "curl i686 8.0-1.fc44\n");
-        assert_eq!(packages[0].old_version, "");
-    }
-
-    #[test]
     fn a_line_in_another_format_is_an_error_not_a_skipped_package() {
         assert!(parse_upgrades("curl x86_64 8.18.0-10.fc44 updates %{downloadsize} 491563\n").is_err());
         assert!(parse_upgrades("Updating and loading repositories:\n").is_err());

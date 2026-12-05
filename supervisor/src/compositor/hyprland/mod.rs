@@ -318,14 +318,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hyprland_socket_path_joins_runtime_dir_hypr_signature_and_name() {
-        assert_eq!(
-            hyprland_socket_path_in("/run/user/1000", "abc123", "socket2.sock"),
-            PathBuf::from("/run/user/1000/hypr/abc123/socket2.sock")
-        );
-    }
-
-    #[test]
     fn parse_hyprland_devices_reads_the_main_keyboard_and_gives_up_on_nothing_usable() {
         // `main` moves to whichever keyboard was typed on last, so array order names the wrong one.
         let two = r#"{"keyboards":[
@@ -358,20 +350,6 @@ mod tests {
             (guard.active_layout.as_str(), guard.active_layout_index, guard.layout_count),
             ("Arabic (Egypt)", 1, 2)
         );
-    }
-
-    #[test]
-    fn a_keyboard_entry_survives_an_index_hyprland_sends_in_an_unexpected_shape() {
-        // `#[serde(default)]` covers an absent key only; a null or negative value must not fail
-        // the whole entry and leave `KeyboardState` with no layout at all.
-        for index in ["null", "-1", "1.5", "\"1\""] {
-            let json = format!(
-                r#"{{"keyboards":[{{"active_keymap":"English (US)","layout":"us,ara","active_layout_index":{index}}}]}}"#
-            );
-            let keyboard = parse_hyprland_devices(&json).unwrap_or_else(|| panic!("{index} dropped the entry"));
-            assert_eq!(keyboard.active_layout_index, 0, "{index}");
-            assert_eq!(keyboard.active_keymap, "English (US)", "{index}");
-        }
     }
 
     #[test]

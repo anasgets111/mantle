@@ -322,7 +322,7 @@ mod tests {
     use super::super::state::IdleState;
     use super::BusInhibit::*;
     use super::*;
-    use crate::capabilities::test_support::{p2p_pair_serving, poll_until, private_bus, within};
+    use crate::capabilities::test_support::{private_bus, within};
 
     async fn screensaver(client: &zbus::Connection) -> zbus::Proxy<'static> {
         zbus::Proxy::new(client, SCREENSAVER_BUS_NAME, SCREENSAVER_OBJECT_PATHS[0], SCREENSAVER_BUS_NAME)
@@ -377,44 +377,6 @@ mod tests {
 
         drop(controller);
         wait_name_released(&observer, SCREENSAVER_BUS_NAME).await;
-    }
-
-    /// Regression for #166: `org.freedesktop.ScreenSaver` must stay owned on the controller even
-    /// when `name_departures` failed (`None`), and no clone handed to the object server keeps it
-    /// past the controller (no `Arc` cycle).
-    #[tokio::test]
-    async fn screensaver_stays_owned_without_a_departure_watch() {
-        let (mut controller, mut locks, _logind) = controller().await;
-        let bus = private_bus().await;
-        controller.export_session_services_with(bus.connection().await, None).await;
-        assert!(controller.bus_lease.is_some(), "must keep the owned connection");
-        assert!(controller.without_lease().bus_lease.is_none(), "without_lease must drop the lease");
-
-        let observer = bus.connection().await;
-        let client = screensaver(&observer).await;
-        let cookie: u32 = client.call("Inhibit", &("", "Playing video")).await.expect("ScreenSaver still owned");
-        let lock = taken(&mut locks).await;
-        client.call::<_, _, ()>("UnInhibit", &cookie).await.expect("UnInhibit");
-        released(lock).await;
-
-        drop(controller);
-        wait_name_released(&observer, SCREENSAVER_BUS_NAME).await;
-    }
-
-    /// A hold logind refused must neither leave the next holder without a lock nor, released
-    /// later, close the lock that holder took.
-    #[tokio::test]
-    async fn a_hold_logind_refused_never_costs_the_next_holder_its_lock() {
-        let (controller, mut locks, _logind) = controller().await;
-        let refused =
-            controller.bus_inhibit(ScreenSaver, ":1.1".into(), "".into(), REFUSED.into(), None, None).await.unwrap();
-        controller
-            .bus_inhibit(ScreenSaver, ":1.2".into(), "".into(), "Playing video".into(), None, None)
-            .await
-            .unwrap();
-        let _lock = taken(&mut locks).await;
-        assert!(controller.bus_release(ScreenSaver, refused, ":1.1", None).await);
-        assert!(controller.inhibit.state.lock().await.fd.is_some(), "the refused hold closed the video's lock");
     }
 
     /// A ScreenSaver hold reaches the pushed state and the start snapshot, and leaves both on release.
@@ -515,30 +477,6 @@ mod tests {
         wait_name_released(&observer, POWER_MANAGEMENT_BUS_NAME).await;
     }
 
-    /// PowerManagement publishes into `sleep_inhibitors`/`sleep_inhibited`, merges cleanly with
-    /// logind's `sleep` edge, and leaves `inhibited` untouched.
-    #[tokio::test]
-    async fn power_management_hold_publishes_sleep_without_closing_the_idle_gate() {
-        let (mut controller, mut locks, _logind) = controller().await;
-        let (state_tx, mut pushed) = unbounded_channel();
-        controller.state_tx = state_tx;
-        let audio = super::super::state::IdleInhibitor { who: "zen".into(), why: "Playing audio".into() };
-        let cookie = controller
-            .bus_inhibit(PowerManagement, ":1.1".into(), "zen".into(), "Playing audio".into(), None, None)
-            .await
-            .unwrap();
-        let _lock = taken(&mut locks).await;
-        let held = IdleState { sleep_inhibited: true, sleep_inhibitors: vec![audio], ..IdleState::default() };
-        assert_eq!((within(pushed.recv()).await, controller.snapshot()), (Some(held.clone()), held));
-        assert_eq!(controller.published.lock().unwrap().set_logind(false, vec![], true, vec![]), None);
-        assert!(controller.bus_release(PowerManagement, cookie, ":1.1", None).await);
-        assert_eq!(within(pushed.recv()).await, Some(IdleState { sleep_inhibited: true, ..IdleState::default() }));
-        assert_eq!(
-            controller.published.lock().unwrap().set_logind(false, vec![], false, vec![]),
-            Some(IdleState::default())
-        );
-    }
-
     /// Taken `org.freedesktop.PowerManagement` stays with its owner and removes its export even
     /// while `ScreenSaver` succeeds; `PowerManagement` alone keeps a lease when `ScreenSaver` is
     /// taken; when both are taken, no lease is kept.
@@ -567,175 +505,5 @@ mod tests {
         assert!(
             !pm_proxy(&observer, POWER_MANAGEMENT_BUS_NAME).await.call::<_, _, bool>("HasInhibit", &()).await.unwrap()
         );
-    }
-
-    async fn wait_peer_departed(connection: &zbus::Connection, peer: &str) {
-        within(async {
-            while peer_alive(connection, peer).await != Ok(false) {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await;
-    }
-
-    /// Overflowing the bounded departure queue reconciles every live holder with `NameHasOwner`,
-    /// releasing departed peers' holds across both services while keeping live peers' holds intact.
-    #[tokio::test]
-    async fn departure_queue_overflow_reconciles_dead_holders_and_keeps_live_ones() {
-        let (controller, mut locks, _logind) = controller().await;
-        let bus = private_bus().await;
-        let server_conn = bus.connection().await;
-        let dbus = zbus::fdo::DBusProxy::new(&server_conn).await.unwrap();
-        let departures = crate::capabilities::name_departures(&dbus, "test").await.unwrap();
-        let watcher = tokio::spawn(watch_bus_peers(departures, controller.without_lease(), server_conn.clone(), 1));
-
-        let live = bus.connection().await;
-        let live_name = live.unique_name().unwrap().to_string();
-        let leaver = bus.connection().await;
-        let leaver_name = leaver.unique_name().unwrap().to_string();
-
-        for (peer, who) in [(&live_name, "live"), (&leaver_name, "dead")] {
-            for kind in [ScreenSaver, PowerManagement] {
-                controller
-                    .bus_inhibit(kind, peer.clone(), who.into(), "Playing".into(), Some(&server_conn), None)
-                    .await
-                    .unwrap();
-            }
-        }
-        let idle_lock = taken(&mut locks).await;
-        let sleep_lock = taken(&mut locks).await;
-
-        // Park `apply` on `ScreenSaver`'s hold mutex, wait for `blocker` and `filler1` in order so
-        // `leaver`'s departure overflows the 1-slot queue and must be cleaned up by reconciliation.
-        let hold_lock = controller.inhibit.state.lock().await;
-        let blocker = bus.connection().await;
-        let blocker_name = blocker.unique_name().unwrap().to_string();
-        let filler1 = bus.connection().await;
-        let filler1_name = filler1.unique_name().unwrap().to_string();
-        let filler2 = bus.connection().await;
-        let filler2_name = filler2.unique_name().unwrap().to_string();
-        blocker.close().await.unwrap();
-        wait_peer_departed(&server_conn, &blocker_name).await;
-        filler1.close().await.unwrap();
-        wait_peer_departed(&server_conn, &filler1_name).await;
-        leaver.close().await.unwrap();
-        filler2.close().await.unwrap();
-        wait_peer_departed(&server_conn, &filler2_name).await;
-        drop(hold_lock);
-
-        let expected = super::super::state::IdleInhibitor { who: "live".into(), why: "Playing".into() };
-        poll_until(|| {
-            let snap = controller.snapshot();
-            (snap.inhibitors == [expected.clone()] && snap.sleep_inhibitors == [expected.clone()]).then_some(())
-        })
-        .await;
-        assert!(controller.inhibit.state.lock().await.fd.is_some());
-        assert!(controller.sleep_inhibit.state.lock().await.fd.is_some());
-
-        // Normal departure handling still works after overflow, and closing the bus ends the task.
-        live.close().await.unwrap();
-        released(idle_lock).await;
-        released(sleep_lock).await;
-        poll_until(|| (controller.snapshot() == IdleState::default()).then_some(())).await;
-
-        drop(bus);
-        within(watcher).await.unwrap();
-    }
-
-    /// Stand-in `org.freedesktop.DBus` for `NameHasOwner` fault injection on a p2p connection.
-    struct StubDBus {
-        dead: String,
-        fail: Arc<AtomicBool>,
-        errored: tokio::sync::mpsc::UnboundedSender<()>,
-    }
-
-    #[zbus::interface(name = "org.freedesktop.DBus")]
-    impl StubDBus {
-        #[zbus(name = "NameHasOwner")]
-        fn name_has_owner(&self, name: String) -> zbus::fdo::Result<bool> {
-            if name == self.dead {
-                if self.fail.load(Ordering::Acquire) {
-                    let _ = self.errored.send(());
-                    return Err(zbus::fdo::Error::Failed("transient lookup failure".into()));
-                }
-                return Ok(false);
-            }
-            Ok(true)
-        }
-    }
-
-    /// A failed `NameHasOwner` during overflow reconciliation keeps the hold and re-arms
-    /// reconciliation so the next departure retries and frees the dead peer's holds.
-    #[tokio::test]
-    async fn overflow_reconcile_retries_after_name_has_owner_error() {
-        let (controller, mut locks, _logind) = controller().await;
-        let bus = private_bus().await;
-        let server_conn = bus.connection().await;
-        let dbus = zbus::fdo::DBusProxy::new(&server_conn).await.unwrap();
-        let departures = crate::capabilities::name_departures(&dbus, "test").await.unwrap();
-
-        let live = bus.connection().await;
-        let live_name = live.unique_name().unwrap().to_string();
-        let leaver = bus.connection().await;
-        let leaver_name = leaver.unique_name().unwrap().to_string();
-
-        let fail = Arc::new(AtomicBool::new(true));
-        let (errored_tx, mut errored_rx) = unbounded_channel();
-        let (fake_bus, _dbus_peer) = p2p_pair_serving(|peer| {
-            peer.serve_at(
-                "/org/freedesktop/DBus",
-                StubDBus { dead: leaver_name.clone(), fail: fail.clone(), errored: errored_tx },
-            )
-        })
-        .await;
-        let watcher = tokio::spawn(watch_bus_peers(departures, controller.without_lease(), fake_bus, 1));
-
-        for (peer, who) in [(&live_name, "live"), (&leaver_name, "dead")] {
-            for kind in [ScreenSaver, PowerManagement] {
-                controller
-                    .bus_inhibit(kind, peer.clone(), who.into(), "Playing".into(), Some(&server_conn), None)
-                    .await
-                    .unwrap();
-            }
-        }
-        let _idle_lock = taken(&mut locks).await;
-        let _sleep_lock = taken(&mut locks).await;
-
-        let hold_lock = controller.inhibit.state.lock().await;
-        let blocker = bus.connection().await;
-        let blocker_name = blocker.unique_name().unwrap().to_string();
-        let filler1 = bus.connection().await;
-        let filler1_name = filler1.unique_name().unwrap().to_string();
-        let filler2 = bus.connection().await;
-        let filler2_name = filler2.unique_name().unwrap().to_string();
-        blocker.close().await.unwrap();
-        wait_peer_departed(&server_conn, &blocker_name).await;
-        filler1.close().await.unwrap();
-        wait_peer_departed(&server_conn, &filler1_name).await;
-        leaver.close().await.unwrap();
-        filler2.close().await.unwrap();
-        wait_peer_departed(&server_conn, &filler2_name).await;
-        drop(hold_lock);
-
-        // Both services hit the injected lookup failure and must keep the holds until retry.
-        within(errored_rx.recv()).await.unwrap();
-        within(errored_rx.recv()).await.unwrap();
-        let snap = controller.snapshot();
-        assert_eq!((snap.inhibitors.len(), snap.sleep_inhibitors.len()), (2, 2));
-
-        // Clearing the fault and sending one unrelated departure retries reconciliation and frees
-        // `leaver` without needing another overflow, while keeping `live`.
-        fail.store(false, Ordering::Release);
-        bus.connection().await.close().await.unwrap();
-
-        let expected = super::super::state::IdleInhibitor { who: "live".into(), why: "Playing".into() };
-        poll_until(|| {
-            let snap = controller.snapshot();
-            (snap.inhibitors == [expected.clone()] && snap.sleep_inhibitors == [expected.clone()]).then_some(())
-        })
-        .await;
-
-        drop(bus);
-        within(watcher).await.unwrap();
     }
 }

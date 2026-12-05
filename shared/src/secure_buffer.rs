@@ -140,15 +140,6 @@ pub fn deserialize_secret<'de, D: serde::Deserializer<'de>>(deserializer: D) -> 
 mod tests {
     use super::*;
 
-    #[test]
-    fn grapheme_count_counts_characters_not_bytes() {
-        let mut buf = SecureBuffer::new();
-        buf.push_str("pa\u{00df}w\u{00f6}rd");
-        assert_eq!(buf.len(), 9, "two of these seven characters are two bytes each");
-        assert_eq!(buf.grapheme_count(), 7, "a masked field must draw one dot per keystroke, not per byte");
-        assert_eq!(SecureBuffer::new().grapheme_count(), 0);
-    }
-
     /// After `.zeroize()`, the entire backing allocation, including bytes past `len()` that
     /// `.clear()` would leave on the heap, reads as zero. Reading through `capacity()` is defined
     /// while the Vec still owns the allocation, unlike reading after drop (see

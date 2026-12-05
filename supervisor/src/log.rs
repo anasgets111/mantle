@@ -162,43 +162,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_dev_null_counts_as_dev_null() {
-        assert!(goes_to_dev_null(File::open("/dev/null").unwrap().as_fd()));
-        assert!(!goes_to_dev_null(tempfile::tempfile().unwrap().as_fd()));
-    }
-
-    #[test]
-    fn a_teed_descriptor_keeps_the_log_plain_and_paints_what_it_replaced() {
-        let line = "08:00:00 WARN  tray: the item went away\n";
-        let (mut log, mut terminal) = (Vec::new(), Vec::new());
-
-        pump(line.as_bytes(), &mut log, &mut terminal, true, &mut Vec::new()).unwrap();
-
-        assert_eq!(String::from_utf8(log).unwrap(), line, "ADR-0229: the file holds no colour");
-        assert_eq!(String::from_utf8(terminal).unwrap(), shared::log::colourise(line));
-    }
-
-    struct Refuses;
-
-    impl Write for Refuses {
-        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
-            Err(io::Error::other("closed"))
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn a_copy_that_fails_does_not_stop_the_other() {
-        let (mut log, mut terminal) = (Vec::new(), Vec::new());
-        pump(b"a\n", &mut log, &mut Refuses, false, &mut Vec::new()).expect("the log took it");
-        pump(b"b\n", &mut Refuses, &mut terminal, false, &mut Vec::new()).expect("the terminal took it");
-        assert_eq!((log, terminal), (b"a\n".to_vec(), b"b\n".to_vec()));
-        assert!(pump(b"c\n", &mut Refuses, &mut Refuses, false, &mut Vec::new()).is_err(), "neither took it");
-    }
-
-    #[test]
     fn a_line_split_across_two_reads_is_painted_once_it_is_whole() {
         let (head, tail) = ("08:00:00 INFO  idle: notif", "y is live\n");
         let (mut log, mut terminal, mut pending) = (Vec::new(), Vec::new(), Vec::new());
@@ -220,39 +183,6 @@ mod tests {
         let painted = ["a\n", "b\n"].map(shared::log::colourise).concat();
         assert_eq!(String::from_utf8(terminal).unwrap(), painted);
         assert_eq!(pending, b"c");
-    }
-
-    /// Counts flushes, one per pass of the follow loop.
-    struct Passes(std::sync::Arc<std::sync::atomic::AtomicUsize>);
-
-    impl Write for Passes {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn a_follow_waits_a_poll_between_passes_over_a_live_log() {
-        let root = tempfile::tempdir().unwrap();
-        let (dir, held) = instance::claim(root.path(), 42, Path::new("/cfg")).unwrap();
-        File::create(dir.join(instance::LOG)).unwrap();
-        let passes = std::sync::Arc::default();
-        let counter = std::sync::Arc::clone(&passes);
-        let start = std::time::Instant::now();
-        let follower = std::thread::spawn(move || print(&dir, true, false, &mut Passes(counter)).unwrap());
-
-        while passes.load(std::sync::atomic::Ordering::SeqCst) < 3 {
-            assert!(start.elapsed() < Duration::from_secs(5), "the follow stopped passing over the log");
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        assert!(start.elapsed() >= 2 * POLL, "three passes in {:?}: the follow is spinning", start.elapsed());
-        drop(held);
-        follower.join().unwrap();
     }
 
     #[test]

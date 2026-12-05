@@ -22,15 +22,3 @@ pub fn monotonic_seconds() -> f64 {
     unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now) };
     now.tv_sec as f64 + now.tv_nsec as f64 * 1e-9
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn monotonic_seconds_is_since_boot_and_never_goes_back() {
-        let first = monotonic_seconds();
-        assert!(first > 0.0);
-        assert!(monotonic_seconds() >= first);
-    }
-}

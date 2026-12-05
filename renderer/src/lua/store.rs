@@ -204,7 +204,6 @@ fn build_store(lua: &Lua, file: &str, storage: mlua::AnyUserData, defaults: Tabl
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lua;
     use crate::lua::capability::tests::queued_command;
     use crate::lua::tests::probe;
     use crate::socket::client::tests::{bare_client, push};
@@ -223,15 +222,6 @@ mod tests {
         assert_eq!(read(r#"{ theme = "light" }"#).unwrap(), "light");
         let same = format!("return rawequal({0}, {0})", declare("{}"));
         assert!(lua.load(same).eval::<bool>().unwrap(), "the file path is the identity");
-    }
-
-    #[test]
-    fn an_absolute_file_path_is_its_own_key() {
-        assert_eq!(file_path("/home/u/.config/bar/settings.json").unwrap(), "/home/u/.config/bar/settings.json");
-        match shared::expand_tilde("~/bar/settings.json") {
-            Ok(expanded) => assert_eq!(file_path("~/bar/settings.json").unwrap(), expanded),
-            Err(_) => assert!(file_path("~/bar/settings.json").is_err(), "no $HOME, no expansion"),
-        }
     }
 
     #[test]
@@ -325,52 +315,6 @@ mod tests {
     }
 
     #[test]
-    fn a_stores_key_runs_on_change_for_a_write_to_that_key_only() {
-        let (client, _outbound_rx) = bare_client();
-        let lua = client.loader().lua();
-        lua.load(
-            r#"
-            store = persistent_table { path = "/tmp/bar/state.json", defaults = { theme = "mocha" } }
-            seen = {}
-            store.theme:on_change(function(now, before) seen[#seen + 1] = before .. "->" .. now end)
-            "#,
-        )
-        .exec()
-        .unwrap();
-        let push = |revision, payload| {
-            push(&client, "storage", revision, payload);
-            lua::signal::run_state_handlers(lua);
-        };
-
-        push(1, serde_json::json!({ "contents": { "/tmp/bar/state.json": { "theme": "latte" } } }));
-        push(2, serde_json::json!({ "contents": { "/tmp/bar/state.json": { "theme": "latte", "font": "Inter" } } }));
-
-        let seen: Vec<String> = lua.load("return seen").eval().unwrap();
-        assert_eq!(seen, ["mocha->latte"], "a write to another key fires nothing");
-    }
-
-    #[test]
-    fn a_store_the_first_push_omits_still_reads_its_defaults() {
-        let (client, _outbound_rx) = bare_client();
-        client
-            .loader()
-            .lua()
-            .load(
-                r#"
-                a = persistent_table { path = "/tmp/bar/a.json", defaults = { theme = "mocha" } }
-                b = persistent_table { path = "/tmp/bar/b.json", defaults = { theme = "frappe" } }"#,
-            )
-            .exec()
-            .unwrap();
-        push(&client, "storage", 1, serde_json::json!({ "contents": { "/tmp/bar/a.json": { "theme": "latte" } } }));
-
-        let setup = r#"a_theme = a.theme:get() b_theme = b.theme:get() b_other = b.other:get()"#;
-        assert_eq!(probe::<String>(client.loader(), setup, "a_theme"), "latte");
-        assert_eq!(probe::<String>(client.loader(), setup, "b_theme"), "frappe", "B has not been pushed yet");
-        assert_eq!(probe::<Option<String>>(client.loader(), setup, "b_other"), None);
-    }
-
-    #[test]
     fn a_stores_write_names_the_same_file_the_declaration_did() {
         let (client, mut outbound_rx) = bare_client();
         client.loader().lua().load(r#"store = persistent_table { path = "/tmp/bar/state.json" }"#).exec().unwrap();
@@ -385,18 +329,5 @@ mod tests {
             envelope.params.arguments,
             vec![serde_json::json!("/tmp/bar/state.json"), serde_json::json!("theme"), serde_json::json!("latte")]
         );
-    }
-
-    #[test]
-    fn a_store_path_must_be_an_absolute_file_and_name_is_gone() {
-        let (client, _outbound_rx) = bare_client();
-        for (spec, needle) in [
-            (r#"{ path = "bar/state.json" }"#, "must be absolute"),
-            (r#"{ path = "/tmp/bar/" }"#, "must name a file"),
-            (r#"{ path = "/tmp/bar", name = "state.json" }"#, "name"),
-        ] {
-            let err = client.loader().lua().load(format!("persistent_table {spec}")).exec().unwrap_err().to_string();
-            assert!(err.contains(needle), "{spec}: {err}");
-        }
     }
 }

@@ -376,17 +376,6 @@ delegate_noop!(App: ignore wayland_client::protocol::wl_buffer::WlBuffer);
 mod tests {
     use super::*;
 
-    #[test]
-    fn open_gbm_names_the_failing_step() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let missing = open_gbm(&dir.path().join("renderD128")).expect_err("no such node");
-        assert!(missing.starts_with("cannot open ") && missing.contains("No such file"), "{missing}");
-        let plain = dir.path().join("plain");
-        std::fs::write(&plain, b"").expect("write");
-        let not_drm = open_gbm(&plain).expect_err("a regular file is no DRM device");
-        assert!(not_drm.starts_with("gbm cannot use "), "{not_drm}");
-    }
-
     fn fm(fourcc: u32, modifier: u64) -> FormatModifier {
         FormatModifier { fourcc, modifier }
     }

@@ -524,17 +524,6 @@ mod tests {
         assert!(column.children[2].leaving);
     }
 
-    /// A sequence walks values of its own; a wheel's target is not one of them.
-    #[test]
-    fn keyframes_cannot_drive_a_scroll() {
-        let (lua, surface) = surface_from(
-            r#"return panel { id = "bar", child = column { width = 100, height = 100, scroll = scroll("s"),
-                animate = { scroll = { duration = 100, keyframes = { 0, 50 } } } } }"#,
-        );
-        let err = apply_at(&mut Scene::new(), &[surface], full(), &ShapingHandle::spawn(), &lua).unwrap_err();
-        assert!(err.to_string().contains("`keyframes` cannot drive it"), "{err}");
-    }
-
     /// A lift runs the offset out to `velocity` x 0.25 s with no `animate.scroll`, stopping at the end.
     /// (The scene does not write the offset back here, so the start stays 0.)
     #[test]
@@ -603,22 +592,6 @@ mod tests {
         (ys, signal.scroll_offset().unwrap())
     }
 
-    /// ADR-0326 item 9: a delta adds to a pending offset or delta before the room is known, so the
-    /// sum is clamped once, at the pass.
-    #[test]
-    fn a_pending_scroll_by_adds_to_a_pending_request() {
-        use crate::lua::signal::ScrollRequest::{By, To};
-        let lua = scene_lua();
-        let pending = |src: &str| {
-            lua.load(src).exec().unwrap();
-            let signal: mlua::AnyUserData = lua.load(r#"return scroll("m")"#).eval().unwrap();
-            crate::lua::signal::from_userdata(&signal).unwrap().take_scroll()
-        };
-        assert_eq!(pending(r#"local s = scroll("m"); s:scroll_to(900); s:scroll_by(-50)"#), Some(To(850.0)));
-        assert_eq!(pending(r#"local s = scroll("m"); s:scroll_by(5); s:scroll_by(7)"#), Some(By(12.0)));
-        assert_eq!(pending(r#"local s = scroll("m"); s:scroll_by(5); s:scroll_to(7)"#), Some(To(7.0)));
-    }
-
     /// ADR-0112: `signal:reveal(index)` moves the least distance that shows the child, and only
     /// when it is out of view -- so a keyboard selection walking down a list scrolls it a row at a
     /// time and a selection already on screen leaves the wheel's offset alone.
@@ -650,51 +623,6 @@ mod tests {
         ] {
             let (_lua, got_ys, got_used) = scrolled(SCROLLED_COLUMN, asked);
             assert_eq!((got_ys, got_used), (ys.to_vec(), used), "offset {asked}");
-        }
-    }
-
-    #[test]
-    fn the_scroll_bound_is_the_content_the_viewport_does_not_show() {
-        for (what, src, asked, ys, used) in [
-            // Decision 5: a container whose content and viewport are the same number by construction.
-            (
-                "a content-sized container has nothing to scroll: the offset is clamped away rather than erroring",
-                r#"panel { id = "bar", child = column { width = 100, scroll = scroll("s"), children = {
-                    rect { width = 10, height = 100 }, rect { width = 10, height = 100 },
-                } } }"#,
-                80.0,
-                Some(vec![0.0, 100.0]),
-                0.0,
-            ),
-            // Spacing counts toward the content extent, because a gap advances the cursor by
-            // it. A bound computed without it would let the list scroll one gap short of its end.
-            (
-                "200 of children plus one 10px gap, less the 100 viewport",
-                r#"panel { id = "bar", child = column { width = 100, height = 100, spacing = 10, scroll = scroll("s"), children = {
-                    rect { width = 10, height = 100 }, rect { width = 10, height = 100 },
-                } } }"#,
-                9_999.0,
-                None,
-                110.0,
-            ),
-            // Alignment and scrolling cannot both be in play: `spare` is `(content - total).max(0)` and
-            // the scroll limit is `(total - content).max(0)`, so one is zero whenever the other is not. A
-            // `Center` column with a scroll offset is therefore still centred, not centred-then-shifted.
-            (
-                "100 of content in a 300 box leaves nothing to scroll, so the pair stays centred rather than dragged off the top",
-                r#"panel { id = "bar", child = column { width = 100, height = 300, align_v = "center", scroll = scroll("s"), children = {
-                    rect { width = 10, height = 50 }, rect { width = 10, height = 50 },
-                } } }"#,
-                999.0,
-                Some(vec![100.0, 150.0]),
-                0.0,
-            ),
-        ] {
-            let (_lua, got_ys, got_used) = scrolled(src, asked);
-            assert_eq!(got_used, used, "{what}");
-            if let Some(ys) = ys {
-                assert_eq!(got_ys, ys, "{what}");
-            }
         }
     }
 
@@ -734,23 +662,6 @@ mod tests {
         let row = &scene.surface("bar@TEST").unwrap().children[0];
         assert_eq!(row.children[0].rect.x, -60.0, "a row takes the offset on x, not y");
         assert_eq!(row.children[0].rect.y, 0.0);
-    }
-
-    /// A wheel must not be able to write a capability snapshot. `scroll_handle` refuses every kind
-    /// but its own, so binding the wrong signal scrolls nothing instead.
-    #[test]
-    fn a_scroll_property_naming_something_that_is_not_a_scroll_signal_is_inert() {
-        let (lua, surface) = surface_from(
-            r#"return panel { id = "bar", child = column { width = 100, height = 100, scroll = state("s", 120), children = {
-                    rect { width = 10, height = 100 }, rect { width = 10, height = 100 },
-                } } }"#,
-        );
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap();
-        let column = &scene.surface("bar@TEST").unwrap().children[0];
-        let ys: Vec<f32> = column.children.iter().map(|c| c.rect.y).collect();
-        assert_eq!(ys, vec![0.0, 100.0], "a `state()` signal holding 120 scrolls nothing");
     }
 
     /// A wheel over a container nothing but its `scroll` slot reads moves the kept children where

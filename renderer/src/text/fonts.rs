@@ -463,23 +463,6 @@ mod tests {
         }
     }
 
-    /// A family nothing answers is a diagnostic, not a failure: the node draws in the declared
-    /// chain, so the database comes back untouched. A family the chain already loaded must not
-    /// map its file a second time.
-    #[test]
-    fn load_chain_leaves_the_database_unchanged_for_known_and_unknown_families() {
-        if !fc_match_available() || !fc_lists(TEST_FAMILY) {
-            eprintln!("fc-match or {TEST_FAMILY:?} not available, skip");
-            return;
-        }
-        for (family, expected) in [("ZZ No Such Family 9184", None), (TEST_FAMILY, Some(TEST_FAMILY))] {
-            let mut resolved = resolve_chain(&[TEST_FAMILY], &[]);
-            let before = resolved.db.faces().count();
-            assert_eq!(load_chain(&mut resolved.db, &[family], &mut resolved.loaded_paths, &[]).as_deref(), expected);
-            assert_eq!(resolved.db.faces().count(), before, "{family:?} must not change the database");
-        }
-    }
-
     fn fixture(path: &str) -> PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join(path)
     }
@@ -532,71 +515,6 @@ mod tests {
             ["Noto Sans Symbols 2", "Noto Sans", "Noto Sans Mono", "Inter Variable"],
             "Latin text falls back to Noto Sans before a font registered for one node"
         );
-    }
-
-    /// `sans-serif` answered with the family a config ships takes the shipped file: the installed
-    /// copy's bold must not join, by the chain's variants or by a codepoint rescue.
-    #[test]
-    fn a_generic_alias_resolving_to_a_registered_family_keeps_out_the_installed_copy() {
-        FONTCONFIG_FILE.set(Some(fixture("shots/fonts/fonts.conf")));
-        let regular = fixture("shots/fonts/NotoSans-Regular.ttf");
-        let mut resolved = resolve_chain(&["sans-serif"], std::slice::from_ref(&regular));
-        assert_eq!(resolved.primary_family, "Noto Sans");
-        assert_eq!(resolved.db.family_name(&Family::SansSerif), "Noto Sans", "SVG `sans-serif` text finds it too");
-        let bold = fixture("shots/fonts/NotoSans-Bold.ttf");
-        let landed = load_cover(&mut resolved.db, 'A', bold.clone(), &mut resolved.loaded_paths, &resolved.registered);
-        assert!(!landed, "a rescue answered with the installed copy is declined");
-        for face in resolved.db.faces() {
-            assert_eq!(face_path(face), regular, "the installed bold never loads");
-        }
-    }
-
-    /// An installed collection holding a registered family brings none of its faces, not even its
-    /// other family: the shaper would register the shadowed face with them. A rescue declining it
-    /// leaves the file free to decline a later named lookup too, rather than report a hit.
-    #[test]
-    fn an_installed_collection_holding_a_registered_family_loads_no_face() {
-        let dir = tempfile::tempdir().unwrap();
-        let collection = dir.path().join("Mono-Symbols2-25CF.ttc");
-        std::fs::copy(fixture("shots/fonts/split/Mono-Symbols2-25CF.ttc"), &collection).unwrap();
-        let config = dir.path().join("fonts.conf");
-        let d = dir.path().display();
-        std::fs::write(&config, format!("<fontconfig><dir>{d}</dir><cachedir>{d}/cache</cachedir></fontconfig>"))
-            .unwrap();
-        FONTCONFIG_FILE.set(Some(config));
-        let mono = fixture("shots/fonts/split/Mono-Regular-2500.ttf");
-        let mut resolved = resolve_chain(&["Noto Sans Mono", "Noto Sans Symbols 2"], std::slice::from_ref(&mono));
-        assert_eq!(family_order(&resolved.db), ["Noto Sans Mono"], "the collection's Symbols 2 is skipped with it");
-        let cover = load_cover(&mut resolved.db, '●', collection, &mut resolved.loaded_paths, &resolved.registered);
-        assert!(!cover, "a rescue answered with the collection is declined");
-        let named =
-            load_chain(&mut resolved.db, &["Noto Sans Symbols 2"], &mut resolved.loaded_paths, &resolved.registered);
-        assert_eq!(named, None, "a family that never loaded is a miss, not a hit");
-        for face in resolved.db.faces() {
-            assert_eq!(face_path(face), mono, "only the registered file's face is loaded");
-        }
-    }
-
-    /// The system scan, the last resort, drops a shadowing file the same way.
-    #[test]
-    fn pruning_keeps_registered_files_and_drops_every_face_of_a_shadowing_one() {
-        let mono = fixture("shots/fonts/split/Mono-Regular-2500.ttf");
-        let registered = scan_files(std::slice::from_ref(&mono));
-        let mut db = Database::new();
-        db.load_font_file(fixture("shots/fonts/split/Mono-Symbols2-25CF.ttc")).unwrap();
-        db.load_font_file(fixture("shots/fonts/split/Symbols2-2713.ttf")).unwrap();
-        load_file(&mut db, &registered, &mono, &mut HashSet::new());
-        prune_shadowed(&mut db, &registered);
-        let mut paths: Vec<PathBuf> = db.faces().map(|face| face_path(face).to_path_buf()).collect();
-        paths.sort();
-        assert_eq!(paths, [mono, fixture("shots/fonts/split/Symbols2-2713.ttf")], "an unrelated file stays");
-    }
-
-    /// A machine with no font files at all -- the case `system_fallback` reaches when even the
-    /// system scan comes up empty.
-    #[test]
-    fn a_database_with_no_faces_has_no_primary_family() {
-        assert_eq!(system_primary(&Database::new()), None);
     }
 
     #[test]

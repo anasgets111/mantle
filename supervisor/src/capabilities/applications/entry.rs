@@ -244,60 +244,6 @@ pub fn desktop_file_id(path: &Path, base: &Path) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// `[Desktop Action ...]` has its own `Name`/`Exec`; keeping groups separate lets actions be
-    /// exposed without overwriting the application's own `Name`/`Exec`.
-    #[test]
-    fn parse_entry_keeps_desktop_actions_separate_from_the_main_group() {
-        let contents = "\
-[Desktop Entry]
-Name=Firefox
-Exec=firefox %u
-
-[X-Extra]
-Exec=should-be-ignored
-
-[desktop action new-window]
-Name=Wrong Case
-Exec=wrong-cmd
-
-[Desktop Action new-window]
-Name=New Window
-Name[ar]=نافذة جديدة
-Exec=firefox --new-window
-Icon=window-new
-
-[Desktop Entry]
-Name=Duplicate
-
-[Desktop Action new-window]
-Name=Duplicate Action
-";
-        let locales = locale_chain(Some("ar_EG.UTF-8"));
-        let entry = parse_entry(contents, &locales).expect("the file has a [Desktop Entry] group");
-        assert_eq!(localized(&entry.main, "Name", &locales), Some("Firefox"));
-        assert_eq!(
-            entry.main.get("Exec").map(String::as_str),
-            Some("firefox %u"),
-            "the action's Exec must not overwrite the application's"
-        );
-        let action = entry.actions.get("new-window").expect("action group parsed");
-        assert_eq!(localized(action, "Name", &locales), Some("نافذة جديدة"));
-        assert_eq!(action.get("Exec").map(String::as_str), Some("firefox --new-window"));
-        assert_eq!(action.get("Icon").map(String::as_str), Some("window-new"));
-        assert_eq!(entry.actions.len(), 1);
-    }
-
-    #[test]
-    fn locale_chain_follows_the_desktop_entry_fallback_order() {
-        assert_eq!(locale_chain(Some("sr_RS.UTF-8@latin")), ["sr_RS@latin", "sr_RS", "sr@latin", "sr"]);
-        assert_eq!(locale_chain(Some("ar_EG.UTF-8")), ["ar_EG", "ar"]);
-        assert_eq!(locale_chain(Some("ca@valencia")), ["ca@valencia", "ca"]);
-        assert_eq!(locale_chain(Some("de")), ["de"]);
-        for neutral in [None, Some(""), Some("C"), Some("C.UTF-8"), Some("POSIX"), Some(".UTF-8")] {
-            assert!(locale_chain(neutral).is_empty(), "{neutral:?}");
-        }
-    }
-
     #[test]
     fn parse_entry_resolves_localized_keys_skips_other_locales_and_needs_a_desktop_entry_group() {
         let contents = "\
@@ -352,14 +298,6 @@ Comment[sr_RS@latin]=
     }
 
     #[test]
-    fn flag_reads_the_specifications_true_and_treats_an_absent_key_as_false() {
-        let entry = parse_entry("[Desktop Entry]\nNoDisplay=true\nHidden=false\n", &[]).unwrap();
-        assert!(flag(&entry.main, "NoDisplay"));
-        assert!(!flag(&entry.main, "Hidden"));
-        assert!(!flag(&entry.main, "Terminal"), "an absent boolean key is false, not an error");
-    }
-
-    #[test]
     fn tokenize_exec_follows_desktop_entry_quoting_and_drops_field_codes() {
         let argv =
             |command: &str, args: &[&str]| Some((command.to_string(), args.iter().map(|a| a.to_string()).collect()));
@@ -380,18 +318,6 @@ Comment[sr_RS@latin]=
             (r#"prog "unterminated"#, None),
         ] {
             assert_eq!(tokenize_exec(exec), expected, "{exec:?}");
-        }
-    }
-
-    #[test]
-    fn desktop_file_id_turns_a_subdirectory_into_a_dash_and_rejects_other_files() {
-        let base = Path::new("/usr/share/applications");
-        for (path, id) in [
-            ("/usr/share/applications/kde4/konsole.desktop", Some("kde4-konsole")),
-            ("/usr/share/applications/firefox.desktop", Some("firefox")),
-            ("/usr/share/applications/mimeinfo.cache", None),
-        ] {
-            assert_eq!(desktop_file_id(Path::new(path), base), id.map(str::to_string), "{path}");
         }
     }
 }

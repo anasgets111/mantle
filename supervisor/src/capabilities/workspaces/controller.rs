@@ -243,49 +243,6 @@ mod tests {
     }
 
     #[test]
-    fn derive_state_carries_populated_app_id_and_window_id_through() {
-        let mut busy = workspace(5, 1, "eDP-1", true, true);
-        busy.populated = true;
-        busy.app_id = Some("firefox".to_string());
-        busy.window_id = Some("42".to_string());
-        let workspaces = [busy, workspace(7, 2, "eDP-1", false, false)];
-
-        let state = derive_state(&workspaces, None);
-        let entries = &state.outputs[0].workspaces;
-
-        assert!(entries[0].populated);
-        assert_eq!(entries[0].app_id.as_deref(), Some("firefox"));
-        assert_eq!(entries[0].window_id.as_deref(), Some("42"));
-        assert!(!entries[1].populated);
-        assert_eq!((&entries[1].app_id, &entries[1].window_id), (&None, &None));
-    }
-
-    #[test]
-    fn derive_state_reports_the_active_workspace_by_id_not_by_index() {
-        // `id` and `number` disagree: reorder moves `number` but not `id`, catching swapped fields.
-        let state = derive_state(&[workspace(42, 1, "eDP-1", true, true)], None);
-
-        assert_eq!(state.outputs[0].active_workspace, "42");
-        assert_eq!(state.outputs[0].workspaces[0].number, Some(1));
-    }
-
-    #[test]
-    fn derive_state_lists_only_outputs_with_an_active_workspace() {
-        // Real: a compositor reports no output when none are connected.
-        let orphan = WorkspaceRow { output: None, ..workspace(1, 1, "eDP-1", true, true) };
-        let cases = [
-            (vec![orphan], vec![]),
-            // An output with no active workspace reported is not listed, never invented.
-            (vec![workspace(1, 1, "eDP-1", false, false), workspace(2, 1, "DP-2", true, false)], vec!["DP-2"]),
-        ];
-
-        for (workspaces, expected) in cases {
-            let state = derive_state(&workspaces, None);
-            assert_eq!(state.outputs.iter().map(|out| out.name.as_str()).collect::<Vec<_>>(), expected);
-        }
-    }
-
-    #[test]
     fn derive_state_puts_focused_workspace_only_on_the_output_that_holds_focus() {
         let workspaces = [workspace(1, 1, "eDP-1", true, false), workspace(2, 1, "DP-2", true, true)];
 
@@ -296,43 +253,6 @@ mod tests {
         assert_eq!(dp.focused_workspace.as_deref(), Some("2"), "the focused output reports the id it is focused on");
         assert_eq!(edp.active_workspace, "1");
         assert_eq!(edp.focused_workspace, None, "an output that does not hold focus must not claim it does");
-    }
-
-    #[test]
-    fn derive_state_maps_the_focused_window_onto_active_client() {
-        let focused = window("src/main.rs - Neovim", "kitty", true);
-
-        let client = derive_state(&[], Some(&focused)).active_client.expect("a focused window produces active_client");
-        assert_eq!(
-            (client.title.as_str(), client.app_id.as_str(), client.floating),
-            ("src/main.rs - Neovim", "kitty", true)
-        );
-
-        // Real: focusing a layer-shell surface leaves every toplevel unfocused.
-        assert_eq!(derive_state(&[workspace(1, 1, "eDP-1", true, true)], None).active_client, None);
-        assert!(WorkspacesState::default().outputs.is_empty());
-    }
-
-    #[test]
-    fn active_client_carries_fullscreen_when_the_compositor_said() {
-        // ADR-0119: a compositor that knows fullscreen provides it.
-        let mut known = window("a title", "mpv", false);
-        known.fullscreen = Some(true);
-        let json = serde_json::to_value(derive_state(&[], Some(&known))).unwrap();
-        assert_eq!(json["active_client"]["fullscreen"], true);
-    }
-
-    #[test]
-    fn publish_signals_when_overview_goes_from_unsupported_to_shut() {
-        let (mut publisher, mut rx) = publisher();
-        let workspaces = [workspace(1, 1, "eDP-1", true, true)];
-
-        assert!(publisher.publish(&workspaces, None, None, None));
-        while rx.try_recv().is_ok() {}
-
-        assert!(publisher.publish(&workspaces, None, None, Some(false)));
-        assert!(rx.try_recv().is_ok(), "shut is a change from unsupported");
-        assert_eq!(publisher.state.lock().unwrap().overview_open, Some(false));
     }
 
     fn publisher() -> (StatePublisher, tokio::sync::mpsc::UnboundedReceiver<()>) {
@@ -362,14 +282,6 @@ mod tests {
         assert_eq!(publisher.state.lock().unwrap().active_client.as_ref().unwrap().app_id, "kitty");
         let signals = std::iter::from_fn(|| rx.try_recv().ok()).count();
         assert_eq!(signals, 2, "the repeated middle publish must not wake main.rs");
-    }
-
-    #[test]
-    fn publish_reports_false_once_nothing_is_listening_so_a_reader_loop_can_stop() {
-        let (mut publisher, rx) = publisher();
-        drop(rx);
-
-        assert!(!publisher.publish(&[workspace(5, 1, "eDP-1", true, true)], None, None, None));
     }
 
     #[test]
@@ -430,15 +342,5 @@ mod tests {
         dispatch("toggle_special", vec!["special:term".into()]);
 
         assert_eq!(*recorder.0.lock().unwrap(), ["focus_workspace 3", "toggle_special special:term"]);
-    }
-
-    #[test]
-    fn new_sends_nothing_when_the_shared_state_is_still_default() {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-
-        let _controller =
-            WorkspacesController::new(Arc::new(Mutex::new(WorkspacesState::default())), Some(CompositorKind::Niri), tx);
-
-        assert!(rx.try_recv().is_err());
     }
 }

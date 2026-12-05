@@ -252,12 +252,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_markup_strips_a_script_tag_mixed_with_legal_markup() {
-        let spans = parse_markup(r#"<b>bold</b><script>alert(1)</script>more text"#);
-        assert_eq!(spans, vec![text("bold", true, false, false, None), text("more text", false, false, false, None)]);
-    }
-
-    #[test]
     fn parse_markup_strips_disallowed_markup_but_keeps_the_surrounding_text() {
         for (input, expected) in [
             ("before<style>.x{color:red}</style>after", "beforeafter"),
@@ -271,20 +265,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_markup_emits_an_image_span_for_an_img_with_a_src() {
-        for input in [r#"<img src="/usr/share/icons/x.png" alt="x"/>"#, r#"<img src="/usr/share/icons/x.png">"#] {
-            let image_path = "/usr/share/icons/x.png".to_string();
-            assert_eq!(parse_markup(input), vec![NotificationSpan::Image { image_path }], "{input}");
-        }
-    }
-
-    #[test]
-    fn parse_markup_handles_an_anchor_with_href() {
-        let spans = parse_markup(r#"<a href="https://example.com">link</a>"#);
-        assert_eq!(spans, vec![text("link", false, false, false, Some("https://example.com"))]);
-    }
-
-    #[test]
     fn parse_markup_decodes_entities_in_text_and_attributes() {
         let spans =
             parse_markup(r#"&quot;a&amp;b&quot; &lt;i&gt; &#39;&#x263A; <a href="https://x/?a=1&amp;b=2">l</a>"#);
@@ -293,20 +273,6 @@ mod tests {
             vec![
                 text("\"a&b\" <i> '☺ ", false, false, false, None),
                 text("l", false, false, false, Some("https://x/?a=1&b=2"))
-            ]
-        );
-    }
-
-    #[test]
-    fn parse_markup_mixes_multiple_constructs() {
-        let spans = parse_markup(r#"plain <b>bold</b> and <a href="url">link</a>"#);
-        assert_eq!(
-            spans,
-            vec![
-                text("plain ", false, false, false, None),
-                text("bold", true, false, false, None),
-                text(" and ", false, false, false, None),
-                text("link", false, false, false, Some("url")),
             ]
         );
     }

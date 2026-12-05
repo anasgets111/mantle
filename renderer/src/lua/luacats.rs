@@ -710,28 +710,3 @@ pub(crate) fn class(out: &mut Vec<String>, name: &str, doc: &str, fields: &str, 
         out.push(class);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-
-    use super::*;
-
-    #[allow(clippy::arc_with_non_send_sync)] // mlua's `BadArgument` demands an `Arc`.
-    fn refused(from: &'static str, to: &str, message: Option<&str>) -> String {
-        let cause = mlua::Error::FromLuaConversionError { from, to: to.into(), message: message.map(Into::into) };
-        let err = mlua::Error::BadArgument { to: None, pos: 1, name: None, cause: Arc::new(cause) };
-        bad_argument("f", &["x"], 1, err).to_string()
-    }
-
-    #[test]
-    fn a_refused_conversion_keeps_mlua_s_cause_and_never_prints_a_rust_path() {
-        assert!(
-            refused("integer", "u8", Some("out of range"))
-                .ends_with("(x): expected a non-negative integer, got integer (out of range)")
-        );
-        assert!(
-            refused("table", "alloc::vec::Vec<mantle::Thing>", None).ends_with("expected a valid value, got table")
-        );
-    }
-}

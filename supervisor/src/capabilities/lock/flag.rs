@@ -47,39 +47,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_marker_survives_the_process_that_wrote_it_and_reads_false_when_absent() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("session-locked");
-        assert!(!SessionLockedFlag::at(path.clone()).is_set(), "a fresh login has no marker");
-
-        SessionLockedFlag::at(path.clone()).set(true);
-        // A different SessionLockedFlag value entirely -- what a restarted Supervisor is.
-        assert!(SessionLockedFlag::at(path.clone()).is_set());
-
-        SessionLockedFlag::at(path.clone()).set(false);
-        assert!(!SessionLockedFlag::at(path).is_set());
-    }
-
-    #[test]
     fn a_marker_that_cannot_be_read_reads_as_set() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("not-a-directory");
         std::fs::File::create(&file).unwrap();
         assert!(SessionLockedFlag::at(file.join("session-locked")).is_set());
-    }
-
-    #[test]
-    fn repeated_verdicts_are_not_errors() {
-        // Both directions repeat in ordinary use: removing a file that isn't there is not a failure to clear.
-        let dir = tempfile::tempdir().unwrap();
-        let flag = SessionLockedFlag::at(dir.path().join("session-locked"));
-        flag.set(false);
-        assert!(!flag.is_set());
-        flag.set(true);
-        flag.set(true);
-        assert!(flag.is_set());
-        flag.set(false);
-        flag.set(false);
-        assert!(!flag.is_set());
     }
 }

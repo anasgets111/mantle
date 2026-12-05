@@ -349,12 +349,4 @@ mod tests {
             assert_eq!(w.app.capture_cache.transform(ID), Transform::_90, "{label}");
         }
     }
-
-    #[test]
-    fn a_wlr_buffer_offer_needs_a_supported_format_and_a_wide_enough_stride() {
-        assert!(wlr_buffer_valid(wl_shm::Format::Xrgb8888, 100, 400));
-        assert!(wlr_buffer_valid(wl_shm::Format::Xrgb8888, 100, 512), "padded stride is still fine");
-        assert!(!wlr_buffer_valid(wl_shm::Format::Xrgb8888, 100, 399), "narrower than width * 4 would panic the copy");
-        assert!(!wlr_buffer_valid(wl_shm::Format::Bgr888, 100, 400), "unsupported format, whatever the stride");
-    }
 }

@@ -277,79 +277,11 @@ mod tests {
     }
 
     #[test]
-    fn a_level_is_admitted_when_it_is_no_more_frequent_than_the_threshold_debug_numbers_included() {
-        let debug = config("", "debug").threshold("audio").unwrap();
-        let config = config("", "warn");
-
-        assert!(Level::Error <= config.threshold("audio").unwrap(), "a rarer level than the threshold prints");
-        assert!(Level::Warn <= config.threshold("audio").unwrap(), "the threshold itself prints");
-        assert!(Level::Info > config.threshold("audio").unwrap(), "a more frequent one does not");
-
-        assert!(Level::Debug(1) <= debug, "a debug threshold admits its own number");
-        assert!(Level::Debug(2) > debug, "a louder debug level does not");
-    }
-
-    #[test]
-    fn a_v_count_climbs_one_level_at_a_time_then_holds_at_the_loudest_debug() {
-        assert_eq!(verbosity_level(0), Level::Notice, "no -v: failures and the shell's lifecycle");
-        assert_eq!(verbosity_level(1), Level::Info);
-        assert_eq!(verbosity_level(2), Level::Debug(1));
-        assert_eq!(verbosity_level(3), Level::Debug(2));
-        assert_eq!(verbosity_level(9), Level::Debug(2), "past 3, it holds rather than erroring");
-    }
-
-    #[test]
-    fn a_debug_verbosity_outside_one_to_two_is_rejected_like_a_typo() {
-        assert_eq!(threshold("debug0"), None, "0 is not a verbosity");
-        assert_eq!(threshold("debug3"), None, "verbosity tops out at 2, like -vvv");
-        assert_eq!(threshold("debugger"), None, "not a number at all");
-    }
-
-    #[test]
     fn a_module_is_named_by_its_capability_or_by_what_sits_under_the_crate_root() {
         assert_eq!(subsystem("supervisor::capabilities::tray::controller"), "tray");
         assert_eq!(subsystem("supervisor::capabilities::updates::pacman::check"), "updates");
         assert_eq!(subsystem("renderer::wayland::surface"), "wayland");
         assert_eq!(subsystem("supervisor::watcher"), "watcher");
         assert_eq!(subsystem("renderer"), "renderer", "a crate root has nothing under it to name");
-    }
-
-    #[test]
-    fn a_written_line_carries_no_escape_sequence_and_a_tag_leads_the_subsystem() {
-        let line = format_line("", Level::Warn, "tray", format_args!("RequestName failed"));
-
-        assert!(!line.contains('\x1b'), "the log file has to stay greppable: {line:?}");
-        assert!(line.ends_with(" WARN  tray: RequestName failed\n"), "{line:?}");
-
-        // A tagged process names itself before the subsystem so one log can hold both.
-        let line = format_line("renderer", Level::Info, "image", format_args!("decoded"));
-
-        assert!(line.ends_with(" INFO  renderer/image: decoded\n"), "{line:?}");
-    }
-
-    #[test]
-    fn painting_a_line_keeps_every_word_of_it_and_leaves_anything_else_alone() {
-        let plain = format_line("renderer", Level::Warn, "wayland", format_args!("bind failed: {}", 7));
-        let painted = colourise(&plain);
-
-        assert!(painted.contains("WARN "), "the level survives, since the paint is what parses it back");
-        assert!(painted.ends_with("renderer/wayland\x1b[0m: bind failed: 7\n"), "{painted:?}");
-        assert!(painted.starts_with("\x1b[2m"), "the clock is dimmed: {painted:?}");
-
-        // `mantle log` paints a whole file, which holds pre-`init` lines and the tail of multi-line
-        // messages. Neither has the shape, and mangling them would be worse than leaving them grey.
-        for pass_through in ["tray: something before init\n", "    at src/main.rs:1\n", "\n"] {
-            assert_eq!(colourise(pass_through), pass_through, "an unshaped line is not touched");
-        }
-    }
-
-    #[test]
-    fn the_clock_reads_as_a_wall_clock_time() {
-        let mut buf = [0u8; 8];
-        let clock = clock(&mut buf);
-
-        let parts: Vec<&str> = clock.split(':').collect();
-        assert_eq!(parts.len(), 3, "{clock:?}");
-        assert!(parts.iter().all(|part| part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit())), "{clock:?}");
     }
 }

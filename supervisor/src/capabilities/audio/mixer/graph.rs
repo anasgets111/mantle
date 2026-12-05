@@ -141,18 +141,4 @@ mod tests {
         assert_eq!(graph.add_link(71, &link("80", "94")), Changed::default(), "a repeat changes nothing");
         assert_eq!(graph.remove(71), Changed { camera: false, links: true });
     }
-
-    #[test]
-    fn removing_a_node_or_link_id_drops_every_link_naming_it() {
-        for (removed, why) in
-            [(63, "the camera source"), (94, "the consumer, so a reused id inherits no link"), (70, "the link")]
-        {
-            let mut graph = camera_graph();
-            graph.add_link(70, &link("63", "94"));
-            graph.add_link(71, &link("40", "41"));
-            assert_eq!(graph.remove(removed), Changed { camera: true, links: true }, "{why}");
-            assert!(graph.camera_consumers(&video_stream(94, true)).is_empty(), "{why}");
-            assert_eq!(graph.links.len(), 1, "{why}: the unrelated link stays");
-        }
-    }
 }

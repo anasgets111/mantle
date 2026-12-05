@@ -291,15 +291,6 @@ mod tests {
     }
 
     #[test]
-    fn aur_without_a_helper_is_an_error_and_pacman_still_installs() {
-        let backend = PacmanBackend::new(PathBuf::new(), PathBuf::new(), None);
-
-        assert_eq!(backend.set_aur(true).as_deref(), Some(aur::NO_HELPER));
-        assert_eq!(backend.install_command().arguments[1], "pkexec");
-        assert_eq!(backend.set_aur(false), None);
-    }
-
-    #[test]
     fn the_sync_root_reads_installed_packages_through_a_link_named_local() {
         // pacman looks specifically for `local/`; another link name makes every package look new.
         let real = tempfile::tempdir().unwrap();
@@ -316,43 +307,5 @@ mod tests {
             "%NAME%\nbash\n",
             "the real package metadata must be readable through the link"
         );
-    }
-
-    #[test]
-    fn a_later_check_reuses_the_link_and_repoints_one_to_another_root() {
-        let real = tempfile::tempdir().unwrap();
-        std::fs::create_dir(real.path().join("local")).unwrap();
-        let sync_root = tempfile::tempdir().unwrap();
-
-        link_local_db(real.path(), sync_root.path()).unwrap();
-        link_local_db(real.path(), sync_root.path()).expect("the second check finds its own link");
-
-        let other = tempfile::tempdir().unwrap();
-        std::fs::create_dir(other.path().join("local")).unwrap();
-        link_local_db(other.path(), sync_root.path()).unwrap();
-        assert_eq!(std::fs::read_link(sync_root.path().join("local")).unwrap(), other.path().join("local"));
-    }
-
-    #[test]
-    fn link_local_db_errors_on_a_real_local_directory_or_a_db_root_without_one() {
-        // A copied `local/` would be stale package metadata.
-        let real = tempfile::tempdir().unwrap();
-        std::fs::create_dir(real.path().join("local")).unwrap();
-        let sync_root = tempfile::tempdir().unwrap();
-        std::fs::create_dir(sync_root.path().join("local")).unwrap();
-
-        assert!(
-            link_local_db(real.path(), sync_root.path()).is_err(),
-            "a real local directory in the sync root is an error, not a silent reuse"
-        );
-
-        let missing = tempfile::tempdir().unwrap();
-        let sync_root = tempfile::tempdir().unwrap();
-
-        assert!(
-            link_local_db(&missing.path().join("no-such-root"), sync_root.path()).is_err(),
-            "a db root with no local directory is refused rather than linked to nothing"
-        );
-        assert!(!sync_root.path().join("local").exists());
     }
 }

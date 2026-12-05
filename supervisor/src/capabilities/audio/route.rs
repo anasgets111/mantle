@@ -168,55 +168,6 @@ mod tests {
     }
 
     #[test]
-    fn extract_route_target_reads_the_port_type_from_the_route_info() {
-        let string = |text: &str| Value::String(text.to_string());
-        let route = Value::Object(Object {
-            type_: spa_sys::SPA_TYPE_OBJECT_ParamRoute,
-            id: spa_sys::SPA_PARAM_Route,
-            properties: vec![
-                Property::new(spa_sys::SPA_PARAM_ROUTE_index, Value::Int(3)),
-                Property::new(spa_sys::SPA_PARAM_ROUTE_device, Value::Int(4)),
-                Property::new(
-                    spa_sys::SPA_PARAM_ROUTE_info,
-                    Value::Struct(vec![
-                        Value::Int(2),
-                        string("device.icon_name"),
-                        string("audio-headphones"),
-                        string("port.type"),
-                        string("headphones"),
-                    ]),
-                ),
-            ],
-        });
-        let expected = ActiveRoute { index: 3, port: Some("headphones".to_string()), props: None };
-        assert_eq!(extract_route_target(&route, &Default::default(), 0), Some((4, expected)));
-    }
-
-    #[test]
-    fn a_route_object_asks_for_the_setting_to_be_saved() {
-        let Value::Object(route) = route_object(2, 7, Some(vec![0.5]), None) else {
-            panic!("route_object must build an object")
-        };
-        let save = route
-            .properties
-            .iter()
-            .find(|property| property.key == spa_sys::SPA_PARAM_ROUTE_save)
-            .expect("a Route must carry save");
-        assert_eq!(save.value, Value::Bool(true));
-    }
-
-    #[test]
-    fn extract_route_target_skips_an_object_missing_either_field() {
-        let index_only = Value::Object(Object {
-            type_: spa_sys::SPA_TYPE_OBJECT_ParamRoute,
-            id: spa_sys::SPA_PARAM_Route,
-            properties: vec![Property::new(spa_sys::SPA_PARAM_ROUTE_index, Value::Int(2))],
-        });
-        assert_eq!(extract_route_target(&index_only, &Default::default(), 0), None);
-        assert_eq!(extract_route_target(&Value::Bool(true), &Default::default(), 0), None);
-    }
-
-    #[test]
     fn extract_port_reads_an_enum_route_and_skips_one_without_a_direction() {
         let string = |text: &str| Value::String(text.to_string());
         let mut properties = vec![

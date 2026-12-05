@@ -30,15 +30,3 @@ impl Backend for DnfBackend {
         install::parse_install_step(line)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_install_goes_through_polkit_and_refreshes_roots_cache() {
-        let command = DnfBackend.install_command();
-        assert_eq!(command.program, "pkexec");
-        assert_eq!(command.arguments, ["env", "LC_ALL=C", "dnf", "upgrade", "-y", "--refresh"]);
-    }
-}

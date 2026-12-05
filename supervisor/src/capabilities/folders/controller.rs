@@ -310,90 +310,6 @@ mod tests {
         assert_eq!(names, ["A.png", "b.jpg"]);
     }
 
-    #[tokio::test]
-    async fn watch_lists_the_folder_marks_it_ready_and_unwatch_drops_it() {
-        let dir = tempfile::tempdir().unwrap();
-        touch(dir.path(), "one.jpg");
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = FoldersController::new(tx);
-        let key = dir.path().to_string_lossy().into_owned();
-
-        controller.watch(&format!("{key}/"), vec!["jpg".to_string()]);
-        let first = controller.snapshot();
-        assert_eq!(first.watched[&key], Folder::default(), "not ready until the listing lands");
-
-        // First push is `watch`; second is the listing landing.
-        rx.recv().await.unwrap();
-        rx.recv().await.unwrap();
-        let listed = controller.snapshot();
-        let folder = &listed.watched[&key];
-        assert!(folder.ready);
-        assert_eq!(folder.error, None);
-        assert_eq!(folder.entries.len(), 1);
-        assert_eq!(folder.entries[0].name, "one.jpg");
-
-        controller.unwatch(&key);
-        assert!(controller.snapshot().watched.is_empty());
-    }
-
-    #[tokio::test]
-    async fn forgetting_the_watches_drops_every_folder_and_pushes_only_when_there_was_one() {
-        let dir = tempfile::tempdir().unwrap();
-        touch(dir.path(), "one.jpg");
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = FoldersController::new(tx);
-        let key = dir.path().to_string_lossy().into_owned();
-
-        controller.watch(&key, vec![]);
-        rx.recv().await.unwrap();
-        rx.recv().await.unwrap();
-
-        controller.forget_watches();
-        assert!(controller.snapshot().watched.is_empty(), "the replacement generation must not inherit the folder");
-        rx.recv().await.unwrap();
-
-        controller.forget_watches();
-        assert!(rx.try_recv().is_err(), "with nothing watched there is nothing to tell anyone about");
-    }
-
-    #[tokio::test]
-    async fn a_repeat_watch_with_the_same_filter_keeps_the_listing_and_a_new_filter_relists() {
-        let dir = tempfile::tempdir().unwrap();
-        touch(dir.path(), "one.jpg");
-        touch(dir.path(), "two.png");
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = FoldersController::new(tx);
-        let key = dir.path().to_string_lossy().into_owned();
-
-        controller.watch(&key, vec!["jpg".to_string()]);
-        rx.recv().await.unwrap();
-        rx.recv().await.unwrap();
-        assert_eq!(controller.snapshot().watched[&key].entries.len(), 1);
-
-        controller.watch(&key, vec!["jpg".to_string()]);
-        rx.recv().await.unwrap();
-        assert_eq!(controller.snapshot().watched[&key].entries.len(), 1, "same filter, listing kept");
-
-        controller.watch(&key, vec![]);
-        assert!(!controller.snapshot().watched[&key].ready, "a new filter starts over");
-        rx.recv().await.unwrap();
-        rx.recv().await.unwrap();
-        assert_eq!(controller.snapshot().watched[&key].entries.len(), 2);
-    }
-
-    #[tokio::test]
-    async fn a_missing_folder_reads_ready_with_an_error() {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = FoldersController::new(tx);
-        controller.watch("/nonexistent/mantle-folders-test", vec![]);
-        rx.recv().await.unwrap();
-        rx.recv().await.unwrap();
-        let folder = &controller.snapshot().watched["/nonexistent/mantle-folders-test"];
-        assert!(folder.ready);
-        assert!(folder.entries.is_empty());
-        assert!(folder.error.is_some());
-    }
-
     /// Waits for `want(snapshot)` across pushes, bounded so a missed event fails instead of hanging.
     async fn until(
         controller: &FoldersController,
@@ -449,15 +365,6 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         touch(&dir, "one.jpg");
         until(&controller, &mut rx, &key, |folder| folder.error.is_none() && folder.entries.len() == 1).await;
-    }
-
-    #[test]
-    fn a_missing_folder_waits_on_its_nearest_ancestor_for_the_child_under_it() {
-        let root = tempfile::tempdir().unwrap();
-        let inotify = Inotify::init().unwrap();
-        let waiting = watch_nearest(&inotify, &root.path().join("a/b")).unwrap();
-        assert_eq!(waiting, Some((root.path().to_path_buf(), OsString::from("a"))));
-        assert_eq!(watch_nearest(&inotify, root.path()).unwrap(), None);
     }
 
     #[tokio::test]

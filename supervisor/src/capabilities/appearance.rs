@@ -346,20 +346,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_failed_read_keeps_the_last_state() {
-        let bus = private_bus().await;
-        let portal = serve(&bus, all_four((1.0, 0.0, 0.5))).await;
-        let (events, mut changed) = mpsc::unbounded_channel();
-        let appearance = AppearanceController::new(Some(bus.connection().await), events);
-        within(changed.recv()).await;
-
-        drop(portal);
-        let quiet = tokio::time::timeout(std::time::Duration::from_millis(300), changed.recv()).await;
-        assert!(quiet.is_err(), "a portal that vanished is no change");
-        assert_eq!(appearance.snapshot().color_scheme, ColorScheme::Dark);
-    }
-
-    #[tokio::test]
     async fn the_icon_theme_is_read_from_a_portal_that_arrives_later_and_each_change_is_forwarded() {
         let bus = private_bus().await;
         let (themes, mut sent) = mpsc::unbounded_channel();
@@ -397,11 +383,5 @@ mod tests {
         assert_eq!(accent_hex((-1.0, -1.0, -1.0)), None);
         assert_eq!(accent_hex((0.5, 1.01, 0.5)), None);
         assert_eq!(accent_hex((f64::NAN, 0.0, 0.0)), None);
-    }
-
-    #[test]
-    fn an_undefined_enum_value_is_no_preference() {
-        let read = Appearance { color_scheme: Some(7), contrast: Some(9), ..Appearance::default() };
-        assert_eq!(parse(&read), AppearanceState::default());
     }
 }

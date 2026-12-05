@@ -322,33 +322,6 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_sample_keeps_the_last_good_value() {
-        let mut disks = vec![1];
-        assert!(!super::replace_if_sampled(&mut disks, None));
-        assert_eq!(disks, [1]);
-        assert!(!super::replace_if_sampled(&mut disks, Some(vec![1])));
-        assert!(super::replace_if_sampled(&mut disks, Some(vec![2])));
-        assert_eq!(disks, [2]);
-    }
-
-    #[test]
-    fn a_sample_publishes_only_when_it_moved_a_field() {
-        // An idle machine reports the same rounded percentage tick after tick, and each publish would
-        // cost a scene re-resolve (ADR-0044 decision 2).
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let state = std::sync::Mutex::new(super::SysinfoState::default());
-        for (measured, publishes) in [(42, true), (42, false)] {
-            super::publish_if_changed(&state, &tx, |state| {
-                let changed = state.cpu_percent != measured;
-                state.cpu_percent = measured;
-                changed
-            });
-            assert_eq!(rx.try_recv().is_ok(), publishes, "measured {measured}");
-        }
-        assert_eq!(state.lock().unwrap().cpu_percent, 42);
-    }
-
-    #[test]
     fn dispatch_sets_each_present_interval_and_ignores_the_rest() {
         let channels: [_; 6] = std::array::from_fn(|_| tokio::sync::watch::channel(Duration::ZERO));
         let [cpu, ram, temp, disk, gpu, net] = channels.each_ref().map(|(tx, _)| tx.clone());

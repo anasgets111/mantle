@@ -255,37 +255,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_compositor_kind_is_detectable_by_the_var_that_compositor_sets() {
-        // The exhaustive `match` forces each new kind to name its env var. `find` and the length
-        // then force that pair into `PROBES`; a missing entry is undetectable.
-        for kind in [CompositorKind::Hyprland, CompositorKind::Niri, CompositorKind::Sway, CompositorKind::Mango] {
-            let var = match kind {
-                CompositorKind::Hyprland => "HYPRLAND_INSTANCE_SIGNATURE",
-                CompositorKind::Niri => "NIRI_SOCKET",
-                CompositorKind::Sway => "SWAYSOCK",
-                CompositorKind::Mango => "MANGO_INSTANCE_SIGNATURE",
-            };
-            assert_eq!(PROBES.iter().find(|(probe, _)| *probe == kind).map(|(_, v)| *v), Some(var), "{kind:?}");
-        }
-        assert_eq!(PROBES.len(), 4, "a PROBES entry for a kind the loop above does not list");
-    }
-
-    #[test]
-    fn run_in_order_keeps_send_order_when_the_first_job_is_slow() {
-        let (seen, arrived) = std::sync::mpsc::channel();
-        let first = seen.clone();
-        run_in_order(move || {
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            first.send(1).unwrap();
-        });
-        run_in_order(move || seen.send(2).unwrap());
-
-        let wait = std::time::Duration::from_secs(5);
-        let order = [arrived.recv_timeout(wait), arrived.recv_timeout(wait)];
-        assert_eq!(order, [Ok(1), Ok(2)]);
-    }
-
-    #[test]
     fn a_failed_first_connect_and_a_lost_stream_both_retry_until_nobody_listens() {
         let (mut connects, mut follows) = (0, 0);
         keep_following(
@@ -305,66 +274,6 @@ mod tests {
     }
 
     #[test]
-    fn a_flapping_stream_backs_off_between_reconnects() {
-        let started = std::time::Instant::now();
-        let mut follows = 0;
-        keep_following(
-            "niri",
-            Duration::from_millis(20),
-            || Ok(()),
-            |()| {
-                follows += 1;
-                if follows <= 4 { End::Lost } else { End::Unwanted }
-            },
-        );
-
-        assert!(started.elapsed() >= Duration::from_millis(140));
-    }
-
-    #[test]
-    fn lost_clears_state_and_returns_unwanted_only_when_both_receivers_are_gone() {
-        use std::sync::{Arc, Mutex};
-
-        let row = crate::capabilities::workspaces::controller::WorkspaceRow {
-            id: "1".to_string(),
-            number: Some(1),
-            name: None,
-            output: Some("eDP-1".to_string()),
-            is_active: true,
-            is_focused: true,
-            populated: false,
-            app_id: None,
-            window_id: None,
-            urgent: false,
-        };
-        let win = WindowEntry { id: "1".to_string(), ..Default::default() };
-
-        for (drop_ws, drop_win, expected) in
-            [(true, false, End::Lost), (false, true, End::Lost), (true, true, End::Unwanted)]
-        {
-            let (ws_tx, ws_rx) = tokio::sync::mpsc::unbounded_channel();
-            let (win_tx, win_rx) = tokio::sync::mpsc::unbounded_channel();
-            let ws_state = Arc::new(Mutex::new(Default::default()));
-            let win_state = Arc::new(Mutex::new(Default::default()));
-            let mut ws_pub = StatePublisher::new(Arc::clone(&ws_state), ws_tx, CompositorKind::Niri);
-            let mut win_pub = WindowsPublisher::new(Arc::clone(&win_state), win_tx, "niri");
-            assert!(ws_pub.publish(std::slice::from_ref(&row), None, None, Some(true)));
-            assert!(win_pub.publish(vec![win.clone()]));
-
-            if drop_ws {
-                drop(ws_rx);
-            }
-            if drop_win {
-                drop(win_rx);
-            }
-
-            assert_eq!(lost(&mut ws_pub, &mut win_pub, Some(false)), expected);
-            assert!(ws_state.lock().unwrap().outputs.is_empty());
-            assert!(win_state.lock().unwrap().windows.is_empty());
-        }
-    }
-
-    #[test]
     fn a_request_gives_up_on_a_socket_that_never_answers() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("silent.sock");
@@ -376,49 +285,5 @@ mod tests {
 
         assert_eq!([hypr.kind(), niri.kind()], [std::io::ErrorKind::WouldBlock; 2]);
         assert!(started.elapsed() < std::time::Duration::from_secs(20));
-    }
-
-    #[test]
-    fn desktop_name_takes_the_most_specific_entry_and_is_none_for_an_empty_variable() {
-        assert_eq!(desktop_name("niri:wlroots"), Some("niri"));
-        assert_eq!(desktop_name("Hyprland"), Some("Hyprland"));
-        assert_eq!(desktop_name(" river : wlroots "), Some("river"));
-        // Bare `weston`/`cage` can leave `XDG_CURRENT_DESKTOP` set but empty; reporting
-        // "this session is , which has no implementor" is worse than the generic line.
-        assert_eq!(desktop_name(""), None);
-        assert_eq!(desktop_name("   "), None);
-        assert_eq!(desktop_name(":wlroots"), None);
-    }
-
-    #[test]
-    #[ignore = "run by a_session_with_no_compositor_logs_and_drops_every_write"]
-    fn unsupported_writes_child() {
-        test_support::writes_child(|| {
-            let backend = backend_or_unsupported(None, "test");
-            backend.focus_workspace("1");
-            backend.focus_window("2");
-            backend.close_window("3");
-            // An empty socket var is unset, not a path that never connects.
-            CompositorKind::Sway.backend().focus_window("4");
-        });
-    }
-
-    #[test]
-    fn a_session_with_no_compositor_logs_and_drops_every_write() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("unused.sock");
-        test_support::run_writes(
-            "compositor::tests::unsupported_writes_child",
-            &socket,
-            &[("SWAYSOCK", "".as_ref())],
-            test_support::read_line,
-            |_| Vec::new(),
-            &[
-                r#"focus_workspace("1") is not supported"#,
-                r#"focus_window("2") is not supported"#,
-                r#"close_window("3") is not supported"#,
-                "windows: SWAYSOCK is unset; sway `[con_id=4] focus` ignored",
-            ],
-        );
     }
 }

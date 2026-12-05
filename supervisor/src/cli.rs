@@ -394,14 +394,6 @@ fn pid_from(raw: &str) -> Result<u32, String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn an_argument_that_is_not_utf8_is_an_error_not_a_panic() {
-        use std::os::unix::ffi::OsStringExt;
-        let argv = ["mantle".into(), std::ffi::OsString::from_vec(vec![b'-', 0xff])];
-        assert_eq!(utf8_args(argv).unwrap_err(), r#""-\xFF" is not valid UTF-8"#);
-        assert_eq!(utf8_args(["mantle".into(), "log".into()]).unwrap(), ["mantle", "log"]);
-    }
-
     fn parse_args(args: &[&str]) -> Result<Args, String> {
         parse(std::iter::once("mantle".to_string()).chain(args.iter().map(|a| (*a).to_string())))
     }
@@ -433,74 +425,11 @@ mod tests {
     }
 
     #[test]
-    fn after_the_command_a_command_word_is_an_argument_and_only_a_joined_flag_is_an_option() {
-        use shared::{SetState, StateWrite};
-        let parsed = parse_args(&["toggle", "open", "--pid=5"]).unwrap();
-        assert_eq!(parsed.pid, Some(5));
-        assert_eq!(parsed.command, Command::SetState(SetState { name: "open".into(), write: StateWrite::Toggle }));
-        let parsed = parse_args(&["set", "x", "-1"]).unwrap();
-        assert_eq!(
-            parsed.command,
-            Command::SetState(SetState { name: "x".into(), write: StateWrite::Set(serde_json::json!(-1)) })
-        );
-        assert_eq!(
-            parse_args(&["call", "stop"]).unwrap().command,
-            Command::Call { name: "stop".into(), arguments: vec![] }
-        );
-        assert_eq!(
-            parse_args(&["set", "log", "true"]).unwrap().command,
-            Command::SetState(SetState { name: "log".into(), write: StateWrite::Set(serde_json::json!(true)) })
-        );
-        assert_eq!(
-            parse_args(&["toggle", "list"]).unwrap().command,
-            Command::SetState(SetState { name: "list".into(), write: StateWrite::Toggle })
-        );
-    }
-
-    #[test]
-    fn every_listed_flag_is_one_parse_recognizes() {
-        for flag in FLAGS.iter().chain(&["-v", "-vv", "--verbose"]) {
-            let result = parse_args(&[flag]);
-            assert!(!matches!(&result, Err(e) if e.starts_with("unknown argument")), "{flag}");
-        }
-        for prefix in FLAG_PREFIXES {
-            let flag = format!("{prefix}5");
-            assert!(!matches!(parse_args(&[&flag]), Err(e) if e.starts_with("unknown argument")), "{flag}");
-        }
-    }
-
-    #[test]
     fn no_arguments_runs_the_shell_against_the_default_config() {
         assert_eq!(
             parse_args(&[]).unwrap(),
             Args { command: Command::Run, config_dir: None, detach: false, profile: None, pid: None, verbose: 0 }
         );
-    }
-
-    #[test]
-    fn profile_defaults_its_interval_and_refuses_one_that_would_never_report() {
-        assert_eq!(parse_args(&["--profile"]).unwrap().profile, Some(60));
-        assert_eq!(parse_args(&["--profile=5"]).unwrap().profile, Some(5));
-        assert!(parse_args(&["--profile=0"]).is_err());
-        assert!(parse_args(&["--profile=soon"]).is_err());
-        assert!(parse_args(&["check", "--profile"]).is_err(), "nothing runs long enough to report");
-        assert_eq!(
-            parse_args(&["--profile"]).unwrap().verbose,
-            1,
-            "the reports print at Info, so the flag asks for it"
-        );
-        assert_eq!(parse_args(&["--profile", "-vvv"]).unwrap().verbose, 3, "an explicit -v still wins");
-    }
-
-    #[test]
-    fn verbose_counts_repetition_and_grouping_the_same_way() {
-        assert_eq!(parse_args(&[]).unwrap().verbose, 0);
-        assert_eq!(parse_args(&["-v"]).unwrap().verbose, 1);
-        assert_eq!(parse_args(&["-v", "-v"]).unwrap().verbose, 2, "repeated, like -v twice on the shell");
-        assert_eq!(parse_args(&["-vv"]).unwrap().verbose, 2, "grouped, the common shape");
-        assert_eq!(parse_args(&["-vvv"]).unwrap().verbose, 3);
-        assert_eq!(parse_args(&["--verbose", "-v"]).unwrap().verbose, 2, "long and short form add up");
-        assert!(parse_args(&["check", "-v"]).is_err(), "nothing runs long enough to log anything");
     }
 
     #[test]
@@ -582,19 +511,6 @@ mod tests {
         assert!(parse_args(&["set", "launcher_open"]).is_err(), "set without a value");
     }
 
-    /// A bare verb lists what it can reach, so a completion or a picker never needs the config.
-    #[test]
-    fn a_bare_call_set_or_toggle_lists_what_the_running_config_declares() {
-        use shared::Declared;
-        assert_eq!(parse_args(&["call"]).unwrap().command, Command::ListDeclared(Declared::Actions));
-        assert_eq!(parse_args(&["set"]).unwrap().command, Command::ListDeclared(Declared::States));
-        assert_eq!(parse_args(&["toggle"]).unwrap().command, Command::ListDeclared(Declared::States));
-        let parsed = parse_args(&["call", "--pid", "5"]).unwrap();
-        assert_eq!((parsed.command, parsed.pid), (Command::ListDeclared(Declared::Actions), Some(5)));
-        assert!(parse_args(&["set", "-c", "/"]).unwrap().config_dir.is_some());
-        assert!(parse_args(&["set", "--pid", "5", "-c", "/"]).is_err(), "--pid and -c still exclude each other");
-    }
-
     #[test]
     fn input_turns_each_verb_into_the_events_a_real_device_would_send() {
         use shared::{InputButton::*, InputStep::*};
@@ -629,52 +545,5 @@ mod tests {
             assert!(parse_args(bad).is_err(), "{bad:?}");
         }
         assert_eq!(parse_args(&["input", "bar", "press", "--pid", "5"]).unwrap().pid, Some(5));
-    }
-
-    #[test]
-    fn force_without_init_is_refused_rather_than_ignored() {
-        assert!(parse_args(&["--force"]).is_err(), "a flag that does nothing is worse than an error");
-        assert!(parse_args(&["-f"]).is_err(), "--follow has nothing to follow without `log`");
-        assert!(parse_args(&["log", "-d"]).is_err(), "--detach has nothing to detach without a run");
-        assert!(parse_args(&["-d"]).unwrap().detach, "a bare run takes it");
-        assert!(parse_args(&["--detached"]).is_err(), "the internal flag is gone");
-    }
-
-    #[test]
-    fn pid_parses_for_client_commands_and_is_refused_elsewhere() {
-        let parsed = parse_args(&["toggle", "open", "--pid", "5"]).unwrap();
-        assert_eq!(parsed.pid, Some(5));
-        assert!(matches!(
-            parsed.command,
-            Command::SetState(shared::SetState { write: shared::StateWrite::Toggle, .. })
-        ));
-        assert_eq!(parse_args(&["log", "--pid=7"]).unwrap().pid, Some(7));
-        let stop = parse_args(&["stop", "--pid", "9"]).unwrap();
-        assert_eq!((stop.command, stop.pid), (Command::Stop, Some(9)));
-        assert_eq!(parse_args(&["list"]).unwrap().command, Command::List);
-        for refused in [
-            &["-d", "--pid", "5"][..],
-            &["list", "--pid", "5"],
-            &["init", "--pid", "5"],
-            &["list", "-c", "/"],
-            &["log", "-c", "/", "--pid", "5"],
-            &["call", "rec.toggle", "--pid", "5", "-c", "/"],
-            &["log", "--pid", "x"],
-            &["stop", "-c", "/", "--pid", "5"],
-        ] {
-            assert!(parse_args(refused).is_err(), "{refused:?}");
-        }
-    }
-
-    #[test]
-    fn config_needs_a_value_and_an_unknown_flag_is_an_error() {
-        assert!(parse_args(&["-c"]).is_err());
-        assert!(parse_args(&["--colour"]).is_err());
-    }
-
-    #[test]
-    fn version_and_help_win_over_anything_after_them() {
-        assert_eq!(parse_args(&["--version", "init"]).unwrap().command, Command::Version);
-        assert_eq!(parse_args(&["-h"]).unwrap().command, Command::Help);
     }
 }

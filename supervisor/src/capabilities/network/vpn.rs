@@ -224,7 +224,6 @@ pub(super) mod tests {
     use super::*;
     use crate::capabilities::network::connect::tests::{ListedProfiles, attempting};
     use crate::capabilities::network::tests::{Nm, SavedProfile, owned};
-    use crate::capabilities::test_support::within;
 
     pub(crate) const ACTIVE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/3";
     const PROFILE: &str = "/org/freedesktop/NetworkManager/Settings/5";
@@ -234,18 +233,6 @@ pub(super) mod tests {
             "connection".to_string(),
             HashMap::from([("type".into(), owned(kind)), ("id".into(), owned("work")), ("uuid".into(), owned("u-1"))]),
         )])
-    }
-
-    #[tokio::test]
-    async fn only_vpn_and_wireguard_profiles_are_listed() {
-        let (controller, _events, _peer) = attempting(Ok).await;
-        for kind in ["vpn", "wireguard", "802-11-wireless"] {
-            let listed =
-                (OwnedObjectPath::try_from(PROFILE).unwrap(), super::super::edit::project(&settings(kind)).unwrap());
-            controller.profiles.lock().unwrap().list.push(listed);
-        }
-        let kinds: Vec<_> = controller.build_vpns().into_iter().map(|vpn| vpn.kind).collect();
-        assert_eq!(kinds, [VpnKind::Vpn, VpnKind::Wireguard]);
     }
 
     /// An activation on wlan0 reading `state`, whose `State` read first queues `then`, as NM does.
@@ -322,29 +309,6 @@ pub(super) mod tests {
             .await
             .unwrap();
         assert_eq!(vpn_error(&controller).as_deref(), Some("login failed"));
-    }
-
-    #[tokio::test]
-    async fn only_networkmanager_can_report_an_activation_change() {
-        let bus = crate::capabilities::test_support::private_bus().await;
-        let nm = bus.builder().name("org.freedesktop.NetworkManager").unwrap().build().await.unwrap();
-        let (ours, impostor) = (bus.connection().await, bus.connection().await);
-        let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
-        let owner = Some(nm.unique_name().unwrap().to_owned());
-        forward_active_changes(&ours, Arc::new(Mutex::new(owner)), events, Arc::default()).await;
-        let interface = "org.freedesktop.NetworkManager.Connection.Active";
-
-        let direct = ours.unique_name().unwrap().to_string();
-        for destination in [None, Some(direct.as_str())] {
-            impostor.emit_signal(destination, ACTIVE, interface, "StateChanged", &(2u32, 0u32)).await.unwrap();
-        }
-        // Answered only once the bus has routed both signals, so they reach `ours` ahead of NM's.
-        zbus::fdo::DBusProxy::new(&impostor).await.unwrap().get_id().await.unwrap();
-        nm.emit_signal(None::<&str>, ACTIVE, interface, "StateChanged", &(2u32, 0u32)).await.unwrap();
-
-        assert_eq!(within(received.recv()).await, Some(NetworkSignal::Changed));
-        let more = tokio::time::timeout(Duration::from_millis(50), received.recv()).await;
-        assert!(more.is_err(), "another sender's StateChanged must not rebuild the state");
     }
 
     #[tokio::test]

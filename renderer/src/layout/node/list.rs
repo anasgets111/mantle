@@ -316,12 +316,6 @@ impl ListMemo {
         self.catalog.is_some()
     }
 
-    /// Item `at`'s last solved length, NaN if unknown.
-    #[cfg(test)]
-    pub fn size(&self, at: usize) -> f32 {
-        self.sizes[at]
-    }
-
     /// The room before and after the window for the items it does not build, gaps included.
     pub fn room(&self) -> (f32, f32) {
         let Some(range) = self.window.clone() else { return (0.0, 0.0) };

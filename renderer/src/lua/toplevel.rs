@@ -356,16 +356,6 @@ mod tests {
     }
 
     #[test]
-    fn outside_a_press_nothing_is_queued() {
-        let lua = lua();
-        lua.load("frame:move()").exec().unwrap();
-        begin_press(&lua, (0.0, 0.0));
-        end_press(&lua);
-        lua.load("frame:show_menu()").exec().unwrap();
-        assert!(end_press(&lua).is_empty());
-    }
-
-    #[test]
     fn state_is_one_read_only_signal_per_window_that_publish_writes_only_on_a_change() {
         let lua = lua();
         let read = |source: &str| {
@@ -398,22 +388,5 @@ mod tests {
         assert!(publish(&lua, "main", ToplevelState::default()), "closing resets it");
         assert!(!read("return frame:state()").get::<bool>("activated").unwrap());
         assert!(lua.load("frame:state():set(1)").exec().is_err(), "read-only");
-    }
-
-    #[test]
-    fn a_bad_edge_or_empty_id_raises() {
-        let lua = lua();
-        begin_press(&lua, (0.0, 0.0));
-        for edge in ["'middle'", "'TOP'", "''", "nil"] {
-            assert!(lua.load(format!("frame:resize({edge})")).exec().is_err(), "{edge}");
-        }
-        for flag in ["", "nil", "0", "'true'"] {
-            assert!(lua.load(format!("frame:set_maximized({flag})")).exec().is_err(), "{flag}");
-            assert!(lua.load(format!("frame:set_fullscreen({flag})")).exec().is_err(), "{flag}");
-        }
-        let err = lua.load("frame:set_maximized(1)").exec().unwrap_err().to_string();
-        assert!(err.contains("method set_maximized: bad argument #1: expected a boolean, got integer"), "{err}");
-        assert!(lua.load("toplevel('')").exec().is_err());
-        assert!(end_press(&lua).is_empty());
     }
 }

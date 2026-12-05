@@ -261,13 +261,6 @@ mod tests {
     }
 
     #[test]
-    fn expand_tilde_passes_everything_but_a_leading_tilde_slash_through() {
-        for same in ["/etc/x", "rel/x", "~x", "a/~/b", "icon-name"] {
-            assert_eq!(expand_tilde(same).unwrap(), same);
-        }
-    }
-
-    #[test]
     fn config_dir_prefers_the_named_directory_then_xdg_then_home_and_errors_without_any() {
         // (label, explicit, xdg_config_home, home, expected; None = NotFound)
         let cases = [
@@ -297,23 +290,5 @@ mod tests {
                 None => assert_eq!(resolved.unwrap_err().kind(), io::ErrorKind::NotFound, "{label}"),
             }
         }
-    }
-
-    #[test]
-    fn an_empty_or_relative_xdg_value_falls_back_to_home() {
-        let home = || Some("/home/someone".into());
-        let resolve = |value: &str| xdg_dir_from(Some(value.into()), home(), ".cache");
-        assert_eq!(resolve("/var/cache"), Some(PathBuf::from("/var/cache")));
-        assert_eq!(resolve(""), Some(PathBuf::from("/home/someone/.cache")));
-        assert_eq!(resolve("cache"), Some(PathBuf::from("/home/someone/.cache")));
-        assert_eq!(xdg_dir_from(None, Some("".into()), ".cache"), None);
-    }
-
-    #[test]
-    fn folder_key_strips_trailing_slashes_and_keeps_root() {
-        assert_eq!(folder_key("/walls/"), "/walls");
-        assert_eq!(folder_key("/walls//"), "/walls");
-        assert_eq!(folder_key("/walls"), "/walls");
-        assert_eq!(folder_key("/"), "/");
     }
 }

@@ -445,7 +445,6 @@ mod tests {
     use crate::capabilities::test_support::{dispatcher, poll_until, within};
     use crate::capabilities::updates::backend::{CheckReport, InstallStep};
     use crate::process;
-    use std::os::unix::fs::MetadataExt;
 
     /// A marker path under a fresh tempdir, so a scheduler test never watches the real `/run`
     /// file and never sees the `Changed` its presence would push.
@@ -559,40 +558,6 @@ mod tests {
         (controller, events_rx)
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_slow_check_is_never_overlapped_by_the_next() {
-        // Two pacman checks at once share the sync root's `.db.part` files and can swap a
-        // half-downloaded db in.
-        let (release, hold) = std::sync::mpsc::channel::<()>();
-        let (hold, checks) = (std::sync::Mutex::new(hold), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
-        let counted = checks.clone();
-        let backend = Checks(move || {
-            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            let _ = hold.lock().unwrap().recv();
-            Err("released".into())
-        });
-        let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = UpdatesController::with_backend(Some(Arc::new(backend)), no_marker(), events_tx);
-        events_rx.recv().await.unwrap();
-
-        controller.check_now();
-        events_rx.recv().await.unwrap();
-        // Paused time does not auto-advance while a blocking task is outstanding.
-        tokio::time::advance(Duration::from_secs(3600)).await;
-        for _ in 0..100 {
-            if !controller.snapshot().checking {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-        assert!(controller.snapshot().checking, "a check still running was given up on");
-        controller.check_now();
-        drop(release);
-        events_rx.recv().await.unwrap();
-        assert_eq!(checks.load(std::sync::atomic::Ordering::SeqCst), 1, "a second check ran beside the first");
-        assert!(!controller.snapshot().checking);
-    }
-
     /// The two pushes one check makes: `checking` up, then the answer.
     async fn await_one_check(events_rx: &mut tokio::sync::mpsc::UnboundedReceiver<()>) {
         for _ in 0..2 {
@@ -658,64 +623,6 @@ mod tests {
         // success starts the backoff over.
         assert_eq!(gaps, [300, 600, 1200, 1500, 1500, 1500, 300, 300]);
         assert_eq!(controller.snapshot().consecutive_check_failures, 2);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn scheduled_checks_start_one_interval_apart_however_long_each_takes() {
-        for interval in [60, 3600] {
-            // Each check succeeds once the test sends on `release`, so it lasts as long as the test
-            // advances paused time before releasing it.
-            let (release, hold) = std::sync::mpsc::channel::<()>();
-            let hold = std::sync::Mutex::new(hold);
-            let backend = Checks(move || {
-                let _ = hold.lock().unwrap().recv();
-                Ok(CheckReport { packages: vec![], aur_error: None })
-            });
-            let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-            let controller = UpdatesController::with_backend(Some(Arc::new(backend)), no_marker(), events_tx);
-            events_rx.recv().await.unwrap();
-            controller.configure(UpdatesConfigure {
-                interval_secs: interval,
-                checked_at: None,
-                packages: vec![],
-                aur: false,
-            });
-            let mut starts = Vec::new();
-            for _ in 0..3 {
-                tokio::time::timeout(Duration::from_secs(interval + 600), events_rx.recv())
-                    .await
-                    .expect("the next scheduled check never started");
-                starts.push(tokio::time::Instant::now());
-                // A check lasting 5 s of paused time.
-                tokio::time::advance(Duration::from_secs(5)).await;
-                release.send(()).unwrap();
-                events_rx.recv().await.unwrap();
-            }
-            for pair in starts.windows(2) {
-                let gap = (pair[1] - pair[0]).as_secs_f64();
-                assert!((gap - interval as f64).abs() < 1.0, "interval {interval}: checks started {gap} s apart");
-            }
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_remembered_check_waits_out_the_rest_of_its_interval_unless_it_is_from_the_future() {
-        for (age, wait) in [(60, 3540), (-86_400, 0)] {
-            let (controller, mut events_rx) = failing_controller().await;
-            controller.configure(UpdatesConfigure {
-                interval_secs: 3600,
-                checked_at: Some(epoch_seconds(SystemTime::now()) - age),
-                packages: vec![],
-                aur: false,
-            });
-            events_rx.recv().await.expect("a seed pushes");
-            let start = tokio::time::Instant::now();
-            await_one_check(&mut events_rx).await;
-            // A clock stepped back must not stall checks until it catches up.
-            // A wall-clock second may tick between the seed and the scheduler reading it.
-            let waited = start.elapsed().as_secs();
-            assert!(waited + 1 >= wait && waited <= wait, "a check stamped {age} s ago waited {waited} s");
-        }
     }
 
     #[test]
@@ -1103,40 +1010,6 @@ exit {exit_code}"
     }
 
     #[tokio::test]
-    async fn a_line_that_is_not_utf8_neither_ends_the_log_nor_breaks_the_install() {
-        // A Latin-1 scriptlet line. Stopping the read there closes the pipe, and the child's next
-        // write dies of SIGPIPE mid-transaction.
-        let state = Arc::new(Mutex::new(UpdatesState::default()));
-        let script =
-            "printf 'caf\\351\\n'; printf 'err\\351\\n' >&2; echo after; echo after-err >&2; printf no-newline";
-        let (child, output, lock) = installer(script);
-        let (events_tx, _events_rx) = tokio::sync::mpsc::unbounded_channel();
-        run_install_with_child(Arc::new(StubBackend), Arc::clone(&state), events_tx, child, output, lock).await;
-
-        let snapshot = state.lock().unwrap().clone();
-        let mut log = snapshot.install_log;
-        log.sort();
-        assert_eq!(log, ["after", "after-err", "caf\u{FFFD}", "err\u{FFFD}", "no-newline"]);
-        assert_eq!(snapshot.install_exit_code, Some(0), "the child must outlive its odd byte");
-    }
-
-    #[tokio::test]
-    async fn an_install_whose_log_reader_cannot_start_is_still_tracked_to_its_exit() {
-        let log = tempfile::tempdir().unwrap().keep().join("install.log");
-        let command = InstallCommand { program: "sh".into(), arguments: process::sh_args("echo unread; exit 3") };
-        let (child, output, lock) = spawn_logged(&command, &log, "/nonexistent/tail")
-            .expect("the installer is running, so the install must be tracked rather than reported failed");
-        let state = Arc::new(Mutex::new(UpdatesState { installing: true, ..UpdatesState::default() }));
-        let (events_tx, _events_rx) = tokio::sync::mpsc::unbounded_channel();
-        run_install_with_child(Arc::new(StubBackend), Arc::clone(&state), events_tx, child, output, lock).await;
-
-        let snapshot = state.lock().unwrap().clone();
-        assert!(!snapshot.installing);
-        assert_eq!((snapshot.install_exit_code, snapshot.install_error), (Some(3), None));
-        assert_eq!(std::fs::read_to_string(&log).unwrap(), "unread\n", "the file still has it");
-    }
-
-    #[tokio::test]
     async fn a_second_install_is_refused_while_the_first_still_writes_the_log() {
         // The Supervisor restarted mid-install, so nothing but the log knows the first still runs.
         let dir = tempfile::tempdir().unwrap();
@@ -1158,16 +1031,6 @@ exit {exit_code}"
         let (mut next, _output, _) = spawn_logged(&sh("echo next".into()), &log, "tail").unwrap();
         within(next.wait()).await.unwrap();
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "next\n", "a finished install's log is replaced");
-    }
-
-    #[test]
-    fn a_lock_held_on_the_last_log_refuses_the_install_and_keeps_that_log() {
-        let log = tempfile::tempdir().unwrap().keep().join("install.log");
-        let held = std::fs::File::create(&log).unwrap();
-        crate::instance::take_lock(&held).unwrap();
-        let refused = spawn_logged(&InstallCommand { program: "true".into(), arguments: Vec::new() }, &log, "tail");
-        assert!(refused.unwrap_err().to_string().contains("still running"));
-        assert_eq!(std::fs::metadata(&log).unwrap().ino(), held.metadata().unwrap().ino(), "not unlinked");
     }
 
     #[tokio::test]

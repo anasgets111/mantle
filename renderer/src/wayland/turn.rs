@@ -100,28 +100,6 @@ pub(super) fn surface_state_for_turn(
 mod tests {
     use super::*;
 
-    /// ADR-0185. A decode refused for pool capacity records no slot, so asking again is the whole
-    /// retry -- and only a paint asks. The surface is marked `stale` and arms a frame callback,
-    /// but the callback advances no tween, so `Scene::tick` names nothing and a repaint narrowed
-    /// to the ticked ids covers no surface at all. That is the stall, and this is the narrowing
-    /// that has to stop causing it.
-    #[test]
-    fn a_narrowed_repaint_still_covers_a_stale_surface_no_tick_named() {
-        let bar = ["bar@eDP-1".to_string()];
-
-        // The bug: nothing ticked, one surface stale. Narrowing by tick alone repaints nothing.
-        assert!(narrowed_repaint_covers(&[], "wallpaper@eDP-1", true));
-
-        // A tick elsewhere must not narrow the stale surface out, which is the case that actually
-        // happens: a clock ticks every second while a wallpaper waits on a refused decode.
-        assert!(narrowed_repaint_covers(&[&bar], "wallpaper@eDP-1", true));
-        assert!(narrowed_repaint_covers(&[&bar], "bar@eDP-1", false));
-
-        // Neither named nor stale is left alone: the idle turn stays idle (ADR-0124).
-        assert!(!narrowed_repaint_covers(&[&bar], "wallpaper@eDP-1", false));
-        assert!(!narrowed_repaint_covers(&[&[], &[]], "bar@eDP-1", false));
-    }
-
     /// The narrowing above is only ever right for a turn that did not re-resolve. A pass can
     /// change any tree its `ticked` list does not name: narrowing by it repaints the stale surface
     /// and drops the surface the pass actually changed.

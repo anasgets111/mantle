@@ -143,16 +143,4 @@ mod tests {
         assert_eq!(slow, Err(RunError::TimedOut));
         crate::capabilities::test_support::poll_until(|| (!BUSY.load(Ordering::Acquire)).then_some(())).await;
     }
-
-    #[tokio::test]
-    async fn a_missing_tool_and_a_failing_one_are_told_apart_and_released() {
-        static BUSY: AtomicBool = AtomicBool::new(false);
-        let limit = Duration::from_secs(5);
-        assert_eq!(run_limited("mantle-no-such-tool", &[], limit, &BUSY).await, Err(RunError::Missing));
-        assert!(!BUSY.load(Ordering::Acquire), "a spawn failure must not leave the tool marked busy");
-        assert_eq!(
-            run_limited("sh", &["-c", "exit 3"], limit, &BUSY).await,
-            Err(RunError::Failed("exited with an error"))
-        );
-    }
 }

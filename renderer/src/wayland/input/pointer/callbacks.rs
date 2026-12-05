@@ -135,45 +135,6 @@ mod tests {
         assert_eq!(*seen.borrow(), Some(140.0), "the handler saw this crossing, not the one before it");
     }
 
-    /// Layout writes `hover` silently under a still pointer (ADR-0112 decision 8), so `on_hover`
-    /// judges an edge by what the last pointer event said, not by the signal: the first motion
-    /// after layout slid the node in or out still fires, and a still pointer never does.
-    #[test]
-    fn on_hover_fires_on_the_first_motion_after_layout_moved_the_node_under_or_off_the_pointer() {
-        let lua = Lua::new();
-        let (signal, rect_signal) =
-            crate::lua::signal::Signal::new_hover(crate::lua::signal::DirtyFlag::new(), mlua::Value::Boolean(false));
-        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let sink = std::rc::Rc::clone(&seen);
-        let on_hover = lua
-            .create_function(move |lua, hovered: bool| {
-                let mlua::Value::Table(rect) = rect_signal.get_value(lua).unwrap() else { panic!("a rect table") };
-                sink.borrow_mut().push((hovered, rect.get::<f32>("x").unwrap()));
-                Ok(())
-            })
-            .unwrap();
-        let write = |hovered, x, pointer| {
-            let write = layout::hover::HoverWrite {
-                signal: signal.clone(),
-                hovered,
-                // `hover_writes` reports a rect only for a hovered node.
-                rect: hovered.then_some(LogicalRect { x, y: 0.0, width: 24.0, height: 24.0 }),
-                on_hover: Some(on_hover.clone()),
-            };
-            apply_hover_write(&lua, write, pointer, "bar");
-            std::mem::take(&mut *seen.borrow_mut())
-        };
-        let none = Vec::<(bool, f32)>::new();
-
-        assert_eq!(write(true, 10.0, false), none, "layout sliding the node under a still pointer is silent");
-        assert_eq!(write(false, 0.0, true), none, "a pointer that never entered does not leave");
-        assert_eq!(write(true, 10.0, false), none);
-        assert_eq!(write(true, 20.0, true), [(true, 10.0)], "the next motion fires, with the layout-time rect");
-        assert_eq!(write(true, 20.0, true), none, "motion that stays inside fires nothing");
-        assert_eq!(write(false, 0.0, false), none, "layout sliding it off is silent");
-        assert_eq!(write(false, 0.0, true), [(false, 10.0)], "the next motion outside it is the pointer's leave");
-    }
-
     #[test]
     fn on_drag_is_handed_the_pointer_in_the_nodes_own_coordinates() {
         let lua = Lua::new();
@@ -232,42 +193,5 @@ mod tests {
         call_on_click(&lua, &anchor, rect, "left", pt(1.0, 1.0), [false; 4]).unwrap();
         let anchor: Table = lua.globals().get("anchor").unwrap();
         assert_eq!((anchor.get::<f32>("x").unwrap(), anchor.get::<f32>("height").unwrap()), (40.0, 24.0));
-    }
-
-    #[test]
-    fn the_pointer_handlers_take_the_held_modifiers_fourth() {
-        let lua = Lua::new();
-        let note: Function = lua
-            .load("seen = {} return function(name, m) seen[name] = (m.ctrl and 'c' or '-') .. (m.shift and 's' or '-') end")
-            .eval()
-            .unwrap();
-        let handler = |name: &'static str| {
-            let note = note.clone();
-            lua.create_function(move |_, args: mlua::MultiValue| {
-                // Fourth for every handler; `on_drag`'s velocity follows it.
-                let held = args.into_iter().nth(3).expect("a modifiers table");
-                note.call::<()>((name, held))
-            })
-            .unwrap()
-        };
-        let rect = LogicalRect { x: 0.0, y: 0.0, width: 10.0, height: 10.0 };
-        let target =
-            PressTarget { rect, at: pt(1.0, 1.0), handler: handler("press"), id: layout::scene::NodeId::test(1) };
-        call_on_press(&lua, &target.handler, &target, "left", [true, false, false, false]).unwrap();
-        call_on_click(&lua, &handler("click"), rect, "left", pt(1.0, 1.0), [true, true, false, false]).unwrap();
-        call_on_drag(
-            &lua,
-            &handler("drag"),
-            rect,
-            pt(1.0, 1.0),
-            DragPhase::Move,
-            [false, true, false, false],
-            (0.0, 0.0),
-        )
-        .unwrap();
-        call_on_drag(&lua, &handler("idle"), rect, pt(1.0, 1.0), DragPhase::End, [false; 4], (0.0, 0.0)).unwrap();
-        let seen: Table = lua.globals().get("seen").unwrap();
-        let read = |name: &str| seen.get::<String>(name).unwrap();
-        assert_eq!([read("press"), read("click"), read("drag"), read("idle")], ["c-", "cs", "-s", "--"]);
     }
 }

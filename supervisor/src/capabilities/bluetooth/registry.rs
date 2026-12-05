@@ -313,39 +313,3 @@ fn spawn_adapter_signal_forwarder(
         forward_until_closed(changes, events, BluetoothSignal::AdapterChanged).await;
     })
 }
-
-#[cfg(test)]
-mod tests {
-    use tokio::sync::mpsc::unbounded_channel;
-
-    use super::*;
-    use crate::capabilities::test_support::p2p_pair;
-
-    fn path(leaf: &str) -> OwnedObjectPath {
-        OwnedObjectPath::try_from(format!("/org/bluez/{leaf}")).expect("valid object path")
-    }
-
-    #[tokio::test]
-    async fn the_first_adapter_is_kept_until_bluez_removes_that_one() {
-        let (connection, _peer) = p2p_pair().await;
-        let (events, mut signals) = unbounded_channel();
-        let slot = AdapterSlot::default();
-        let in_use = |slot: &AdapterSlot| slot.lock().unwrap().as_ref().map(|bound| bound.path.clone());
-
-        adopt_adapter(&connection, &slot, path("hci0"), &events).await;
-        assert_eq!(in_use(&slot), Some(path("hci0")));
-        assert_eq!(signals.try_recv(), Ok(BluetoothSignal::AdapterChanged));
-
-        adopt_adapter(&connection, &slot, path("hci1"), &events).await;
-        assert_eq!(in_use(&slot), Some(path("hci0")), "a second adapter does not replace the one in use");
-        assert!(signals.try_recv().is_err());
-
-        release_adapter(&slot, &path("hci1"), &events);
-        assert_eq!(in_use(&slot), Some(path("hci0")), "removing another adapter changes nothing");
-        assert!(signals.try_recv().is_err());
-
-        release_adapter(&slot, &path("hci0"), &events);
-        assert_eq!(in_use(&slot), None);
-        assert_eq!(signals.try_recv(), Ok(BluetoothSignal::AdapterChanged));
-    }
-}

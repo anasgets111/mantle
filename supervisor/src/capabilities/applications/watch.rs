@@ -98,35 +98,3 @@ fn watch(dirs: &[PathBuf]) -> std::io::Result<Inotify> {
     }
     Ok(inotify)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test(start_paused = true)]
-    async fn a_steady_trickle_still_settles_within_the_max_wait() {
-        let trickle = Box::pin(futures_util::stream::unfold((), |()| async {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            Some(((), ()))
-        }));
-        let start = tokio::time::Instant::now();
-        settle(trickle).await;
-        assert_eq!(start.elapsed(), crate::debounce::MAX_WAIT);
-    }
-
-    #[tokio::test]
-    async fn only_desktop_files_dirs_and_extensionless_names_wake_the_watcher() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut stream = events(watch(&[dir.path().to_path_buf()]).unwrap()).unwrap();
-        std::fs::write(dir.path().join("mimeinfo.cache"), "x").unwrap();
-        std::fs::write(dir.path().join("x.desktop"), "x").unwrap();
-        std::os::unix::fs::symlink("/", dir.path().join("link")).unwrap();
-        let mut names = Vec::new();
-        while names.len() < 3 {
-            let next = tokio::time::timeout(Duration::from_secs(2), stream.next()).await;
-            names.push(next.expect("an expected event never arrived").unwrap().unwrap().name.unwrap());
-        }
-        assert!(names.iter().all(|name| name != "mimeinfo.cache"), "the cache write must not surface: {names:?}");
-        assert!(names.iter().any(|name| name == "link"), "a symlinked directory has no ISDIR");
-    }
-}

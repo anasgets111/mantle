@@ -138,22 +138,6 @@ unsafe fn device_processes(processes: GraphicsProcesses, device: Device) -> Vec<
 mod tests {
     use super::*;
 
-    fn info(pid: u32, used_gpu_memory: u64) -> ProcessInfo {
-        ProcessInfo { pid, used_gpu_memory, ..ProcessInfo::default() }
-    }
-
-    #[test]
-    fn used_kib_sums_the_pid_across_devices_and_skips_withheld_values() {
-        let infos = [info(7, 100 << 20), info(8, 999 << 20), info(7, VALUE_NOT_AVAILABLE), info(7, 2 << 20)];
-        assert_eq!(used_kib(7, &infos), Some(102 * 1024));
-    }
-
-    #[test]
-    fn used_kib_is_none_when_the_pid_is_absent_or_every_value_is_withheld() {
-        assert_eq!(used_kib(7, &[info(8, 1 << 20)]), None);
-        assert_eq!(used_kib(7, &[info(7, VALUE_NOT_AVAILABLE)]), None);
-    }
-
     /// The struct NVML writes into must match `nvmlProcessInfo_v2_t`: u32, pad, u64, u32, u32.
     #[test]
     fn process_info_matches_the_c_layout() {

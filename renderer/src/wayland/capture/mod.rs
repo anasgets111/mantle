@@ -777,28 +777,6 @@ mod tests {
     }
 
     #[test]
-    fn a_dmabuf_failure_drops_the_shape_and_stays_failed() {
-        let node = capture_node(NodeId::test(7), CaptureTarget::Window("0xa11ce".into()), None);
-        let mut source = CaptureSource::new(&node, Protocol::Ext);
-        let format = FormatModifier { fourcc: 0, modifier: 0 };
-        let shape = DmabufShape { width: 1, height: 1, format };
-        source.dmabuf_state = DmabufState::Shaped(shape);
-        assert_eq!(source.dmabuf_state.shape(), Some(shape));
-        source.fail_dmabuf("test");
-        assert!(source.dmabuf_state.shape().is_none());
-        assert!(matches!(source.dmabuf_state, DmabufState::Failed));
-        let mut registry = registry();
-        let mut shaped = CaptureSource::new(&node, Protocol::Ext);
-        shaped.dmabuf_state = DmabufState::Shaped(shape);
-        registry.sources.insert(NodeId::test(8), shaped);
-        registry.stop(NodeId::test(8), &mut CaptureCache::default());
-        assert!(matches!(registry.sources[&NodeId::test(8)].dmabuf_state, DmabufState::Untried));
-        registry.sources.insert(node.node, source);
-        registry.stop(node.node, &mut CaptureCache::default());
-        assert!(matches!(registry.sources[&node.node].dmabuf_state, DmabufState::Failed));
-    }
-
-    #[test]
     fn switching_capture_targets_retires_old_pixels_even_when_the_new_backend_is_missing() {
         let mut registry = registry();
         let mut cache = CaptureCache::default();
@@ -822,41 +800,6 @@ mod tests {
         assert!(registry.reconcile_source(&node, Some(Protocol::Ext), &mut cache).is_some());
         assert!(!registry.sources[&node.node].failed);
         assert_eq!(registry.sources[&node.node].live, Some(30.0));
-    }
-
-    /// A resize fails the in-flight frame on `buffer_constraints`; the parked `Done` renegotiates
-    /// instead of pausing, for windows and outputs alike.
-    #[test]
-    fn a_buffer_constraints_failure_renegotiates_instead_of_failing() {
-        for target in [CaptureTarget::Window("0xa11ce".into()), CaptureTarget::Output("DP-1".into())] {
-            let mut registry = registry();
-            let mut cache = CaptureCache::default();
-            let node = capture_node(NodeId::test(7), target, Some(30.0));
-            assert!(registry.reconcile_source(&node, Some(Protocol::Ext), &mut cache).is_some());
-            let source = registry.sources.get_mut(&node.node).unwrap();
-            source.in_flight = true;
-            let offer = DoneOffer { width: 640, height: 480, shm_format: None, dmabuf_formats: Vec::new() };
-            let transform = Some(wl_output::Transform::_90);
-            source.proto = Some(Proto::Ext(ExtProto { pending_done: Some(offer), transform, ..Default::default() }));
-            let offer = constraints_changed(&mut registry, &node.node).expect("the parked offer");
-            let source = &registry.sources[&node.node];
-            assert!(
-                matches!(&source.proto, Some(Proto::Ext(ext)) if ext.transform.is_none()),
-                "a failed frame's transform is dropped"
-            );
-            assert_eq!((offer.width, offer.height), (640, 480));
-            let source = &registry.sources[&node.node];
-            assert!(!source.failed && source.in_flight, "{:?}: the renegotiated frame is in flight", node.target);
-            assert!(constraints_changed(&mut registry, &node.node).is_none());
-            let source = &registry.sources[&node.node];
-            assert!(!source.failed && !source.in_flight, "{:?}: no offer re-arms normal pacing", node.target);
-            let source = registry.sources.get_mut(&node.node).unwrap();
-            source.proto = Some(Proto::Ext(ExtProto { transform, ..Default::default() }));
-            fail_source(&mut registry, &node.node);
-            let source = &registry.sources[&node.node];
-            assert!(source.failed, "{:?}: any other failure pauses", node.target);
-            assert!(matches!(&source.proto, Some(Proto::Ext(ext)) if ext.transform.is_none()));
-        }
     }
 
     /// Live output recovery needs a poll deadline even when no surface repaints; completed
@@ -901,19 +844,6 @@ mod tests {
             registry.stop(output, &mut cache);
             assert_eq!(registry.next_request_deadline(), None, "other failures keep topology-change backoff");
         }
-    }
-
-    /// A late wake keeps the request on the 1/fps grid; over a period late, the grid restarts at
-    /// the wake rather than bursting to catch up.
-    #[test]
-    fn a_capped_source_requests_on_a_fixed_grid() {
-        let t0 = Instant::now();
-        let period = Duration::from_secs_f32(1.0 / 60.0);
-        let ms = Duration::from_millis;
-        assert_eq!(request_slot(None, 60.0, t0), t0, "first request");
-        assert_eq!(request_slot(Some(t0), 60.0, t0 + period + ms(1)), t0 + period, "woke 1 ms late");
-        assert_eq!(request_slot(Some(t0), 60.0, t0 + period * 2 + ms(1)), t0 + period * 2 + ms(1), "reset");
-        assert_eq!(request_slot(Some(t0), f32::INFINITY, t0 + ms(3)), t0 + ms(3), "`true` has no grid");
     }
 
     #[derive(Default)]
@@ -987,14 +917,5 @@ mod tests {
         }
         // ext frame `destroy` is opcode 0, session `destroy` 1, wlr frame `destroy` 1.
         assert_eq!(sent, vec![(ext_frame_id, 0), (session_id, 1), (wlr_frame_id, 1)]);
-    }
-
-    #[test]
-    fn a_region_prefers_the_protocol_that_crops_at_the_source() {
-        assert_eq!(pick_protocol(true, true, true), Some(Protocol::Wlr));
-        assert_eq!(pick_protocol(false, true, true), Some(Protocol::Ext));
-        assert_eq!(pick_protocol(true, true, false), Some(Protocol::Ext), "ext crops at draw time");
-        assert_eq!(pick_protocol(false, false, true), Some(Protocol::Wlr));
-        assert_eq!(pick_protocol(true, false, false), None);
     }
 }

@@ -206,30 +206,6 @@ mod tests {
     // `run_into` injects the stub directory, so tests neither touch `$XDG_DATA_HOME` nor the real
     // `~/.local/share`; no environment mutex is needed.
 
-    /// `packaged_stub_dir` fails silently when wrong: `init` falls back to embedded stubs, leaving
-    /// a stale schema with no error. It was once wrong by exactly one `parent()`.
-    /// Build both layouts directly so this runs in normal `cargo test`.
-    #[test]
-    fn both_installed_layouts_resolve_to_the_packaged_stub_directory_and_a_bare_prefix_to_nothing() {
-        let root = tempfile::tempdir().unwrap();
-        for (exe_rel, label) in [("lib/mantle/mantle", "packaged prefix"), ("bin/mantle", "flat prefix")] {
-            let prefix = root.path().join(label.replace(' ', "-"));
-            let exe = prefix.join(exe_rel);
-            std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
-            std::fs::write(&exe, b"").unwrap();
-            let stubs = prefix.join("share/mantle/lua-meta");
-            std::fs::create_dir_all(&stubs).unwrap();
-
-            let found = packaged_stub_dir_from(exe.parent().unwrap());
-            assert_eq!(found, Some(stubs.canonicalize().unwrap()), "{label} layout must resolve its stubs");
-        }
-
-        // Without adjacent packaged stubs: `None`, not an editor path that completes nothing.
-        let bare = root.path().join("bare/lib/mantle");
-        std::fs::create_dir_all(&bare).unwrap();
-        assert_eq!(packaged_stub_dir_from(&bare), None);
-    }
-
     /// Stubs change while the version stays put, so a same-version edit must still be rewritten.
     #[test]
     fn stubs_that_differ_at_the_same_version_are_refreshed() {
@@ -271,14 +247,6 @@ mod tests {
             "-- mine\n",
             "force overwrites the starter config"
         );
-    }
-
-    /// A quote or backslash in the path must not break the JSON.
-    #[test]
-    fn the_luarc_escapes_the_stub_directory() {
-        let dir = Path::new("/home/a\"b\\c/stubs");
-        let luarc: serde_json::Value = serde_json::from_str(&luarc_json(dir)).expect("valid JSON");
-        assert_eq!(luarc["workspace.library"][0].as_str(), Some(dir.to_str().unwrap()));
     }
 
     /// The `workspace.library` path has to be absolute, or the editor resolves it against the

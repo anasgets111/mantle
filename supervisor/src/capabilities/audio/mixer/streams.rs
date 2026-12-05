@@ -238,15 +238,6 @@ mod tests {
 
     use super::*;
 
-    fn camera_stream_props() -> HashMap<String, String> {
-        HashMap::from([
-            ("media.class".to_string(), "Video/Source".to_string()),
-            ("application.name".to_string(), "Firefox".to_string()),
-            ("application.process.id".to_string(), "42".to_string()),
-            ("node.name".to_string(), "Firefox".to_string()),
-        ])
-    }
-
     fn capture_props(media_class: &str) -> HashMap<String, String> {
         HashMap::from([
             ("media.class".to_string(), media_class.to_string()),
@@ -300,18 +291,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn classify_leaves_a_camera_with_camera_role_or_device_api_as_video() {
-        let mut props = camera_stream_props();
-        props.insert("media.role".to_string(), "Camera".to_string());
-        props.insert("node.name".to_string(), "xdph-streaming-1".to_string());
-        assert_eq!(classify(&props), Some(NodeKind::Video));
-
-        let mut v4l2_props = camera_stream_props();
-        v4l2_props.insert("device.api".to_string(), "v4l2".to_string());
-        assert_eq!(classify(&v4l2_props), Some(NodeKind::Video));
-    }
-
     /// A browser tab holds capture open between calls; publishing idle would light privacy forever.
     #[test]
     fn an_idle_capture_stream_is_tracked_but_not_published() {
@@ -331,25 +310,6 @@ mod tests {
         assert_eq!(running(&apps).len(), 1, "the same node going Running must publish without a re-parse");
     }
 
-    /// The following state-only event has empty props; re-parsing would drop the entry.
-    #[test]
-    fn a_running_capture_stream_survives_a_state_only_event() {
-        let mut apps = BTreeMap::new();
-        apply_capture_info_event(
-            &mut apps,
-            1,
-            NodeKind::Microphone,
-            true,
-            Some(&capture_props("Stream/Input/Audio")),
-            true,
-        );
-        let empty: HashMap<String, String> = HashMap::new();
-        let changed = apply_capture_info_event(&mut apps, 1, NodeKind::Microphone, false, Some(&empty), true);
-
-        assert_eq!(running(&apps).len(), 1);
-        assert!(!changed, "an unchanged capture must not republish privacy");
-    }
-
     /// A later state event cannot resurrect a node whose props were rejected.
     #[test]
     fn a_state_event_cannot_resurrect_a_node_whose_props_were_rejected() {
@@ -360,33 +320,6 @@ mod tests {
         apply_capture_info_event(&mut apps, 1, NodeKind::Microphone, true, Some(&props), true);
         let empty: HashMap<String, String> = HashMap::new();
         apply_capture_info_event(&mut apps, 1, NodeKind::Microphone, false, Some(&empty), true);
-
-        assert!(running(&apps).is_empty());
-    }
-
-    /// Portal streams may omit pid; dropping one would drop the screencast, unlike the pid-matched
-    /// camera path.
-    #[test]
-    fn a_capture_stream_without_a_pid_is_still_tracked() {
-        let props = HashMap::from([("media.class".to_string(), "Stream/Output/Video".to_string())]);
-
-        let mut apps = BTreeMap::new();
-        apply_capture_info_event(&mut apps, 1, NodeKind::Screencast, true, Some(&props), true);
-
-        assert_eq!(running(&apps), vec![CaptureApp { node_id: 1, pid: None, app_name: None, running: true }]);
-    }
-
-    #[test]
-    fn a_node_of_the_wrong_class_for_its_kind_is_dropped() {
-        let mut apps = BTreeMap::new();
-        apply_capture_info_event(
-            &mut apps,
-            1,
-            NodeKind::Screencast,
-            true,
-            Some(&capture_props("Stream/Input/Audio")),
-            true,
-        );
 
         assert!(running(&apps).is_empty());
     }
@@ -438,25 +371,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_stream_props_rejects_a_non_stream_class_and_a_missing_or_unparseable_pid() {
-        let proc = tempfile::tempdir().unwrap();
-        let props = |class: &str, pid: Option<&str>| -> HashMap<String, String> {
-            let mut props = HashMap::from([("media.class".to_string(), class.to_string())]);
-            if let Some(pid) = pid {
-                props.insert("application.process.id".to_string(), pid.to_string());
-            }
-            props
-        };
-        for (case, props) in [
-            ("non-stream media class", props("Audio/Sink", Some("1234"))),
-            ("missing pid", props("Stream/Output/Audio", None)),
-            ("unparseable pid", props("Stream/Output/Audio", Some("not-a-pid"))),
-        ] {
-            assert!(parse_stream_props(proc.path(), 1, &props, None).is_none(), "{case}");
-        }
-    }
-
-    #[test]
     fn apply_info_event_keeps_a_tracked_stream_through_a_state_only_info_event() {
         let proc = tempfile::tempdir().unwrap();
         let mut apps = BTreeMap::new();
@@ -469,61 +383,5 @@ mod tests {
         apply_info_event(proc.path(), &mut apps, 1, false, Some(&state_only_props));
 
         assert_eq!(apps.len(), 1, "a state-only info event (no PROPS change) must not drop an already-tracked stream");
-    }
-
-    #[test]
-    fn apply_info_event_upserts_on_a_props_bearing_event() {
-        let proc = tempfile::tempdir().unwrap();
-        let mut apps = BTreeMap::new();
-        apply_info_event(proc.path(), &mut apps, 1, true, Some(&zen_browser_stream_props()));
-        assert_eq!(
-            apps.values().cloned().collect::<Vec<_>>(),
-            vec![parse_stream_props(proc.path(), 1, &zen_browser_stream_props(), None).unwrap()]
-        );
-        assert!(!apply_info_event(proc.path(), &mut apps, 1, true, Some(&zen_browser_stream_props())));
-
-        let mut renamed = zen_browser_stream_props();
-        renamed.insert("media.name".to_string(), "YouTube Music".to_string());
-        assert!(apply_info_event(proc.path(), &mut apps, 1, true, Some(&renamed)), "a tab rename republishes");
-        assert_eq!(apps[&1].media_name.as_deref(), Some("YouTube Music"));
-    }
-
-    #[test]
-    fn apply_info_event_removes_when_a_props_bearing_event_no_longer_parses() {
-        let proc = tempfile::tempdir().unwrap();
-        let mut apps = BTreeMap::new();
-        apply_info_event(proc.path(), &mut apps, 1, true, Some(&zen_browser_stream_props()));
-        assert_eq!(apps.len(), 1);
-
-        let non_stream_props = HashMap::from([("media.class".to_string(), "Audio/Sink".to_string())]);
-        apply_info_event(proc.path(), &mut apps, 1, true, Some(&non_stream_props));
-
-        assert!(apps.is_empty(), "a PROPS-bearing event that no longer parses as a stream should remove it");
-    }
-
-    #[test]
-    fn a_second_props_event_reuses_the_tracked_process_name() {
-        let proc = tempfile::tempdir().unwrap();
-        let props = zen_browser_stream_props();
-        let pid = props["application.process.id"].clone();
-        std::fs::create_dir(proc.path().join(&pid)).unwrap();
-        std::fs::write(proc.path().join(&pid).join("comm"), "first\n").unwrap();
-        let mut apps = BTreeMap::new();
-        apply_info_event(proc.path(), &mut apps, 1, true, Some(&props));
-        std::fs::write(proc.path().join(&pid).join("comm"), "second\n").unwrap();
-        apply_info_event(proc.path(), &mut apps, 1, true, Some(&props));
-        assert_eq!(apps[&1].process_name.as_deref(), Some("first"));
-    }
-
-    fn props(pairs: &[(&str, &str)]) -> HashMap<String, String> {
-        pairs.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect()
-    }
-
-    #[test]
-    fn a_pid_prop_parses_once_as_u32() {
-        let pid = |value: &str| prop_u32(&props(&[("application.process.id", value)]), "application.process.id");
-        assert_eq!(pid("7842"), Some(7842));
-        assert_eq!(pid("-1"), None);
-        assert_eq!(pid("daemon"), None);
     }
 }

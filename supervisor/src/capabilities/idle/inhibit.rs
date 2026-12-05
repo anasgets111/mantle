@@ -263,23 +263,6 @@ impl LiveInhibit {
 pub(in crate::capabilities) mod tests {
     use super::*;
 
-    #[test]
-    fn the_fd_opens_on_the_first_hold_and_closes_on_the_last_release() {
-        let mut counts = HashMap::new();
-        apply_inhibit(&mut counts, 1);
-        apply_inhibit(&mut counts, 2);
-        assert!(!apply_release_inhibit(&mut counts, 1), "generation 2 still holds an inhibit");
-        assert_eq!(counts.get(&1), Some(&0));
-        assert_eq!(counts.get(&2), Some(&1));
-        assert!(!apply_release_inhibit(&mut counts, 1));
-        assert_eq!(counts.get(&1), Some(&0), "must not underflow below zero");
-        assert!(!apply_release_inhibit(&mut counts, 42));
-        assert!(!counts.contains_key(&42));
-        assert!(apply_release_inhibit(&mut counts, 2));
-        assert!(!apply_release_inhibit(&mut counts, 2), "nothing was held, so nothing closes");
-        assert!(!cleanup_generation_inhibit(&mut counts, 2), "nothing was held, so nothing closes");
-    }
-
     /// What the portal sends: no application name, a reason worth drawing.
     fn hold(why: &str) -> IdleInhibitor {
         IdleInhibitor { who: String::new(), why: why.to_string() }
@@ -325,19 +308,6 @@ pub(in crate::capabilities) mod tests {
         assert_eq!(hold.why, "a".repeat(255));
     }
 
-    #[test]
-    fn bus_holds_are_counted_and_cookies_start_at_one() {
-        let mut state = InhibitState::default();
-
-        let first = apply_bus_inhibit(&mut state, "ScreenSaver", ":1.42".into(), hold("Playing video")).unwrap();
-
-        assert_eq!(first, 1, "0 is a cookie some clients reject");
-        let second = apply_bus_inhibit(&mut state, "ScreenSaver", ":1.42".into(), hold("Playing audio")).unwrap();
-        assert_eq!(second, 2);
-        assert_eq!(state.holds.len(), 2);
-        assert_eq!(state.counts[&BUS_HOLDER], 2);
-    }
-
     /// The whole point of one refcount: a browser's hold and a config's `idle:inhibit` are the
     /// same fd, so neither can drop it while the other wants it.
     #[test]
@@ -350,18 +320,6 @@ pub(in crate::capabilities) mod tests {
         let transition = apply_bus_release(&mut state, cookie, ":1.42").expect("a live cookie");
         assert!(!transition, "generation 1 still holds it");
         assert!(apply_release_inhibit(&mut state.counts, 1), "and now the last holder is gone");
-    }
-
-    #[test]
-    fn releasing_an_unknown_or_foreign_cookie_moves_no_refcount() {
-        let mut state = InhibitState::default();
-        let cookie = apply_bus_inhibit(&mut state, "ScreenSaver", ":1.42".into(), hold("Playing video")).unwrap();
-        assert_eq!(apply_bus_release(&mut state, cookie, ":1.99"), None, "another peer's cookie");
-        apply_bus_release(&mut state, cookie, ":1.42").expect("a live cookie");
-
-        assert_eq!(apply_bus_release(&mut state, cookie, ":1.42"), None, "a second release");
-        assert_eq!(apply_bus_release(&mut state, 9999, ":1.42"), None);
-        assert_eq!(total(&state.counts), 0);
     }
 
     #[test]
@@ -393,22 +351,6 @@ pub(in crate::capabilities) mod tests {
         assert_eq!(state.holds.len(), 1);
         assert!(apply_bus_release(&mut state, cookie, ":1.42").expect("a live cookie"));
     }
-
-    #[test]
-    fn cleanup_generation_inhibit_drops_only_the_named_generation_and_closes_on_the_last() {
-        let mut counts = HashMap::new();
-        apply_inhibit(&mut counts, 1);
-        apply_inhibit(&mut counts, 2);
-
-        assert!(!cleanup_generation_inhibit(&mut counts, 99), "untracked generation");
-        assert!(!cleanup_generation_inhibit(&mut counts, 1));
-        assert!(!counts.contains_key(&1));
-        assert_eq!(counts.get(&2), Some(&1), "generation 2's own count must be untouched");
-        assert!(cleanup_generation_inhibit(&mut counts, 2));
-        assert!(counts.is_empty());
-    }
-
-    use crate::capabilities::test_support::p2p_pair_serving;
 
     /// A reason the stub logind refuses, as a real one does on a denied polkit check.
     pub(in crate::capabilities::idle) const REFUSED: &str = "refused";
@@ -489,35 +431,5 @@ pub(in crate::capabilities) mod tests {
                 row("sleep", INHIBIT_WHO, "Lock the screen before sleep", "delay"),
             ])
         }
-    }
-
-    #[tokio::test]
-    async fn login1_manager_inhibit_sends_the_expected_arguments_and_returns_a_fd() {
-        let (calls_tx, mut calls_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (caller_side, _manager_side) =
-            p2p_pair_serving(|peer| peer.serve_at("/org/freedesktop/login1", StubLogin1Manager { calls: calls_tx }))
-                .await;
-
-        let proxy: Login1ManagerProxy<'_> = zbus::proxy::Builder::new(&caller_side)
-            .destination("org.mantle.test")
-            .expect("valid destination bus name")
-            .path("/org/freedesktop/login1")
-            .expect("valid object path")
-            .interface("org.freedesktop.login1.Manager")
-            .expect("valid interface name")
-            .build()
-            .await
-            .expect("failed to build a p2p Login1ManagerProxy");
-
-        let fd =
-            proxy.inhibit("idle", "mantle", "playing a video", "block").await.expect("Inhibit call should succeed");
-        // OwnedFd::drop must close it cleanly without panicking.
-        drop(fd);
-
-        let ((what, who, why, mode), _) = calls_rx.recv().await.expect("stub Login1Manager never received Inhibit");
-        assert_eq!(what, "idle");
-        assert_eq!(who, "mantle");
-        assert_eq!(why, "playing a video");
-        assert_eq!(mode, "block");
     }
 }

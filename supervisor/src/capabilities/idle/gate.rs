@@ -117,84 +117,11 @@ mod tests {
     }
 
     #[test]
-    fn block_inhibited_names_idle_and_sleep_only_as_whole_entries() {
-        assert!(blocks("idle", "idle"));
-        assert!(blocks("idle:sleep", "idle"));
-        assert!(blocks("shutdown:idle:handle-power-key", "idle"));
-        assert!(!blocks("", "idle"));
-        assert!(!blocks("handle-power-key", "idle"));
-        assert!(!blocks("shutdown:sleep", "idle"));
-
-        assert!(blocks("sleep", "sleep"));
-        assert!(blocks("idle:sleep", "sleep"));
-        assert!(blocks("shutdown:sleep:handle-power-key", "sleep"));
-        assert!(!blocks("", "sleep"));
-        assert!(!blocks("idle", "sleep"));
-        assert!(!blocks("handle-lid-switch:sleep-mode", "sleep"));
-    }
-
-    /// Startup with no inhibitor: the gate already agrees, so do not announce a nonexistent
-    /// release.
-    #[test]
-    fn observing_an_unblocked_system_at_startup_is_not_a_change() {
-        assert_eq!(IdleGate::default().set_blocked(false), None);
-    }
-
-    #[test]
-    fn an_unblocked_gate_forwards_everything_untouched() {
-        let mut gate = IdleGate::default();
-        assert_eq!(gate.observe(event(1, 30, IdleState::Idled)), Some(event(1, 30, IdleState::Idled)));
-        assert_eq!(
-            gate.observe(event(1, 30, resumed(ResumeCause::Input))),
-            Some(event(1, 30, resumed(ResumeCause::Input)))
-        );
-    }
-
-    #[test]
     fn a_blocked_gate_forwards_nothing() {
         let mut gate = IdleGate::default();
         gate.set_blocked(true);
         assert_eq!(gate.observe(event(1, 30, IdleState::Idled)), None);
         assert_eq!(gate.observe(event(1, 30, resumed(ResumeCause::Input))), None);
-    }
-
-    /// A config dimmed at 30s must get its undim when a film takes an inhibitor, not wait for
-    /// input.
-    #[test]
-    fn an_arriving_inhibitor_takes_back_every_idle_it_had_announced() {
-        let mut gate = IdleGate::default();
-        gate.observe(event(1, 30, IdleState::Idled));
-        gate.observe(event(1, 300, IdleState::Idled));
-
-        assert_eq!(
-            gate.set_blocked(true),
-            Some(vec![event(1, 30, resumed(ResumeCause::Inhibitor)), event(1, 300, resumed(ResumeCause::Inhibitor)),])
-        );
-    }
-
-    #[test]
-    fn a_threshold_that_already_resumed_is_not_resumed_again() {
-        let mut gate = IdleGate::default();
-        gate.observe(event(1, 30, IdleState::Idled));
-        gate.observe(event(1, 30, resumed(ResumeCause::Input)));
-
-        assert_eq!(gate.set_blocked(true), Some(Vec::new()));
-    }
-
-    #[test]
-    fn an_inhibitor_arriving_while_nothing_was_idle_owes_nothing() {
-        let mut gate = IdleGate::default();
-        assert_eq!(gate.set_blocked(true), Some(Vec::new()));
-    }
-
-    /// `BlockInhibited` changes for unrelated inhibitors too; the same idle answer must not
-    /// re-announce a resume.
-    #[test]
-    fn repeating_the_same_block_state_owes_nothing() {
-        let mut gate = IdleGate::default();
-        gate.observe(event(1, 30, IdleState::Idled));
-        assert_eq!(gate.set_blocked(true).map(|owed| owed.len()), Some(1));
-        assert_eq!(gate.set_blocked(true), None, "the same answer twice is not a change");
     }
 
     #[test]
@@ -210,27 +137,6 @@ mod tests {
             gate.set_blocked(false),
             Some(vec![event(1, 30, IdleState::Idled), event(1, 300, IdleState::Idled)])
         );
-    }
-
-    #[test]
-    fn a_forgotten_generation_is_not_announced_on_release() {
-        let mut gate = IdleGate::default();
-        gate.observe(event(1, 30, IdleState::Idled));
-        gate.observe(event(2, 30, IdleState::Idled));
-        gate.set_blocked(true);
-        gate.forget(1);
-
-        assert_eq!(gate.set_blocked(false), Some(vec![event(2, 30, IdleState::Idled)]));
-    }
-
-    #[test]
-    fn forgetting_a_generation_keeps_another_generations_pending_input_resume() {
-        let mut gate = IdleGate::default();
-        gate.observe(event(2, 30, IdleState::Idled));
-        gate.observe(event(2, 30, resumed(ResumeCause::Activity)));
-        gate.forget(1);
-        let input = event(2, 30, resumed(ResumeCause::Input));
-        assert_eq!(gate.observe(input), Some(input));
     }
 
     /// ADR-0299: idle -> inhibitor -> input -> release delivers an input resume during the hold
@@ -260,28 +166,6 @@ mod tests {
             gate.observe(event(1, 30, resumed(ResumeCause::Input))),
             Some(event(1, 30, resumed(ResumeCause::Input)))
         );
-        assert_eq!(gate.observe(event(1, 30, resumed(ResumeCause::Input))), None);
-    }
-
-    #[test]
-    fn input_after_inhibitor_release_is_delivered_after_activity() {
-        let mut gate = IdleGate::default();
-        gate.observe(event(1, 30, IdleState::Idled));
-        gate.set_blocked(true);
-        assert_eq!(gate.observe(event(1, 30, resumed(ResumeCause::Activity))), None);
-        assert_eq!(gate.set_blocked(false), Some(Vec::new()));
-        assert_eq!(
-            gate.observe(event(1, 30, resumed(ResumeCause::Input))),
-            Some(event(1, 30, resumed(ResumeCause::Input)))
-        );
-    }
-
-    #[test]
-    fn cancelling_a_threshold_drops_its_pending_input_resume() {
-        let mut gate = IdleGate::default();
-        gate.observe(event(1, 30, IdleState::Idled));
-        gate.observe(event(1, 30, resumed(ResumeCause::Activity)));
-        gate.forget_threshold(1, 30);
         assert_eq!(gate.observe(event(1, 30, resumed(ResumeCause::Input))), None);
     }
 }

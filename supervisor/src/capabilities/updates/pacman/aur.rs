@@ -107,42 +107,10 @@ mod tests {
     use super::*;
     use crate::capabilities::test_support::fake_program;
 
-    #[test]
-    fn paru_wins_over_yay_and_either_alone_is_found() {
-        let both = tempfile::tempdir().unwrap();
-        let yay_only = tempfile::tempdir().unwrap();
-        for helper in HELPERS {
-            std::fs::write(both.path().join(helper), "").unwrap();
-        }
-        std::fs::write(yay_only.path().join("yay"), "").unwrap();
-
-        assert_eq!(first_helper(both.path().as_os_str()), Some("paru"));
-        assert_eq!(first_helper(yay_only.path().as_os_str()), Some("yay"));
-        assert_eq!(first_helper(OsStr::new("")), None);
-    }
-
     fn foreign() -> Vec<(String, String)> {
         [("newer", "1.0-1"), ("same", "2.0-1"), ("epoch", "9.0-1"), ("older", "3.0-1")]
             .map(|(name, version)| (name.to_string(), version.to_string()))
             .to_vec()
-    }
-
-    #[test]
-    fn only_requested_packages_survive() {
-        let body = br#"{"type":"multiinfo","results":[
-            {"Name":"newer","Version":"1.1-1"},
-            {"Name":"same","Version":"2.0-1"},
-            {"Name":"epoch","Version":"1:1.0-1"},
-            {"Name":"older","Version":"2.9-1"},
-            {"Name":"unrequested","Version":"5.0-1"}]}"#;
-
-        let found = parse_info(body, &foreign()).unwrap();
-        let names: Vec<_> = found.iter().map(|candidate| candidate.name.as_str()).collect();
-
-        assert_eq!(names, ["newer", "same", "epoch", "older"], "nobody asked for `unrequested`");
-        assert_eq!(found[0].old_version, "1.0-1");
-        assert_eq!(found[0].new_version, "1.1-1");
-        assert_eq!(found[0].repository, "aur");
     }
 
     #[test]

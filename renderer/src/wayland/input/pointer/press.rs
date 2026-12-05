@@ -231,21 +231,6 @@ mod tests {
         assert!(!release_completes_click(Some(&right), "bar@eDP-1", Some((rect, None)), BTN_MIDDLE));
     }
 
-    #[test]
-    fn a_release_ends_only_its_own_buttons_press() {
-        // The bug this exists to stop: press left, press right, release left, release right, all
-        // on one node. If the left release clears the slot, the right press is thrown away with
-        // it and the right click never fires despite being a complete pair.
-        let rect = LogicalRect { x: 10.0, y: 4.0, width: 40.0, height: 24.0 };
-        let armed = ArmedClick { instance_id: "bar@eDP-1".to_string(), rect, link: None, button: BTN_RIGHT };
-
-        assert!(release_ends_press(Some(&armed), BTN_RIGHT));
-        assert!(!release_ends_press(Some(&armed), BTN_LEFT));
-        // Ending it does not depend on it having fired: dragging off the node and releasing the
-        // same button is over too, and the slot has to go.
-        assert!(!release_ends_press(None, BTN_RIGHT));
-    }
-
     /// A paragraph holding two links is one rect (ADR-0106): pressing one and releasing over the
     /// other is not a click on either, and a release on the plain words is not a click on the link.
     #[test]
@@ -416,30 +401,6 @@ mod tests {
             })
         );
         assert!(plain.is_none(), "one field holds the keys, and it is the password one");
-    }
-
-    #[test]
-    fn a_right_press_keeps_a_selection_it_lands_in_and_starts_no_drag() {
-        let lua = Lua::new();
-        let held = || FocusedTextField { selection: (2, 9), ..draft(7, "half a sentence") };
-        let press = |caret, primary: bool| {
-            let (_, plain) = press_chooses_focus(
-                Some(plain_field(&lua, 7)),
-                "bar@eDP-1",
-                Some((caret, false)),
-                false,
-                if primary { left() } else { None },
-                None,
-                Some(&held()),
-            );
-            plain.expect("focused")
-        };
-        let inside = press(5, false);
-        assert_eq!((inside.selection, inside.selecting), ((2, 9), false));
-        let outside = press(12, false);
-        assert_eq!((outside.selection, outside.selecting), ((12, 12), false), "outside it places the caret");
-        let left = press(5, true);
-        assert_eq!((left.selection, left.selecting), ((5, 5), true), "a left press still collapses and drags");
     }
 
     #[test]

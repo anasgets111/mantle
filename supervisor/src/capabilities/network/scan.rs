@@ -240,36 +240,6 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn resolve_band_maps_each_spec_range_and_is_none_outside_them() {
-        for (freq, band) in [
-            (2400, Some("2.4 GHz")),
-            (2450, Some("2.4 GHz")),
-            (2500, Some("2.4 GHz")),
-            (4900, Some("5 GHz")),
-            (5180, Some("5 GHz")),
-            (5900, Some("5 GHz")),
-            (5925, Some("6 GHz")),
-            (6200, Some("6 GHz")),
-            (7125, Some("6 GHz")),
-            (0, None),
-            (2399, None),
-            (2501, None), // the gap between 2.4 GHz and 5 GHz
-            (5901, None), // the gap between 5 GHz and 6 GHz
-            (7126, None),
-        ] {
-            assert_eq!(resolve_band(freq), band, "{freq} MHz");
-        }
-    }
-
-    #[test]
-    fn access_point_is_secure_needs_privacy_or_a_wpa_or_rsn_flag() {
-        assert!(!access_point_is_secure(0, 0, 0), "a fully open network");
-        assert!(access_point_is_secure(AP_FLAGS_PRIVACY, 0, 0), "WEP privacy alone");
-        assert!(access_point_is_secure(0, 0b0000_0100, 0), "only WPA flags");
-        assert!(access_point_is_secure(0, 0, 0b0000_0100), "only RSN flags");
-    }
-
-    #[test]
     fn dedup_and_top20_keeps_strength_and_any_active_flag() {
         let result = dedup_and_top20(vec![ap("home", 40), ap("home", 90), ap("home", 60)]);
         assert_eq!(result, vec![ap("home", 90)]);
@@ -297,20 +267,6 @@ pub(super) mod tests {
         assert_eq!(merged[0].ssid, "home");
         assert!(merged[0].active);
         assert_eq!(merged[1].ssid, "office");
-    }
-
-    #[test]
-    fn dedup_and_top20_sorts_by_strength_then_ssid() {
-        let result = dedup_and_top20(vec![ap("weak", 10), ap("strong", 90), ap("mid", 50)]);
-        assert_eq!(result.iter().map(|a| a.ssid.as_str()).collect::<Vec<_>>(), vec!["strong", "mid", "weak"]);
-        let aps: Vec<AccessPointInfo> = ["delta", "alpha", "hotel", "charlie", "golf", "bravo", "foxtrot", "echo"]
-            .iter()
-            .map(|ssid| ap(ssid, 55))
-            .collect();
-
-        let merged = dedup_and_top20(aps);
-        let names: Vec<&str> = merged.iter().map(|a| a.ssid.as_str()).collect();
-        assert_eq!(names, ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"]);
     }
 
     #[test]

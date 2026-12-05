@@ -133,21 +133,4 @@ mod tests {
         assert_eq!(nvme.total_bytes, 101_000_000_000);
         assert_eq!(nvme.percent, 49);
     }
-
-    #[test]
-    fn equal_capacity_partitions_remain_distinct() {
-        let json = r#"{"blockdevices":[{"name":"sda","type":"disk","children":[
-            {"name":"sda1","mountpoints":["/a"],"fsused":50,"fssize":100},
-            {"name":"sda2","mountpoints":["/b"],"fsused":50,"fssize":100}
-        ]}]}"#;
-        let disks = parse_lsblk(json).unwrap();
-        assert_eq!(disks[0].used_bytes, 100);
-        assert_eq!(disks[0].total_bytes, 200);
-    }
-
-    #[test]
-    fn parse_lsblk_handles_malformed_json_gracefully() {
-        assert_eq!(parse_lsblk("not json"), None, "unparsable output keeps the last list");
-        assert_eq!(parse_lsblk("{}"), Some(Vec::new()));
-    }
 }

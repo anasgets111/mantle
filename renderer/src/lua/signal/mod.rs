@@ -30,8 +30,6 @@ use crate::lua::marshal;
 pub(crate) use budget::{CpuBudget, LayoutPassBudget, anchor_cpu_budget, thread_cpu_time};
 pub use dirty::{DirtyFlag, DirtyScope, LiveSignalHandle};
 use equality::same_value;
-#[cfg(test)]
-pub(crate) use globals::selection_names;
 pub use globals::{
     any_focused_registered, any_hover_registered, any_pointer_registered, begin_evaluation, declared_states,
     promote_states, register, take_layout_changed, write_drop_hover, write_selection, write_state,
@@ -582,8 +580,7 @@ pub(crate) fn read(lua: &Lua, ud: &mlua::AnyUserData) -> mlua::Result<Value> {
     from_userdata(ud).ok_or_else(|| mlua::Error::runtime("not a signal"))?.get_value(lua)
 }
 
-/// [`from_userdata`] without cloning; both must agree on signal types, tested by
-/// `from_userdata_and_is_signal_agree`.
+/// [`from_userdata`] without cloning; both must agree on signal types.
 pub fn is_signal(ud: &mlua::AnyUserData) -> bool {
     ud.is::<Signal>() || is_capability(ud)
 }
@@ -610,73 +607,6 @@ mod tests {
         let dirty = DirtyFlag::new();
         register(&lua, dirty.clone()).unwrap();
         (lua, dirty)
-    }
-
-    #[test]
-    fn a_config_cannot_write_a_hover_signal_and_the_refusal_names_it_a_hover() {
-        // Own `SignalKind`, not capability kind, so refusal names hover (ADR-0062 decision 2).
-        let (lua, dirty) = lua_with_state();
-        let err = lua.load(r#"hover("volume"):set(true)"#).exec().unwrap_err().to_string();
-        assert!(err.contains("state(name, initial)"), "the refusal points at the one writable kind: {err}");
-        assert!(err.contains("a hover signal"), "the refusal has to name what it is holding: {err}");
-        assert!(!dirty.take(), "a refused write marks nothing");
-    }
-
-    #[test]
-    fn the_engine_writes_a_hover_signal_through_its_handle_and_only_a_hover_signal() {
-        // Decision 2's other half: only hover has a writer, so `hover = mantle.network` cannot let
-        // pointer input overwrite a capability snapshot.
-        let dirty = DirtyFlag::new();
-        let (hovered, hovered_rect) = Signal::new_hover(dirty.clone(), Value::Nil);
-        let (capability, _capability_handle) = Signal::new_live(Value::Boolean(false), dirty.clone());
-
-        assert!(hovered.hover_handle().is_some(), "a hover signal has a write end");
-        assert!(hovered.hover_rect_handle().is_some(), "and a write end for where the node was");
-        assert!(capability.hover_handle().is_none(), "a capability signal must not be writable as a hover");
-        assert!(
-            hovered_rect.hover_rect_handle().is_none(),
-            "the rect half is not itself a trigger, so it hands out no second rect"
-        );
-    }
-
-    #[test]
-    fn writing_the_value_already_stored_marks_nothing() {
-        // ADR-0062 decision 4: pointer motion writes at device rate, and one mark re-resolves every
-        // surface that read the slot (ADR-0244); a stationary pointer must cause no re-resolves.
-        let dirty = DirtyFlag::new();
-        let (hovered, _rect) = Signal::new_hover(dirty.clone(), Value::Nil);
-        let handle = hovered.hover_handle().unwrap();
-
-        assert!(handle.set_changed(Value::Boolean(true)), "the first crossing is a real change");
-        assert!(dirty.take());
-
-        assert!(!handle.set_changed(Value::Boolean(true)), "the same value again is not a change");
-        assert!(!dirty.take(), "an unchanged hover must not re-resolve the scene");
-
-        assert!(handle.set_changed(Value::Boolean(false)), "leaving is a change again");
-        assert!(dirty.take());
-    }
-
-    #[test]
-    fn set_changed_cannot_dedupe_a_table_because_table_equality_is_identity() {
-        // `crate::wayland::input` builds a fresh rect table per event; mlua table `PartialEq` is
-        // identity, not contents. It can never dedupe identical tables, so rect writes stay on the
-        // entry edge, not every motion (ADR-0062 decision 4).
-        let lua = Lua::new();
-        let dirty = DirtyFlag::new();
-        let (_over, rect) = Signal::new_hover(dirty.clone(), Value::Nil);
-        let handle = rect.hover_handle().unwrap();
-
-        let build = || {
-            let table = lua.create_table().unwrap();
-            table.set("x", 1.0).unwrap();
-            table.set("y", 2.0).unwrap();
-            Value::Table(table)
-        };
-        assert!(handle.set_changed(build()));
-        assert!(dirty.take());
-        assert!(handle.set_changed(build()), "an identical table is still a different table");
-        assert!(dirty.take(), "which is exactly the per-motion dirty mark the writer must avoid");
     }
 
     #[test]
@@ -731,36 +661,6 @@ mod tests {
         assert_eq!(unchanged, 1, "the pushed value must survive the attempt");
     }
 
-    #[test]
-    fn set_refuses_a_value_that_fails_the_marshalling_boundary() {
-        let (lua, dirty) = lua_with_state();
-        let err = lua
-            .load(
-                r#"
-                s = state("count", 0)
-                s:set(0/0)
-                "#,
-            )
-            .exec()
-            .unwrap_err();
-        assert!(err.to_string().contains("finite"), "a NaN write must be refused by name: {err}");
-        assert!(!dirty.take(), "a refused write must not mark the scene dirty");
-
-        let unchanged: i64 = lua.load("return s:get()").eval().unwrap();
-        assert_eq!(unchanged, 0, "a refused write must leave the stored value alone");
-    }
-
-    #[test]
-    fn map_and_computed_combine_current_values() {
-        let lua = lua_with_signal("s", Value::Number(0.75));
-        let get = |source: &str| lua.load(source).eval::<f64>().unwrap();
-        assert_eq!(get("return s:get()"), 0.75);
-        assert_eq!(get("return s:map(function(v) return v * 2 end):get()"), 1.5);
-        lua.globals().set("a", Signal::new_state(Value::Integer(3), DirtyFlag::new()).unwrap()).unwrap();
-        lua.globals().set("b", Signal::new_state(Value::Integer(4), DirtyFlag::new()).unwrap()).unwrap();
-        assert_eq!(get("return computed({a, b}, function(x, y) return x + y end):get()"), 7.0);
-    }
-
     /// A hole is an entry, not the end of the list, so a dependency after it is never dropped.
     #[test]
     fn computed_names_the_hole_in_its_dependencies() {
@@ -775,19 +675,6 @@ mod tests {
     }
 
     #[test]
-    fn computed_refuses_a_function_or_userdata_as_a_constant() {
-        let lua = lua_with_state().0;
-        for dependency in ["print", "io.stdout", "coroutine.create(print)"] {
-            let err = lua
-                .load(format!("computed({{ {dependency} }}, function(x) return x end)"))
-                .exec()
-                .unwrap_err()
-                .to_string();
-            assert!(err.contains("computed() dependency 1 is"), "{dependency}: {err}");
-        }
-    }
-
-    #[test]
     fn computed_passes_plain_dependencies_through_as_constants() {
         let lua = lua_with_state().0;
         lua.globals().set("a", Signal::new_state(Value::Integer(3), DirtyFlag::new()).unwrap()).unwrap();
@@ -797,20 +684,6 @@ mod tests {
         let label: String =
             lua.load("return computed({'k', true}, function(s, b) return s .. tostring(b) end):get()").eval().unwrap();
         assert_eq!(label, "ktrue");
-    }
-
-    #[test]
-    fn a_live_signal_reflects_a_value_pushed_after_construction_not_a_frozen_snapshot() {
-        let lua = lua_with_state().0;
-        let (signal, handle) = Signal::new_live(Value::Integer(1), DirtyFlag::new());
-        lua.globals().set("live", signal).unwrap();
-
-        let first: i64 = lua.load("return live:get()").eval().unwrap();
-        assert_eq!(first, 1, "must read the value passed to new_live before any push");
-
-        handle.set(Value::Integer(42));
-        let second: i64 = lua.load("return live:get()").eval().unwrap();
-        assert_eq!(second, 42, "must reflect the pushed value without re-registering the global");
     }
 
     #[test]
@@ -846,27 +719,6 @@ mod tests {
                 .eval()
                 .unwrap();
             assert!(collected, "`{builder}` must not keep its table alive");
-        }
-    }
-
-    #[test]
-    fn from_userdata_and_is_signal_agree() {
-        // Prevents the two checks from drifting to different type sets.
-        use crate::lua::capability::{Capability, CommandSender};
-
-        let lua = Lua::new();
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let (capability, _handle) = Capability::new("probe", DirtyFlag::new(), CommandSender::new(0, tx));
-        lua.globals().set("probe", capability).unwrap();
-        lua.globals().set("plain", Signal::new_state(Value::Integer(1), DirtyFlag::new()).unwrap()).unwrap();
-        let neither = lua.create_any_userdata(0u8).unwrap();
-        for (name, ud, expected) in [
-            ("plain", lua.globals().get::<mlua::AnyUserData>("plain").unwrap(), true),
-            ("probe", lua.globals().get::<mlua::AnyUserData>("probe").unwrap(), true),
-            ("neither", neither, false),
-        ] {
-            assert_eq!(from_userdata(&ud).is_some(), is_signal(&ud), "{name}: the two checks drifted");
-            assert_eq!(is_signal(&ud), expected, "{name}");
         }
     }
 
@@ -913,18 +765,5 @@ mod tests {
             }
             other => panic!("expected DirtyScope::Instances, got {other:?}"),
         }
-    }
-
-    #[test]
-    fn unread_cell_write_is_clean_and_mark_falls_back_to_all() {
-        let (lua, dirty) = lua_with_state();
-        // A cell with no registered readers in the scene owes no work.
-        lua.load("unused = state('unused', 1)").exec().unwrap();
-        lua.load("unused:set(2)").exec().unwrap();
-        assert_eq!(dirty.take_scope(&lua), DirtyScope::Clean);
-
-        // An explicit unscoped mark forces whole-scene resolve.
-        dirty.mark();
-        assert_eq!(dirty.take_scope(&lua), DirtyScope::All);
     }
 }

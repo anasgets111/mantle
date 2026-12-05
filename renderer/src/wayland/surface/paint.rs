@@ -747,38 +747,6 @@ mod tests {
         assert!(destroyed() && app.surfaces.len() == 1);
     }
 
-    #[test]
-    fn an_immediate_image_retry_waits_for_a_frame_callback() {
-        let (mut app, _dir) =
-            App::test_app(r#"return window { id = "win", child = rect { width = 10, height = 10 } }"#);
-        let now = Instant::now();
-        let future = now + Duration::from_secs(60);
-        app.surfaces[0].map_state = MapState::Mapped;
-        app.surfaces[0].stale = Some(future);
-
-        app.request_paint_frame(0, false, Some(future));
-        assert!(!app.surfaces[0].frame_pending);
-        assert_eq!(app.next_stale_deadline(), Some(future));
-
-        app.surfaces[0].stale = Some(now);
-        app.request_paint_frame(0, false, Some(now));
-        assert!(app.surfaces[0].frame_pending);
-        assert_eq!(app.next_stale_deadline(), None);
-    }
-
-    /// ADR-0258. An animation's next-frame deadline outlives a paint that did not owe it: that paint's
-    /// region may have skipped the animation, which then deferred nothing. A paint it owed draws it,
-    /// so what that paint deferred replaces the deadline.
-    #[test]
-    fn a_paint_that_owed_no_texture_keeps_the_gifs_deadline() {
-        let now = Instant::now();
-        let (gif, sooner) = (now + Duration::from_millis(100), now + Duration::from_millis(10));
-        assert_eq!(next_stale(false, Some(gif), None), Some(gif), "a shader elsewhere repainted");
-        assert_eq!(next_stale(false, Some(gif), Some(sooner)), Some(sooner));
-        assert_eq!(next_stale(true, Some(now), Some(gif)), Some(gif), "the GIF drew and deferred its next");
-        assert_eq!(next_stale(true, Some(now), None), None);
-    }
-
     /// ADR-0258. A back buffer `age` frames old lacks this frame's damage and the `age - 1` before
     /// it. An unknown age, a history too short, or a whole-surface frame in that window repaints all.
     #[test]

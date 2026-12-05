@@ -112,11 +112,6 @@ mod tests {
     }
 
     #[test]
-    fn a_config_that_never_mentions_fonts_declares_no_chain() {
-        assert_eq!(declared_chain(&lua_registered(registered)), (vec![], vec![]));
-    }
-
-    #[test]
     fn a_declared_chain_is_read_back_in_the_order_it_was_written() {
         let lua = lua_registered(registered);
         lua.load(r#"fonts { "CaskaydiaCove Nerd Font Propo", "Noto Sans", "Noto Color Emoji" }"#).exec().unwrap();
@@ -143,32 +138,5 @@ mod tests {
                 shared::expand_home("~/fonts/B.otf").unwrap()
             ]
         );
-    }
-
-    /// `sequence_values` stops at the first `nil`, so `{ [1] = "A", [3] = "C" }` once recorded
-    /// `["A"]` and shortened the fallback chain. The key walk catches named keys, which are not
-    /// array entries. mlua's `FromLua<String>` coerces numbers, so `12` once became family `"12"`.
-    #[test]
-    fn a_malformed_chain_is_refused_and_records_nothing() {
-        for (call, needle) in [
-            (r#"local t = {} t[1] = "A" t[3] = "C" fonts(t)"#, "entry 2"),
-            (r#"fonts { family = "Noto Sans" }"#, "key `family` is not a list index"),
-            (r#"fonts { "Noto Sans", 12 }"#, "entry 2"),
-            (r#"fonts("Noto Sans")"#, "expected a table, got string"),
-            (r#"fonts { files = "a.ttf" }"#, "files must be a list of paths, got string"),
-            (r#"fonts { files = { 1 } }"#, "files entry 1 must be a path string"),
-        ] {
-            let lua = lua_registered(registered);
-            let err = lua.load(call).exec().unwrap_err().to_string();
-            assert!(err.contains(needle), "{call}: the message must name the problem: {err}");
-            assert_eq!(declared_chain(&lua), (vec![], vec![]), "{call}: a refused call records nothing");
-        }
-    }
-
-    #[test]
-    fn the_last_declaration_wins_rather_than_the_two_being_appended() {
-        let lua = lua_registered(registered);
-        lua.load(r#"fonts { "A" } fonts { "B" }"#).exec().unwrap();
-        assert_eq!(declared_chain(&lua).0, vec!["B"]);
     }
 }

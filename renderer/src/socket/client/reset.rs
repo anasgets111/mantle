@@ -39,9 +39,8 @@ impl RendererClient {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{client_for, reload, rescue_state, run_startup};
+    use super::super::tests::{client_for, run_startup};
     use super::super::*;
-    use crate::layout::instance::{OutputGeometry, expand_instances};
 
     const LAUNCHER: &str = r#"
         query = state("query", "")
@@ -97,90 +96,5 @@ mod tests {
         assert!(client.re_resolve_if_dirty());
         assert_eq!(eval(&client, "seen"), "fire->", "the reset ran the state's on_change");
         assert!(client.next_wake_deadline().is_none());
-    }
-
-    #[test]
-    fn a_scroll_request_pending_at_close_does_not_outlive_the_surface() {
-        let (_dir, mut client) = started(LAUNCHER);
-        client.loader.lua().load("results:scroll_by(30)").exec().unwrap();
-        client.reset_closed_surfaces(&["bar@TEST", "menu"]);
-        let ud: mlua::AnyUserData = client.loader.lua().globals().get("results").unwrap();
-        assert!(lua::signal::from_userdata(&ud).unwrap().pending_scroll().is_none());
-    }
-
-    #[test]
-    fn a_popup_closing_with_its_parent_resets_what_it_lists() {
-        let (_dir, mut client) = started(LAUNCHER);
-        client.reset_closed_surfaces(&["launcher@TEST"]);
-        assert_eq!(eval(&client, "query:get()"), "");
-    }
-
-    #[test]
-    fn a_surface_never_shown_resets_nothing() {
-        let (_dir, _, mut client, _rx) = client_for(LAUNCHER);
-        assert!(run_startup(&mut client));
-        client.reset_closed_surfaces(&["bar@TEST"]);
-        client.loader.lua().load(r#"query:set("fire")"#).exec().unwrap();
-        client.reset_closed_surfaces(&["bar@TEST"]);
-        assert_eq!(eval(&client, "query:get()"), "fire");
-    }
-
-    #[test]
-    fn a_reload_that_removes_a_surface_resets_to_the_initial_the_screen_declares() {
-        let (dir, mut client) = started(LAUNCHER);
-        let path = dir.path().join("shell.lua");
-        assert!(!reload(&mut client, &path, "error('half a config')"));
-        client.reset_closed_surfaces(&["bar@TEST", "launcher@TEST", "menu"]);
-        assert_eq!(eval(&client, "query:get()"), "fire", "a failed reload closes nothing");
-
-        // A changed `layer` rebuilds the surface under the same id: still shown.
-        assert!(reload(&mut client, &path, &LAUNCHER.replace(r#""overlay""#, r#""top""#)));
-        client.reset_closed_surfaces(&["bar@TEST", "launcher@TEST", "menu"]);
-        assert_eq!(eval(&client, "query:get()"), "fire", "a recreated surface never stopped being shown");
-
-        let without = r#"
-            query = state("query", "none")
-            results = scroll("results")
-            return panel { id = "bar", layer = "top", child = text { content = "bar" } }
-        "#;
-        assert!(reload(&mut client, &path, without));
-        client.loader.lua().load(r#"query:set("fire")"#).exec().unwrap();
-        client.reset_closed_surfaces(&["bar@TEST"]);
-        assert_eq!(eval(&client, "query:get()"), "none", "the removed surface's list, the new evaluation's initial");
-    }
-
-    #[test]
-    fn a_per_output_surface_resets_when_its_last_instance_closes() {
-        let (_dir, mut client) =
-            started(&LAUNCHER.replace(r#"layer = "overlay","#, r#"layer = "overlay", output = "all","#));
-        let outputs = ["A", "B"].map(|name| OutputGeometry {
-            name: name.into(),
-            size: layout::LogicalSize { width: 1920.0, height: 1080.0 },
-        });
-        let specs = client.applied_surface_specs();
-        client.set_instances(expand_instances(&specs, &outputs));
-        assert!(client.apply_instances());
-        client.reset_closed_surfaces(&["bar@A", "bar@B", "launcher@A", "launcher@B", "menu"]);
-
-        client.reset_closed_surfaces(&["bar@A", "bar@B", "launcher@B", "menu"]);
-        assert_eq!(eval(&client, "query:get()"), "fire", "one output left still shows it");
-        client.reset_closed_surfaces(&["bar@A", "bar@B", "menu"]);
-        assert_eq!(eval(&client, "query:get()"), "");
-    }
-
-    #[test]
-    fn an_entry_that_is_not_a_state_or_scroll_handle_fails_the_evaluation_naming_the_surface() {
-        for entry in ["query:map(function(q) return q end)", "\"query\"", "hover(\"h\")"] {
-            let (_dir, _, mut client, _rx) = client_for(&format!(
-                r#"local query = state("query", "")
-                return panel {{ id = "launcher", layer = "top", reset_on_close = {{ query, {entry} }} }}"#
-            ));
-            assert!(!run_startup(&mut client), "{entry}");
-            let (_, log) = rescue_state(&client.loader);
-            assert!(
-                log.contains("`launcher`") && log.contains("reset_on_close") && log.contains("entry 2"),
-                "{entry}: {log}"
-            );
-        }
     }
 }

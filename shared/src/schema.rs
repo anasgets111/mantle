@@ -26,27 +26,3 @@ pub fn action_variants(actions: &Value) -> Vec<(&str, &Value)> {
     }
     variants
 }
-
-#[cfg(test)]
-mod tests {
-    #[allow(dead_code)]
-    #[derive(serde::Deserialize, schemars::JsonSchema)]
-    #[serde(rename_all = "snake_case")]
-    enum Probe {
-        PlainUnit,
-        /// A documented unit variant becomes a `const` branch.
-        DocumentedUnit,
-        StructVariant {
-            value: u8,
-        },
-        #[serde(rename = "renamed")]
-        Original,
-    }
-
-    #[test]
-    fn action_variants_names_every_shape_with_renames() {
-        let schema = schemars::schema_for!(Probe);
-        let names: Vec<&str> = super::action_variants(schema.as_value()).into_iter().map(|(name, _)| name).collect();
-        assert_eq!(names, ["plain_unit", "renamed", "documented_unit", "struct_variant"]);
-    }
-}

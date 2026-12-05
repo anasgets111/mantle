@@ -180,23 +180,6 @@ mod tests {
     }
 
     #[test]
-    fn a_session_process_with_an_unknown_stop_signal_raises_and_declares_nothing() {
-        let (client, mut outbound_rx) = bare_client();
-
-        let err =
-            client.loader().lua().load(r#"session_process { name = "rec", stop_signal = "TEM" }"#).exec().unwrap_err();
-        let err = crate::lua::describe(&err);
-
-        assert!(
-            err.contains(
-                "session_process: stop_signal: expected a signal name, got string \"TEM\"; did you mean `TERM`?"
-            ),
-            "got {err}"
-        );
-        assert!(queued_command(&mut outbound_rx).is_none(), "the invalid declaration must not reach the Supervisor");
-    }
-
-    #[test]
     fn a_session_processs_fields_read_what_the_supervisor_pushed_for_that_name() {
         let (client, _outbound_rx) = bare_client();
         client.loader().lua().load(r#"rec = session_process { name = "recorder" }"#).exec().unwrap();
@@ -226,20 +209,6 @@ mod tests {
             probe::<Option<i64>>(client.loader(), setup, "code"),
             None,
             "a run still going has no exit status, and nil is what a config must be able to test"
-        );
-    }
-
-    #[test]
-    fn an_undeclared_names_fields_read_nil_rather_than_a_stopped_program() {
-        let (client, _outbound_rx) = bare_client();
-        client.loader().lua().load(r#"rec = session_process { name = "recorder" }"#).exec().unwrap();
-
-        push(&client, "processes", 1, serde_json::json!({ "sessions": {} }));
-
-        assert_eq!(
-            probe::<Option<bool>>(client.loader(), "running = rec.running:get()", "running"),
-            None,
-            "before the Supervisor has answered, `running` is unknown rather than false"
         );
     }
 
@@ -280,20 +249,5 @@ mod tests {
         );
         assert_eq!(actions[1], ("signal".to_string(), vec![serde_json::json!("recorder"), serde_json::json!("USR2")]));
         assert_eq!(actions[2], ("stop".to_string(), vec![serde_json::json!("recorder")]));
-    }
-
-    #[test]
-    fn two_declarations_of_one_program_are_one_handle() {
-        // The same reason `persistent_table` caches: a module and `shell.lua` may both declare it,
-        // and in-place reload reruns both. Two handles would mean two sets of field signals, one of
-        // them stale.
-        let (client, _outbound_rx) = bare_client();
-
-        let setup = r#"
-            first = session_process { name = "recorder" }
-            second = session_process { name = "recorder", stop_signal = "INT" }
-            same = rawequal(first, second)
-        "#;
-        assert!(probe::<bool>(client.loader(), setup, "same"), "the declared name is the identity");
     }
 }

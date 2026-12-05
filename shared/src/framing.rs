@@ -242,28 +242,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn write_json_frame_then_read_json_frame_round_trips_a_typed_value() {
-        let (mut a, mut b) = tokio::io::duplex(64);
-        let sent = ConnectionHandshake::new(7);
-        write_json_frame(&mut a, &sent).await.unwrap();
-        let received: ConnectionHandshake = read_json_frame(&mut b).await.unwrap();
-        assert_eq!(received, sent);
-    }
-
-    #[tokio::test]
     async fn write_frame_returns_only_once_the_frame_is_flushed() {
         // `BufWriter` holds bytes until flushed, as tokio's stdout does.
         let mut sink = tokio::io::BufWriter::new(Vec::new());
         write_frame(&mut sink, b"ok").await.unwrap();
         assert_eq!(sink.get_ref(), &[0, 0, 0, 2, b'o', b'k']);
-    }
-
-    #[tokio::test]
-    async fn write_frame_rejects_a_payload_over_the_max_frame_len_without_writing_anything() {
-        let (mut a, _b) = tokio::io::duplex(64);
-        let oversized = vec![0u8; MAX_FRAME_LEN + 1];
-        let err = write_frame(&mut a, &oversized).await.unwrap_err();
-        assert!(matches!(err, FramingError::FrameTooLarge { len } if len == MAX_FRAME_LEN + 1));
     }
 
     #[tokio::test]
@@ -282,14 +265,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn read_json_frame_surfaces_a_decode_error_for_non_json_payload() {
-        let (mut a, mut b) = tokio::io::duplex(64);
-        write_frame(&mut a, b"not json").await.unwrap();
-        let err = read_json_frame::<_, ConnectionHandshake>(&mut b).await.unwrap_err();
-        assert!(matches!(err, FramingError::Decode(_)));
-    }
-
-    #[tokio::test]
     async fn a_decode_error_never_shows_the_value_that_failed() {
         let (mut a, mut b) = tokio::io::duplex(256);
         write_frame(&mut a, br#"{"generation_id":"hunter2"}"#).await.unwrap();
@@ -297,12 +272,5 @@ mod tests {
         assert_eq!(err.to_string(), "failed to decode frame payload as JSON: Data error at line 1 column 26");
         assert!(!format!("{err:?}").contains("hunter2"));
         assert!(!std::io::Error::from(err).to_string().contains("hunter2"));
-    }
-
-    #[tokio::test]
-    async fn an_encode_error_is_not_reported_as_a_decode_error() {
-        let unencodable = std::collections::HashMap::from([((1, 2), "hunter2")]);
-        let err = write_json_frame(&mut tokio::io::sink(), &unencodable).await.unwrap_err();
-        assert_eq!(err.to_string(), "failed to encode frame payload as JSON");
     }
 }

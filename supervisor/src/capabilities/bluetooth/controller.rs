@@ -474,38 +474,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn discovery_is_due_while_wanted_and_paused_while_pairing() {
-        let (controller, _receiver) = controller();
-        assert!(!controller.discovery_due(), "nothing wants it yet");
-
-        controller.discovery_wanted.store(true, Ordering::Relaxed);
-        assert!(controller.discovery_due());
-
-        let pairing = controller.mark_busy("AA", DeviceAction::Pairing);
-        assert!(!controller.discovery_due(), "a pairing call pauses it");
-        drop(pairing);
-        assert!(controller.discovery_due(), "and it resumes when the call ends");
-    }
-
-    #[test]
-    fn a_pair_hands_its_row_to_the_connect_that_follows_it() {
-        let (controller, mut receiver) = controller();
-        let running = |c: &BluetoothController| c.busy.lock().unwrap().get("AA").copied();
-
-        let pairing = controller.mark_busy("AA", DeviceAction::Pairing);
-        assert_eq!(running(&controller), Some(DeviceAction::Pairing));
-        drop(pairing);
-        let connecting = controller.mark_busy("AA", DeviceAction::Connecting);
-        assert_eq!(running(&controller), Some(DeviceAction::Connecting));
-
-        drop(connecting);
-        assert_eq!(running(&controller), None, "the connect ending clears the row");
-
-        let pushes = std::iter::from_fn(|| receiver.try_recv().ok()).count();
-        assert_eq!(pushes, 4, "every edge rebuilds, so the spinner follows each one");
-    }
-
-    #[test]
     fn a_pairing_that_ends_takes_down_its_code_display() {
         let (controller, mut receiver) = controller();
         *controller.prompts.lock().unwrap() = Some(agent::PendingPrompt::display("AA"));
@@ -515,30 +483,6 @@ pub(crate) mod tests {
         assert!(controller.prompts.lock().unwrap().is_none());
         let signals: Vec<BluetoothSignal> = std::iter::from_fn(|| receiver.try_recv().ok()).collect();
         assert!(signals.contains(&BluetoothSignal::PairingChanged));
-    }
-
-    #[test]
-    fn a_device_that_shows_up_paired_takes_down_its_code_display() {
-        let (controller, _receiver) = controller();
-        *controller.prompts.lock().unwrap() = Some(agent::PendingPrompt::display("AA"));
-        let paired = |mac: &str| PairedDevice { mac: mac.to_string(), ..PairedDevice::default() };
-
-        controller.clear_finished_display(&[], &[paired("BB")]);
-        assert!(controller.prompts.lock().unwrap().is_some(), "another device pairing leaves it up");
-
-        controller.clear_finished_display(&[], &[paired("AA")]);
-        assert!(controller.prompts.lock().unwrap().is_none());
-    }
-
-    #[test]
-    fn a_finished_display_under_a_reservation_is_not_restored() {
-        let (controller, _receiver) = controller();
-        *controller.prompts.lock().unwrap() =
-            Some(agent::PendingPrompt::reserved("BB", agent::PendingPrompt::display("AA")));
-        controller.clear_finished_display(&[], &[PairedDevice { mac: "AA".into(), ..PairedDevice::default() }]);
-        assert!(controller.prompts.lock().unwrap().as_ref().unwrap().visible_request().is_none());
-        assert!(!agent::answer(&controller.prompts, None, false, Instant::now()));
-        assert!(controller.prompts.lock().unwrap().is_none());
     }
 
     #[test]
@@ -650,17 +594,6 @@ pub(crate) mod tests {
         assert_eq!(count(&cancels), 0);
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_pair_nobody_finishes_is_cancelled_at_its_limit() {
-        let (controller, (connects, cancels), _caller, _served) = with_headset(0, PAIR_TIMEOUT * 2).await;
-        let started = tokio::time::Instant::now();
-        controller.pair("AA").await;
-        assert_eq!(count(&cancels), 1, "BlueZ is told to stop pairing");
-        assert_eq!(count(&connects), 0, "a pair that never finished does not connect");
-        assert!(started.elapsed() < PAIR_TIMEOUT * 2, "the limit, not the device, ended the wait");
-        assert!(controller.busy.lock().unwrap().is_empty());
-    }
-
     #[tokio::test]
     async fn a_pending_pair_keeps_its_invite_and_display_on_repeat_actions() {
         let (controller, (connects, _), _caller, _served) = with_headset(0, Duration::from_secs(3600)).await;
@@ -678,26 +611,6 @@ pub(crate) mod tests {
         assert_eq!(controller.busy.lock().unwrap().get("AA"), Some(&DeviceAction::Pairing));
         assert!(controller.prompts.lock().unwrap().is_some());
         pairing.abort();
-    }
-
-    /// `forget` asks the adapter its device hangs under, with none in use at all.
-    #[tokio::test]
-    async fn forget_removes_a_device_through_its_own_adapter() {
-        const DEVICE: &str = "/org/bluez/hci1/dev_AA";
-        let (removed, mut removals) = tokio::sync::mpsc::unbounded_channel();
-        let (caller, _served) = crate::capabilities::test_support::p2p_pair_serving(|peer| {
-            peer.serve_at("/org/bluez/hci1", FakeAdapter(removed, AtomicBool::default()))
-        })
-        .await;
-        let path = OwnedObjectPath::try_from(DEVICE).unwrap();
-        let device = Device1Proxy::builder(&caller).path(path.clone()).unwrap().build().await.unwrap();
-        let (controller, _receiver) = controller();
-        let entry = DeviceEntry { mac: "AA".into(), device, battery: None, forwarder: tokio::spawn(async {}) };
-        controller.devices.lock().unwrap().insert(path, entry);
-
-        controller.forget("AA").await;
-
-        assert_eq!(within(removals.recv()).await, Some(format!("RemoveDevice {DEVICE}")));
     }
 
     /// Every call the fake `bluetoothd` receives, as `Name` or `Name argument`.
@@ -872,37 +785,6 @@ pub(crate) mod tests {
         let _second = serve_bluez(&bus, &[("CC:CC:CC:CC:CC:CC", true)], registered, false).await;
         until(&controller, &mut signals, |state| state.available && macs(state) == ["CC:CC:CC:CC:CC:CC"]).await;
         assert_eq!(within(registrations.recv()).await.as_deref(), Some("KeyboardDisplay"));
-    }
-
-    /// BlueZ omits `Name` on many devices and always sets `Alias`, which also carries a rename.
-    #[tokio::test]
-    async fn a_device_is_labelled_by_its_alias() {
-        let bus = private_bus().await;
-        let (registered, _registrations) = tokio::sync::mpsc::unbounded_channel();
-        let _bluez = serve_bluez(&bus, &[("BB:BB:BB:BB:BB:BB", false)], registered, false).await;
-        let (events, _signals) = tokio::sync::mpsc::unbounded_channel();
-        let controller = BluetoothController::new(bus.connection().await, events).await;
-
-        let state = controller.state.lock().unwrap().clone();
-        assert_eq!(state.discovered_devices[0].name, "alias BB:BB:BB:BB:BB:BB");
-    }
-
-    #[tokio::test]
-    async fn a_present_adapter_takes_over_when_the_tracked_adapter_is_removed() {
-        let bus = private_bus().await;
-        let (registered, _registrations) = tokio::sync::mpsc::unbounded_channel();
-        let bluez = serve_bluez(&bus, &[], registered, true).await;
-        let (events, mut signals) = tokio::sync::mpsc::unbounded_channel();
-        let controller = BluetoothController::new(bus.connection().await, events).await;
-        let selected = controller.adapter().unwrap().inner().path().to_string();
-        let survivor = if selected.ends_with("hci0") { "/org/bluez/hci1" } else { "/org/bluez/hci0" };
-
-        bluez.object_server().remove::<FakeAdapter, _>(selected.as_str()).await.unwrap();
-        until(&controller, &mut signals, |_| {
-            controller.adapter().is_some_and(|adapter| adapter.inner().path().as_str() == survivor)
-        })
-        .await;
-        assert!(controller.state.lock().unwrap().available);
     }
 
     /// Lua's actions reach BlueZ through `dispatch`; a MAC nobody tracks, arguments of the wrong

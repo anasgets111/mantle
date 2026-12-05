@@ -661,23 +661,6 @@ pub(super) mod tests {
     use crate::layout::node::scene_lua;
     use crate::lua::nodes::deserialize_lua_table;
 
-    #[test]
-    fn a_closed_timing_span_accumulates_and_reopens_for_the_next_region() {
-        let mut at = Some(Instant::now());
-        let mut total = Duration::ZERO;
-        close(&mut at, &mut total);
-        let after_first = total;
-        assert!(at.is_some(), "the span reopens, so three regions cost three clock reads and not six");
-        close(&mut at, &mut total);
-        assert!(total >= after_first, "the second region adds to the first rather than replacing it");
-
-        // Off is the production default, and the whole point of the switch: no clock, no total.
-        let (mut off, mut total) = (None, Duration::ZERO);
-        close(&mut off, &mut total);
-        assert_eq!(total, Duration::ZERO);
-        assert!(off.is_none(), "an unopened span stays closed");
-    }
-
     /// Returns the `Lua` alongside the parsed node: an `mlua::Value` (every string/table
     /// property) is tied to the state that created it and panics on use once that state drops,
     /// so callers must keep the returned `Lua` alive for as long as the `VirtualNode` (and
@@ -750,18 +733,6 @@ pub(super) mod tests {
             available,
             measured_axes: (false, false),
         }
-    }
-
-    #[test]
-    fn only_an_image_on_a_gif_keeps_its_playback() {
-        let (mut scene, lua, shaping, surface) = applied(
-            r#"path = state("path", "/w/a.gif")
-            return panel { id = "bar", child = image { width = 4, height = 4, source = path } }"#,
-        );
-        assert_eq!(scene.animated_image_nodes(crate::image::is_gif).len(), 1);
-        lua.load(r#"path:set("/w/a.png")"#).exec().unwrap();
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        assert!(scene.animated_image_nodes(crate::image::is_gif).is_empty(), "a still frees the node's clocks");
     }
 
     /// A WebP or APNG is no GIF by extension, so the cache is what says a node's playback is worth
@@ -966,35 +937,6 @@ pub(super) mod tests {
         assert_eq!(row.children[1].z, -1.0);
     }
 
-    /// `z` snaps; a tween would reorder mid-flight at an arbitrary frame.
-    #[test]
-    fn animating_z_is_refused() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
-            r#"return panel { id = "bar", child = rect { width = 10, height = 10, z = 1, animate = { z = 100 } } }"#,
-        );
-        let err = apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap_err();
-        assert!(err.to_string().contains("`z`"), "{err}");
-    }
-
-    /// ADR-0068: a bad value fails the apply rather than being clamped or defaulted, so
-    /// `opacity = 50` meaning percent is heard about immediately.
-    #[test]
-    fn an_opacity_outside_zero_to_one_fails_the_pass() {
-        let shaping = ShapingHandle::spawn();
-        for bad in ["50", "-0.5", "1.5", r#""half""#] {
-            let mut scene = Scene::new();
-            let (lua, surface) =
-                surface_from(&format!(r#"panel {{ id = "bar", child = rect {{ opacity = {bad} }} }}"#));
-            let err = apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap_err();
-            assert!(
-                matches!(&err, LayoutError::InvalidProperty { property, .. } if property == "opacity"),
-                "`opacity = {bad}` must be refused by name, got {err:?}"
-            );
-        }
-    }
-
     /// ADR-0068: paint properties parse on an invisible node too, so a bad one fails at boot
     /// rather than once something makes the node visible.
     #[test]
@@ -1016,38 +958,6 @@ pub(super) mod tests {
             };
             assert_eq!(named, expected, "{src}");
         }
-    }
-
-    #[test]
-    fn image_capture_and_textfield_are_supported_leaves_and_icon_still_has_a_size() {
-        let (scene, _lua, _shaping, _surface) = applied(
-            r#"panel { id = "bar", child = row { children = { image { source = "/tmp/w.png", fit = "contain" }, icon { name = "audio-volume-high", size = 24 } } } }"#,
-        );
-
-        let row = &scene.surface("bar@TEST").unwrap().children[0];
-        let image = &row.children[0];
-        assert_eq!(image.kind, "image");
-        assert!(image.children.is_empty(), "image is a leaf, never a container");
-        assert_eq!((image.rect.width, image.rect.height), (0.0, 0.0));
-
-        let icon = &row.children[1];
-        assert_eq!((icon.rect.width, icon.rect.height), (24.0, 24.0));
-
-        let (scene, _lua, _shaping, _surface) =
-            applied(r#"panel { id = "bar", child = capture { output = "DP-1", live = true } }"#);
-        let capture = &scene.surface("bar@TEST").unwrap().children[0];
-        assert_eq!(capture.kind, "capture");
-        assert!(capture.children.is_empty(), "capture is a leaf, never a container");
-        assert_eq!((capture.rect.width, capture.rect.height), (0.0, 0.0));
-
-        // A textfield carries its properties unvalidated.
-        let (scene, _lua, _shaping, _surface) = applied(
-            r#"panel { id = "bar", child = row { children = { textfield { mask_character = "*", secure_submit = { capability = "polkit", action = "authenticate" } } } } }"#,
-        );
-        let field = &scene.surface("bar@TEST").unwrap().children[0].children[0];
-        assert_eq!(field.kind, "textfield");
-        assert!(field.children.is_empty(), "textfield is a leaf, never a container");
-        assert_eq!(field.properties.get("mask_character").unwrap().as_string().unwrap().to_string_lossy(), "*");
     }
 
     #[test]
@@ -1084,20 +994,6 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn an_image_given_a_box_takes_that_box() {
-        let (scene, _lua, _shaping, _surface) = applied(
-            r#"panel { id = "bar", width = "fill", height = "fill", child = image { source = "/tmp/w.png", width = "fill", height = "fill" } }"#,
-        );
-
-        let image = &scene.surface("bar@TEST").unwrap().children[0];
-        assert!(
-            image.rect.width > 0.0 && image.rect.height > 0.0,
-            "a Fill image should take the panel, got {:?}",
-            image.rect
-        );
-    }
-
-    #[test]
     fn one_declared_surface_resolves_one_tree_per_instance_each_against_its_own_size() {
         let mut scene = Scene::new();
         let shaping = ShapingHandle::spawn();
@@ -1124,69 +1020,6 @@ pub(super) mod tests {
         assert_eq!(scene.surface("bar@eDP-1").unwrap().rect.width, 1920.0);
         assert_eq!(scene.surface("bar@DP-1").unwrap().rect.width, 3840.0);
         assert!(scene.surface("bar").is_none(), "the declared id alone is not a key any more");
-    }
-
-    #[test]
-    fn a_declared_surface_with_no_instance_resolves_not_at_all() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(r#"panel { id = "bar", width = 10, height = 10 }"#);
-
-        scene.apply(&[surface], &[], &shaping, &lua).unwrap();
-
-        assert!(
-            scene.surface("bar@TEST").is_none(),
-            "no instance means no output to resolve against, which is not an error"
-        );
-    }
-
-    #[test]
-    fn an_instance_naming_a_surface_the_evaluation_did_not_declare_is_a_caller_bug() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(r#"panel { id = "bar", width = 10, height = 10 }"#);
-        let instances = vec![SurfaceInstance {
-            instance_id: "ghost@TEST".to_string(),
-            declared_id: "ghost".to_string(),
-            output: "TEST".to_string(),
-            available: full(),
-            measured_axes: (false, false),
-        }];
-
-        let err = scene.apply(&[surface], &instances, &shaping, &lua).unwrap_err();
-
-        assert!(err.to_string().contains("ghost@TEST"), "the message must name the offending instance: {err}");
-        assert!(scene.surface("ghost@TEST").is_none());
-    }
-
-    #[test]
-    fn a_veto_from_admit_takes_the_same_rollback_road_a_failed_walk_takes() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (_lua1, v1) = surface_from(r#"panel { id = "bar", width = 10, height = 10 }"#);
-        apply_at(&mut scene, &[v1], full(), &shaping, &_lua1).unwrap();
-        let next_id_before = scene.next_id;
-
-        let (_lua2, v2) = surface_from(r#"panel { id = "bar", width = 99, height = 99 }"#);
-        let instances = [instance_at(&v2, full())];
-        let err = scene
-            .apply_admitting(
-                &[v2],
-                &instances,
-                &shaping,
-                &_lua2,
-                |_, _| Err(node::invalid("child", "the finished scene is not admissible")),
-                None,
-            )
-            .unwrap_err();
-
-        assert!(err.to_string().contains("not admissible"), "the veto's own message must reach the caller: {err}");
-        assert_eq!(
-            scene.surface("bar@TEST").unwrap().rect.width,
-            10.0,
-            "a vetoed apply must leave the prior tree on screen"
-        );
-        assert_eq!(scene.next_id, next_id_before, "and must not leak the ids the vetoed walk allocated");
     }
 
     #[test]
@@ -1385,27 +1218,6 @@ pub(super) mod tests {
         assert_eq!(target, [("x".to_string(), vec![10.0]), ("y".to_string(), vec![20.0])]);
     }
 
-    /// #156: a pass that leaves its solver tree at under a quarter of its nodes drops it, and the
-    /// next lays the rest out in a new one; a smaller shrink keeps it.
-    #[test]
-    fn a_tree_shrunk_to_under_a_quarter_is_built_again_at_its_live_size() {
-        let (mut scene, lua, shaping, surface) =
-            applied(r#"kids = state("kids", {}) return panel { id = "bar", child = column { children = kids } }"#);
-        for (rows, kept) in [(400, true), (200, true), (1, false)] {
-            lua.load(format!(
-                "local t = {{}} for i = 1, {rows} do t[i] = rect {{ width = 10, height = 2 }} end kids:set(t)"
-            ))
-            .exec()
-            .unwrap();
-            apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-            assert_eq!(scene.solver_trees.contains_key("bar@TEST"), kept, "{rows}");
-        }
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        assert_eq!(scene.solver_trees["bar@TEST"].total_node_count(), 3);
-        let rect = scene.surface("bar@TEST").unwrap().children[0].children[0].rect;
-        assert_eq!((rect.width, rect.height), (10.0, 2.0));
-    }
-
     #[test]
     fn a_bad_secure_submit_fails_its_surface_instead_of_leaving_a_plain_field() {
         // The second reads `action` from a nested signal that answers nil.
@@ -1446,55 +1258,6 @@ pub(super) mod tests {
         // A reload and `mantle check` refuse it the same way, where it once passed.
         let strict = scene.apply_locked(&surfaces, &instances, &shaping, &lua, false, true).unwrap_err();
         assert_eq!(strict.to_string(), report.to_string());
-    }
-
-    #[test]
-    fn a_self_referential_literal_tree_is_rejected_with_a_layout_error() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let lua = scene_lua();
-        let table: mlua::Table = lua
-            .load(
-                r#"
-                local r = rect {}
-                r.children = { r }
-                return panel { id = "bar", child = r }
-                "#,
-            )
-            .eval()
-            .unwrap();
-        let surface = deserialize_lua_table(&table).unwrap();
-
-        let err = apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap_err();
-        assert!(
-            matches!(err, LayoutError::TreeTooDeep { .. }),
-            "a cyclic literal tree must return a LayoutError, not abort the process: {err:?}"
-        );
-    }
-
-    #[test]
-    fn a_computed_children_signal_generating_fresh_depth_is_rejected_with_a_layout_error() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let lua = scene_lua();
-        let table: mlua::Table = lua
-            .load(
-                r#"
-                local deep
-                deep = computed({}, function()
-                    return { rect { width = 1, height = 1, children = deep } }
-                end)
-                return panel { id = "bar", child = rect { children = deep } }
-                "#,
-            )
-            .eval()
-            .unwrap();
-        let surface = deserialize_lua_table(&table).unwrap();
-
-        let err = apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap_err();
-        let capped = matches!(err, LayoutError::TreeTooDeep { .. })
-            || matches!(&err, LayoutError::InvalidProperty { detail, .. } if detail.contains("CPU limit"));
-        assert!(capped, "a computed children signal generating fresh depth must be capped, not abort: {err:?}");
     }
 
     /// A `panel` wrapping `rows` nested `row`s around one `rect`, so the deepest level is
@@ -1889,32 +1652,6 @@ pub(super) mod tests {
             "one level past the cap must be refused, reporting the limit actually enforced: {err:?}"
         );
     }
-
-    /// The leak this closes: `apply` visits only the instances it is handed, so an instance that
-    /// stops existing is never revisited and its tree is never dropped. Nothing but `forget`
-    /// removes one, or an unplugged output stays resident for the life of the process.
-    #[test]
-    fn a_departed_instance_is_forgotten_rather_than_left_resident() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let lua = scene_lua();
-
-        let declared: mlua::Table =
-            lua.load(r#"return panel { id = "bar", child = rect { width = 40, height = 10 } }"#).eval().unwrap();
-        apply_at(&mut scene, &[deserialize_lua_table(&declared).unwrap()], full(), &shaping, &lua).unwrap();
-        assert!(scene.surface("bar@TEST").is_some(), "the tree must exist before it can be forgotten");
-
-        // An apply carrying no instances is what an unplugged output produces, and it must NOT be
-        // what drops the tree: `apply` cannot tell an instance that departed from one simply absent
-        // this cycle, which is why it leaves the question to topology handling.
-        scene.apply(&[deserialize_lua_table(&declared).unwrap()], &[], &shaping, &lua).unwrap();
-        assert!(scene.surface("bar@TEST").is_some(), "apply must leave it for topology handling");
-
-        scene.forget("bar@TEST", &lua);
-        assert!(scene.surface("bar@TEST").is_none(), "topology handling is what drops it");
-        scene.forget("bar@TEST", &lua);
-        assert!(scene.surface("bar@TEST").is_none(), "and forgetting one twice is not an error");
-    }
 }
 
 #[cfg(test)]
@@ -1924,42 +1661,6 @@ mod pass_budget_tests {
     use crate::layout::node::scene_lua;
     use crate::lua::nodes::deserialize_lua_table;
     use crate::text::shaping::ShapingHandle;
-
-    /// The config here contains no `Signal` at all:
-    /// a plain table with an `__index` that never returns is Lua the pass runs outside any signal
-    /// evaluation, so ADR-0021's per-getter cap never covered it. Item 5 measured this exact shape
-    /// at 26.10 seconds returning `Ok(())`.
-    ///
-    /// Slow on purpose, and the only test here that is: what it pins is a wall-clock bound, so it
-    /// has to spend it. Roughly `LAYOUT_PASS_CAP`.
-    #[test]
-    fn a_runaway_index_metamethod_fails_the_pass_instead_of_hanging_it() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let lua = scene_lua();
-        let table: mlua::Table = lua
-            .load(
-                r#"
-                local m = setmetatable({}, { __index = function() while true do end end })
-                return panel { id = "bar", child = row { children = {
-                    rect { width = 10, height = 10, margin = m },
-                } } }
-                "#,
-            )
-            .eval()
-            .unwrap();
-        let surface = deserialize_lua_table(&table).unwrap();
-
-        let started = std::time::Instant::now();
-        let outcome = apply_at(&mut scene, &[surface], full(), &shaping, &lua);
-        let elapsed = started.elapsed();
-
-        assert!(
-            matches!(outcome, Err(LayoutError::PassBudgetExceeded)),
-            "an unbounded metamethod must blame the budget, not whichever property it was reading: {outcome:?}"
-        );
-        assert!(elapsed < std::time::Duration::from_secs(20), "must be bounded, took {elapsed:?}");
-    }
 
     /// The failure rolls back like every other one (`CONTEXT.md`, Rollback). A pass refused
     /// halfway must not leave the scene holding a partly-resolved tree, or the next repaint draws

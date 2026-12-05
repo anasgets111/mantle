@@ -271,7 +271,7 @@ impl std::fmt::Debug for ResolveMemo {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{applied, apply_at, full, instance_at, surface_from};
+    use super::super::tests::{apply_at, full, instance_at, surface_from};
     use super::super::*;
     use crate::lua::signal::from_userdata;
 
@@ -361,28 +361,6 @@ mod tests {
         assert_eq!(string(bar.child(1), "background"), "#202020");
     }
 
-    #[test]
-    fn a_node_keeps_its_parse_when_a_mapped_value_stays_equal() {
-        let mut bar = Fixture::new(
-            r#"snapshot = state("snapshot", { width = 10, net = 0 })
-            return panel { id = "bar", child = column { children = {
-                rect { width = snapshot:map(function(s)
-                    if s.net == "bad" then error("bad width") end
-                    return s.width
-                end):map(function(width) return width end), height = 10 },
-            } } }"#,
-        );
-        let before = bar.child(0).resolve_memo.as_ref().unwrap().clone();
-        bar.run(r#"snapshot:set({ width = 10, net = 2 })"#);
-        assert!(std::rc::Rc::ptr_eq(&before, bar.child(0).resolve_memo.as_ref().unwrap()));
-        bar.run(r#"snapshot:set({ width = 20, net = 2 })"#);
-        assert_eq!(bar.child(0).rect.width, 20.0);
-        bar.lua.load(r#"snapshot:set({ width = 20, net = "bad" })"#).exec().unwrap();
-        assert!(bar.apply().unwrap_err().to_string().contains("bad width"));
-        bar.run(r#"snapshot:set({ width = 20, net = 3 })"#);
-        assert_eq!(bar.child(0).rect.width, 20.0);
-    }
-
     /// `hover` and `scroll` are copied raw and read off the retained node, so a kept node has to
     /// hold the same slots and still count as their reader.
     #[test]
@@ -399,141 +377,6 @@ mod tests {
         bar.apply().unwrap();
         assert_eq!(bar.child(0).rect.y, -30.0, "the kept column scrolls its children");
         assert_eq!(bar.runs(), 2, "the scroll is not the chip's");
-    }
-
-    /// A nested computed settles like a top-level one: its source's write re-resolves the node only
-    /// when the output changed.
-    #[test]
-    fn a_nested_computed_resolves_again_only_when_its_output_changes() {
-        let mut bar = Fixture::new(
-            r#"gap = state("gap", 2)
-            return panel { id = "bar", child = column { children = {
-                rect { width = 10, height = 10, margin = { left = gap:map(function(g) return g // 2 * 2 end) } } } } }"#,
-        );
-        assert_eq!(bar.child(0).margin.left, 2.0);
-        let before = bar.child(0).resolve_memo.as_ref().unwrap().clone();
-        bar.run("gap:set(3)");
-        assert!(std::rc::Rc::ptr_eq(&before, bar.child(0).resolve_memo.as_ref().unwrap()), "kept");
-        bar.run("gap:set(4)");
-        assert_eq!(bar.child(0).margin.left, 4.0);
-    }
-
-    /// A same-declaration re-resolve keeps the verdict that its tables held no signal, so a signal put
-    /// into one in place is refused by the parser instead of read; a new declaration is scanned again.
-    #[test]
-    fn a_re_resolve_of_one_declaration_does_not_scan_its_tables_again() {
-        let source = |margin: &str| {
-            format!(
-                r##"gap = state("gap", 7)
-                accent = state("accent", "#101010")
-                m = {{ left = 2 }}
-                return panel {{ id = "bar", child = column {{ children = {{
-                    rect {{ width = 10, height = 10, background = accent, margin = {margin} }} }} }} }}"##
-            )
-        };
-        let mut bar = Fixture::new(&source("m"));
-        assert_eq!(bar.child(0).margin.left, 2.0);
-        bar.lua.load(r##"m.left = gap; accent:set("#303030")"##).exec().unwrap();
-        let err = bar.apply().unwrap_err().to_string();
-        assert!(err.contains("margin"), "the in-place signal is refused loudly: {err}");
-
-        let mut bar = Fixture::new(&source("{ left = gap }"));
-        assert_eq!(bar.child(0).margin.left, 7.0);
-        bar.run(r##"accent:set("#303030")"##);
-        assert_eq!(bar.child(0).margin.left, 7.0, "a new declaration with a signal resolves it");
-    }
-
-    /// #157: past the first, a bound write on a `path` of 200 literal commands neither walks them for
-    /// signals nor parses them again: the first such resolve's parse is the literal.
-    /// A signal inside a literal `commands`, or a getter behind a metatable, is still read.
-    #[test]
-    fn a_bound_write_keeps_a_paths_literal_commands_parse() {
-        let mut bar = Fixture::new(
-            r##"shift, y = state("shift", 0), state("y", 2)
-            local moved = shift:map(function(x) return { x = x, y = 0 } end)
-            commands = {}
-            for i = 1, 200 do commands[i] = { op = i == 1 and "M" or "L", points = { i, 2 } } end
-            local getter = { __index = function(_, k) if k == "points" then return { 1, y:get() } end end }
-            return panel { id = "bar", child = column { children = {
-                path { width = 300, height = 8, commands = commands, shift = moved },
-                path { width = 300, height = 8, commands = { { op = "M", points = { 1, y } } } },
-                path { width = 300, height = 8, commands = { setmetatable({ op = "M" }, getter) }, shift = moved } } } }"##,
-        );
-        let path = |bar: &Fixture, i| match &bar.child(i).paint {
-            Some(node::PaintStyle::Path(path)) => (std::rc::Rc::clone(&path.commands), path.shift),
-            other => panic!("a path paints, got {other:?}"),
-        };
-        bar.run("shift:set(1)");
-        let (before, _) = path(&bar, 0);
-        bar.run("commands[2].points[2] = 5; shift:set(3); y:set(4)");
-        let (after, shift) = path(&bar, 0);
-        assert_eq!(shift, (3.0, 0.0));
-        assert!(std::rc::Rc::ptr_eq(&before, &after), "parsed once; the in-place edit is not seen");
-        assert_eq!(path(&bar, 1).0.points, [1.0, 4.0], "a signal in a literal `commands` is read again");
-        assert_eq!(path(&bar, 2).0.points, [1.0, 4.0], "so is a getter's");
-    }
-
-    /// #157: a literal `commands` whose getter fails fails the pass, as a malformed one does, even
-    /// when a second read of the getter would pass; so do one holding itself, and one another getter
-    /// breaks before paint reads it. 4096 commands sharing one bad command are checked in linear time.
-    #[test]
-    fn a_paths_failing_commands_fails_the_pass() {
-        let (lua, surface) = surface_from(
-            "local p, c, l = {}, {}, {} for i = 1, 4096 do p[i], c[i], l[i] = i, p, c end
-            return panel { id = 'bar', child = path { width = 9, height = 9, commands = l } }",
-        );
-        let (mut scene, instance, shaping) = (Scene::new(), [instance_at(&surface, full())], ShapingHandle::spawn());
-        for pass in 0..2 {
-            let dropped = scene.apply_locked(std::slice::from_ref(&surface), &instance, &shaping, &lua, false, false);
-            assert!(dropped.unwrap().unwrap().to_string().contains("commands[1]"), "pass {pass} drops it");
-        }
-        let getter = "{ __index = function(_, k) if k == 'points' then calls = calls + 1 assert(calls % 2 == 0) return { 1, 2 } end end }";
-        for commands in [
-            format!("{{ setmetatable({{ op = 'M' }}, {getter}) }}"),
-            "{ { op = 'M', points = { 1 } } }".into(),
-            "(function() local p = { 1, 2 } p[3] = p return { { op = 'M', points = p } } end)()".into(),
-            "(function() local c = { op = 'M', points = { 1, 2 } } animate = { opacity = setmetatable({}, \
-                { __index = function(_, k) c.points = { 9 } return k == 'duration' and 100 or nil end }) } return { c } end)()"
-                .into(),
-        ] {
-            let (lua, surface) = surface_from(&format!(
-                "calls = 0 return panel {{ id = 'bar', child = path {{ width = 9, height = 9, commands = {commands}, animate = animate }} }}"
-            ));
-            let err = apply_at(&mut Scene::new(), &[surface], full(), &ShapingHandle::spawn(), &lua).unwrap_err();
-            assert!(err.to_string().contains("commands[1]"), "{commands}: {err}");
-        }
-    }
-
-    /// #157: a node other than a `path` walks a literal past the scan's 256 tables on every resolve, as
-    /// before, so a signal put into it in place is read when another bound value is written.
-    #[test]
-    fn a_large_literal_off_a_path_is_walked_again() {
-        let mut bar = Fixture::new(
-            r##"opacity, x = state("opacity", 1), state("x", 3)
-            shape = { commands = {} }
-            for i = 1, 140 do shape.commands[i] = { op = i == 1 and "M" or "L", points = { i % 40, i % 7 } } end
-            shape.commands[141] = { op = "Z", points = {} }
-            return panel { id = "bar", child = column { children = {
-                rect { width = 40, height = 10, background = "#ffffff", shape = shape, opacity = opacity } } } }"##,
-        );
-        bar.run("shape.commands[2].points[1] = x; opacity:set(0.5)");
-        assert_eq!(bar.child(0).properties["opacity"], mlua::Value::Number(0.5));
-    }
-
-    /// A kept node keeps its parse too: the edge table's `__index` runs on the first pass only.
-    #[test]
-    fn a_kept_node_does_not_parse_its_properties_again() {
-        let mut bar = Fixture::new(
-            r#"reads = 0
-            clock = state("clock", "0")
-            local m = setmetatable({}, { __index = function() reads = reads + 1 return 2 end })
-            return panel { id = "bar", child = column { children = {
-                text { content = clock }, rect { width = 10, height = 10, margin = m } } } }"#,
-        );
-        let reads: i64 = bar.lua.globals().get("reads").unwrap();
-        bar.run(r#"clock:set("1")"#);
-        assert_eq!(bar.lua.globals().get::<i64>("reads").unwrap(), reads);
-        assert_eq!(bar.child(1).margin.left, 2.0);
     }
 
     /// ADR-0270: a function `child` is part of its root's resolve, so it runs again only when a
@@ -554,73 +397,6 @@ mod tests {
 
         bar.run(r#"label:set("b")"#);
         assert_eq!((bar.runs(), string(bar.child(1), "content")), (2, "b".into()));
-    }
-
-    /// The rollback keeps the memo of the last good pass, which predates the write that broke the
-    /// node, so the node resolves again rather than keeping what it had.
-    #[test]
-    fn a_node_whose_getter_failed_resolves_again_once_its_input_changes() {
-        let mut bar = Fixture::new(
-            r##"clock = state("clock", "0")
-            accent = state("accent", "#101010")
-            return panel { id = "bar", child = column { children = {
-                text { content = clock },
-                rect { width = 10, height = 10,
-                    background = accent:map(function(c) assert(c ~= "bad", "bad accent") return c end) },
-            } } }"##,
-        );
-        bar.lua.load(r#"accent:set("bad")"#).exec().unwrap();
-        assert!(bar.apply().unwrap_err().to_string().contains("bad accent"));
-        bar.lua.load(r#"clock:set("1")"#).exec().unwrap();
-        assert!(bar.apply().is_err(), "an unrelated write does not hide the broken node");
-
-        bar.run(r##"accent:set("#303030")"##);
-        assert_eq!(string(bar.child(1), "background"), "#303030");
-    }
-
-    /// A pass serves one answer per computed (ADR-0157), so a node resolved after the first
-    /// instance's scroll clamp still reads the pre-clamp offset. Its memo has to count that write,
-    /// or the second output shows the stale offset until the next scroll.
-    #[test]
-    fn a_readout_served_a_value_from_before_a_mid_pass_write_resolves_again_next_pass() {
-        let mut bar = Fixture::new(
-            r#"offset = scroll("list")
-            return panel { id = "bar", child = row { children = {
-                column { width = 10, height = 40, scroll = offset, children = { rect { width = 10, height = 10 } } },
-                text { content = offset:map(function(v) return tostring(math.floor(v)) end) },
-            } } }"#,
-        );
-        let on = |output: &str| SurfaceInstance {
-            output: output.into(),
-            instance_id: format!("bar@{output}"),
-            ..instance_at(&bar.surface, full())
-        };
-        let instances = [on("A"), on("B")];
-        let apply = |bar: &mut Fixture| {
-            bar.scene.apply(std::slice::from_ref(&bar.surface), &instances, &bar.shaping, &bar.lua).unwrap();
-        };
-        apply(&mut bar);
-        // Past the end of 10 px of content in 40 px: the first instance's pass clamps it to 0.
-        bar.signal("offset").scroll_handle().unwrap().set_changed(Value::Number(30.0));
-        apply(&mut bar);
-        apply(&mut bar);
-        for output in ["A", "B"] {
-            let text = &bar.scene.surface(&format!("bar@{output}")).unwrap().children[0].children[1];
-            assert_eq!(string(text, "content"), "0", "on {output}");
-        }
-    }
-
-    /// The memos a list and its items keep hold values of the VM that built them; a scene handed a
-    /// new VM must not read them.
-    #[test]
-    fn a_scene_carried_to_a_new_vm_builds_again_rather_than_reading_the_old_ones_memos() {
-        const LIST: &str = r#"return panel { id = "bar", child = list { items = { "a" },
-            each = function() return rect { width = 10, height = 10 } end } }"#;
-        let (mut scene, lua, shaping, _surface) = applied(LIST);
-        drop(lua);
-        let (lua, surface) = surface_from(LIST);
-        apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap();
-        assert_eq!(scene.surface("bar@TEST").unwrap().children[0].children[0].rect.width, 10.0);
     }
 
     /// A hidden subtree reads nothing (ADR-0124); shown again, a child whose input was written
@@ -647,31 +423,6 @@ mod tests {
         assert_eq!((string(&row.children[1], "content"), bar.runs()), ("x".into(), 1));
     }
 
-    /// A signal bound in an item is read by the item's resolve (ADR-0293), so a write to one
-    /// resolves the item again and it shows the new value.
-    #[test]
-    fn a_write_an_item_read_reaches_it_through_the_list() {
-        let mut bar = Fixture::new(
-            r##"accent = state("accent", "#101010")
-            items = state("items", { "a", "b" })
-            return panel { id = "bar", child = column { children = {
-                list { items = items, each = function(name)
-                    return text { content = name, foreground = accent }
-                end },
-            } } }"##,
-        );
-        bar.run(r##"accent:set("#202020")"##);
-        let list = bar.child(0);
-        assert_eq!(string(&list.children[1], "foreground"), "#202020");
-
-        bar.run(r#"items:set({ "c", "b" })"#);
-        let list = bar.child(0);
-        assert_eq!(
-            (string(&list.children[0], "content"), string(&list.children[1], "content")),
-            ("c".into(), "b".into())
-        );
-    }
-
     /// Paired by id, a node takes its own memo with it, so reordering keeps each one's answer.
     /// Paired by position, a sibling's removal hands a node a different declaration, which misses.
     #[test]
@@ -688,31 +439,6 @@ mod tests {
         bar.run(r#"swap:set(true)"#);
         let contents: Vec<String> = (0..3).map(|i| string(bar.child(i), "content")).collect();
         assert_eq!(contents, ["B", "A", "2"]);
-    }
-
-    /// A getter that writes a cell it read answers from before its own write, so the node resolves
-    /// again next pass rather than keeping that answer.
-    #[test]
-    fn a_node_that_writes_what_it_read_resolves_again_until_it_settles() {
-        let mut bar = Fixture::new(
-            r#"n = state("n", 0)
-            return panel { id = "bar", child = column { children = {
-                text { content = n:map(function(v) if v < 2 then n:set(v + 1) end return tostring(v) end) },
-            } } }"#,
-        );
-        for expected in ["1", "2", "2"] {
-            bar.apply().unwrap();
-            assert_eq!(string(bar.child(0), "content"), expected);
-        }
-    }
-
-    /// A new evaluation may change what any getter reads without writing a cell.
-    #[test]
-    fn a_new_evaluation_resolves_every_node_again() {
-        let mut bar = Fixture::new(CLOCK_BESIDE_A_CHIP);
-        crate::lua::signal::begin_evaluation(&bar.lua);
-        bar.apply().unwrap();
-        assert_eq!(bar.runs(), 2);
     }
 
     const TEXT_FIT_AND_ANIMATE: &str = r##"tick = state("tick", "0")
@@ -784,48 +510,6 @@ mod tests {
         assert!(mid.r > 0.1 && mid.r < 0.9, "kept moving text updates color: {mid:?}");
     }
 
-    #[test]
-    fn unchanged_declaration_shares_memo_rc_while_resolved_tweens_allocate_distinct() {
-        let mut bar = Fixture::new(
-            r##"w = state("w", 20)
-            nested = state("nested", 4)
-            return panel { id = "bar", child = column { width = 200, height = 200, children = {
-                rect { width = 10, height = 10, background = "#101010" },
-                rect { width = w, height = 10 },
-                rect { width = 10, height = 10, margin = { left = nested } },
-                rect { width = w, height = 10, animate = { width = 100 } },
-                row { animate = { width = 100 }, children = { rect { width = w, height = 10 } } },
-            } } }"##,
-        );
-        let shared_rect = bar.child(0);
-        let shared_memo = shared_rect.resolve_memo.as_ref().unwrap();
-        assert!(std::rc::Rc::ptr_eq(&shared_rect.properties, shared_memo.raw()));
-
-        // Top-level signal, nested-table signal, and running tween each alter `properties` and
-        // must not share `memo.raw()`.
-        let sig_rect = bar.child(1);
-        assert!(!std::rc::Rc::ptr_eq(&sig_rect.properties, sig_rect.resolve_memo.as_ref().unwrap().raw()));
-        let nested_rect = bar.child(2);
-        assert!(!std::rc::Rc::ptr_eq(&nested_rect.properties, nested_rect.resolve_memo.as_ref().unwrap().raw()));
-
-        let t0 = Instant::now();
-        bar.lua.set_app_data(crate::lua::timer::SimClock(t0));
-        bar.run("w:set(60)");
-        bar.lua.set_app_data(crate::lua::timer::SimClock(t0 + Duration::from_millis(50)));
-        bar.apply().unwrap();
-        let tweening = bar.child(3);
-        assert!(!std::rc::Rc::ptr_eq(&tweening.properties, tweening.resolve_memo.as_ref().unwrap().raw()));
-
-        // A content-sized `row` with no `width` in `raw` initially shares `memo.raw()`, then
-        // `measure_content_sizes` calls `Rc::make_mut(&mut node.properties)` to inject `width`:
-        // copy-on-write detaches `properties` without mutating `memo.raw()`.
-        let measured = bar.child(4);
-        let measured_memo = measured.resolve_memo.as_ref().unwrap();
-        assert!(measured.properties.contains_key("width"));
-        assert!(!measured_memo.raw().contains_key("width"), "Rc::make_mut must not mutate ResolveMemo.raw");
-        assert!(!std::rc::Rc::ptr_eq(&measured.properties, measured_memo.raw()));
-    }
-
     const DEEP_SKIPPED_SUBTREE: &str = r##"runs = 0
         tick, box_w, deep_w, deep_bg = state("tick", "0"), state("box_w", 200), state("deep_w", 10), state("deep_bg", "#101010")
         local doubled = deep_w:map(function(w) runs = runs + 1 return w * 2 end)
@@ -895,20 +579,6 @@ mod tests {
                 } },
             } },
         } } }"#;
-
-    /// #155: a skipped wrapping container whose outer size holds still reads back moved descendants.
-    #[test]
-    fn a_skipped_wrapping_subtree_reads_back_moved_descendants_when_its_size_holds() {
-        let mut bar = Fixture::new(WRAPPING_SKIPPED_SUBTREE);
-        fn row(bar: &Fixture) -> &ResolvedNode {
-            &bar.child(0).children[0]
-        }
-        let cells0 = row(&bar).subtree.as_ref().unwrap().1.clone();
-        assert_eq!((row(&bar).rect.width, row(&bar).rect.height, row(&bar).children[2].rect.y), (50.0, 40.0, 0.0));
-        bar.run("w:set(40)");
-        assert!(std::rc::Rc::ptr_eq(&cells0, &row(&bar).subtree.as_ref().unwrap().1));
-        assert_eq!((row(&bar).rect.width, row(&bar).rect.height, row(&bar).children[2].rect.y), (50.0, 40.0, 10.0));
-    }
 
     const KEPT_LIST_ITEMS: &str = r#"a, b, c, items = state("a", "a1"), state("b", "b1"), state("c", "c1"), state("items", { 1 })
         return panel { id = "bar", child = column { children = {

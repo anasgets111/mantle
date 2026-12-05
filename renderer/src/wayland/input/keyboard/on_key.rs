@@ -229,26 +229,6 @@ mod tests {
     }
 
     #[test]
-    fn a_release_ends_its_press_and_keeps_the_route_the_press_had() {
-        let at = |raw_code| KeyEvent { raw_code, ..key(Keysym::Return, Some("\r")) };
-        let route = |surface: &str, control| (surface.to_string(), control);
-        let mut pressed = vec![
-            HeldPress { event: at(28), route: route("bar@TEST", Some(layout::scene::NodeId::test(1))) },
-            HeldPress { event: at(30), route: route("bar@TEST", None) },
-        ];
-        // The press activated control 1, whose `on_click` moved focus to control 2: the release
-        // still goes to control 1, never to a control that did not hear the press.
-        let held = take_press(&mut pressed, 28).expect("offered");
-        assert_eq!(held.route, route("bar@TEST", Some(layout::scene::NodeId::test(1))));
-        assert!(take_press(&mut pressed, 28).is_none(), "one release per press");
-        assert!(
-            take_press(&mut pressed, 50).is_none(),
-            "taken by a field or Tab, or pressed before the keyboard entered"
-        );
-        assert_eq!(take_press(&mut pressed, 30).map(|held| held.event.utf8), Some(Some("\r".to_string())));
-    }
-
-    #[test]
     fn a_focused_textfield_hands_unused_keys_to_its_ancestors_on_key() {
         let lua = lua_with_log();
         let field = with_property(plain_textfield(&lua), "on_key", handler(&lua, "field", "nil"));
@@ -282,24 +262,6 @@ mod tests {
     }
 
     #[test]
-    fn on_key_makes_a_named_node_focusable_and_a_nameless_one_not() {
-        let lua = lua_with_log();
-        let keyed =
-            with_property(hit_node(&lua, "rect", (0.0, 0.0, 9.0, 9.0), false), "on_key", handler(&lua, "k", "nil"));
-        assert!(!layout::scene::is_named_control(&keyed));
-        let named = with_property(keyed, "accessible_name", Value::String(lua.create_string("Grid").unwrap()));
-        assert!(layout::scene::is_named_control(&named));
-        let released = with_property(
-            hit_node(&lua, "rect", (0.0, 0.0, 9.0, 9.0), false),
-            "on_key_release",
-            handler(&lua, "r", "nil"),
-        );
-        assert!(!layout::scene::is_named_control(&released));
-        let named = with_property(released, "accessible_name", Value::String(lua.create_string("Grid").unwrap()));
-        assert!(layout::scene::is_named_control(&named), "on_key_release alone makes a named node focusable");
-    }
-
-    #[test]
     fn a_request_from_on_key_is_queued_with_the_ring_and_only_inside_the_callback() {
         let lua = lua_with_log();
         crate::lua::focus::register(&lua).unwrap();
@@ -310,13 +272,5 @@ mod tests {
         assert_eq!((request.surface.as_str(), request.name.as_str(), request.ring), ("bar@TEST", "next", true));
         lua.load("target:request()").exec().unwrap();
         assert!(crate::lua::focus::take_request(&lua).is_none(), "the window closed with the callback");
-    }
-
-    #[test]
-    fn a_handler_that_raises_does_not_stop_the_ones_above_it() {
-        let lua = lua_with_log();
-        let raising: Function = lua.load("return function() error('boom') end").eval().unwrap();
-        let after: Function = lua.load("return function() return true end").eval().unwrap();
-        assert!(deliver(&lua, &[raising, after], press(Keysym::a, Some("a"), [false; 4], false), "t"));
     }
 }

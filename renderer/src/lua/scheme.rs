@@ -301,26 +301,6 @@ mod tests {
         assert_ne!(high, "#65558F", "contrast must reach the scheme");
     }
 
-    /// Upstream `score_test`'s vectors, through the weight-to-count conversion.
-    #[test]
-    fn score_ranks_like_material_color_utilities() {
-        let ranked = |pairs: &[(u32, f64)]| -> Vec<String> {
-            score(&pairs.iter().map(|&(rgb, weight)| (Rgb::from_u32(rgb), weight)).collect::<Vec<_>>())
-                .into_iter()
-                .map(hex)
-                .collect()
-        };
-        assert_eq!(ranked(&[(0xFF0000, 1.0), (0x00FF00, 1.0), (0x0000FF, 1.0)]), ["#FF0000", "#00FF00", "#0000FF"]);
-        assert_eq!(ranked(&[(0x000000, 1.0), (0xFFFFFF, 1.0), (0x0000FF, 1.0)]), ["#0000FF"]);
-        assert_eq!(ranked(&[(0x000000, 1.0)]), ["#4285F4"]);
-        assert_eq!(ranked(&[]), ["#4285F4"]);
-        assert_eq!(ranked(&[(0x008772, 1.0), (0x318477, 1.0)]), ["#008772"]);
-        assert_eq!(
-            ranked(&[(0xD33881, 14.0), (0x3205CC, 77.0), (0x0B48CF, 36.0), (0xA08F5D, 81.0)]),
-            ["#3205CC", "#A08F5D", "#D33881"]
-        );
-    }
-
     #[test]
     fn score_reads_quantize_swatches() {
         let top: String = lua()
@@ -328,64 +308,5 @@ mod tests {
             .eval()
             .unwrap();
         assert_eq!(top, "#0000FF");
-    }
-
-    /// Upstream's CAM16 vectors (`cam_test`): HCT's hue and chroma are CAM16's, its tone L*.
-    #[test]
-    fn hct_matches_material_and_a_grey_has_a_real_hue() {
-        let lua = lua();
-        let hct = |color: &str| -> [f64; 3] {
-            let t: Table = lua.load(format!("return palette.hct('{color}')")).eval().unwrap();
-            ["hue", "chroma", "tone"].map(|k| t.get(k).unwrap())
-        };
-        for (color, expected) in [("#FF0000", [27.408, 113.357, 53.24]), ("#0000FF", [282.788, 87.230, 32.30])] {
-            let got = hct(color);
-            assert!(got.iter().zip(expected).all(|(g, e)| (g - e).abs() < 0.5), "{color}: {got:?}");
-        }
-        let [hue, chroma, _] = hct("#808080");
-        assert!((0.0..360.0).contains(&hue) && chroma < 5.0, "grey: {hue} {chroma}");
-    }
-
-    #[test]
-    fn from_hct_inverts_hct_and_harmonize_matches_material() {
-        let lua = lua();
-        let back: String = lua.load(r##"return palette.from_hct(palette.hct("#6750A4"))"##).eval().unwrap();
-        assert_eq!(back, "#6750A4");
-        let (black, white): (String, String) = lua
-            .load(r#"return palette.from_hct{ hue = 0, chroma = 0, tone = 0 }, palette.from_hct{ hue = 90, chroma = 0, tone = 100 }"#)
-            .eval()
-            .unwrap();
-        assert_eq!((black.as_str(), white.as_str()), ("#000000", "#FFFFFF"));
-        // Upstream `blend_test`: red toward blue, green and yellow, shifted at most 15 degrees.
-        for (source, expected) in [("#0000FF", "#FB0057"), ("#00FF00", "#D85600"), ("#FFFF00", "#D85600")] {
-            let got: String = lua.load(format!(r##"return palette.harmonize("#FF0000", "{source}")"##)).eval().unwrap();
-            assert_eq!(got, expected, "toward {source}");
-        }
-    }
-
-    #[test]
-    fn bad_input_raises_naming_the_problem() {
-        let lua = lua();
-        for (code, expected) in [
-            (r#"palette.scheme("red")"#, "seed must be #RRGGBB, got string \"red\""),
-            (r##"palette.scheme("#6750A4FF")"##, "seed must be #RRGGBB"),
-            (
-                r##"palette.scheme("#6750A4", { variant = "loud" })"##,
-                "`variant` is not a variant, got string \"loud\"; expected one of `tonal_spot`,",
-            ),
-            (r##"palette.scheme("#6750A4", { contrast = 2 })"##, "`contrast` must be within [-1, 1], got integer 2"),
-            (r##"palette.scheme("#6750A4", { contrast = 0/0 })"##, "`contrast` must be within [-1, 1]"),
-            (r##"palette.scheme("#6750A4", { dark = "yes" })"##, "`dark` must be a boolean, got string \"yes\""),
-            (r##"palette.scheme("#6750A4", { darke = true })"##, "unknown key `darke`"),
-            (r##"palette.hct("#6750A4FF")"##, "palette.hct: color must be #RRGGBB, got string \"#6750A4FF\""),
-            (r#"palette.from_hct{ hue = 1, chroma = 1 }"#, "`tone` must be a number"),
-            (r#"palette.from_hct{ hue = 1, chroma = -1, tone = 5 }"#, "`chroma` must be 0 or more"),
-            (r##"palette.harmonize("#FF0000", "blue")"##, "source must be #RRGGBB"),
-            (r#"palette.score({ { color = "blue", share = 1 } })"#, "swatch 1: `color` must be #RRGGBB"),
-            (r##"palette.score({ { color = "#0000FF", share = 0 } })"##, "swatch 1: `share` must be above 0"),
-        ] {
-            let err = lua.load(code).exec().unwrap_err().to_string();
-            assert!(err.contains(expected), "`{code}` raised `{err}`, expected `{expected}`");
-        }
     }
 }

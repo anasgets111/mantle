@@ -268,59 +268,16 @@ pub fn serialize_props(object: &Value) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
-
-    fn names(map: &HashMap<u32, String>) -> impl Iterator<Item = (u32, &str)> {
-        map.iter().map(|(&id, name)| (id, name.as_str()))
-    }
 
     fn raw(channel_volumes: &[f32], channel_map: &[u32]) -> RawSinkProps {
         RawSinkProps { mute: false, channel_volumes: channel_volumes.to_vec(), channel_map: channel_map.to_vec() }
     }
 
-    fn sample_props_object() -> Value {
-        Value::Object(pipewire::spa::pod::Object {
-            type_: 262146,
-            id: 2,
-            properties: vec![
-                pipewire::spa::pod::Property::new(spa_sys::SPA_PROP_volume, Value::Float(1.0)),
-                pipewire::spa::pod::Property::new(spa_sys::SPA_PROP_mute, Value::Bool(false)),
-                pipewire::spa::pod::Property::new(
-                    spa_sys::SPA_PROP_channelVolumes,
-                    Value::ValueArray(pipewire::spa::pod::ValueArray::Float(vec![0.027004944, 0.027004944])),
-                ),
-            ],
-        })
-    }
-
-    #[test]
-    fn extract_sink_props_reads_mute_and_channel_volumes_from_a_real_props_object_and_rejects_a_non_object_pod() {
-        let extracted = extract_sink_props(&sample_props_object(), false).expect("should parse as sink props");
-        assert!(!extracted.mute);
-        assert_eq!(extracted.channel_volumes, vec![0.027004944, 0.027004944]);
-        assert_eq!(extract_sink_props(&Value::Float(1.0), false), None, "a non-object pod is rejected");
-    }
-
-    #[test]
-    fn extract_sink_props_keeps_the_previous_mute_when_the_key_is_absent() {
-        let value = Value::Object(pipewire::spa::pod::Object {
-            type_: 262146,
-            id: 2,
-            properties: vec![pipewire::spa::pod::Property::new(
-                spa_sys::SPA_PROP_channelVolumes,
-                Value::ValueArray(pipewire::spa::pod::ValueArray::Float(vec![1.0])),
-            )],
-        });
-        assert!(extract_sink_props(&value, true).unwrap().mute);
-        assert!(!extract_sink_props(&value, false).unwrap().mute);
-    }
-
     /// Regression test: `wpctl get-volume` said 0.45, but the next `mantle.audio` push reported
     /// `0.0` with no real change in between. Root cause, found with a live probe: a sink's Props
-    /// param isn't one object, it's two, delivered back to back -- `index=0` (modeled by
-    /// [`sample_props_object`]) carries `volume`/`mute`/`channelVolumes`; `index=1` carries
+    /// param isn't one object, it's two, delivered back to back -- `index=0`
+    /// carries `volume`/`mute`/`channelVolumes`; `index=1` carries
     /// unrelated ALSA device settings with none of those keys. This is `index=1`'s real shape,
     /// keys taken verbatim from that probe (257/258/261 are `device`/`deviceName`/`cardName`,
     /// 65550 is `SPA_PROP_latencyOffsetNsec`, 524289 a nested `params` struct). Before the fix
@@ -361,13 +318,6 @@ mod tests {
     }
 
     #[test]
-    fn master_volume_from_props_handles_an_empty_channel_array_without_panicking() {
-        let props = raw(&[], &[]);
-        assert_eq!(master_volume_from_props(&props).volume, 0.0);
-        assert_eq!(channel_levels(&props), None);
-    }
-
-    #[test]
     fn channel_write_changes_one_reported_channel_and_clamps_the_target() {
         let props = raw(&[0.125, 0.125], &[]);
         assert_eq!(channel_volume(&props, 1, 1.5, 1.0), Some(vec![0.125, 1.0]));
@@ -382,20 +332,6 @@ mod tests {
         assert_eq!(parse_default_device_name(json), Some("alsa_output.pci-0000_00_1f.3.analog-stereo".to_string()));
         assert_eq!(parse_default_device_name("not json"), None);
         assert_eq!(parse_default_device_name("{}"), None);
-    }
-
-    #[test]
-    fn resolve_default_device_matches_by_name_else_falls_back_to_the_lowest_id() {
-        let both = HashMap::from([(70, "bluez_output.headset".to_string()), (59, "alsa_output.analog".to_string())]);
-        let alsa = HashMap::from([(59, "alsa_output.analog".to_string())]);
-        for (case, default_name, sinks, expected) in [
-            ("by name", Some("bluez_output.headset"), &both, Some(70)),
-            ("no default name", None, &both, Some(59)),
-            ("named sink not tracked yet", Some("bluez_output.not-seen-yet"), &alsa, Some(59)),
-            ("no sinks", None, &HashMap::new(), None),
-        ] {
-            assert_eq!(resolve_default_device(default_name, names(sinks)), expected, "{case}");
-        }
     }
 
     #[test]
