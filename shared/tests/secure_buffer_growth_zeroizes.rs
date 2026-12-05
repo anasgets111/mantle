@@ -70,11 +70,10 @@ unsafe impl GlobalAlloc for LeakCheckingAllocator {
 
 /// True if `haystack` contains any prefix of `secret` at least `MIN_LEAK_LEN` bytes long.
 /// `push_str` is called in order below, so any leaked intermediate block would hold exactly a
-/// prefix of the secret, not an arbitrary substring.
+/// prefix of the secret, not an arbitrary substring. Every such prefix starts with the shortest
+/// one, so searching for that alone is the same check.
 fn contains_prefix(haystack: &[u8], secret: &[u8]) -> bool {
-    (MIN_LEAK_LEN..=secret.len())
-        .map(|len| &secret[..len])
-        .any(|prefix| haystack.windows(prefix.len()).any(|window| window == prefix))
+    haystack.windows(MIN_LEAK_LEN).any(|window| window == &secret[..MIN_LEAK_LEN])
 }
 
 #[global_allocator]
