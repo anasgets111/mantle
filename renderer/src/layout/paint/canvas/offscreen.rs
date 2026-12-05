@@ -415,7 +415,9 @@ pub(super) fn apply_mask(
 mod tests {
     use mlua::Lua;
 
-    use super::super::tests::{init_headless_egl, paint_points, pixel_at, surface_96x64, test_gl, text_painter};
+    use super::super::tests::{
+        init_headless_egl, paint_points, pixel_at, pixels_at, surface_96x64, test_gl, text_painter,
+    };
     use super::super::{Shaders, execute, paint_tree};
     use super::{Draw, DrawCmd};
     use crate::image::ImageCache;
@@ -485,7 +487,7 @@ mod tests {
             let (images, captures) = (&mut ImageCache::inline(), &mut CaptureCache::default());
             let list = super::super::build(&root, 1.0, None);
             let _ = execute("test", &mut painter, images, captures, &list, 1.0, (96.0, 96.0), &[whole], shaders);
-            Some(points.iter().map(|&(x, y)| pixel_at(painter.canvas_mut(), x, y)).collect::<Vec<_>>())
+            Some(pixels_at(painter.canvas_mut(), points))
         };
         // The layer is the parent's 64 px box: a cap of 64 holds it, 32 does not.
         for cap in [64, 32] {

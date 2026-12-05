@@ -731,9 +731,13 @@ pub(crate) mod tests {
     /// already does the GL readback and the row flip, so this harness needs no raw `glReadPixels`.
     /// `scale` here is always `1.0`, so logical and physical pixel coordinates coincide.
     pub(super) fn pixel_at(canvas: &mut Canvas<OpenGl>, x: usize, y: usize) -> (u8, u8, u8, u8) {
+        pixels_at(canvas, &[(x, y)])[0]
+    }
+
+    /// [`pixel_at`] for each of `points`, from one readback: each screenshot copies the whole target.
+    pub(super) fn pixels_at(canvas: &mut Canvas<OpenGl>, points: &[(usize, usize)]) -> Vec<(u8, u8, u8, u8)> {
         let image = canvas.screenshot().expect("screenshot reads back the pbuffer's own framebuffer");
-        let px = image[(x, y)];
-        (px.r, px.g, px.b, px.a)
+        points.iter().map(|&(x, y)| image[(x, y)]).map(|px| (px.r, px.g, px.b, px.a)).collect()
     }
 
     /// The EGL harness returning the pieces [`init_headless_egl`] hides, so one context can be made
@@ -1169,7 +1173,7 @@ pub(crate) mod tests {
         let src = format!(r#"return panel {{ id = "bar", width = 32, height = 32, child = {child} }}"#);
         let root = resolved_surface(&Lua::new(), &src, LogicalSize { width: 32.0, height: 32.0 });
         paint_tree(&mut painter, images, &root, scale);
-        Some(points.iter().map(|&(x, y)| pixel_at(painter.canvas_mut(), x, y)).collect())
+        Some(pixels_at(painter.canvas_mut(), points))
     }
 
     fn tile(source: &std::path::Path, extra: &str) -> String {
@@ -1494,13 +1498,8 @@ pub(crate) mod tests {
             LogicalSize { width: 240.0, height: 40.0 },
         );
         paint_tree(painter, &mut ImageCache::new(), &root, 1.0);
-        let mut sum = 0u32;
-        for y in 0..40 {
-            for x in 0..240 {
-                sum += u32::from(pixel_at(painter.canvas_mut(), x, y).1);
-            }
-        }
-        sum as f32
+        let points: Vec<_> = (0..40).flat_map(|y| (0..240).map(move |x| (x, y))).collect();
+        pixels_at(painter.canvas_mut(), &points).iter().map(|px| u32::from(px.1)).sum::<u32>() as f32
     }
 
     /// A variable family ships bold as one file's `wght` axis: Parley shapes a bold run at 700,
@@ -1604,8 +1603,7 @@ pub(crate) mod tests {
             ((size.0 as f32, size.1 as f32), PhysicalRect { x0: 0, y0: 0, x1: size.0 as i32, y1: size.1 as i32 });
         let (images, captures) = (&mut ImageCache::inline(), &mut CaptureCache::default());
         let _ = execute("test", &mut painter, images, captures, &list, 1.0, target, &[whole], shaders);
-        let canvas = painter.canvas_mut();
-        Some(points.iter().map(|&(x, y)| pixel_at(canvas, x, y)).collect())
+        Some(pixels_at(painter.canvas_mut(), points))
     }
 
     /// Paints `after` whole on one 96x64 pbuffer, and `before` whole then `after` in `region` on
