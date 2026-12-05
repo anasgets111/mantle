@@ -164,54 +164,30 @@ pub(super) fn parse_markup(input: &str) -> Vec<NotificationSpan> {
         }
 
         current.push_str(literal);
+        // A tag that changes a depth ends the text before it, in the old style; a stray close tag
+        // changes none, so it never splits a span.
+        let depths = (bold, italic, underline, href_stack.len());
+        let href = href_stack.last().cloned();
+        let mut image = None;
         match classify_tag(m.as_str()) {
-            ClassifiedTag::OpenBold => {
-                flush_text(&mut spans, &mut current, bold, italic, underline, href_stack.last().cloned());
-                bold += 1;
-            }
-            ClassifiedTag::CloseBold => {
-                if bold > 0 {
-                    flush_text(&mut spans, &mut current, bold, italic, underline, href_stack.last().cloned());
-                    bold -= 1;
-                }
-            }
-            ClassifiedTag::OpenItalic => {
-                flush_text(&mut spans, &mut current, bold, italic, underline, href_stack.last().cloned());
-                italic += 1;
-            }
-            ClassifiedTag::CloseItalic => {
-                if italic > 0 {
-                    flush_text(&mut spans, &mut current, bold, italic, underline, href_stack.last().cloned());
-                    italic -= 1;
-                }
-            }
-            ClassifiedTag::OpenUnderline => {
-                flush_text(&mut spans, &mut current, bold, italic, underline, href_stack.last().cloned());
-                underline += 1;
-            }
-            ClassifiedTag::CloseUnderline => {
-                if underline > 0 {
-                    flush_text(&mut spans, &mut current, bold, italic, underline, href_stack.last().cloned());
-                    underline -= 1;
-                }
-            }
-            ClassifiedTag::OpenAnchor(href) => {
-                flush_text(&mut spans, &mut current, bold, italic, underline, href_stack.last().cloned());
-                href_stack.push(href);
-            }
+            ClassifiedTag::OpenBold => bold += 1,
+            ClassifiedTag::CloseBold => bold = bold.saturating_sub(1),
+            ClassifiedTag::OpenItalic => italic += 1,
+            ClassifiedTag::CloseItalic => italic = italic.saturating_sub(1),
+            ClassifiedTag::OpenUnderline => underline += 1,
+            ClassifiedTag::CloseUnderline => underline = underline.saturating_sub(1),
+            ClassifiedTag::OpenAnchor(target) => href_stack.push(target),
             ClassifiedTag::CloseAnchor => {
-                if !href_stack.is_empty() {
-                    flush_text(&mut spans, &mut current, bold, italic, underline, href_stack.last().cloned());
-                    href_stack.pop();
-                }
+                href_stack.pop();
             }
-            ClassifiedTag::Image(src) => {
-                flush_text(&mut spans, &mut current, bold, italic, underline, href_stack.last().cloned());
-                spans.push(NotificationSpan::Image { image_path: src });
-            }
+            ClassifiedTag::Image(src) => image = Some(NotificationSpan::Image { image_path: src }),
             ClassifiedTag::OpaqueOpen(name) => opaque = Some(name),
             ClassifiedTag::Ignored => {}
         }
+        if image.is_some() || depths != (bold, italic, underline, href_stack.len()) {
+            flush_text(&mut spans, &mut current, depths.0, depths.1, depths.2, href);
+        }
+        spans.extend(image);
     }
 
     if opaque.is_none() {
