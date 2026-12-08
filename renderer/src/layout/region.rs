@@ -303,7 +303,8 @@ fn inset_at(r: i32, row: i32) -> i32 {
 /// `paint_claims` is per-surface, unchanged down the recursion. `clip` is the
 /// ancestors' cut in this node's pre-matrix space, as in [`collect_blur_regions`]: hit testing
 /// refuses what a clipping ancestor hides, so a region must too. `covered` is an unclipped claiming
-/// ancestor's emitted box: its filter drops whatever lands inside it, so a claim there is not built (#190).
+/// ancestor's emitted box, whose filter drops whatever lands inside it, or an earlier sibling's, whose
+/// box already holds it: a claim there is not built (#190). Answers the box this node claimed.
 fn collect_input_regions(
     node: &ResolvedNode,
     origin_x: f32,
@@ -312,9 +313,9 @@ fn collect_input_regions(
     (matrix, clip, covered): (node::Affine, LogicalRect, Option<PhysicalRect>),
     inherited: bool,
     out: &mut Vec<PhysicalRect>,
-) {
+) -> Option<PhysicalRect> {
     if !node.in_flow() {
-        return;
+        return None;
     }
     let rect = node.at(origin_x, origin_y);
     let (matrix, parent_clip, child_clip) = clip_frame(node, rect, matrix, clip);
@@ -325,7 +326,7 @@ fn collect_input_regions(
     };
     let own_clip = parent_clip.intersect(radius.bounds(rect));
     if child_clip.is_empty() && own_clip.is_empty() {
-        return;
+        return None;
     }
     let hittable = node.hittable(inherited);
     let mut claimed = None;
@@ -349,13 +350,19 @@ fn collect_input_regions(
             }
         }
         if node.clips_children() {
-            return;
+            return claimed;
         }
     }
     let start = out.len();
+    // A background stacked under the content as a sibling covers what follows it, as a parent's does.
+    let mut cover = claimed.or(covered);
+    let area = |r: PhysicalRect| i64::from(r.x1 - r.x0) * i64::from(r.y1 - r.y0);
     for child in node.content_children() {
-        let frame = (matrix, child_clip, claimed.or(covered));
-        collect_input_regions(child, rect.x, rect.y, paint_claims, frame, hittable, out);
+        let frame = (matrix, child_clip, cover);
+        let sibling = collect_input_regions(child, rect.x, rect.y, paint_claims, frame, hittable, out);
+        if let Some(sibling) = sibling.filter(|s| cover.is_none_or(|c| area(*s) > area(c))) {
+            cover = Some(sibling);
+        }
     }
     // Only an unclipped box's overflow adds to it; one rect per descendant inside it would bloat the region.
     // Only this node's descendants are looked at: a retain over all of `out` was quadratic in claims.
@@ -369,6 +376,7 @@ fn collect_input_regions(
         }
         out.truncate(kept);
     }
+    claimed
 }
 
 /// [`overlay_input_regions`]'s "solid" test. A `background` of `#00000000` counts: the IDL says it
@@ -621,6 +629,23 @@ mod tests {
             scan(vec![prior, bx((0.0, 0.0, 100.0, 50.0), kids)]),
             [r(5, 5, 15, 15), r(0, 0, 100, 50), r(80, 10, 120, 20), r(95, 0, 110, 10), r(80, 30, 120, 40)]
         );
+
+        // A background stacked under the content as a sibling covers the content inside it, as a
+        // parent's does: the rotated card there rasterises nothing; the one past its edge still claims.
+        let turned = |x, y| {
+            let mut n = leaf(x, y, 20.0, 20.0);
+            n.transform.rotate = 30.0;
+            n
+        };
+        let content = region_node(
+            3,
+            "column",
+            (0.0, 0.0, 100.0, 50.0),
+            None,
+            vec![turned(10.0, 10.0), leaf(90.0, 40.0, 20.0, 20.0)],
+        );
+        let stack = region_node(4, "rect", (0.0, 0.0, 100.0, 50.0), None, vec![leaf(0.0, 0.0, 100.0, 50.0), content]);
+        assert_eq!(scan(vec![stack]), [r(0, 0, 100, 50), r(90, 40, 110, 60)]);
     }
 
     /// ADR-0109: a transparent container is walked into; a solid child claims its box; a node
@@ -746,11 +771,8 @@ mod tests {
         );
         assert_eq!(
             layout::overlay_input_regions(tree),
-            [
-                crate::text::snap::PhysicalRect { x0: 0, y0: 0, x1: 1920, y1: 1080 },
-                crate::text::snap::PhysicalRect { x0: 200, y0: 260, x1: 820, y1: 520 }
-            ],
-            "while the catcher still takes every click, which is the difference between the two walks"
+            [crate::text::snap::PhysicalRect { x0: 0, y0: 0, x1: 1920, y1: 1080 }],
+            "while the catcher takes every click, the card's among them, which is the difference between the two walks"
         );
     }
 
