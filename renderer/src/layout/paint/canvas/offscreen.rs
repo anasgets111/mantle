@@ -10,7 +10,7 @@ use crate::text::snap::{LogicalRect, PhysicalRect};
 
 use super::super::{Draw, DrawCmd, UNCLIPPED, any_draw_matches, reads_under, volatile};
 use super::dashed_border::{Cut, cut};
-use super::effects::{read_target, replace};
+use super::effects::{read_target, rect_size, replace};
 use super::shape::{border_stations, box_path, gradient_paint, paint_border};
 use super::vector_path::Dashes;
 use super::{Frame, Walk, run};
@@ -40,7 +40,7 @@ pub(super) fn draw_clipped(
     {
         return;
     }
-    let used = ((clip.x1 - clip.x0) as usize, (clip.y1 - clip.y0) as usize);
+    let used = rect_size(clip);
     if used.0 == 0 || used.1 == 0 {
         return;
     }
@@ -160,7 +160,7 @@ pub(super) fn draw_node_mask(
     else {
         return;
     };
-    let used = ((clip.x1 - clip.x0) as usize, (clip.y1 - clip.y0) as usize);
+    let used = rect_size(clip);
     let (width, height) = (used.0 as f32, used.1 as f32);
     let canvas = painter.canvas_mut();
     let cut = pooled_paint(canvas, alpha, used, LogicalRect { x: 0.0, y: 0.0, width, height }, 1.0);
@@ -202,7 +202,7 @@ pub(super) fn draw_dashed_border(
         Cut::Solid => return paint_border(painter.canvas_mut(), rect, radius, border, widths),
         Cut::Slices(slices) => slices,
     };
-    let used = ((clip.x1 - clip.x0) as usize, (clip.y1 - clip.y0) as usize);
+    let used = rect_size(clip);
     if used.0 == 0 || used.1 == 0 {
         return;
     }
@@ -326,7 +326,7 @@ pub(super) fn offscreen(
     unmasked_fallback: bool,
     snug: bool,
 ) -> Option<ImageId> {
-    let (width, height) = ((clip.x1 - clip.x0) as usize, (clip.y1 - clip.y0) as usize);
+    let (width, height) = rect_size(clip);
     // A box with no area shows nothing, and asking for a 0xN render target leaves GL with an
     // incomplete framebuffer that the next composite on this canvas paints as a full square. A
     // cell tweening its width through zero hits this on its first and last frame.

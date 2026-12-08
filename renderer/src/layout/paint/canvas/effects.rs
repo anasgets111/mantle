@@ -380,7 +380,7 @@ pub(super) fn draw_layer(
     }
 }
 
-fn rect_size(rect: PhysicalRect) -> (usize, usize) {
+pub(super) fn rect_size(rect: PhysicalRect) -> (usize, usize) {
     ((rect.x1 - rect.x0) as usize, (rect.y1 - rect.y0) as usize)
 }
 
@@ -556,6 +556,18 @@ fn gaussian(
     // Each halving reads whole 2x2 blocks, the last one past an odd edge, so a low texel spans
     // exactly `factor` pixels.
     let (mut passes, mut from, mut at) = (Vec::new(), (source, source_size), 1);
+    // A plain copy of `sizes[0]` into `sizes[1]`; each pass below overrides what it uses.
+    let pass = |source, target, sizes| BlurPass {
+        source,
+        target,
+        sizes,
+        origin: [0.0; 2],
+        extent: [1.0; 2],
+        axis: [0.0; 2],
+        sigma: 0.0,
+        tone: node::Tone::default(),
+        pad_slack: false,
+    };
     let mut cur_size = size;
     while at < factor {
         at *= 2;
@@ -570,36 +582,15 @@ fn gaussian(
         } else {
             ([0.0; 2], [(2 * half.0) as f32 / from.1.0 as f32, (2 * half.1) as f32 / from.1.1 as f32])
         };
-        passes.push(BlurPass {
-            source: from.0,
-            target: image,
-            sizes: [from.1, half],
-            origin,
-            extent,
-            axis: [0.0; 2],
-            sigma: 0.0,
-            tone: node::Tone::default(),
-            pad_slack: false,
-        });
+        passes.push(BlurPass { origin, extent, ..pass(from.0, image, [from.1, half]) });
         from = (image, half);
         cur_size = half;
     }
     let (from, low) = from;
-    let identity = node::Tone::default();
     if sigma < MIN_SIGMA {
         // A colour filter alone is one bilinear read.
         let (origin, extent) = source_mapping(source_clip, target_clip, size);
-        passes.push(BlurPass {
-            source,
-            target,
-            sizes: [source_size, size],
-            origin,
-            extent,
-            axis: [0.0; 2],
-            sigma: 0.0,
-            tone,
-            pad_slack,
-        });
+        passes.push(BlurPass { origin, extent, tone, pad_slack, ..pass(source, target, [source_size, size]) });
     } else {
         let Some(across) = scratch(painter, walk, cur_size, false) else {
             release_temps(painter, walk, temps);
@@ -612,45 +603,20 @@ fn gaussian(
         let sigma = (sigma * sigma - spread).max(0.0).sqrt() / f;
         let down = if factor == 1 { target } else { from };
         // The colour filter rides the pass that writes `target`.
-        let down_tone = if factor == 1 { tone } else { identity };
+        let down_tone = if factor == 1 { tone } else { node::Tone::default() };
         let (origin, extent) =
             if factor == 1 { source_mapping(source_clip, target_clip, size) } else { ([0.0; 2], [1.0; 2]) };
+        passes.push(BlurPass { origin, extent, axis: [1.0, 0.0], sigma, ..pass(from, across, [low, cur_size]) });
         passes.push(BlurPass {
-            source: from,
-            target: across,
-            sizes: [low, cur_size],
-            origin,
-            extent,
-            axis: [1.0, 0.0],
-            sigma,
-            tone: identity,
-            pad_slack: false,
-        });
-        passes.push(BlurPass {
-            source: across,
-            target: down,
-            sizes: [cur_size; 2],
-            origin: [0.0; 2],
-            extent: [1.0; 2],
             axis: [0.0, 1.0],
             sigma,
             tone: down_tone,
             pad_slack: factor == 1 && pad_slack,
+            ..pass(across, down, [cur_size; 2])
         });
         if factor > 1 {
             let extent = [size.0 as f32 / (factor * cur_size.0) as f32, size.1 as f32 / (factor * cur_size.1) as f32];
-            let sizes = [cur_size, size];
-            passes.push(BlurPass {
-                source: down,
-                target,
-                sizes,
-                origin: [0.0; 2],
-                extent,
-                axis: [0.0; 2],
-                sigma: 0.0,
-                tone,
-                pad_slack,
-            });
+            passes.push(BlurPass { extent, tone, pad_slack, ..pass(down, target, [cur_size, size]) });
         }
     }
     let drew = walk.shaders.as_mut().is_some_and(|Shaders { gl, stage }| {
@@ -875,7 +841,7 @@ pub(super) fn read_target(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, ar
     if region.is_empty() {
         return None;
     }
-    let size = ((region.x1 - region.x0) as usize, (region.y1 - region.y0) as usize);
+    let size = rect_size(region);
     // Laid back texel on pixel unless a non-uniform scale meets a rotation (below), where the
     // paint samples between texels and so would reach a pooled copy's slack (ADR-0370).
     let [a, b, c, d, ..] = to_target.0;
