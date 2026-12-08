@@ -207,11 +207,11 @@ pub(super) fn draw_layer(
     };
     let cast_snug = snug || shadows.iter().any(|shadow| !exact(shadow_rect(rect, area, *shadow)));
     // A layer kept with unpadded slack is redrawn once a transform puts it off whole pixels.
-    let kept = painter.layer(walk.surface, command).filter(|(_, clamped)| !snug || *clamped);
+    let kept = painter.layer(walk.surface, command).filter(|(_, clamped, _)| !snug || *clamped);
     let mut content_area = area;
     let mut content_size = size;
     let (casts, content) = match kept {
-        Some((kept, _)) => kept,
+        Some((kept, ..)) => kept,
         None => {
             let sharp = *blur < MIN_SIGMA && tone.is_identity();
             let cacheable = !any_draw_matches(commands, |draw| volatile(draw) || reads_under(draw));
@@ -351,6 +351,7 @@ pub(super) fn draw_layer(
                     command,
                     (casts.clone(), content),
                     content_clamped && casts_clamped,
+                    size,
                 );
                 walk.scratch.extend(retired);
             }
@@ -1392,7 +1393,7 @@ mod tests {
         let layer = blurred.commands.last().unwrap();
         paint(&mut painter, "a", &blurred, whole);
         paint(&mut painter, "b", &red, whole);
-        let ((_, content), _) = painter.layer("a", layer).expect("a layer with no texture is kept");
+        let ((_, content), ..) = painter.layer("a", layer).expect("a layer with no texture is kept");
         assert!(painter.layer("b", red.commands.last().unwrap()).is_some(), "the other surface's, in the same place");
         // Only a composite of the kept image could show this.
         let canvas = painter.canvas_mut();
@@ -1585,8 +1586,8 @@ mod tests {
         let mut image =
             || painter.canvas_mut().create_image_empty(1, 1, PixelFormat::Rgba8, ImageFlags::empty()).unwrap();
         let (gone, other, big, small) = (image(), image(), image(), image());
-        painter.keep_layer("lock", &command, (Vec::new(), gone), true);
-        painter.keep_layer("bar", &command, (Vec::new(), other), true);
+        painter.keep_layer("lock", &command, (Vec::new(), gone), true, (1, 1));
+        painter.keep_layer("bar", &command, (Vec::new(), other), true, (1, 1));
         painter.recycle_scratch("lock", [(big, (8, 8))]);
         painter.recycle_scratch("bar", [(small, (8, 8))]);
         painter.release_surface("lock");

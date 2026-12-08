@@ -41,9 +41,13 @@ pub(crate) const LAYER_PAINTS: u64 = 1000;
 const LAYER_BYTES: usize = 64 << 20;
 
 /// A layer's shadows, one image per layer it casts, and content, finished on one surface for the
-/// command that drew them, whether every kept image is safe to sample off texel centres (exact size
-/// or edge-padded slack), and the paint that last held it.
-type KeptLayer = (String, DrawCmd, (Vec<ImageId>, ImageId), bool, u64);
+/// command that drew them, whether every kept image is safe to sample off texel centres (exact size,
+/// edge-padded slack, or a cleared slack beside a transparent edge), the content's used size, and the
+/// paint that last held it.
+type KeptLayer = (String, DrawCmd, (Vec<ImageId>, ImageId), bool, (usize, usize), u64);
+
+/// A kept layer as [`TextPainter::layer`] answers it: its images, clamped flag and used size.
+type Kept = ((Vec<ImageId>, ImageId), bool, (usize, usize));
 
 /// An unfiltered layer subtree kept across frames while its `effect.blur` or `effect.tone` tweens,
 /// so the blur reads the cached raster instead of repainting and flushing every frame (#198).
@@ -367,13 +371,13 @@ impl TextPainter {
         entry.2.push(id);
     }
 
-    /// What `command` last finished into on `surface`, and whether every image in it is safe to
-    /// sample off texel centres.
-    pub fn layer(&self, surface: &str, command: &DrawCmd) -> Option<((Vec<ImageId>, ImageId), bool)> {
+    /// What `command` last finished into on `surface`, whether every image in it is safe to sample
+    /// off texel centres, and the content's used size.
+    pub fn layer(&self, surface: &str, command: &DrawCmd) -> Option<Kept> {
         self.layers
             .iter()
             .find(|(on, kept, ..)| on == surface && kept.same_layer(command))
-            .map(|(_, _, images, clamped, _)| (images.clone(), *clamped))
+            .map(|(_, _, images, clamped, used, _)| (images.clone(), *clamped, *used))
     }
 
     /// Keeps `images` for `command`, answering the images of one it replaces for the pool.
@@ -383,11 +387,12 @@ impl TextPainter {
         command: &DrawCmd,
         images: (Vec<ImageId>, ImageId),
         clamped: bool,
+        used: (usize, usize),
     ) -> Vec<(ImageId, (usize, usize))> {
         let old = self.layers.iter().position(|(on, kept, ..)| on == surface && kept.same_layer(command));
         let old = old.map(|at| self.layers.swap_remove(at));
-        self.layers.push((surface.to_owned(), command.clone(), images, clamped, self.paints));
-        self.pooled(old.into_iter().flat_map(|(.., (casts, content), _, _)| casts.into_iter().chain([content])))
+        self.layers.push((surface.to_owned(), command.clone(), images, clamped, used, self.paints));
+        self.pooled(old.into_iter().flat_map(|(.., (casts, content), _, _, _)| casts.into_iter().chain([content])))
     }
 
     /// A cached unfiltered raster for `commands` at `clip` on `surface`, refreshed for this paint.
@@ -435,11 +440,11 @@ impl TextPainter {
         let mut retired_ids = Vec::new();
         let paints = self.paints;
         let mut kept_layers = Vec::with_capacity(self.layers.len());
-        for (on, kept, images, clamped, mut held) in std::mem::take(&mut self.layers) {
+        for (on, kept, images, clamped, used, mut held) in std::mem::take(&mut self.layers) {
             if on == surface {
                 if holds(&kept) {
                     held = paints;
-                    kept_layers.push((on, kept, images, clamped, held));
+                    kept_layers.push((on, kept, images, clamped, used, held));
                 } else {
                     retired_ids.extend(images.0.into_iter().chain([images.1]));
                     if let Draw::Layer { shader: None, silhouette: false, commands, .. } = kept.draw {
@@ -447,7 +452,7 @@ impl TextPainter {
                     }
                 }
             } else {
-                kept_layers.push((on, kept, images, clamped, held));
+                kept_layers.push((on, kept, images, clamped, used, held));
             }
         }
         self.layers = kept_layers;
@@ -468,7 +473,7 @@ impl TextPainter {
         self.sources.sort_unstable_by_key(|(.., held)| std::cmp::Reverse(*held));
         let (paints, mut bytes) = (self.paints, 0);
         let (kept, retired): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.layers).into_iter().partition(|(on, _, images, _, held)| {
+            std::mem::take(&mut self.layers).into_iter().partition(|(on, _, images, _, _, held)| {
                 let live = if on == surface { *held == paints } else { paints - held <= LAYER_PAINTS };
                 let size = self.layer_bytes(images);
                 live && bytes + size <= LAYER_BYTES && {
@@ -490,7 +495,7 @@ impl TextPainter {
         self.pooled(
             retired
                 .into_iter()
-                .flat_map(|(.., (casts, content), _, _)| casts.into_iter().chain([content]))
+                .flat_map(|(.., (casts, content), _, _, _)| casts.into_iter().chain([content]))
                 .chain(retired_sources.into_iter().map(|(_, _, _, id, _)| id)),
         )
     }
@@ -619,7 +624,7 @@ impl TextPainter {
         let (gone_sources, kept_sources): (Vec<_>, Vec<_>) =
             std::mem::take(&mut self.sources).into_iter().partition(|(on, ..)| on == surface);
         self.sources = kept_sources;
-        let layers = gone.into_iter().flat_map(|(.., (casts, content), _, _)| casts.into_iter().chain([content]));
+        let layers = gone.into_iter().flat_map(|(.., (casts, content), _, _, _)| casts.into_iter().chain([content]));
         let sources = gone_sources.into_iter().map(|(_, _, _, id, _)| id);
         let owned: Vec<_> = self.scratch.keys().filter(|(on, _)| on == surface).cloned().collect();
         let pooled: Vec<_> =
@@ -644,7 +649,7 @@ impl TextPainter {
         self.faces = register(&self.text_context, &mut self.registered, font_chain);
         self.generation = generation;
         // A face landed in the background can fill what a kept raster drew as a box (#55).
-        for (.., (casts, content), _, _) in std::mem::take(&mut self.layers) {
+        for (.., (casts, content), _, _, _) in std::mem::take(&mut self.layers) {
             for id in casts.into_iter().chain([content]) {
                 self.delete_scratch(id);
             }

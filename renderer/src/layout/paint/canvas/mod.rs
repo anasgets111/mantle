@@ -7,7 +7,7 @@ mod offscreen;
 mod shape;
 mod vector_path;
 
-use offscreen::{draw_clipped, draw_dashed_border, draw_into, draw_node_mask, scratch};
+use offscreen::{draw_clipped, draw_dashed_border, draw_into, draw_node_mask, pooled_paint, scratch};
 
 use std::time::{Duration, Instant};
 
@@ -536,13 +536,13 @@ fn draw_text(
         return;
     }
     let steady = draw.caret.is_none();
-    let kept = painter.layer(walk.surface, command).map(|((_, image), _)| image);
-    let kept = kept.filter(|&image| painter.canvas_mut().image_size(image).is_ok_and(|(w, h)| (w, h) == size));
+    let kept = painter.layer(walk.surface, command).filter(|(.., used)| *used == size);
     let image = match kept {
-        Some(image) => image,
+        Some(((_, image), ..)) => image,
         None => {
-            // Snug: composited under a transform, it would show a pooled texture's slack.
-            let Some(image) = scratch(painter, walk, size, true) else {
+            // Pooled, not snug: `raster` clears the slack, and the one-em margin leaves the raster's
+            // edge transparent too, so sampling past it reads what `CLAMP_TO_EDGE` would (ADR-0425).
+            let Some(image) = scratch(painter, walk, size, false) else {
                 painter.draw_text(draw, rect, walk.scale);
                 return;
             };
@@ -550,7 +550,7 @@ fn draw_text(
             // A blinking caret changes the pixels under an unchanged command.
             if steady {
                 walk.scratch.retain(|(id, _)| *id != image);
-                let old = painter.keep_layer(walk.surface, command, (Vec::new(), image), true);
+                let old = painter.keep_layer(walk.surface, command, (Vec::new(), image), true, size);
                 walk.scratch.extend(old);
             }
             image
@@ -558,10 +558,12 @@ fn draw_text(
     };
     let canvas = painter.canvas_mut();
     canvas.set_render_target(target);
-    fill_image(canvas, image, area, 1.0);
+    let paint = pooled_paint(canvas, image, size, area, 1.0);
+    canvas.fill_path(&box_path(area, &node::Radii::default()), &paint);
 }
 
-/// `draw` upright into `image`, which covers `area` at `scale`.
+/// `draw` upright into the `size` top-left of `image`, which covers `area` at `scale`; the rest is
+/// cleared and stays clear.
 fn raster(
     painter: &mut TextPainter,
     walk: &Walk<'_, '_>,
@@ -570,7 +572,10 @@ fn raster(
     (image, area, scale, size): (ImageId, LogicalRect, f32, (usize, usize)),
 ) {
     let canvas = painter.canvas_mut();
-    draw_into(canvas, image, Some(size));
+    draw_into(canvas, image, Some(canvas.image_size(image).unwrap_or(size)));
+    // Ink past the margin (overflowing lines, a tall selection) stops at the used part, as the
+    // texture's own edge stopped it when rasters were exact-size, and the slack stays clear.
+    canvas.scissor(0.0, 0.0, size.0 as f32, size.1 as f32);
     canvas.set_transform(&femtovg::Transform2D([scale, 0.0, 0.0, scale, -area.x * scale, -area.y * scale]));
     painter.draw_text(draw, rect, walk.scale);
     painter.canvas_mut().restore();
@@ -1409,10 +1414,51 @@ pub(crate) mod tests {
             image.pixels().map(|p| f32::from(p.a) / 255.0).sum::<f32>()
         };
         let upright = ink("rotate = 0");
-        for transform in ["rotate = 20", "rotate = 45", "rotate = 90", "scale = { x = 1.5, y = 0.667 }"] {
+        // The last shares a pooled size class with the raster kept at scale 1, and must not reuse it.
+        let cases =
+            [("rotate = 20", 1.0), ("rotate = 45", 1.0), ("rotate = 90", 1.0), ("scale = { x = 1.5, y = 0.667 }", 1.0)];
+        for (transform, area) in cases.into_iter().chain([("rotate = 20, scale = 0.9", 0.81)]) {
             let turned = ink(transform);
-            assert!((turned / upright - 1.0).abs() < 0.1, "{transform}: ink {turned} against upright {upright}");
+            assert!((turned / upright / area - 1.0).abs() < 0.1, "{transform}: ink {turned} against upright {upright}");
         }
+    }
+
+    /// A transformed text raster takes a pooled target whose slack still holds an earlier paint's
+    /// pixels; the composite samples past the used edge, so the slack must be cleared (ADR-0425).
+    #[test]
+    fn a_rotated_text_raster_shows_nothing_of_its_pooled_targets_past_contents() {
+        let Some(instance) = init_headless_egl(100, 100) else { return };
+        let shaping = ShapingHandle::spawn();
+        let Some(mut painter) = text_painter(&instance, &shaping, 100, 100) else { return };
+        let classes = [64, 128, 192, 256, 320];
+        let stale: Vec<_> = classes
+            .iter()
+            .flat_map(|&w| classes.map(|h| (w, h)))
+            .filter_map(|size| Some((painter.allocate_scratch(size)?, size)))
+            .collect();
+        for &(image, size) in &stale {
+            let canvas = painter.canvas_mut();
+            draw_into(canvas, image, None);
+            canvas.clear_rect(0, 0, size.0 as u32, size.1 as u32, Color::rgbf(1.0, 0.0, 0.0));
+            canvas.restore();
+        }
+        flush(painter.canvas_mut());
+        painter.recycle_scratch("test", stale);
+        let src = r##"return panel { id = "bar", width = 100, height = 100, padding = 30, child = rect { width = 40,
+            height = 40, rotate = 45, children = { text { content = "4", font_size = 50,
+            foreground = "#FFFFFFFF" } } } }"##;
+        let root = resolved_surface(&Lua::new(), src, LogicalSize { width: 100.0, height: 100.0 });
+        painter.canvas_mut().clear_rect(0, 0, 100, 100, Color::rgba(0, 0, 0, 0));
+        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
+        let image = painter.canvas_mut().screenshot().expect("screenshot");
+        let red = image.pixels().filter(|p| i32::from(p.r) > i32::from(p.g) + 8).count();
+        assert_eq!(red, 0, "pixels took the pooled target's red");
+        // The kept raster is a pooled target: a 64 px class larger than what the text used.
+        let list = build(&root, 1.0, None);
+        let Draw::Transformed { commands, .. } = &list.commands[1].draw else { panic!("{:?}", list.commands) };
+        let ((_, image), _, used) = painter.layer("test", &commands[1]).expect("the rotated text is kept");
+        let size = painter.canvas_mut().image_size(image).expect("kept image");
+        assert!(size.0 % 64 == 0 && size.1 % 64 == 0 && size != used, "{size:?} for {used:?}");
     }
 
     /// The face the first glyph of "hello" is shaped in: in `family`, or the declared chain.

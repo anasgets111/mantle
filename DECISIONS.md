@@ -9644,3 +9644,17 @@ Cache trimming releases it once painted lists pin no animation or its capacity e
 display-derived texture budget. Full-screen repaint dropped to 0.435 ms per frame over three
 rounds. Keeping every delta expanded would give up the host memory saved by ADR-0235's indexed
 pixels. The worker still delivers the animation after the first frame is visible.
+
+## 0425. A transformed text raster takes a pooled size class (amends ADR-0370)
+
+ADR-0370 kept every raster femtovg samples off texel centres at its exact size, so text under a
+rotate or scale tween took a new texture whenever its box or quantised scale moved: in
+`tools/heavy-shell`'s effects window, 133 allocations and deletions a second, all from this site.
+The raster has a one-em transparent margin, so it now takes a 64 px class like the other targets,
+clears the whole texture, draws scissored to the used top-left and composites that part. Sampling
+past the edge reads transparent, as `CLAMP_TO_EDGE` would; ink overflowing the margin is cut at the
+used edge as the exact-size texture cut it, and softens against the clear slack over half a texel. A
+kept raster records its used size, because two scales can now share a class. RTX 3080, effects
+window: 52.2% to 47.8% of a core at the same 165 frames a second; pooled targets held 3.4 MiB before
+and after, kept layers 0.8 to 0.9 MiB. ADR-0370's rejection of a cleared slack stands for other
+targets, whose edges are not transparent.

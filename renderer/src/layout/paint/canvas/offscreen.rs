@@ -46,10 +46,12 @@ pub(super) fn draw_clipped(
     }
     let gradient_mask = matches!(mask, Some((node::Mask { source: MaskSource::Gradient(_), .. }, _)));
     let snug = !aligned(painter.canvas_mut());
-    let kept =
-        gradient_mask.then(|| painter.layer(walk.surface, command)).flatten().filter(|(_, clamped)| !snug || *clamped);
+    let kept = gradient_mask
+        .then(|| painter.layer(walk.surface, command))
+        .flatten()
+        .filter(|(_, clamped, _)| !snug || *clamped);
     let (image, seed) = match kept {
-        Some(((_, image), _)) => (image, None),
+        Some(((_, image), ..)) => (image, None),
         None => {
             // Not a backdrop root, as CSS's `overflow: hidden` is not: a glass or a blend inside starts from
             // what is under the group (ADR-0256).
@@ -78,7 +80,7 @@ pub(super) fn draw_clipped(
             {
                 walk.scratch.retain(|(id, _)| *id != image);
                 let clamped = painter.canvas_mut().image_size(image).ok() == Some(used);
-                let retired = painter.keep_layer(walk.surface, command, (Vec::new(), image), clamped);
+                let retired = painter.keep_layer(walk.surface, command, (Vec::new(), image), clamped, used);
                 walk.scratch.extend(retired);
             }
             (image, seed)
