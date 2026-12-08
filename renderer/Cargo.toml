@@ -51,12 +51,12 @@ image = { version = "0.25.10", default-features = false, features = ["bmp", "gif
 gif = "0.14.2"
 # SIMD bilinear downscaling (ADR-0317): 4K to 2133x1200 in 8.5 ms against `thumbnail`'s 75 ms.
 # Not `only_u8x4`: a JPEG would widen to RGBA at source size first, 313 MB peak at 6K.
-fast_image_resize = { version = "6.1.0", default-features = false, features = ["image"] }
+fast_image_resize = { version = "6.2.0", default-features = false, features = ["image"] }
 cursor-icon = "1.2.0"
 khronos-egl = { version = "6.0.0", features = ["static"] }
 # One `mallopt` call at startup (`main.rs`, ADR-0123). Already in the tree through `nix`.
 libc.workspace = true
-mlua = { version = "0.12.2", features = ["lua54", "vendored", "serde"] }
+mlua = { version = "0.12.3", features = ["lua54", "vendored", "serde"] }
 # "resource" is `getrusage`, read only by the env-gated `wayland::idle_profile` (ADR-0132) to
 # split the poll loop's CPU between this thread and the rest of the process.
 nix = { workspace = true, features = ["event", "fs", "inotify", "poll", "resource", "time"] }
@@ -74,14 +74,14 @@ serde_json.workspace = true
 shared.workspace = true
 # No `calloop`: the event loop is our own poll (`wake.rs`). 154 to 150.
 smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["xkbcommon"] }
-taffy = { version = "0.15.0", default-features = false, features = ["std", "flexbox", "grid", "taffy_tree"] }
+taffy = { version = "0.16.1", default-features = false, features = ["std", "flexbox", "grid", "taffy_tree"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "net", "macros", "sync"] }
 wayland-client.workspace = true
 # Key names for `mantle input key`. Already compiled through smithay-client-toolkit's `xkbcommon` feature.
 xkbcommon = "0.8.0"
 # Generate the Hyprland address mapping extension; already used by wayland-client.
-wayland-scanner = "0.31.10"
+wayland-scanner = "0.31.11"
 wayland-egl = "0.32.11"
 wayland-protocols = { workspace = true, features = ["client", "staging", "unstable"] }
 # Output capture fallback and source-side region cropping (ADR-0248, ADR-0263).
@@ -94,17 +94,17 @@ rustc-hash = "2"
 # `drm-support` only adds KMS scanout traits neither `Device` nor `BufferObject` need here.
 # `Format`/`Modifier` are `drm_fourcc` re-exports gbm always carries, so no separate dependency.
 gbm = { version = "0.18.0", default-features = false }
-accesskit = "0.25.1"
+accesskit = "0.25.2"
 # tokio, not the default async-io: async-io's `blocking` pool keeps a thread that wakes every
 # 500 ms for the Renderer's life. accesskit_unix still compiles zbus with async-io and zbus picks
 # tokio only when built with it, so name that here too; without it a `-p renderer` build, where
 # supervisor's zbus features don't unify in, keeps the pool and the async-io reactor thread.
-accesskit_unix = { version = "0.24.0", default-features = false, features = ["tokio"] }
+accesskit_unix = { version = "0.24.2", default-features = false, features = ["tokio"] }
 zbus = { version = "5.19.0", default-features = false, features = ["tokio"] }
 # Material 3 roles, Score and the Celebi/Wu quantizers for `palette`. `ahash` and `indexmap` only
 # name the map type Score takes; both are already in the tree through it and `toml_edit`.
 material-colors = { version = "0.5.0", features = ["quantize"] }
-ahash = "0.8.12"
+ahash = "0.8.16"
 indexmap = "2.14.2"
 
 [dev-dependencies]

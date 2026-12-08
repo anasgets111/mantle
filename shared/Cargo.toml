@@ -13,13 +13,13 @@ schema = ["dep:schemars"]
 
 [dependencies]
 libc.workspace = true
-schemars = { version = "1.2.2", optional = true }
+schemars = { version = "1.2.3", optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 unicode-segmentation.workspace = true
-zeroize = { version = "1.9.0", features = ["derive"] }
+zeroize = { version = "1.9.2", features = ["derive"] }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -1130,6 +1130,31 @@ mod tests {
         );
     }
 
+    /// A lone bottom border on a rounded box tapers to zero width where the side corners start; its
+    /// fill fringe must not bleed outside the box's left or right edge.
+    #[test]
+    fn a_per_edge_rounded_border_stays_inside_its_box() {
+        let Some(instance) = init_headless_egl(136, 104) else { return };
+        let lua = Lua::new();
+        let shaping = ShapingHandle::spawn();
+        let Some(mut painter) = text_painter(&instance, &shaping, 136, 104) else { return };
+
+        let root = resolved_surface(
+            &lua,
+            r##"return panel { id = "bar", width = 136, height = 104, background = "#FF0000FF", padding = 16,
+                child = rect { width = 104, height = 72, radius = 16, background = "#000000FF",
+                    border_width = { bottom = 3 }, border_color = "#00FF00FF" } }"##,
+            LogicalSize { width: 136.0, height: 104.0 },
+        );
+        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
+        let canvas = painter.canvas_mut();
+        for y in 70..88usize {
+            assert_eq!(pixel_at(canvas, 15, y), (255, 0, 0, 255), "left outside box at y={y}");
+            assert_eq!(pixel_at(canvas, 120, y), (255, 0, 0, 255), "right outside box at y={y}");
+        }
+        assert_eq!(pixel_at(canvas, 68, 86), (0, 255, 0, 255), "bottom border still paints");
+    }
+
     // ---- `clip = "rounded"` ----
 
     /// A `width = "fill"` circle in a tweening cell lands a rounding error narrower than its
