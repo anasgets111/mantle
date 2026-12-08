@@ -809,14 +809,6 @@ mod tests {
             Some((Some("/tmp/old.png".to_string()), Some(0.0))),
             "the incoming is asked for at zero, so the frame that first has it still shows the outgoing"
         );
-
-        // `retain` with no transition keeps the plain cover: it has no cross to open on.
-        let plain = r##"return panel { id = "bar", width = 200, height = 40,
-            child = image { id = "wp", source = "/tmp/new.png", async = true, retain = true,
-                width = "fill", height = "fill" } }"##;
-        let mut tree = resolved_surface(&lua, plain, LogicalSize { width: 200.0, height: 40.0 });
-        tree.children[0].displayed_source = Some("/tmp/old.png".to_string());
-        assert_eq!(image_draw(&tree), Some((Some("/tmp/old.png".to_string()), None)));
     }
 
     /// ADR-0181. Mid-dissolve the list carries the outgoing picture and the alpha the incoming is
@@ -871,16 +863,11 @@ mod tests {
         let mut tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
 
         // Nothing has landed yet, so there is nothing to cover the gap with.
-        let cover_of = |tree: &ResolvedNode| {
-            build(tree, 1.0, None).commands.iter().find_map(|cmd| match &cmd.draw {
-                Draw::Image { retained, .. } => Some(retained.clone()),
-                _ => None,
-            })
-        };
-        assert_eq!(cover_of(&tree), Some(None), "an image that never drew has no cover");
+        assert_eq!(image_draw(&tree), Some((None, None)), "an image that never drew has no cover");
 
         tree.children[0].displayed_source = Some("/tmp/old.png".to_string());
-        assert_eq!(cover_of(&tree), Some(Some("/tmp/old.png".to_string())));
+        // `retain` with no transition keeps the plain cover: it has no cross to open on.
+        assert_eq!(image_draw(&tree), Some((Some("/tmp/old.png".to_string()), None)));
         let list = build(&tree, 1.0, None);
         let pinned = pins(&list);
         assert_eq!(
@@ -895,7 +882,7 @@ mod tests {
 
         // Caught up: the pair is equal, so the list settles instead of carrying a second copy.
         tree.children[0].displayed_source = Some("/tmp/new.png".to_string());
-        assert_eq!(cover_of(&tree), Some(None));
+        assert_eq!(image_draw(&tree), Some((None, None)));
 
         // The same stale state without the property draws nothing while the source decodes.
         let plain = r##"return panel { id = "bar", width = 200, height = 40,
@@ -903,7 +890,7 @@ mod tests {
                 width = "fill", height = "fill" } }"##;
         let mut tree = resolved_surface(&lua, plain, LogicalSize { width: 200.0, height: 40.0 });
         tree.children[0].displayed_source = Some("/tmp/old.png".to_string());
-        assert_eq!(cover_of(&tree), Some(None), "`retain` is what carries the cover, not the state");
+        assert_eq!(image_draw(&tree), Some((None, None)), "`retain` is what carries the cover, not the state");
     }
 
     /// Each of these is in the list, so changing it repaints: ADR-0063 skips a repaint when the new
@@ -1236,20 +1223,25 @@ mod tests {
     }
 
     /// The plain half of `textfield` (ADR-0092). Unfocused it is a placeholder like any other
-    /// field; focused it shows what has been typed, with a caret after it.
+    /// field; focused it shows what has been typed, with a caret after it. An empty focused field
+    /// shows its placeholder, the same as an empty idle one and an empty masked one (ADR-0135):
+    /// a field that holds the keyboard from its first frame has no idle state to be confused with.
+    /// Focus names one node, so a focus naming another leaves this field alone.
     #[test]
-    fn a_plain_textfield_shows_its_placeholder_until_it_is_focused() {
+    fn a_plain_textfield_shows_its_placeholder_until_its_own_focus_holds_text() {
         let lua = Lua::new();
         let tree = reply_surface(&lua);
-        assert_eq!(drawn_text(&build(&tree, 1.0, None)), vec!["Reply".to_string()]);
-
         let id = tree.children[0].id;
-        let typed = build(
-            &tree,
-            1.0,
-            Some(&FieldFocus::Plain { id, text: "on my way", caret: Some((9, 9, false)), caret_on: true }),
-        );
-        assert_eq!(drawn_text(&typed), vec!["on my way".to_string()]);
+        let plain =
+            |id, text: &'static str, at| FieldFocus::Plain { id, text, caret: Some((at, at, false)), caret_on: true };
+        for (what, focus, drawn) in [
+            ("unfocused", None, "Reply"),
+            ("focused but empty", Some(plain(id, "", 0)), "Reply"),
+            ("another node focused", Some(plain(NodeId::test(9999), "not mine", 0)), "Reply"),
+            ("typed", Some(plain(id, "on my way", 9)), "on my way"),
+        ] {
+            assert_eq!(drawn_text(&build(&tree, 1.0, focus.as_ref())), vec![drawn.to_string()], "{what}");
+        }
     }
 
     #[test]
@@ -1345,39 +1337,6 @@ mod tests {
         );
     }
 
-    /// An empty focused field shows its placeholder, the same as an empty idle one and the same as
-    /// an empty masked one (ADR-0135). This asserted the opposite until `autofocus` proved the
-    /// distinction unreachable: a field that holds the keyboard from its first frame has no idle
-    /// state to be confused with, and the placeholder was text nothing could ever display.
-    #[test]
-    fn a_focused_but_empty_plain_field_still_shows_its_placeholder() {
-        let lua = Lua::new();
-        let tree = reply_surface(&lua);
-        let id = tree.children[0].id;
-        assert_eq!(
-            drawn_text(&build(
-                &tree,
-                1.0,
-                Some(&FieldFocus::Plain { id, text: "", caret: Some((0, 0, false)), caret_on: true })
-            )),
-            vec!["Reply".to_string()]
-        );
-    }
-
-    /// Focus names one node, so a focus naming another leaves this field alone (two reply fields in one card).
-    #[test]
-    fn a_plain_field_that_is_not_the_focused_node_keeps_its_placeholder() {
-        let lua = Lua::new();
-        let tree = reply_surface(&lua);
-        let elsewhere = crate::layout::scene::NodeId::test(9999);
-        let list = build(
-            &tree,
-            1.0,
-            Some(&FieldFocus::Plain { id: elsewhere, text: "not mine", caret: Some((0, 0, false)), caret_on: true }),
-        );
-        assert_eq!(drawn_text(&list), vec!["Reply".to_string()]);
-    }
-
     /// A masked field draws the placeholder unless the focus is a masked one addressed to it: a
     /// plain focus's text, no focus, an empty count and another node's or capability's count never reach the list.
     #[test]
@@ -1409,7 +1368,8 @@ mod tests {
         }
     }
 
-    /// Focus carries polkit's request id; the scene declares the field without one.
+    /// Focus carries polkit's request id; the scene declares the field without one. With no
+    /// `mask_character` the dots default to a bullet.
     #[test]
     fn a_polkit_field_draws_the_mask_for_a_focus_stamped_with_its_request() {
         let lua = Lua::new();
@@ -1426,30 +1386,6 @@ mod tests {
         assert_eq!(drawn_text(&build(&tree, 1.0, Some(&focus))), vec!["•••".to_string()]);
     }
 
-    /// The count is all paint ever gets (see [`FieldFocus`]), so there is no path by which a
-    /// typed character reaches the list. Asserted because a display list is cloned, compared and
-    /// retained in `last_painted`, exactly the places ADR-0005 keeps a secret out of.
-    #[test]
-    fn a_masked_field_draws_only_the_mask_character() {
-        let lua = Lua::new();
-        let target = lock_target();
-        let tree = password_surface(&lua);
-        let list = build(
-            &tree,
-            1.0,
-            Some(&FieldFocus::Masked { id: tree.children[0].id, target: &target, filled: 6, revealed: None }),
-        );
-        let drawn = drawn_text(&list);
-        assert_eq!(drawn, vec!["******".to_string()]);
-        // Typing changes the list, or `paint_surface` skips the repaint and the dots never appear.
-        let five = build(
-            &tree,
-            1.0,
-            Some(&FieldFocus::Masked { id: tree.children[0].id, target: &target, filled: 5, revealed: None }),
-        );
-        assert_ne!(list, five);
-    }
-
     /// `masked = false` draws the text, but only when the node itself says so: a revealed focus on a
     /// masked node still draws the mask.
     #[test]
@@ -1463,7 +1399,14 @@ mod tests {
             revealed: Some("123456"),
         };
         let masked = password_surface(&lua);
-        assert_eq!(drawn_text(&build(&masked, 1.0, Some(&focus(&masked)))), vec!["******".to_string()]);
+        // Only the mask reaches a list, which is cloned and retained where ADR-0005 keeps a secret out.
+        let list = build(&masked, 1.0, Some(&focus(&masked)));
+        assert_eq!(drawn_text(&list), vec!["******".to_string()]);
+        // Typing changes the list, or `paint_surface` skips the repaint and the dots never appear.
+        let five = FieldFocus::Masked { id: masked.children[0].id, target: &target, filled: 5, revealed: None };
+        let five = build(&masked, 1.0, Some(&five));
+        assert_eq!(drawn_text(&five), vec!["*****".to_string()], "nothing revealed draws only the mask");
+        assert_ne!(list, five);
         let src = r##"return panel { id = "bar", width = 200, height = 40,
             child = textfield { width = "fill", height = 28, masked = false,
                 secure_submit = { capability = "lock", action = "authenticate" } } }"##;
@@ -1479,7 +1422,7 @@ mod tests {
 
     /// The dots are shaped in the field's own typeface, and no caret position is ever derived from them.
     #[test]
-    fn a_masked_fields_dots_carry_its_typeface_and_no_caret_and_default_to_a_bullet() {
+    fn a_masked_fields_dots_carry_its_typeface_and_no_caret() {
         let lua = Lua::new();
         let src = r##"return panel { id = "bar", width = 200, height = 40,
             child = textfield { width = "fill", height = 28, font_size = 20, letter_spacing = 3,
@@ -1500,19 +1443,6 @@ mod tests {
         let point = crate::layout::hit::LogicalPoint { x: 5.0, y: 5.0 };
         let shaping = crate::text::shaping::ShapingHandle::spawn();
         assert_eq!(crate::layout::hit::caret_at(&[&tree, &tree.children[0]], point, "", 0, &shaping), None);
-
-        // `mask_character` is optional, and a field that omits it should still look like a password
-        // field rather than draw nothing.
-        let src = r##"return panel { id = "bar", width = 200, height = 40,
-            child = textfield { width = "fill", height = 28,
-                secure_submit = { capability = "lock", action = "authenticate" } } }"##;
-        let tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
-        let list = build(
-            &tree,
-            1.0,
-            Some(&FieldFocus::Masked { id: tree.children[0].id, target: &target, filled: 3, revealed: None }),
-        );
-        assert_eq!(drawn_text(&list), vec!["\u{2022}\u{2022}\u{2022}".to_string()]);
     }
 
     /// ADR-0336. A node with `effect.shader` is one layer carrying the program, and the repaint it
