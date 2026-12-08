@@ -1281,45 +1281,28 @@ pub(crate) mod tests {
         }
     }
 
+    /// A `window` or `popup` root paints its own box like a `panel` root; a `lock` root, sized by
+    /// the output it covers, fills it to the corner.
     #[test]
-    fn a_window_or_popup_root_paints_its_own_box_exactly_as_a_panel_root_does() {
+    fn a_window_popup_or_lock_root_paints_its_own_background() {
         let Some((_, mut painter)) = test_painter(64, 64) else { return };
 
-        for (kind, colour, expected) in
-            [("window", "#FF0000FF", (255, 0, 0, 255)), ("popup", "#0000FFFF", (0, 0, 255, 255))]
-        {
+        for (kind, size, colour, expected) in [
+            ("window", "width = 64, height = 64, ", "#FF0000FF", (255, 0, 0, 255)),
+            ("popup", "width = 64, height = 64, ", "#0000FFFF", (0, 0, 255, 255)),
+            ("lock", "", "#00FF00FF", (0, 255, 0, 255)),
+        ] {
             let lua = Lua::new();
             let root = resolved_surface(
                 &lua,
-                &format!(r#"return {kind} {{ id = "bar", width = 64, height = 64, background = "{colour}" }}"#),
+                &format!(r#"return {kind} {{ id = "bar", {size}background = "{colour}" }}"#),
                 LogicalSize { width: 64.0, height: 64.0 },
             );
             paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
-            assert_eq!(
-                pixel_at(painter.canvas_mut(), 32, 32),
-                expected,
-                "a `{kind}` root must paint its own box like a `panel` root"
-            );
+            for (x, y) in [(32, 32), (1, 1)] {
+                assert_eq!(pixel_at(painter.canvas_mut(), x, y), expected, "a `{kind}` root at ({x}, {y})");
+            }
         }
-    }
-
-    #[test]
-    fn a_lock_root_paints_its_own_background_over_the_whole_output_it_covers() {
-        let Some((_, mut painter)) = test_painter(64, 64) else { return };
-
-        let lua = Lua::new();
-        let root = resolved_surface(
-            &lua,
-            r##"return lock { id = "bar", background = "#00FF00FF" }"##,
-            LogicalSize { width: 64.0, height: 64.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
-        assert_eq!(pixel_at(painter.canvas_mut(), 32, 32), (0, 255, 0, 255));
-        assert_eq!(
-            pixel_at(painter.canvas_mut(), 1, 1),
-            (0, 255, 0, 255),
-            "the fill reaches the corner of the output the surface covers"
-        );
     }
 
     /// The focused empty field's caret bar at 1x: `caret` sets its colour, width, height (a
