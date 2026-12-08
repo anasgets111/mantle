@@ -402,50 +402,38 @@ mod tests {
         assert_eq!(focus.buffer.expose_secret(), b"123456");
     }
 
+    /// The credential leak this seam closes: the lock screen's `("lock", "authenticate")` field
+    /// accumulates a login password, focus moves to the bar's `("network", "connect")` field without
+    /// an Enter in between, and the next submit used to carry `<login password><psk>` to the network
+    /// capability. The surface half of the identity is load-bearing: a lock screen on each of two
+    /// monitors declares the same destination, and with the destination alone as the identity focus
+    /// moving between them compared equal and the scrub was skipped. Clearing is `leave` or
+    /// `capability_lost`, where no submit is ever coming for the bytes;
+    /// `shared/tests/secure_buffer_drop_zeroizes.rs` guarantees the dropped buffer is scrubbed.
+    /// Re-arming the same field is a press landing in the field already being typed into (ADR-0050
+    /// decision 4), and wiping there would delete half a password mid-entry.
     #[test]
-    fn moving_focus_between_two_secure_submit_fields_zeroizes_what_the_first_accumulated() {
-        // The credential leak this seam closes: the lock screen's `("lock", "authenticate")` field
-        // accumulates a login password, focus moves to the bar's `("network", "connect")` field
-        // without an Enter in between, and the next submit used to carry `<login password><psk>`
-        // to the network capability.
-        let mut focused = typed_into(field("screen@DP-1", "lock", "authenticate"), "hunter2");
-
-        retarget_secure_submit(&mut focused, Some(field("bar@DP-1", "network", "connect")));
-
-        assert_eq!(focused.as_deref(), Some(&field("bar@DP-1", "network", "connect")));
-        let buffer = &focused.unwrap().buffer;
-        assert!(buffer.is_empty(), "a password typed for one destination must not reach the next one's capability");
-    }
-
-    #[test]
-    fn the_same_destination_on_a_different_surface_is_a_different_field() {
-        // The surface half of the identity is load-bearing: two surfaces may both declare
-        // `("lock", "authenticate")` -- a lock screen on each of two monitors does. With the
-        // destination alone as the identity, focus moving between them compared equal and the
-        // scrub was skipped.
-        let mut focused = typed_into(field("screen@eDP-1", "lock", "authenticate"), "hunter2");
-
-        retarget_secure_submit(&mut focused, Some(field("screen@DP-1", "lock", "authenticate")));
-
-        assert!(focused.unwrap().buffer.is_empty(), "a field is its surface as well as its destination");
-    }
-
-    #[test]
-    fn clearing_focus_zeroizes_the_buffer_and_re_focusing_the_same_field_does_not() {
-        // Two halves of the same rule. Clearing is `leave`/`capability_lost`, where no submit is
-        // ever coming for the bytes. Re-arming the same destination is a press landing in the field
-        // already being typed into (ADR-0050 decision 4), and wiping there would delete half
-        // a password mid-entry.
-        let mut focused = typed_into(field("screen@TEST", "lock", "authenticate"), "hunter2");
-
-        // `shared/tests/secure_buffer_drop_zeroizes.rs` guarantees the dropped buffer is scrubbed.
-        retarget_secure_submit(&mut focused, None);
-        assert!(focused.is_none(), "focus leaving with no submit must drop what it accumulated");
-
-        focused = typed_into(field("screen@TEST", "lock", "authenticate"), "hunter2");
-        retarget_secure_submit(&mut focused, Some(field("screen@TEST", "lock", "authenticate")));
-        let buffer = &focused.unwrap().buffer;
-        assert_eq!(buffer.expose_secret(), b"hunter2", "re-focusing the same field must not eat the entry in progress");
+    fn retargeting_secure_submit_scrubs_unless_it_re_arms_the_same_field() {
+        let lock = |surface| field(surface, "lock", "authenticate");
+        for (next, kept, why) in [
+            (
+                Some(field("bar@DP-1", "network", "connect")),
+                Some(&b""[..]),
+                "a password typed for one destination must not reach the next one's capability",
+            ),
+            (Some(lock("screen@eDP-1")), Some(b""), "a field is its surface as well as its destination"),
+            (None, None, "focus leaving with no submit must drop what it accumulated"),
+            (
+                Some(lock("screen@DP-1")),
+                Some(b"hunter2"),
+                "re-focusing the same field must not eat the entry in progress",
+            ),
+        ] {
+            let mut focused = typed_into(lock("screen@DP-1"), "hunter2");
+            retarget_secure_submit(&mut focused, next.clone());
+            assert_eq!(focused.as_deref(), next.as_ref(), "{why}");
+            assert_eq!(focused.as_ref().map(|focus| focus.buffer.expose_secret()), kept, "{why}");
+        }
     }
 
     #[test]
