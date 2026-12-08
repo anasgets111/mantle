@@ -390,9 +390,7 @@ impl Capabilities {
             // Separate from sysinfo's scheduler, dormant until Lua sets an interval; construction
             // detects the package manager and pushes its name immediately (ADR-0034, ADR-0134).
             Capability::Updates => {
-                if self.updates.is_none() {
-                    self.updates = Some(UpdatesController::new(self.senders.updates.clone()));
-                }
+                self.updates.get_or_insert_with(|| UpdatesController::new(self.senders.updates.clone()));
             }
             // UPower DisplayDevice, composite across batteries; no UPower means no push
             // (ADR-0080).
@@ -413,9 +411,8 @@ impl Capabilities {
             }
             // `/dev/rfkill` only; no device means no push (see `radio`).
             Capability::Radio => {
-                if self.radio.is_none() {
-                    self.radio = Some(RadioController::new(Path::new("/dev/rfkill"), self.senders.radio.clone()));
-                }
+                self.radio
+                    .get_or_insert_with(|| RadioController::new(Path::new("/dev/rfkill"), self.senders.radio.clone()));
             }
             // Compositor IPC, shared with `windows` (ADR-0247); no implementor means no push.
             Capability::Workspaces => {
@@ -446,15 +443,12 @@ impl Capabilities {
             // UPower supplies on_battery/energy_rate; power-profiles-daemon supplies profiles;
             // either may be missing (ADR-0053).
             Capability::Power => {
-                if self.power.is_none() {
-                    self.power = Some(PowerController::new(self.connection.clone(), self.senders.power.clone()));
-                }
+                self.power
+                    .get_or_insert_with(|| PowerController::new(self.connection.clone(), self.senders.power.clone()));
             }
             // The clock, and nothing else since ADR-0136 (ADR-0053).
             Capability::Clock => {
-                if self.clock.is_none() {
-                    self.clock = Some(ClockController::new(self.senders.clock.clone()));
-                }
+                self.clock.get_or_insert_with(|| ClockController::new(self.senders.clock.clone()));
             }
             // Installed `.desktop` entries plus Unity LauncherEntry badges on the session bus;
             // scans and connects in background and returns before parsing starts.
@@ -472,21 +466,15 @@ impl Capabilities {
             }
             // `folders:watch` starts work; nothing is listed before it.
             Capability::Folders => {
-                if self.folders.is_none() {
-                    self.folders = Some(FoldersController::new(self.senders.folders.clone()));
-                }
+                self.folders.get_or_insert_with(|| FoldersController::new(self.senders.folders.clone()));
             }
             // `persistent_table` opens storage on demand.
             Capability::Storage => {
-                if self.storage.is_none() {
-                    self.storage = Some(StorageController::new(self.senders.storage.clone()));
-                }
+                self.storage.get_or_insert_with(|| StorageController::new(self.senders.storage.clone()));
             }
             // `session_process` declares on demand, the way `persistent_table` opens storage.
             Capability::Processes => {
-                if self.processes.is_none() {
-                    self.processes = Some(ProcessesController::new(self.senders.processes.clone()));
-                }
+                self.processes.get_or_insert_with(|| ProcessesController::new(self.senders.processes.clone()));
             }
             Capability::Audio => self.ensure_mixer_thread(),
             // On the roster since ADR-0141. Push immediately after lazy start because a quiet
@@ -514,9 +502,7 @@ impl Capabilities {
             // `LockController` is boot-built in `main.rs` (ADR-0060); polkit starts its agent
             // there.
             Capability::Secrets => {
-                if self.secrets.is_none() {
-                    self.secrets = Some(SecretsController::new(self.senders.secrets.clone()));
-                }
+                self.secrets.get_or_insert_with(|| SecretsController::new(self.senders.secrets.clone()));
             }
             // Pushes nothing until `audio:set_level_meters` names a device.
             Capability::AudioLevels => self.ensure_mixer_thread(),
