@@ -55,42 +55,21 @@ fn object_path_or_default(object_path: Option<String>) -> Result<OwnedObjectPath
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub(super) enum RegistrationError {
+    #[error("an object-path service argument requires a message sender, but none was present")]
     NoSender,
+    #[error("invalid D-Bus name: {0}")]
     InvalidName(String),
-    ObjectPathTooLong {
-        len: usize,
-        max: usize,
-    },
+    #[error("object path is {len} bytes, past the {max}-byte cap")]
+    ObjectPathTooLong { len: usize, max: usize },
+    #[error("{0}")]
     Dbus(String),
     /// Claimed unique name (`:N.M`) differs from the authenticated sender. A connection can only
     /// claim its own bus-daemon-filled, unspoofable unique name.
-    UniqueNameMismatch {
-        claimed: String,
-        sender: String,
-    },
+    #[error("claimed unique name {claimed:?} does not match the real sender {sender:?}")]
+    UniqueNameMismatch { claimed: String, sender: String },
 }
-
-impl std::fmt::Display for RegistrationError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NoSender => {
-                write!(f, "an object-path service argument requires a message sender, but none was present")
-            }
-            Self::InvalidName(err) => write!(f, "invalid D-Bus name: {err}"),
-            Self::ObjectPathTooLong { len, max } => {
-                write!(f, "object path is {len} bytes, past the {max}-byte cap")
-            }
-            Self::Dbus(err) => write!(f, "{err}"),
-            Self::UniqueNameMismatch { claimed, sender } => {
-                write!(f, "claimed unique name {claimed:?} does not match the real sender {sender:?}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for RegistrationError {}
 
 /// Resolved registration identity and message address. They differ because Chromium answers only
 /// one name (ADR-0072): `unique_name` is the identity reported by `NameOwnerChanged`; it keys the

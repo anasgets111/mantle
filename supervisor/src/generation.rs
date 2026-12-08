@@ -113,21 +113,14 @@ pub(super) struct Authoritative {
 
 /// How the authoritative Renderer ended (ADR-0058 decision 2). `Clean` is not a crash, so
 /// `main`'s shutdown reap is never reported as one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum RendererDeparture {
+    #[error("exited cleanly")]
     Clean,
+    #[error("exited with code {code}")]
     Failed { code: i32 },
+    #[error("was killed by signal {signal}")]
     Signalled { signal: i32 },
-}
-
-impl std::fmt::Display for RendererDeparture {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Clean => f.write_str("exited cleanly"),
-            Self::Failed { code } => write!(f, "exited with code {code}"),
-            Self::Signalled { signal } => write!(f, "was killed by signal {signal}"),
-        }
-    }
 }
 
 /// Check the signal first: a signalled child has no exit code, so `code()` first returns `None` and

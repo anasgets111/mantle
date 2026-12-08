@@ -29,6 +29,7 @@ regex-lite = "0.1.9"
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 shared.workspace = true
+thiserror.workspace = true
 # `full` minus `fs` and `parking_lot`, which nothing here uses.
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "process", "sync", "time", "io-util"] }
 udev = { version = "0.9.3", features = ["send"] }

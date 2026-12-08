@@ -2318,6 +2318,7 @@ dependencies = [
  "serde_json",
  "shared",
  "tempfile",
+ "thiserror",
  "tokio",
  "udev",
  "wayland-client",
