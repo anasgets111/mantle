@@ -881,8 +881,8 @@ pub(super) fn read_target(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, ar
     let [a, b, c, d, ..] = to_target.0;
     let snug = !((b == 0.0 && c == 0.0) || (a == d && b == -c));
     let copy = scratch(painter, walk, size, snug)?;
+    let into = painter.scratch_framebuffer(copy)?;
     let canvas = painter.canvas_mut();
-    let texture = canvas.get_native_texture(copy).ok()?;
     let alloc = canvas.image_size(copy).ok()?;
     flush(canvas);
     // SAFETY: `paint_surface` made this context current, the flush left the target bound, and
@@ -891,16 +891,13 @@ pub(super) fn read_target(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, ar
     // of the read and keeps it for the context's life, 14.7 MiB after one full-screen frost.
     unsafe {
         let target = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
-        let into = gl.create_framebuffer().ok()?;
         gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(into));
-        gl.framebuffer_texture_2d(glow::DRAW_FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(texture), 0);
         // GL rows run bottom up in a target and in a `FLIP_Y` image alike, whose used part is its top.
         let (x0, y0, width, rows) = (region.x0, whole.y1 - region.y1, size.0 as i32, size.1 as i32);
         let top = alloc.1 as i32;
         let mask = glow::COLOR_BUFFER_BIT;
         gl.blit_framebuffer(x0, y0, x0 + width, y0 + rows, 0, top - rows, width, top, mask, glow::NEAREST);
         gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, target);
-        gl.delete_framebuffer(into);
     }
     // ponytail: approximate where a non-uniform `scale` meets a `rotate`, whose inverse skews and
     // an image paint cannot. Upgrade path: a raw-GL quad, as the shader stage draws.
@@ -1585,7 +1582,9 @@ mod tests {
         let command = surface_96x64(src).commands[0].clone();
         let mut image =
             || painter.canvas_mut().create_image_empty(1, 1, PixelFormat::Rgba8, ImageFlags::empty()).unwrap();
-        let (gone, other, big, small) = (image(), image(), image(), image());
+        let (gone, other, small) = (image(), image(), image());
+        let big = painter.allocate_scratch((8, 8)).expect("a scratch target");
+        let framebuffer = painter.scratch_framebuffer(big).expect("its framebuffer");
         painter.keep_layer("lock", &command, (Vec::new(), gone), true, (1, 1));
         painter.keep_layer("bar", &command, (Vec::new(), other), true, (1, 1));
         painter.recycle_scratch("lock", [(big, (8, 8))]);
@@ -1595,6 +1594,8 @@ mod tests {
         assert!(painter.layer("bar", &command).is_some());
         assert!(painter.take_scratch("lock", (8, 8)).is_none());
         assert!(painter.take_scratch("bar", (8, 8)).is_some(), "another surface's pooled size stays");
+        // SAFETY: `init_headless_egl` made this context current on this thread.
+        assert!(!unsafe { glow::HasContext::is_framebuffer(&test_gl(&instance), framebuffer) }, "its framebuffer too");
     }
 
     /// A 32px box at (16, 16) on a white 64x96 panel with `effect.shader` running `frag`, read at

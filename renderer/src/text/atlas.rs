@@ -58,8 +58,9 @@ type KeptSource = (String, PhysicalRect, Vec<DrawCmd>, ImageId, u64);
 pub struct TextPainter {
     canvas: Canvas<OpenGl>,
     gl: Rc<glow::Context>,
-    /// Scratch textures are registered with femtovg by name, so this painter owns their deletion.
-    scratch_textures: HashMap<ImageId, glow::Texture>,
+    /// Scratch textures are registered with femtovg by name, so this painter owns their deletion,
+    /// each with the framebuffer that cleared it, kept for `read_target`'s blits.
+    scratch_textures: HashMap<ImageId, (glow::Texture, glow::Framebuffer)>,
     /// femtovg's id for each face, keyed by the worker's mapped fontdb id (ADR-0211).
     faces: HashMap<fontdb::ID, FontId>,
     /// The shaping worker's face-set generation this was built from, so [`TextPainter::sync`] can
@@ -560,29 +561,40 @@ impl TextPainter {
                 }
             }
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, bound_framebuffer);
-            gl.delete_framebuffer(framebuffer);
             if !complete {
+                gl.delete_framebuffer(framebuffer);
                 gl.delete_texture(texture);
                 return None;
             }
-            texture
+            (texture, framebuffer)
         };
         let flags = ImageFlags::PREMULTIPLIED | ImageFlags::FLIP_Y;
         let info = ImageInfo::new(flags, width, height, PixelFormat::Rgba8);
-        let Ok(id) = self.canvas.create_image_from_native_texture(texture, info) else {
+        let Ok(id) = self.canvas.create_image_from_native_texture(texture.0, info) else {
             // SAFETY: allocation succeeded in the current context and registration failed.
-            unsafe { gl.delete_texture(texture) };
+            unsafe {
+                gl.delete_framebuffer(texture.1);
+                gl.delete_texture(texture.0);
+            }
             return None;
         };
         self.scratch_textures.insert(id, texture);
         Some(id)
     }
 
+    /// The framebuffer `id`'s texture is attached to, when `id` is a scratch target.
+    pub fn scratch_framebuffer(&self, id: ImageId) -> Option<glow::Framebuffer> {
+        self.scratch_textures.get(&id).map(|(_, framebuffer)| *framebuffer)
+    }
+
     fn delete_scratch(&mut self, id: ImageId) {
         self.canvas.delete_image(id);
-        if let Some(texture) = self.scratch_textures.remove(&id) {
+        if let Some((texture, framebuffer)) = self.scratch_textures.remove(&id) {
             // SAFETY: the painter's context is current and femtovg dropped its framebuffer.
-            unsafe { self.gl.delete_texture(texture) };
+            unsafe {
+                self.gl.delete_framebuffer(framebuffer);
+                self.gl.delete_texture(texture);
+            }
         }
     }
 

@@ -8,6 +8,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 ## Unreleased
 
 - Changed: `text` inside a box whose `rotate` or `scale` animates no longer allocates a new texture each frame. An effects window of 36 animating cards uses 47.8% of a CPU core instead of 52.2%.
+- Changed: a box that reads what is under it (`effect.backdrop`, a `blend`, an `effect.shader` with a backdrop or desktop input) uses less CPU per frame. With the change above, that effects window uses 46.9% of a core.
 
 ## 0.16.3 - 2026-11-29
 
