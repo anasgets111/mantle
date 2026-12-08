@@ -640,6 +640,7 @@ mod tests {
     #[tokio::test]
     async fn a_wedged_peer_is_hung_up_on_rather_than_quietly_missing_frames() {
         let registry = GenerationRegistry::default();
+        let mut kill_requests = registry.kill_requests();
         let (tx, _rx) = mpsc::channel::<Vec<u8>>(MAX_OUTBOUND_FRAMES);
         let hangup = std::sync::Arc::new(tokio::sync::Notify::new());
         registry.register(5, tx, std::sync::Arc::clone(&hangup));
@@ -655,25 +656,17 @@ mod tests {
         tokio::time::timeout(std::time::Duration::from_millis(50), hangup.notified())
             .await
             .expect("the connection task must be told to close, or its writer sits blocked");
+        // Handed to its owner to kill rather than signalled here.
+        assert_eq!(within(kill_requests.recv()).await, Some(5));
     }
 
     #[tokio::test]
-    async fn a_hung_up_renderer_is_handed_to_its_owner_to_kill_rather_than_signalled_here() {
-        // Hung up as wedged, or refused for its protocol (#63).
-        for refused in [false, true] {
-            let registry = GenerationRegistry::default();
-            let mut kill_requests = registry.kill_requests();
-            if refused {
-                registry.refuse_protocol(5);
-            } else {
-                let (tx, _rx) = mpsc::channel::<Vec<u8>>(MAX_OUTBOUND_FRAMES);
-                registry.register(5, tx, Arc::new(tokio::sync::Notify::new()));
-                for _ in 0..=MAX_OUTBOUND_FRAMES {
-                    registry.send_to(5, b"x".to_vec());
-                }
-            }
-            assert_eq!(within(kill_requests.recv()).await, Some(5), "refused: {refused}");
-        }
+    async fn a_renderer_refused_for_its_protocol_is_handed_to_its_owner_to_kill_rather_than_signalled_here() {
+        // #63; a wedged one is handed over the same way, asserted with the wedge.
+        let registry = GenerationRegistry::default();
+        let mut kill_requests = registry.kill_requests();
+        registry.refuse_protocol(5);
+        assert_eq!(within(kill_requests.recv()).await, Some(5));
     }
 
     #[test]
@@ -703,10 +696,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_connection_after_the_limit_is_closed() {
+    async fn the_connection_after_the_limit_is_closed_unless_it_is_a_spawned_renderer() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("control.sock");
-        let (_registry, _routes, _inbound, _connected) = spawn_listener(&path).unwrap();
+        let (registry, _routes, _inbound, _connected) = spawn_listener(&path).unwrap();
         let mut peers = Vec::new();
         for _ in 0..MAX_CONNECTIONS {
             peers.push(UnixStream::connect(&path).await.unwrap());
@@ -721,18 +714,6 @@ mod tests {
             tokio::time::timeout(Duration::from_millis(100), peers.last().unwrap().readable()).await.is_err(),
             "a connection within the limit was closed"
         );
-    }
-
-    #[tokio::test]
-    async fn a_spawned_renderer_connects_past_the_limit() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.sock");
-        let (registry, _routes, _inbound, _connected) = spawn_listener(&path).unwrap();
-        let mut peers = Vec::new();
-        for _ in 0..MAX_CONNECTIONS {
-            peers.push(UnixStream::connect(&path).await.unwrap());
-            tokio::task::yield_now().await;
-        }
         // Every test peer is this process, so the claim only turns on the cap being waived.
         expect_this_process(&registry, &[1]);
 
