@@ -1015,21 +1015,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// The ranges are the whole point: a wrapped line has to say which bytes of the source it
-    /// holds so `layout` can carry the runs across the break, including past an explicit newline.
-    #[test]
-    fn each_line_range_slices_the_source_to_exactly_that_line() {
-        let handle = ShapingHandle::spawn();
-        let text = "first paragraph that wraps\nsecond";
-        let result = handle.shape(ShapeRequest { max_width: Some(90.0), ..req(text, 14.0) });
-        assert_eq!(result.line_ranges.len(), result.shaped.len());
-        assert!(result.line_ranges.len() >= 3, "the first paragraph wraps and the second is its own line");
-        let slices: Vec<&str> = result.line_ranges.iter().map(|range| &text[range.clone()]).collect();
-        assert_eq!(slices[..slices.len() - 1].join(" "), "first paragraph that wraps");
-        assert_eq!(slices.last().copied(), Some("second"));
-        assert_eq!(result.line_ranges.last().cloned(), Some(27..33));
-    }
-
     #[test]
     fn an_empty_declaration_leaves_the_default_chain_standing() {
         let handle = ShapingHandle::spawn();
@@ -1203,7 +1188,8 @@ pub(crate) mod tests {
         assert_eq!(handle.cached_len(), 1, "past the total, everything went but the request that crossed it");
     }
 
-    /// A wrapped line carries only its own source slice, not the whole paragraph.
+    /// A wrapped line carries only its own source slice, not the whole paragraph, so `layout` can
+    /// carry the runs across the break, including past an explicit newline.
     #[test]
     fn a_max_width_narrower_than_the_unconstrained_text_wraps_to_more_lines() {
         const TEXT: &str = "Mantle Engine Renderer";
@@ -1222,6 +1208,15 @@ pub(crate) mod tests {
         assert!(wrapped.width <= unconstrained.width, "a wrapped line can't be wider than the unconstrained text");
         // Height is the line count times the step: one walk, not two counts.
         assert_eq!(wrapped.height, wrapped.line_ranges.len() as f32 * 18.0);
+        let both =
+            handle.shape(ShapeRequest { max_width: Some(90.0), ..req("first paragraph that wraps\nsecond", 14.0) });
+        assert_eq!(both.line_ranges.len(), both.shaped.len());
+        assert!(both.line_ranges.len() >= 3, "the first paragraph wraps and the second is its own line");
+        let text = "first paragraph that wraps\nsecond";
+        let before: Vec<&str> =
+            both.line_ranges[..both.line_ranges.len() - 1].iter().map(|r| &text[r.clone()]).collect();
+        assert_eq!(before.join(" "), "first paragraph that wraps", "no line before the newline holds it");
+        assert_eq!(both.line_ranges.last().cloned(), Some(27..33), "the line after the newline holds `second` alone");
     }
 
     /// The docs shots' fonts under the chain `Noto Sans`: `●` and `✓` are in their Symbols 2 face.
