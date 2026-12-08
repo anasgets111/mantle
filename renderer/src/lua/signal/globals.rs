@@ -131,12 +131,13 @@ pub fn any_hover_registered(lua: &Lua) -> bool {
 /// Whether config called `focused(name)` or `focus_visible(name)`, so configs without one skip the
 /// focus-within walk.
 pub fn any_focused_registered(lua: &Lua) -> bool {
-    lua.app_data_ref::<FocusedRegistry>().is_some_and(|registry| !registry.0.is_empty())
+    let focus = ..=SlotKind::DropHover as usize;
+    lua.app_data_ref::<SlotRegistry>().is_some_and(|registry| registry.0[focus].iter().any(|slots| !slots.is_empty()))
 }
 
 /// Whether config called `pointer(name)`, so configs without one skip the pointer walk.
 pub fn any_pointer_registered(lua: &Lua) -> bool {
-    lua.app_data_ref::<PointerRegistry>().is_some_and(|registry| !registry.0.is_empty())
+    lua.app_data_ref::<SlotRegistry>().is_some_and(|registry| !registry.0[SlotKind::Pointer as usize].is_empty())
 }
 
 /// ADR-0044 decision 5 state registry: name preserves last-click values across in-place reloads;
@@ -165,30 +166,36 @@ pub fn begin_evaluation(lua: &Lua) {
 #[derive(Default)]
 struct HoverRegistry(HashMap<String, (Signal, Signal)>);
 
-/// `focused`, `focus_visible`, `has_selection` and `drop_hover` signals, kept across reloads like
-/// [`HoverRegistry`]; the kind keeps `focused("x")`, `focus_visible("x")` and the rest distinct slots. The
-/// count is the `has_selection` names the last selection sweep kept.
+/// `focused`, `focus_visible`, `has_selection`, `drop_hover`, `pointer`, `scroll` and `geometry`
+/// signals, one name-keyed map per [`SlotKind`], kept across reloads like [`HoverRegistry`]: a reload
+/// keeps a scroll offset rather than jumping an open panel to top (ADR-0069 decision 2), and a
+/// measured rect rather than answering zero until the next pass. The count is the `has_selection`
+/// names the last selection sweep kept.
 #[derive(Default)]
-struct FocusedRegistry(HashMap<(FocusKind, String), Signal>, usize);
+struct SlotRegistry([HashMap<String, Signal>; 7], usize);
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum FocusKind {
+/// The first four are the focus kinds [`any_focused_registered`] asks about.
+#[derive(Clone, Copy)]
+enum SlotKind {
     Focused,
     Visible,
     Selection,
     DropHover,
+    Pointer,
+    Scroll,
+    Geometry,
 }
 
-fn focus_slot(lua: &Lua, kind: FocusKind, name: String, dirty: &DirtyFlag) -> SignalOf<bool> {
-    let mut registry = crate::lua::app_data_or_default::<FocusedRegistry>(lua);
-    SignalOf::new(registry.0.entry((kind, name)).or_insert_with(|| Signal::new_focused(dirty.clone())).clone())
+fn focus_slot(lua: &Lua, kind: SlotKind, name: String, dirty: &DirtyFlag) -> SignalOf<bool> {
+    let mut registry = crate::lua::app_data_or_default::<SlotRegistry>(lua);
+    SignalOf::new(registry.0[kind as usize].entry(name).or_insert_with(|| Signal::new_focused(dirty.clone())).clone())
 }
 
 /// Writes every `has_selection` signal: true for `held`, the name of the focused field with a
 /// selection, false for the rest. Values that did not move dirty nothing.
 pub fn write_selection(lua: &Lua, held: Option<&str>) {
-    let Some(registry) = lua.app_data_ref::<FocusedRegistry>() else { return };
-    for ((_, name), signal) in registry.0.iter().filter(|((kind, _), _)| *kind == FocusKind::Selection) {
+    let Some(registry) = lua.app_data_ref::<SlotRegistry>() else { return };
+    for (name, signal) in &registry.0[SlotKind::Selection as usize] {
         if let Some(handle) = signal.focused_handle() {
             handle.set_changed(Value::Boolean(held == Some(name)));
         }
@@ -198,28 +205,14 @@ pub fn write_selection(lua: &Lua, held: Option<&str>) {
 /// Writes every `drop_hover` signal: true for those in `over`, the drag's hit path, false for the
 /// rest, so a node removed mid-drag or a closed surface is turned off too.
 pub fn write_drop_hover(lua: &Lua, over: &[Signal]) {
-    let Some(registry) = lua.app_data_ref::<FocusedRegistry>() else { return };
-    for ((_, _), signal) in registry.0.iter().filter(|((kind, _), _)| *kind == FocusKind::DropHover) {
+    let Some(registry) = lua.app_data_ref::<SlotRegistry>() else { return };
+    for signal in registry.0[SlotKind::DropHover as usize].values() {
         if let Some(handle) = signal.focused_handle() {
             let on = over.iter().any(|node| node.cell_id() == signal.cell_id());
             handle.set_changed(Value::Boolean(on));
         }
     }
 }
-
-/// Name-keyed `pointer(name)` registry, kept across reloads like [`HoverRegistry`].
-#[derive(Default)]
-struct PointerRegistry(HashMap<String, Signal>);
-
-/// Name-keyed `scroll(name)` registry; reload preserves the user's offset and avoids jumping an
-/// open panel to top (ADR-0069 decision 2).
-#[derive(Default)]
-struct ScrollRegistry(HashMap<String, Signal>);
-
-/// Name-keyed `geometry(name)` registry, so a reload keeps the last measured rect instead of
-/// answering zero until the next pass.
-#[derive(Default)]
-struct GeometryRegistry(HashMap<String, Signal>);
 
 /// Drops each `hover`, `focused`, `focus_visible`, `has_selection`, `drop_hover`, `pointer`, `scroll` and `geometry`
 /// name that only its registry holds: no retained tree binds it, no Lua value reaches it and no
@@ -242,27 +235,18 @@ pub(crate) fn forget_unheld(lua: &Lua, field_targets: impl Fn() -> HashSet<Strin
         // The boolean half's `paired_rect` is the rect cell's second holder.
         registry.0.retain(|_, (over, rect)| over.held(lua, 1) || rect.held(lua, 2));
     }
-    if let Some(mut registry) = lua.app_data_mut::<FocusedRegistry>() {
-        let selections =
-            |registry: &FocusedRegistry| registry.0.keys().filter(|(kind, _)| *kind == FocusKind::Selection).count();
-        let sweep = selections(&registry) > registry.1;
+    if let Some(mut registry) = lua.app_data_mut::<SlotRegistry>() {
+        let selections = SlotKind::Selection as usize;
+        let sweep = registry.0[selections].len() > registry.1;
         let targets = std::cell::OnceCell::new();
-        registry.0.retain(|(kind, name), signal| {
-            held(signal)
-                || *kind == FocusKind::Selection && (!sweep || targets.get_or_init(&field_targets).contains(name))
-        });
-        if sweep {
-            registry.1 = selections(&registry);
+        for (kind, slots) in registry.0.iter_mut().enumerate() {
+            slots.retain(|name, signal| {
+                held(signal) || kind == selections && (!sweep || targets.get_or_init(&field_targets).contains(name))
+            });
         }
-    }
-    if let Some(mut registry) = lua.app_data_mut::<PointerRegistry>() {
-        registry.0.retain(|_, signal| held(signal));
-    }
-    if let Some(mut registry) = lua.app_data_mut::<ScrollRegistry>() {
-        registry.0.retain(|_, signal| held(signal));
-    }
-    if let Some(mut registry) = lua.app_data_mut::<GeometryRegistry>() {
-        registry.0.retain(|_, signal| held(signal));
+        if sweep {
+            registry.1 = registry.0[selections].len();
+        }
     }
 }
 
@@ -490,7 +474,7 @@ pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
         /// focus for a textfield. One name, one signal, across reloads. Read-only.
         /// [docs](https://anasgets111.github.io/mantle/guide/input.html#keyboard-controls-and-accessibility)
         fn focused(lua, name: String) -> SignalOf<bool> {
-            Ok(focus_slot(lua, FocusKind::Focused, name, &focused_dirty))
+            Ok(focus_slot(lua, SlotKind::Focused, name, &focused_dirty))
         }
     )?;
     lua_fn!(
@@ -501,7 +485,7 @@ pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
         /// signal, across reloads. Read-only.
         /// [docs](https://anasgets111.github.io/mantle/guide/input.html#keyboard-controls-and-accessibility)
         fn focus_visible(lua, name: String) -> SignalOf<bool> {
-            Ok(focus_slot(lua, FocusKind::Visible, name, &focus_visible_dirty))
+            Ok(focus_slot(lua, SlotKind::Visible, name, &focus_visible_dirty))
         }
     )?;
     lua_fn!(
@@ -511,7 +495,7 @@ pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
         /// Read-only.
         /// [docs](https://anasgets111.github.io/mantle/guide/input.html#drag-and-drop)
         fn drop_hover(lua, name: String) -> SignalOf<bool> {
-            Ok(focus_slot(lua, FocusKind::DropHover, name, &drop_hover_dirty))
+            Ok(focus_slot(lua, SlotKind::DropHover, name, &drop_hover_dirty))
         }
     )?;
     lua_fn!(
@@ -520,7 +504,7 @@ pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
         /// `false` until it does. One name, one signal, across reloads. Read-only.
         /// [docs](https://anasgets111.github.io/mantle/guide/input.html#text-fields)
         fn has_selection(lua, name: String) -> SignalOf<bool> {
-            Ok(focus_slot(lua, FocusKind::Selection, name, &selection_dirty))
+            Ok(focus_slot(lua, SlotKind::Selection, name, &selection_dirty))
         }
     )?;
     lua_fn!(
@@ -530,8 +514,8 @@ pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
         /// engine writes it on pointer motion, and only while something reads it. One name, one signal, across reloads. Read-only.
         /// [docs](https://anasgets111.github.io/mantle/guide/input.html#pointer-position)
         fn pointer(lua, name: String) -> SignalOf<Option<crate::layout::hit::LogicalPoint>> {
-            let mut registry = crate::lua::app_data_or_default::<PointerRegistry>(lua);
-            let signal = registry.0.entry(name).or_insert_with(|| Signal::new_pointer(pointer_dirty.clone()));
+            let mut registry = crate::lua::app_data_or_default::<SlotRegistry>(lua);
+            let signal = registry.0[SlotKind::Pointer as usize].entry(name).or_insert_with(|| Signal::new_pointer(pointer_dirty.clone()));
             Ok(SignalOf::new(signal.clone()))
         }
     )?;
@@ -560,13 +544,13 @@ pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
             /// One name, one signal, across reloads.
             name: String,
         ) -> SignalOf<LogicalRect> {
-            let existing = crate::lua::app_data_or_default::<GeometryRegistry>(lua).0.get(&name).cloned();
+            let existing = crate::lua::app_data_or_default::<SlotRegistry>(lua).0[SlotKind::Geometry as usize].get(&name).cloned();
             if let Some(signal) = existing {
                 return Ok(SignalOf::new(signal));
             }
             let zero = rect_table(lua, LogicalRect::default())?;
             let signal = Signal(SignalKind::Geometry(next_cell_id(), Rc::new(RefCell::new(Value::Table(zero)))));
-            crate::lua::app_data_or_default::<GeometryRegistry>(lua).0.insert(name, signal.clone());
+            crate::lua::app_data_or_default::<SlotRegistry>(lua).0[SlotKind::Geometry as usize].insert(name, signal.clone());
             Ok(SignalOf::new(signal))
         }
     )?;
@@ -581,8 +565,7 @@ pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
             name: String,
         ) -> ScrollSignal {
             Ok(ScrollSignal(
-                crate::lua::app_data_or_default::<ScrollRegistry>(lua)
-                    .0
+                crate::lua::app_data_or_default::<SlotRegistry>(lua).0[SlotKind::Scroll as usize]
                     .entry(name)
                     .or_insert_with(|| Signal::new_scroll(scroll_dirty.clone()))
                     .clone(),
@@ -690,14 +673,10 @@ mod tests {
     #[test]
     fn forget_unheld_drops_every_name_only_its_registry_holds() {
         let (lua, _dirty) = lua_with_state();
+        // Hover's names, then each slot kind's in `SlotKind` order.
         let names = |lua: &Lua| {
-            [
-                lua.app_data_ref::<HoverRegistry>().map_or(0, |r| r.0.len()),
-                lua.app_data_ref::<FocusedRegistry>().map_or(0, |r| r.0.len()),
-                lua.app_data_ref::<PointerRegistry>().map_or(0, |r| r.0.len()),
-                lua.app_data_ref::<ScrollRegistry>().map_or(0, |r| r.0.len()),
-                lua.app_data_ref::<GeometryRegistry>().map_or(0, |r| r.0.len()),
-            ]
+            let slots = lua.app_data_ref::<SlotRegistry>().map(|r| r.0.each_ref().map(HashMap::len));
+            (lua.app_data_ref::<HoverRegistry>().map_or(0, |r| r.0.len()), slots.unwrap_or_default())
         };
         let sweep = |lua: &Lua| {
             lua.gc_collect().unwrap();
@@ -713,11 +692,15 @@ mod tests {
         )
         .exec()
         .unwrap();
-        assert_eq!(sweep(&lua), [2, 3, 1, 1, 1], "held names stay");
+        assert_eq!(sweep(&lua), (2, [1, 1, 1, 0, 1, 1, 1]), "held names stay");
         lua.load("held = nil").exec().unwrap();
-        assert_eq!(sweep(&lua), [0, 1, 0, 0, 0], "has_selection waits for a name the last sweep did not keep");
+        assert_eq!(
+            sweep(&lua),
+            (0, [0, 0, 1, 0, 0, 0, 0]),
+            "has_selection waits for a name the last sweep did not keep"
+        );
         lua.load(r#"has_selection("new")"#).exec().unwrap();
-        assert_eq!(sweep(&lua), [0; 5]);
+        assert_eq!(sweep(&lua), (0, [0; 7]));
         lua.load(
             r#"reads = {}
             for i = 1, 1000 do
@@ -727,24 +710,27 @@ mod tests {
         )
         .exec()
         .unwrap();
-        assert_eq!(sweep(&lua)[0], 1000, "a computed that read a name by its cell keeps it");
+        assert_eq!(sweep(&lua).0, 1000, "a computed that read a name by its cell keeps it");
         lua.load("reads = nil").exec().unwrap();
-        assert_eq!(sweep(&lua)[0], 0, "a collected computed takes its reads with it");
+        assert_eq!(sweep(&lua).0, 0, "a collected computed takes its reads with it");
         super::super::tracking::begin_instance_resolve(&lua, "bar");
         lua.load(r#"hover("y"):get()"#).exec().unwrap();
         super::super::tracking::end_instance_resolve(&lua);
-        assert_eq!(sweep(&lua)[0], 1, "a surface that read the cell keeps it");
+        assert_eq!(sweep(&lua).0, 1, "a surface that read the cell keeps it");
         super::super::tracking::forget_instance(&lua, "bar");
-        assert_eq!(sweep(&lua)[0], 0);
+        assert_eq!(sweep(&lua).0, 0);
     }
 
     #[test]
     fn focus_visible_is_its_own_slot_per_name_that_starts_false() {
         let (lua, _dirty) = lua_with_state();
+        lua.load(r#"p = pointer("x") s = scroll("x") g = geometry("x")"#).exec().unwrap();
+        assert!(!any_focused_registered(&lua) && any_pointer_registered(&lua), "a pointer is not a focus kind");
+        let (lua, _dirty) = lua_with_state();
         lua.load(r#"a = focus_visible("x") b = focus_visible("x") c = focused("x") d = has_selection("x")"#)
             .exec()
             .unwrap();
-        assert!(any_focused_registered(&lua));
+        assert!(any_focused_registered(&lua) && !any_pointer_registered(&lua));
         let a: mlua::AnyUserData = lua.globals().get("a").unwrap();
         from_userdata(&a).unwrap().focused_handle().unwrap().set(Value::Boolean(true));
         assert!(lua.load("return b:get()").eval::<bool>().unwrap(), "one name is one slot");
