@@ -473,17 +473,9 @@ fn draw_for(node: &ResolvedNode, rect: LogicalRect, scale: f32, opacity: f32, fo
     match node.paint.as_ref()? {
         PaintStyle::Path(path) => Some(Draw::Path(
             node::VectorPath {
-                commands: path.commands.clone(),
                 fill: path.fill.as_ref().map(|fill| fade_fill(fill, opacity)),
                 stroke: path.stroke.as_ref().map(|fill| fade_fill(fill, opacity)),
-                stroke_width: path.stroke_width,
-                stroke_cap: path.stroke_cap,
-                stroke_join: path.stroke_join,
-                taper: path.taper,
-                trim: path.trim,
-                trim_axis: path.trim_axis,
-                shift: path.shift,
-                dash: path.dash.clone(),
+                ..path.clone()
             },
             scale,
         )),
