@@ -6,11 +6,11 @@ use super::fill::{Mask, MaskSource};
 use super::range_of;
 #[cfg(test)]
 use crate::layout::node::animate::{Images, Params};
-use crate::layout::node::animate::{ShaderImage, ShaderParam, parse_shader_images, parse_shader_params};
-use crate::layout::node::prop::{keywords, within_range};
-use crate::layout::node::{
-    Axes, LayoutError, Prop, PropMap, Property, Rgba, fields, input, invalid, optional_table, preview_str,
+use crate::layout::node::animate::{
+    ShaderImage, ShaderParam, absolute_shader, parse_shader_images, parse_shader_params,
 };
+use crate::layout::node::prop::{keywords, within_range};
+use crate::layout::node::{Axes, LayoutError, Prop, PropMap, Property, Rgba, fields, input, invalid, optional_table};
 use crate::lua::luacats::{lua_shape, spelled};
 
 /// A drop shadow in logical pixels, CSS `box-shadow`'s terms: `blur` is the radius (sigma is half
@@ -315,12 +315,7 @@ impl Prop for Effects {
         };
         let shader = match keys.shader {
             Some(shader) => {
-                if !shader.source.is_absolute() {
-                    return Err(invalid(
-                        "effect.shader.source",
-                        format!("expected an absolute path, got {}", preview_str(&shader.source.to_string_lossy())),
-                    ));
-                }
+                absolute_shader("effect.shader.source", &shader.source)?;
                 Some(ShaderKeys {
                     padding: within("shader.padding", SHADER_PADDING, shader.padding)?,
                     progress: within("shader.progress", range_of("progress"), shader.progress)?,

@@ -67,14 +67,7 @@ impl TransitionInput {
     fn into_transition(self) -> Result<TransitionSpec, LayoutError> {
         let Self { duration, easing, shader, params, images } = self;
         let duration = required_duration("transition", Some(duration))?;
-        if let Some(path) = &shader
-            && !path.is_absolute()
-        {
-            return Err(invalid(
-                "transition.shader",
-                format!("expected an absolute path, got {}", preview_str(&path.to_string_lossy())),
-            ));
-        }
+        shader.as_deref().map(|path| absolute_shader("transition.shader", path)).transpose()?;
         let params = parse_shader_params("transition.params", &params)?;
         if shader.is_none() && !params.is_empty() {
             return Err(invalid("transition.params", "there is no `shader` for these to reach"));
@@ -129,6 +122,12 @@ fn parse_named(
         read(&name, &format!("{what}.{name}"), &value)?;
     }
     Ok(())
+}
+
+/// A shader file at `path`, which must be absolute.
+pub(in crate::layout::node) fn absolute_shader(field: &str, path: &std::path::Path) -> Result<(), LayoutError> {
+    let got = || preview_str(&path.to_string_lossy());
+    path.is_absolute().then_some(()).ok_or_else(|| invalid(field, format!("expected an absolute path, got {}", got())))
 }
 
 /// `params = { softness = 0.1, tint = { 1, 0.5, 0, 1 } }`: uniform names to a number or a list of

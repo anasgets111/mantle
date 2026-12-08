@@ -51,7 +51,7 @@ pub(crate) use spring::SpringConstants;
 pub(crate) use transition::TransitionInput;
 pub use transition::{Dissolve, MAX_SHADER_IMAGES, ShaderImage, ShaderParam, TransitionSpec};
 pub(crate) use transition::{Images, Params};
-pub(super) use transition::{parse_shader_images, parse_shader_params};
+pub(super) use transition::{absolute_shader, parse_shader_images, parse_shader_params};
 
 /// How one property eases: `animate = { width = 200 }` or
 /// `animate = { width = { duration = 200, easing = "out_cubic", from = 0 } }`.
