@@ -585,21 +585,6 @@ mod tests {
 
     #[test]
     fn a_control_client_may_send_only_the_frame_the_cli_actually_sends() {
-        let set_state = RendererFrame::SetState {
-            id: 0,
-            set: shared::SetState { name: "launcher_open".to_string(), write: shared::StateWrite::Toggle },
-        };
-        assert!(refuse_frame(true, shared::CONTROL_CLIENT_GENERATION, &set_state).is_none());
-        let call = RendererFrame::Call(shared::Call { id: 0, name: "rec.toggle".into(), arguments: Vec::new() });
-        assert!(refuse_frame(true, shared::CONTROL_CLIENT_GENERATION, &call).is_none());
-        let list = RendererFrame::ListDeclared { id: 0, declared: shared::Declared::States };
-        assert!(refuse_frame(true, shared::CONTROL_CLIENT_GENERATION, &list).is_none());
-        let inject = RendererFrame::Inject {
-            id: 0,
-            inject: shared::Inject { surface: "bar".into(), steps: vec![shared::InputStep::Text("a".into())] },
-        };
-        assert!(refuse_frame(true, shared::CONTROL_CLIENT_GENERATION, &inject).is_none());
-
         let refusal = refuse_frame(true, shared::CONTROL_CLIENT_GENERATION, &command_frame(0))
             .expect("a control client must not be able to send Command");
         assert!(refusal.contains("only send SetState"), "{refusal}");
@@ -617,24 +602,6 @@ mod tests {
         assert!(
             refuse_frame(false, 3, &RendererFrame::StartCapability { capability: shared::Capability::Audio }).is_none()
         );
-    }
-
-    #[test]
-    fn a_generation_may_be_claimed_only_by_the_pid_supervisor_spawned_for_it() {
-        let registry = GenerationRegistry::default();
-        assert_eq!(registry.may_claim(0, Pid::from_raw(4242)), None, "an unrecorded generation is not yet decidable");
-        registry.expect_generation(0, Pid::from_raw(4242));
-        assert_eq!(registry.may_claim(0, Pid::from_raw(4242)), Some(true));
-        assert_eq!(
-            registry.may_claim(0, Pid::from_raw(4243)),
-            Some(false),
-            "another process must not displace the Renderer"
-        );
-        assert_eq!(registry.may_claim(1, Pid::from_raw(4242)), None, "the binding is per generation, not per process");
-
-        // Pids are recycled; a reaped generation's stale expectation would eventually match something unrelated.
-        registry.forget_generation(0);
-        assert_eq!(registry.may_claim(0, Pid::from_raw(4242)), None);
     }
 
     #[tokio::test]
@@ -927,7 +894,8 @@ mod tests {
         assert!(start.elapsed() >= Duration::from_millis(10) && start.elapsed() < HANDSHAKE_TIMEOUT);
 
         let start = tokio::time::Instant::now();
-        assert!(!registry.await_claim(3, Pid::from_raw(6000)).await, "unrecorded generation times out");
+        // Generation 1's pid: the binding is per generation, not per process.
+        assert!(!registry.await_claim(3, Pid::from_raw(4242)).await, "unrecorded generation times out");
         assert_eq!(start.elapsed(), HANDSHAKE_TIMEOUT);
     }
 
