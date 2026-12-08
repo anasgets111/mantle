@@ -122,7 +122,7 @@ impl Prop for VirtualNode {
             return Ok(None);
         };
         let Value::Table(table) = value else {
-            return Err(invalid(row.name, format!("expected a node table, got {}", preview_for_error(value))));
+            return Err(expected(row.name, "a node table", value));
         };
         Ok(Some(deserialize_child(table, row.name, None)?))
     }
@@ -158,7 +158,7 @@ impl Prop for Children {
             return Ok(Vec::new());
         };
         let Value::Table(table) = value else {
-            return Err(invalid("children", format!("expected an array table, got {}", preview_for_error(value))));
+            return Err(expected("children", "an array table", value));
         };
         // A config controls `#children`, and a sparse table's border can be enormous, so the hint is
         // capped at what the loop below accepts.
@@ -221,12 +221,7 @@ spelled!(SecureSubmitTarget => r#"{ capability: string, action: string, name?: s
 impl Prop for SecureSubmitTarget {
     type Out = Option<SecureSubmitTarget>;
     fn read(_: &Property, value: Option<&Value>) -> Result<Option<SecureSubmitTarget>, LayoutError> {
-        let Some(value) = value else {
-            return Ok(None);
-        };
-        let Value::Table(table) = value else {
-            return Err(invalid("secure_submit", format!("expected a table, got {}", preview_for_error(value))));
-        };
+        let Some(table) = optional_table("secure_submit", "a table", value)? else { return Ok(None) };
         only_keys("secure_submit", table, &["capability", "action", "name"])?;
         let field = |key: &str| -> Result<String, LayoutError> {
             let v: Value = table.get(key).map_err(|e| invalid("secure_submit", e.to_string()))?;

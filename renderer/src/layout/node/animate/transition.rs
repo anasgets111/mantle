@@ -7,7 +7,7 @@ use super::easing::Easing;
 use crate::layout::node::input::required_duration;
 use crate::layout::node::prop::Prop;
 use crate::layout::node::properties::Property;
-use crate::layout::node::{LayoutError, invalid, preview_for_error, preview_str, value_as_f32};
+use crate::layout::node::{LayoutError, expected, invalid, preview_for_error, preview_str, value_as_f32};
 use crate::lua::luacats::{lua_shape, spelled};
 
 // ADR-0181: how a `retain`ing image crosses from the picture it is holding to the one that has
@@ -63,10 +63,7 @@ impl Prop for TransitionSpec {
 fn parse_transition(value: Option<&Value>) -> Result<Option<TransitionSpec>, LayoutError> {
     let Some(value) = value else { return Ok(None) };
     let Value::Table(table) = value else {
-        return Err(invalid(
-            "transition",
-            format!("expected a table of transition fields, got {}", preview_for_error(value)),
-        ));
+        return Err(expected("transition", "a table of transition fields", value));
     };
     TransitionInput::read("transition", table)?.into_transition().map(Some)
 }
@@ -147,7 +144,7 @@ pub(in crate::layout::node) fn parse_shader_params(what: &str, value: &Value) ->
         let finite = |value: &Value| {
             value_as_f32(field, value)?
                 .filter(|number| number.is_finite())
-                .ok_or_else(|| invalid(field, format!("expected a finite number, got {}", preview_for_error(value))))
+                .ok_or_else(|| expected(field, "a finite number", value))
         };
         let numbers = match value {
             Value::Table(list) => {
@@ -197,7 +194,7 @@ pub(in crate::layout::node) fn parse_shader_images(what: &str, value: &Value) ->
     let mut out = Vec::new();
     parse_named(what, value, "sampler names to absolute paths", |name, field, value| {
         let Value::String(path) = value else {
-            return Err(invalid(field, format!("expected an absolute path, got {}", preview_for_error(value))));
+            return Err(expected(field, "an absolute path", value));
         };
         if let Some(why) = sampler_name_error(name) {
             return Err(invalid(field, why));

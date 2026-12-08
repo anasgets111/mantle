@@ -95,10 +95,7 @@ impl Prop for NumberOrEdges {
             EdgeInsets { top: n, right: n, bottom: n, left: n }
         } else {
             let Value::Table(table) = value else {
-                return Err(invalid(
-                    property,
-                    format!("expected a number or a table, got {}", preview_for_error(value)),
-                ));
+                return Err(expected(property, "a number or a table", value));
             };
             EdgesInput::read(property, table)?.into_edges()
         };
@@ -136,10 +133,7 @@ impl Prop for NumberOrCorners {
             [n; 4]
         } else {
             let Value::Table(table) = value else {
-                return Err(invalid(
-                    property,
-                    format!("expected a number or a table, got {}", preview_for_error(value)),
-                ));
+                return Err(expected(property, "a number or a table", value));
             };
             let c = CornersInput::read(property, table)?;
             [c.top_left, c.top_right, c.bottom_right, c.bottom_left].map(|r| r.unwrap_or(0.0))
@@ -219,7 +213,7 @@ pub(super) fn axis_default(property: &str) -> f32 {
 fn xy(row: &Property, value: &Value) -> Result<(f32, f32), LayoutError> {
     let property = row.name;
     let Value::Table(table) = value else {
-        return Err(invalid(property, format!("expected an {{ x, y }} table, got {}", preview_for_error(value))));
+        return Err(expected(property, "an { x, y } table", value));
     };
     let Axes { x, y } = Axes::read(property, table)?;
     Ok((row_within(row, x.unwrap_or(axis_default(property)))?, row_within(row, y.unwrap_or(axis_default(property)))?))
@@ -336,7 +330,7 @@ impl Prop for ColorOrEdges {
             return Ok(BorderPaint::Edges(BorderColor { top: color, right: color, bottom: color, left: color }));
         }
         let Value::Table(table) = value else {
-            return Err(invalid(property, format!("expected a string or a table, got {}", preview_for_error(value))));
+            return Err(expected(property, "a string or a table", value));
         };
         // ponytail: a gradient spans the whole outline, so an edge's own gradient is refused; upgrade: clip each edge's band to its gradient.
         if table.contains_key("gradient").map_err(|e| invalid(property, e.to_string()))? {
@@ -397,13 +391,7 @@ impl LuaType for Ring {
 impl Prop for Ring {
     type Out = Option<Ring>;
     fn read(row: &Property, value: Option<&Value>) -> Result<Self::Out, LayoutError> {
-        let table = match value {
-            None => return Ok(None),
-            Some(Value::Table(table)) => table,
-            Some(value) => {
-                return Err(invalid(row.name, format!("expected a table, got {}", preview_for_error(value))));
-            }
-        };
+        let Some(table) = optional_table(row.name, "a table", value)? else { return Ok(None) };
         let RingInput { width, color, offset } = RingInput::read(row.name, table)?;
         Ok(Some(Ring {
             width: within_range(row.name, SHADOW_BLUR, width)?,

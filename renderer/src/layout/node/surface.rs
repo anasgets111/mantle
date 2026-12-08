@@ -34,12 +34,7 @@ spelled!(Anchor => r#"{ top?: boolean, bottom?: boolean, left?: boolean, right?:
 impl Prop for Anchor {
     type Out = Anchor;
     fn read(_: &Property, value: Option<&Value>) -> Result<Anchor, LayoutError> {
-        let Some(value) = value else {
-            return Ok(Anchor::default());
-        };
-        let Value::Table(table) = value else {
-            return Err(invalid("anchor", format!("expected a table, got {}", preview_for_error(value))));
-        };
+        let Some(table) = optional_table("anchor", "a table", value)? else { return Ok(Anchor::default()) };
         only_keys("anchor", table, &["top", "right", "bottom", "left"])?;
         let edge = |key: &str| -> Result<bool, LayoutError> {
             let v: Value = table.get(key).map_err(|e| invalid("anchor", e.to_string()))?;

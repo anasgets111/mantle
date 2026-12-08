@@ -90,10 +90,7 @@ impl Prop for Content {
             None => Ok((String::new(), Vec::new())),
             Some(Value::String(s)) => Ok((checked_string("content", s)?, Vec::new())),
             Some(Value::Table(runs)) => parse_runs(runs),
-            Some(other) => Err(invalid(
-                "content",
-                format!("expected a string or an array of runs, got {}", preview_for_error(other)),
-            )),
+            Some(other) => Err(expected("content", "a string or an array of runs", other)),
         }
     }
 }
@@ -257,10 +254,7 @@ impl Prop for FontVariations {
             None | Some(Value::Nil) => return Ok(Variations::default()),
             Some(Value::Table(table)) => table,
             Some(other) => {
-                return Err(invalid(
-                    row.name,
-                    format!("expected a table of axis tags, got {}", preview_for_error(other)),
-                ));
+                return Err(expected(row.name, "a table of axis tags", other));
             }
         };
         let mut out = Vec::new();
@@ -276,7 +270,7 @@ impl Prop for FontVariations {
             })?;
             let Ok(Some(number)) = value_as_f32(row.name, &value).map(|n| n.filter(|n| n.is_finite())) else {
                 let field = format!("{}.{}", row.name, String::from_utf8_lossy(&tag));
-                return Err(invalid(&field, format!("expected a finite number, got {}", preview_for_error(&value))));
+                return Err(expected(&field, "a finite number", &value));
             };
             if out.len() == MAX_AXES {
                 return Err(invalid(row.name, format!("at most {MAX_AXES} axes")));
@@ -335,8 +329,7 @@ impl Prop for MaxLines {
         let Some(value) = value else {
             return Ok(None);
         };
-        let n = value_as_f32(row.name, value)?
-            .ok_or_else(|| invalid(row.name, format!("expected a number, got {}", preview_for_error(value))))?;
+        let n = value_as_f32(row.name, value)?.ok_or_else(|| expected(row.name, "a number", value))?;
         if n < 0.0 {
             return Err(invalid(row.name, format!("must not be negative, got {}", marshal::number_word(n))));
         }
@@ -371,13 +364,7 @@ spelled!(Caret => CaretKeys::lua());
 impl Prop for Caret {
     type Out = CaretKeys;
     fn read(row: &Property, value: Option<&Value>) -> Result<CaretKeys, LayoutError> {
-        let table = match value {
-            None => return Ok(CaretKeys::default()),
-            Some(Value::Table(table)) => table,
-            Some(value) => {
-                return Err(invalid(row.name, format!("expected a table, got {}", preview_for_error(value))));
-            }
-        };
+        let Some(table) = optional_table(row.name, "a table", value)? else { return Ok(CaretKeys::default()) };
         let keys = CaretKeys::read(row.name, table)?;
         let within = |key: &str, n: Option<f32>| {
             n.map(|n| within_range(&format!("{}.{key}", row.name), CARET_PX, n)).transpose()
@@ -411,11 +398,8 @@ spelled!(Selection => SelectionKeys::lua());
 impl Prop for Selection {
     type Out = SelectionKeys;
     fn read(row: &Property, value: Option<&Value>) -> Result<SelectionKeys, LayoutError> {
-        match value {
-            None => Ok(SelectionKeys::default()),
-            Some(Value::Table(table)) => SelectionKeys::read(row.name, table),
-            Some(value) => Err(invalid(row.name, format!("expected a table, got {}", preview_for_error(value)))),
-        }
+        optional_table(row.name, "a table", value)?
+            .map_or(Ok(SelectionKeys::default()), |t| SelectionKeys::read(row.name, t))
     }
 }
 

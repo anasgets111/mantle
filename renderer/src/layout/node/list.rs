@@ -27,7 +27,7 @@ impl Prop for Items {
         match value {
             None => Ok(None),
             Some(Value::Table(source)) => Ok(Some(source.clone())),
-            Some(other) => Err(invalid(row.name, format!("expected an array table, got {}", preview_for_error(other)))),
+            Some(other) => Err(expected(row.name, "an array table", other)),
         }
     }
 }
@@ -49,9 +49,7 @@ impl Prop for Limit {
             None => Ok(None),
             Some(Value::Integer(n)) if *n >= 0 => Ok(Some((*n as usize).min(MAX_ARRAY_ELEMENTS))),
             Some(Value::Number(n)) if *n >= 0.0 && n.fract() == 0.0 => Ok(Some((*n as usize).min(MAX_ARRAY_ELEMENTS))),
-            Some(other) => {
-                Err(invalid(row.name, format!("expected a non-negative integer, got {}", preview_for_error(other))))
-            }
+            Some(other) => Err(expected(row.name, "a non-negative integer", other)),
         }
     }
 }
@@ -476,7 +474,7 @@ fn extend_unique(into: &mut Vec<CellId>, cells: &[CellId]) {
 fn build_item(each: &mlua::Function, element: &Value) -> Result<VirtualNode, LayoutError> {
     let built = each.call::<Value>(element).map_err(|e| invalid("each", crate::lua::describe(&e)))?;
     let Value::Table(built_table) = built else {
-        return Err(invalid("each", format!("expected a node table, got {}", preview_for_error(&built))));
+        return Err(expected("each", "a node table", &built));
     };
     deserialize_child(&built_table, "each", None)
 }
@@ -583,10 +581,7 @@ fn item_key(
     extend_unique(cells, &frame.finish());
     let key_value = key_value.map_err(|e| invalid("key", crate::lua::describe(&e)))?;
     let Value::String(key_str) = key_value else {
-        return Err(invalid(
-            "key",
-            format!("expected key(item) to return a string, got {}", preview_for_error(&key_value)),
-        ));
+        return Err(expected("key", "key(item) to return a string", &key_value));
     };
     let key_text = key_str.to_str().map(|s| (*s).to_owned()).map_err(|_| {
         invalid("key", "must be valid UTF-8 -- a key is compared for equality, so it cannot be converted lossily")

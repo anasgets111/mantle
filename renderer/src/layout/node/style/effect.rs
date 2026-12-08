@@ -9,7 +9,7 @@ use crate::layout::node::animate::{Images, Params};
 use crate::layout::node::animate::{ShaderImage, ShaderParam, parse_shader_images, parse_shader_params};
 use crate::layout::node::prop::{keywords, within_range};
 use crate::layout::node::{
-    Axes, LayoutError, Prop, PropMap, Property, Rgba, fields, input, invalid, preview_for_error, preview_str,
+    Axes, LayoutError, Prop, PropMap, Property, Rgba, fields, input, invalid, optional_table, preview_str,
 };
 use crate::lua::luacats::{lua_shape, spelled};
 
@@ -293,13 +293,7 @@ spelled!(Effects => EffectKeys::lua());
 impl Prop for Effects {
     type Out = EffectKeys;
     fn read(row: &Property, value: Option<&Value>) -> Result<EffectKeys, LayoutError> {
-        let table = match value {
-            None => return Ok(EffectKeys::default()),
-            Some(Value::Table(table)) => table,
-            Some(value) => {
-                return Err(invalid(row.name, format!("expected a table, got {}", preview_for_error(value))));
-            }
-        };
+        let Some(table) = optional_table(row.name, "a table", value)? else { return Ok(EffectKeys::default()) };
         let keys = EffectKeys::read(row.name, table)?;
         let within = |key: &str, range, n: Option<f32>| {
             n.map(|n| within_range(&format!("{}.{key}", row.name), range, n)).transpose()
@@ -354,13 +348,7 @@ spelled!(Shadows => Vec::<ShadowLayer>::lua());
 impl Prop for Shadows {
     type Out = Option<Vec<Shadow>>;
     fn read(row: &Property, value: Option<&Value>) -> Result<Self::Out, LayoutError> {
-        let table = match value {
-            None => return Ok(None),
-            Some(Value::Table(table)) => table,
-            Some(value) => {
-                return Err(invalid(row.name, format!("expected a layer array, got {}", preview_for_error(value))));
-            }
-        };
+        let Some(table) = optional_table(row.name, "a layer array", value)? else { return Ok(None) };
         let within = |n: f32, range| within_range(row.name, range, n);
         let len = input::array_len(row.name, table, MAX_SHADOWS)?;
         let mut shadows = Vec::with_capacity(len);

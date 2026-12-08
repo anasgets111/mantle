@@ -101,10 +101,7 @@ pub(super) fn build_child_for_output(
             properties.remove("child");
         }
         other => {
-            return Err(node::invalid(
-                "child",
-                format!("expected the function to return a node table, got {}", node::preview_for_error(&other)),
-            ));
+            return Err(node::expected("child", "the function to return a node table", &other));
         }
     }
     Ok(properties)

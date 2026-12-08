@@ -31,10 +31,7 @@ impl Prop for SizeHint {
             return Ok(None);
         };
         let Value::Table(table) = value else {
-            return Err(invalid(
-                property,
-                format!("expected a `{{ width, height }}` table, got {}", preview_for_error(value)),
-            ));
+            return Err(expected(property, "a `{ width, height }` table", value));
         };
         only_keys(property, table, &["width", "height"])?;
         let axis = |key: &str| -> Result<f32, LayoutError> {
@@ -191,19 +188,13 @@ impl Prop for ConstraintAdjustment {
             return Ok(ConstraintAdjustment::default());
         };
         let Value::Table(table) = value else {
-            return Err(invalid(
-                "constraint_adjustment",
-                format!("expected an array table, got {}", preview_for_error(value)),
-            ));
+            return Err(expected("constraint_adjustment", "an array table", value));
         };
         let mut adjustment = ConstraintAdjustment::NONE;
         for at in 1..=input::array_len("constraint_adjustment", table, MAX_ARRAY_ELEMENTS)? {
             let entry: Value = table.raw_get(at).map_err(|e| invalid("constraint_adjustment", e.to_string()))?;
             let Value::String(s) = entry else {
-                return Err(invalid(
-                    "constraint_adjustment",
-                    format!("expected a string entry, got {}", preview_for_error(&entry)),
-                ));
+                return Err(expected("constraint_adjustment", "a string entry", &entry));
             };
             // Flags make repeats no-ops; array position has no meaning.
             let name = checked_string("constraint_adjustment", &s)?;
@@ -241,7 +232,7 @@ impl Prop for PopupOffset {
             return Ok(PopupOffset::default());
         };
         let Value::Table(table) = value else {
-            return Err(invalid("offset", format!("expected an `{{ x, y }}` table, got {}", preview_for_error(value))));
+            return Err(expected("offset", "an `{ x, y }` table", value));
         };
         only_keys("offset", table, &["x", "y"])?;
         let axis = |key: &str| -> Result<f32, LayoutError> {
@@ -284,10 +275,7 @@ impl Prop for AnchorRect {
             )
         })?;
         let Value::Table(table) = value else {
-            return Err(invalid(
-                "anchor_rect",
-                format!("expected an `{{ x, y, width, height }}` table, got {}", preview_for_error(value)),
-            ));
+            return Err(expected("anchor_rect", "an `{ x, y, width, height }` table", value));
         };
         only_keys("anchor_rect", table, LogicalRect::KEYS)?;
         let origin = |key: &str| -> Result<f32, LayoutError> {

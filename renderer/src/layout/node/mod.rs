@@ -428,6 +428,24 @@ pub(crate) fn invalid(property: &str, detail: impl Into<String>) -> LayoutError 
     LayoutError::InvalidProperty { property: property.to_string(), detail: detail.into(), at: None }
 }
 
+/// `property` rejecting `value` with "expected {what}, got {value}".
+pub(crate) fn expected(property: &str, what: &str, value: &Value) -> LayoutError {
+    invalid(property, format!("expected {what}, got {}", preview_for_error(value)))
+}
+
+/// A table-valued property: `None` when absent, [`expected`] `what` for any other type.
+pub(crate) fn optional_table<'a>(
+    property: &str,
+    what: &str,
+    value: Option<&'a Value>,
+) -> Result<Option<&'a mlua::Table>, LayoutError> {
+    match value {
+        None => Ok(None),
+        Some(Value::Table(table)) => Ok(Some(table)),
+        Some(value) => Err(expected(property, what, value)),
+    }
+}
+
 /// Elements accepted from one config-supplied array: a node's `children`, a `list`'s `items`, and
 /// a `text`'s style runs.
 ///

@@ -4,7 +4,9 @@ use mlua::Value;
 
 use super::Blend;
 use crate::layout::node::prop::{Prop, keywords};
-use crate::layout::node::{LayoutError, Property, Rgba, input, invalid, lua_hex_color, only_keys, preview_for_error};
+use crate::layout::node::{
+    LayoutError, Property, Rgba, expected, input, invalid, lua_hex_color, only_keys, optional_table,
+};
 use crate::lua::luacats::{LuaType, lua_shape, spelled};
 use crate::lua::marshal::{number_word, out_of_range};
 
@@ -120,10 +122,7 @@ fn fill_of(property: &str, value: &Value) -> Result<Fill, LayoutError> {
     match value {
         Value::String(s) => Ok(Fill::Color(lua_hex_color(property, s)?)),
         Value::Table(table) => Ok(Fill::Gradient(Gradient::read(property, table)?)),
-        _ => Err(invalid(
-            property,
-            format!("expected a hex colour or a gradient table, got {}", preview_for_error(value)),
-        )),
+        _ => Err(expected(property, "a hex colour or a gradient table", value)),
     }
 }
 
@@ -208,13 +207,7 @@ impl Prop for Mask {
     type Out = Option<Mask>;
     fn read(row: &Property, value: Option<&Value>) -> Result<Option<Mask>, LayoutError> {
         let property = row.name;
-        let Some(value) = value else {
-            return Ok(None);
-        };
-        let Value::Table(table) = value else {
-            return Err(invalid(property, format!("expected a table, got {}", preview_for_error(value))));
-        };
-        Mask::from_table(property, table).map(Some)
+        optional_table(property, "a table", value)?.map(|table| Mask::from_table(property, table)).transpose()
     }
 }
 
