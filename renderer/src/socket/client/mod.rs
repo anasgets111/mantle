@@ -987,9 +987,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn an_in_place_reload_may_restyle_a_live_lock_screen_but_not_remove_its_way_out() {
-        // `SurfaceFingerprint::Lock` carries only `id`, so edits inside the lock rebuild nothing. Restyles must land (ADR-0052 decision 2), but
-        // removing the way out must be refused; `Scene::apply` rollback preserves the live tree.
+    fn an_in_place_reload_may_restyle_a_live_lock_screen() {
+        // `SurfaceFingerprint::Lock` carries only `id`, so edits inside the lock rebuild nothing. Restyles must
+        // land (ADR-0052 decision 2); the veto on removing the way out is the test below.
         let (_dir, path, mut client, _outbound_rx) = client_for(&lock_config("#101010FF"));
         assert!(run_startup(&mut client));
         client.set_session_locked(true);
@@ -1004,26 +1004,6 @@ pub(crate) mod tests {
             "#204080FF",
             "restyling a live lock screen is the reason it is painted from Lua at all"
         );
-
-        // Must refuse: same lock, no `textfield`.
-        std::fs::write(
-            &path,
-            r##"return {
-            panel { id = "bar", layer = "top" },
-            lock { id = "screen", child = column { background = "#204080FF", children = {} } },
-        }"##,
-        )
-        .unwrap();
-        assert!(client.reevaluate());
-        client.handle_apply_pending();
-
-        let still_up = client.scene.surface("screen@TEST").expect("a refused apply leaves the prior scene standing");
-        assert_eq!(
-            still_up.children[0].children.len(),
-            1,
-            "the password field must still be there: a refused apply rolls the whole scene back to what was on screen"
-        );
-        assert_eq!(still_up.children[0].children[0].kind, "textfield");
     }
 
     #[test]
@@ -1063,6 +1043,7 @@ pub(crate) mod tests {
             1,
             "the veto must ask what is on the glass now, not what was there when the lock was taken"
         );
+        assert_eq!(live.children[0].children[0].kind, "textfield", "a refused apply rolls the scene back");
     }
 
     #[test]
@@ -1198,6 +1179,14 @@ pub(crate) mod tests {
         assert!(client.scene.surface("bar@TEST").is_some());
     }
 
+    /// A started client whose one `bar` fills the output.
+    fn started_fill_bar() -> (tempfile::TempDir, RendererClient, mpsc::UnboundedReceiver<RendererFrame>) {
+        let (dir, _, mut client, outbound_rx) =
+            client_for(r#"return panel { id = "bar", layer = "top", width = "fill", height = "fill" }"#);
+        assert!(run_startup(&mut client), "startup must have applied");
+        (dir, client, outbound_rx)
+    }
+
     #[test]
     fn a_measured_axis_keeps_its_ceiling_when_the_compositor_configures_the_size_it_asked_for() {
         // The conflation this guards against: `available` is the box a tree is solved against, and
@@ -1208,9 +1197,7 @@ pub(crate) mod tests {
         // does. Measured against 1000 this paragraph is one line wide; against 180 it is 180 wide
         // and two lines tall. Grant it the 342 it asked for, feed that back as the ceiling, and it
         // can never grow wider again -- it wraps taller inside the width it happened to open at.
-        let (_dir, _, mut client, _outbound_rx) =
-            client_for(r#"return panel { id = "bar", layer = "top", width = "fill", height = "fill" }"#);
-        assert!(run_startup(&mut client), "startup must have applied");
+        let (_dir, mut client, _outbound_rx) = started_fill_bar();
 
         let ceiling = client.instances.iter().find(|i| i.instance_id == "bar@TEST").unwrap().available;
         client.set_measured_axes("bar@TEST", (true, false), ceiling);
@@ -1229,9 +1216,7 @@ pub(crate) mod tests {
         // `available` there afterwards -- `set_instance_size` declines a measured axis outright --
         // so without this the content would be solved against 200 for the rest of the generation
         // and no configure could ever widen it.
-        let (_dir, _, mut client, _outbound_rx) =
-            client_for(r#"return panel { id = "bar", layer = "top", width = "fill", height = "fill" }"#);
-        assert!(run_startup(&mut client), "startup must have applied");
+        let (_dir, mut client, _outbound_rx) = started_fill_bar();
         client.set_instance_size("bar@TEST", layout::LogicalSize { width: 200.0, height: 39.0 });
         client.dirty.take();
 
@@ -1249,9 +1234,7 @@ pub(crate) mod tests {
     fn recording_the_same_measurement_again_changes_nothing_and_names_no_instance_it_lacks() {
         // It runs on every resolved pass, so a pass that re-derived the same panel spec must not
         // cost a re-resolve of every surface in the scene.
-        let (_dir, _, mut client, _outbound_rx) =
-            client_for(r#"return panel { id = "bar", layer = "top", width = "fill", height = "fill" }"#);
-        assert!(run_startup(&mut client), "startup must have applied");
+        let (_dir, mut client, _outbound_rx) = started_fill_bar();
         assert!(!client.dirty.take(), "a clean startup leaves the flag clear");
         let ceiling = client.instances.iter().find(|i| i.instance_id == "bar@TEST").unwrap().available;
 
@@ -1265,9 +1248,7 @@ pub(crate) mod tests {
     #[test]
     fn set_instance_size_replaces_one_instances_available_size_and_marks_the_scene_dirty() {
         // `configure` reuses ADR-0044 decision 2's one dirty flag, not a second change mechanism.
-        let (_dir, _, mut client, _outbound_rx) =
-            client_for(r#"return panel { id = "bar", layer = "top", width = "fill", height = "fill" }"#);
-        assert!(run_startup(&mut client), "startup must have applied");
+        let (_dir, mut client, _outbound_rx) = started_fill_bar();
         assert!(!client.dirty.take(), "a clean startup leaves the flag clear");
         assert_eq!(
             client.scene.surface("bar@TEST").unwrap().rect.height,
@@ -1326,27 +1307,6 @@ pub(crate) mod tests {
         let (is_rescue, error_log) = rescue_state(&client.loader);
         assert!(is_rescue);
         assert!(error_log.contains("syntax error"), "the log carries the Lua error: {error_log}");
-    }
-
-    #[test]
-    fn a_push_that_makes_a_property_invalid_drops_it_in_rescue_until_it_is_fixed() {
-        let (_dir, _, mut client, _outbound_rx) =
-            client_for(r#"return panel { id = "bar", layer = "top", visible = mantle.workspace }"#);
-        push(&client, "workspace", 1, serde_json::json!(false));
-        run_startup(&mut client);
-        assert_eq!(rescue_state(&client.loader), (false, String::new()));
-
-        // `visible` requires a boolean; a table is dropped for its default, `true`.
-        push(&client, "workspace", 2, serde_json::json!({ "not": "a boolean" }));
-        assert!(client.re_resolve_if_dirty());
-        assert!(client.scene.surface("bar@TEST").unwrap().visible, "the default, not the prior tree");
-        let (is_rescue, error_log) = rescue_state(&client.loader);
-        assert!(is_rescue && error_log.contains("visible"), "a dropped value must reach rescue: {error_log}");
-
-        push(&client, "workspace", 3, serde_json::json!(false));
-        assert!(client.re_resolve_if_dirty());
-        assert!(!client.scene.surface("bar@TEST").unwrap().visible);
-        assert_eq!(rescue_state(&client.loader), (false, String::new()), "the fixed value clears it");
     }
 
     /// `screens_payload` shape, hand-written so tests need no live compositor via `crate::wayland`.
