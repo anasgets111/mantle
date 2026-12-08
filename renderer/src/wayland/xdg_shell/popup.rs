@@ -81,21 +81,6 @@ fn positioner_anchor(anchor: PopupAnchor) -> xdg_positioner::Anchor {
         PopupAnchor::BottomRight => xdg_positioner::Anchor::BottomRight,
     }
 }
-/// `gravity` to its separate but identical protocol enum; `Center` again maps to `none`,
-/// which centers the surface over the anchor point on axes without specified gravity.
-fn positioner_gravity(gravity: PopupAnchor) -> xdg_positioner::Gravity {
-    match gravity {
-        PopupAnchor::Center => xdg_positioner::Gravity::None,
-        PopupAnchor::Top => xdg_positioner::Gravity::Top,
-        PopupAnchor::Bottom => xdg_positioner::Gravity::Bottom,
-        PopupAnchor::Left => xdg_positioner::Gravity::Left,
-        PopupAnchor::Right => xdg_positioner::Gravity::Right,
-        PopupAnchor::TopLeft => xdg_positioner::Gravity::TopLeft,
-        PopupAnchor::TopRight => xdg_positioner::Gravity::TopRight,
-        PopupAnchor::BottomLeft => xdg_positioner::Gravity::BottomLeft,
-        PopupAnchor::BottomRight => xdg_positioner::Gravity::BottomRight,
-    }
-}
 /// Six independent `constraint_adjustment` booleans to the protocol bitmask; precedence is
 /// compositor-defined, so config array order carries no meaning.
 fn positioner_constraint(adjustment: ConstraintAdjustment) -> xdg_positioner::ConstraintAdjustment {
@@ -128,7 +113,10 @@ fn configure_positioner(positioner: &XdgPositioner, placement: &Placement) {
         round(placement.anchor_rect.height).max(1),
     );
     positioner.set_anchor(positioner_anchor(placement.anchor));
-    positioner.set_gravity(positioner_gravity(placement.gravity));
+    // `gravity` is a separate protocol enum with `anchor`'s values; `Center` again maps to `none`,
+    // which centers the surface over the anchor point on axes without specified gravity.
+    let gravity = positioner_anchor(placement.gravity) as u32;
+    positioner.set_gravity(gravity.try_into().expect("xdg_positioner gravity and anchor share values"));
     positioner.set_constraint_adjustment(positioner_constraint(placement.constraint_adjustment));
     positioner.set_offset(round(placement.offset.x), round(placement.offset.y));
 }

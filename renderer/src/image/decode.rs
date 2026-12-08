@@ -3,7 +3,6 @@
 use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
 
 use shared::{debug, error};
 
@@ -121,16 +120,7 @@ impl Pool {
                         continue;
                     }
                     let mut result = if job.size_only {
-                        Ok(Decoded {
-                            base: Vec::new(),
-                            delays: Vec::new(),
-                            deltas: Vec::new(),
-                            width: 0,
-                            height: 0,
-                            natural: None,
-                            premultiplied: false,
-                            text: false,
-                        })
+                        Ok(Decoded { delays: Vec::new(), ..Decoded::still(Vec::new(), (0, 0), None, false, false) })
                     } else {
                         decode(
                             &job.key,
@@ -209,16 +199,7 @@ pub(super) fn decode(
             true => blur_tile(pixels, width, height, *blur_px, true),
             false => blur_rgba(pixels, width, height, *blur_px, true)?,
         };
-        return Ok(Decoded {
-            base: pixels,
-            delays: vec![Duration::ZERO],
-            deltas: Vec::new(),
-            width,
-            height,
-            natural,
-            premultiplied: true,
-            text,
-        });
+        return Ok(Decoded::still(pixels, (width, height), natural, true, text));
     }
     // `blur_px` is never passed on to an animation (ADR-0240): the delta replay `decode_gif` stores keeps
     // only each frame's changed rect, and a blur samples past that rect's edge, so blurring
@@ -249,16 +230,7 @@ pub(super) fn decode(
         true => blur_tile(pixels, width, height, *blur_px, false),
         false => blur_rgba(pixels, width, height, *blur_px, false)?,
     };
-    Ok(Decoded {
-        base: pixels,
-        delays: vec![Duration::ZERO],
-        deltas: Vec::new(),
-        width,
-        height,
-        natural,
-        premultiplied,
-        text: false,
-    })
+    Ok(Decoded::still(pixels, (width, height), natural, premultiplied, false))
 }
 
 /// Centered crop of RGBA8 `pixels` to `box_px`, for the [`Fit::Cover`](super::Fit::Cover) rasters [`stored_size`]

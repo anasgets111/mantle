@@ -257,6 +257,19 @@ struct Decoded {
     text: bool,
 }
 
+impl Decoded {
+    /// One still frame.
+    fn still(
+        base: Vec<u8>,
+        (width, height): (u32, u32),
+        natural: Option<Natural>,
+        premultiplied: bool,
+        text: bool,
+    ) -> Self {
+        Self { base, delays: vec![Duration::ZERO], deltas: Vec::new(), width, height, natural, premultiplied, text }
+    }
+}
+
 /// One animation frame's changed rectangle after disposal (ADR-0235): physical-pixel left/top/width/
 /// height and its pixels: RGBA8, or one byte a pixel indexing `palette` when that is not empty.
 struct Delta {

@@ -10,23 +10,12 @@ use crate::lua::call_logged;
 /// `on_cancel` of the reachable focused field. Escape reaches Lua; the secret never does
 /// (ADR-0005).
 pub(super) fn secure_on_cancel(tree: &layout::ResolvedNode, field: &FocusedField) -> Option<Function> {
-    let mut stack = vec![tree];
-    while let Some(node) = stack.pop() {
-        if !node.visible || node.leaving {
-            continue;
-        }
-        if node.id == field.id
-            && let Some(node::PaintStyle::TextField { target: Some(found), .. }) = &node.paint
-            && field.matches_target(found)
-        {
-            return match node.properties.get("on_cancel") {
-                Some(Value::Function(f)) => Some(f.clone()),
-                _ => None,
-            };
-        }
-        stack.extend(node.content_children().rev());
-    }
-    None
+    let node = *layout::hit::path_to_node(tree, field.id)?.last()?;
+    let Some(node::PaintStyle::TextField { target: Some(found), .. }) = &node.paint else { return None };
+    field
+        .matches_target(found)
+        .then(|| node::fields::textfield::on_cancel.read(&node.properties).ok().flatten())
+        .flatten()
 }
 
 /// A secure submit frame, or `None` when the field is empty or its capability unknown (ADR-0050

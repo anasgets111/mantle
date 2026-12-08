@@ -369,6 +369,19 @@ impl App {
     pub(in crate::wayland::input) fn secure_field_takes_keys(&self) -> bool {
         secure_focus_accepts_keys(self.focused_control.as_ref(), self.focused_secure_submit.as_deref())
     }
+    /// Focus `control`: a masked field through its secure target, anything else as a control.
+    fn take_control(&mut self, Control { focus, masked }: Control) {
+        if let Some(target) = masked {
+            self.focus_secure_submit(Some(FocusedField { surface_id: focus.surface_id.clone(), id: focus.id, target }));
+            self.set_control_focus(Some(focus));
+        } else {
+            if focus.kind == ControlKind::Plain {
+                self.focus_secure_submit(None);
+            }
+            self.focus_control(Some(focus));
+        }
+    }
+
     fn scoped_controls(&self, scope: &[String]) -> Vec<Control> {
         let mut result = Vec::new();
         for surface_id in scope {
@@ -534,26 +547,14 @@ impl App {
 
     pub(in crate::wayland) fn accessibility_action(&mut self, surface_id: &str, raw_id: u64, click: bool) {
         let id = layout::scene::NodeId::from_raw(raw_id);
-        let mut list = Vec::new();
-        if let Some(tree) = self.client.scene().surface(surface_id) {
-            controls(surface_id, tree, &mut list);
-        }
+        let list = self.scoped_controls(&[surface_id.to_owned()]);
         let Some(control) = list.into_iter().find(|control| control.focus.id == id) else {
             return;
         };
         // Focus outside the keyboard scope would be pruned before a key could use it, so a bar
         // button there is only clicked, while the keyboard stays where it is.
         if self.keyboard_focus_scope().iter().any(|scoped| scoped == surface_id) {
-            if let Some(target) = control.masked.clone() {
-                self.focus_secure_submit(Some(FocusedField { surface_id: surface_id.to_owned(), id, target }));
-                self.set_control_focus(Some(control.focus));
-                self.set_focus_visible(true);
-                return;
-            }
-            if control.focus.kind == ControlKind::Plain {
-                self.focus_secure_submit(None);
-            }
-            self.focus_control(Some(control.focus.clone()));
+            self.take_control(control.clone());
             self.set_focus_visible(true);
         }
         if click && control.focus.kind == ControlKind::Button {
@@ -585,21 +586,8 @@ impl App {
                         })
                     })
                 });
-            let tabbed = dispatch_tab(&list, current.map(|index| &list[index].focus), backwards, |next| {
-                if let Some(target) = next.masked {
-                    self.focus_secure_submit(Some(FocusedField {
-                        surface_id: next.focus.surface_id.clone(),
-                        id: next.focus.id,
-                        target,
-                    }));
-                    self.set_control_focus(Some(next.focus));
-                } else {
-                    if next.focus.kind == ControlKind::Plain {
-                        self.focus_secure_submit(None);
-                    }
-                    self.focus_control(Some(next.focus));
-                }
-            });
+            let tabbed =
+                dispatch_tab(&list, current.map(|index| &list[index].focus), backwards, |next| self.take_control(next));
             if tabbed.is_some() {
                 self.set_focus_visible(true);
             }
