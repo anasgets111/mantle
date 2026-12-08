@@ -226,16 +226,10 @@ fn run(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, commands: &[DrawCmd],
             current_clip = Some(scissor);
         }
         let rect = command.rect;
+        let t0 = timing.then(Instant::now);
         match &command.draw {
-            Draw::Path(path, scale) => {
-                let t0 = timing.then(Instant::now);
-                vector_path::paint(painter.canvas_mut(), rect, path, *scale);
-                if let Some(t0) = t0 {
-                    walk.split.paths += t0.elapsed();
-                }
-            }
+            Draw::Path(path, scale) => vector_path::paint(painter.canvas_mut(), rect, path, *scale),
             Draw::Box { background, radius, border, widths, dash } => {
-                let t0 = timing.then(Instant::now);
                 // No layers skips the fill; alpha 0 remains an explicit transparent rect. The first layer is on top.
                 for fill in background.iter().rev() {
                     fill_rect(painter.canvas_mut(), rect, radius, fill);
@@ -247,12 +241,8 @@ fn run(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, commands: &[DrawCmd],
                     draw_dashed_border(painter, walk, rect, clip, radius, border, *widths, &dash, target);
                     current_clip = None;
                 }
-                if let Some(t0) = t0 {
-                    walk.split.boxes += t0.elapsed();
-                }
             }
             Draw::Text { content, runs, face, color, align, centered, caret, caret_on, caret_style, wrap, .. } => {
-                let t0 = timing.then(Instant::now);
                 let mut rect = rect;
                 if *centered {
                     rect.y += ((rect.height - face.line_height * scale) / 2.0).max(0.0);
@@ -269,12 +259,8 @@ fn run(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, commands: &[DrawCmd],
                     wrap: *wrap,
                 };
                 draw_text(painter, walk, command, draw, rect, target);
-                if let Some(t0) = t0 {
-                    walk.split.text += t0.elapsed();
-                }
             }
             Draw::Icon { name, px, alpha, color } => {
-                let t0 = timing.then(Instant::now);
                 if let Some(path) = image::icons::resolve(name, *px) {
                     let request = ImageRequest {
                         path: &path,
@@ -294,9 +280,6 @@ fn run(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, commands: &[DrawCmd],
                         scale,
                     };
                     draw_file(painter.canvas_mut(), walk.images, draw);
-                }
-                if let Some(t0) = t0 {
-                    walk.split.icons += t0.elapsed();
                 }
             }
             Draw::Image {
@@ -408,6 +391,17 @@ fn run(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, commands: &[DrawCmd],
                 current_clip = None;
             }
             Draw::Backdrop { .. } => draw_backdrop(painter, walk, command, target),
+        }
+        let split = &mut walk.split;
+        let spent = match command.draw {
+            Draw::Path(..) => &mut split.paths,
+            Draw::Box { .. } => &mut split.boxes,
+            Draw::Text { .. } => &mut split.text,
+            Draw::Icon { .. } => &mut split.icons,
+            _ => continue,
+        };
+        if let Some(t0) = t0 {
+            *spent += t0.elapsed();
         }
     }
     if pushed {
@@ -645,8 +639,8 @@ fn file_texture(
     Some((id, image::fitted_rect(rect, width as f32 * scale, height as f32 * scale, request.fit)))
 }
 
-fn fill_image(canvas: &mut Canvas<OpenGl>, id: ImageId, fitted: LogicalRect, alpha: f32) {
-    fill_image_rounded(canvas, id, fitted, fitted, &node::Radii::default(), alpha, false);
+fn fill_image(canvas: &mut Canvas<OpenGl>, id: ImageId, fitted: LogicalRect) {
+    fill_image_rounded(canvas, id, fitted, fitted, &node::Radii::default(), 1.0, false);
 }
 
 /// `radius` rounds what shows: `fitted` clipped to the box, so `Contain` rounds the picture and

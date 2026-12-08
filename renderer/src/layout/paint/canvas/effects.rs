@@ -727,7 +727,7 @@ pub(super) fn draw_backdrop(
         draw_into(canvas, read.copy, None);
         canvas.global_composite_operation(CompositeOperation::DestinationOver);
         let (width, height) = (read.size.0 as f32, read.size.1 as f32);
-        fill_image(canvas, image, LogicalRect { x: 0.0, y: 0.0, width, height }, 1.0);
+        fill_image(canvas, image, LogicalRect { x: 0.0, y: 0.0, width, height });
         canvas.restore();
         canvas.set_render_target(target);
     }
