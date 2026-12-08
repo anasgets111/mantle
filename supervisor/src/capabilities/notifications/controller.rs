@@ -630,6 +630,18 @@ mod tests {
         (events, sound_tx)
     }
 
+    /// `notify` from `app`, summarised as `app`, with no icon, body or hints.
+    async fn notify_as(
+        controller: &NotificationsController,
+        app: &str,
+        replaces: u32,
+        actions: Vec<String>,
+        timeout: i32,
+    ) -> u32 {
+        let hints = Dict(Hints::default());
+        controller.notify(app.into(), replaces, String::new(), app.into(), String::new(), actions, hints, timeout).await
+    }
+
     /// `new` exports the object before suspending on `RequestName`, so no call routed to the new
     /// owner can land before the path is registered.
     #[tokio::test]
@@ -708,18 +720,7 @@ mod tests {
     async fn a_different_app_name_gets_a_new_id_and_keeps_the_original_notification() {
         let (events, sound_tx) = test_channels();
         let controller = NotificationsController::inert(events, sound_tx);
-        let notify = |app: &str, replaces| {
-            controller.notify(
-                app.into(),
-                replaces,
-                String::new(),
-                app.into(),
-                String::new(),
-                vec![],
-                Dict(Hints::default()),
-                0,
-            )
-        };
+        let notify = |app: &'static str, replaces| notify_as(&controller, app, replaces, vec![], 0);
 
         let first = notify("mail", 0).await;
         let second = notify("volume", first).await;
@@ -736,18 +737,7 @@ mod tests {
         let (events, mut pushed) = tokio::sync::mpsc::unbounded_channel();
         let (sound_tx, _sound_rx) = std::sync::mpsc::sync_channel(1);
         let controller = NotificationsController::inert(events, sound_tx);
-        let notify = |replaces: u32| {
-            controller.notify(
-                "app".into(),
-                replaces,
-                String::new(),
-                "s".into(),
-                String::new(),
-                vec![],
-                Dict(Hints::default()),
-                600_000,
-            )
-        };
+        let notify = |replaces: u32| notify_as(&controller, "app", replaces, vec![], 600_000);
         let handle = |id: u32| controller.state.lock().unwrap().timers[&id].1.clone();
         let first = notify(0).await;
         let replaced = handle(first);
@@ -786,19 +776,8 @@ mod tests {
         let mut controller = NotificationsController::inert(events, sound_tx);
         controller.sound_roots = Arc::from([sounds.path().to_path_buf()]);
         let controller = &controller;
-        let notify = |actions: &[&str]| {
-            let actions = actions.iter().map(|a| a.to_string()).collect();
-            controller.notify(
-                "app".into(),
-                0,
-                String::new(),
-                "s".into(),
-                String::new(),
-                actions,
-                Dict(Hints::default()),
-                0,
-            )
-        };
+        let notify =
+            |actions: &[&str]| notify_as(controller, "app", 0, actions.iter().map(|a| a.to_string()).collect(), 0);
         let (plain, button, replyable) =
             (notify(&[]).await, notify(&["open", "Open"]).await, notify(&["inline-reply", "Reply"]).await);
         let send = dispatcher(shared::Capability::Notifications, super::super::dispatch, controller);
