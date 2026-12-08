@@ -1283,6 +1283,7 @@ pub(crate) mod tests {
 
         assert_eq!(client.scene.surface("bar@eDP-1").unwrap().rect.width, 1920.0);
         assert_eq!(client.scene.surface("bar@DP-1").unwrap().rect.width, 3840.0);
+        assert!(client.scene.surface("bar").is_none(), "the declared id alone is not a key any more");
     }
 
     #[test]

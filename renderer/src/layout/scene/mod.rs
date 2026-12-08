@@ -676,6 +676,12 @@ pub(super) mod tests {
         (scene, lua, shaping, surface)
     }
 
+    /// The surfaces of a config returning a list of them, read in `lua`.
+    fn surfaces_from(lua: &Lua, src: &str) -> Vec<VirtualNode> {
+        let tables: Vec<mlua::Table> = lua.load(src).eval().unwrap();
+        tables.iter().map(|table| deserialize_lua_table(table).unwrap()).collect()
+    }
+
     pub(super) fn full() -> LogicalSize {
         LogicalSize { width: 1000.0, height: 500.0 }
     }
@@ -988,35 +994,6 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn one_declared_surface_resolves_one_tree_per_instance_each_against_its_own_size() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(r#"panel { id = "bar", width = "fill", height = "fill" }"#);
-        let instances = vec![
-            SurfaceInstance {
-                instance_id: "bar@eDP-1".to_string(),
-                declared_id: "bar".to_string(),
-                output: "eDP-1".to_string(),
-                available: LogicalSize { width: 1920.0, height: 1080.0 },
-                measured_axes: (false, false),
-            },
-            SurfaceInstance {
-                instance_id: "bar@DP-1".to_string(),
-                declared_id: "bar".to_string(),
-                output: "DP-1".to_string(),
-                available: LogicalSize { width: 3840.0, height: 2160.0 },
-                measured_axes: (false, false),
-            },
-        ];
-
-        scene.apply(&[surface], &instances, &shaping, &lua).unwrap();
-
-        assert_eq!(scene.surface("bar@eDP-1").unwrap().rect.width, 1920.0);
-        assert_eq!(scene.surface("bar@DP-1").unwrap().rect.width, 3840.0);
-        assert!(scene.surface("bar").is_none(), "the declared id alone is not a key any more");
-    }
-
-    #[test]
     fn a_failed_apply_leaves_the_scene_exactly_as_it_was() {
         let mut scene = Scene::new();
         let shaping = ShapingHandle::spawn();
@@ -1077,8 +1054,7 @@ pub(super) mod tests {
                              panel {{ id = "dock", width = "fill", child = rect {{ width = {dock_width}, height = 10 }} }} }}"#,
                 bar_opacity(bar_broken)
             );
-            let tables: Vec<mlua::Table> = lua.load(src).eval().unwrap();
-            tables.iter().map(|table| deserialize_lua_table(table).unwrap()).collect()
+            surfaces_from(&lua, &src)
         };
         let apply = |scene: &mut Scene, surfaces: &[VirtualNode], size: LogicalSize| {
             let instances: Vec<_> = surfaces.iter().map(|surface| instance_at(surface, size)).collect();
@@ -1116,8 +1092,7 @@ pub(super) mod tests {
                              panel {{ id = "dock", child = rect {{ width = {dock_width}, height = 10 }} }} }}"#,
                 bar_opacity(lock_broken)
             );
-            let tables: Vec<mlua::Table> = lua.load(src).eval().unwrap();
-            tables.iter().map(|table| deserialize_lua_table(table).unwrap()).collect()
+            surfaces_from(&lua, &src)
         };
         let apply = |scene: &mut Scene, surfaces: &[VirtualNode]| {
             let instances: Vec<_> = surfaces.iter().map(|surface| instance_at(surface, full())).collect();
@@ -1138,9 +1113,9 @@ pub(super) mod tests {
         let mut scene = Scene::new();
         let shaping = ShapingHandle::spawn();
         let lua = scene_lua();
-        let table: Vec<mlua::Table> = lua
-            .load(
-                r#"op = state("op", 2) w = state("w", 10) kids = state("kids", {}) pr = state("pr", { a = 1 })
+        let surfaces = surfaces_from(
+            &lua,
+            r#"op = state("op", 2) w = state("w", 10) kids = state("kids", {}) pr = state("pr", { a = 1 })
                 pq = state("pq", { x = 1, y = 2 }) fo = state("fo", 1)
                 return { panel { id = "bar", child = column { children = {
                     rect { width = 10, height = 10, opacity = op },
@@ -1150,10 +1125,7 @@ pub(super) mod tests {
                     shader { width = 4, height = 4, params = pq, animate = { params = 100 } },
                     shader { width = 4, height = 4, params = pq, opacity = fo, animate = { opacity = 100 } },
                 } } }, panel { id = "dock", child = column { children = kids } } }"#,
-            )
-            .eval()
-            .unwrap();
-        let surfaces: Vec<VirtualNode> = table.iter().map(|table| deserialize_lua_table(table).unwrap()).collect();
+        );
         let instances: Vec<_> = surfaces.iter().map(|surface| instance_at(surface, full())).collect();
         let apply = |scene: &mut Scene| scene.apply_locked(&surfaces, &instances, &shaping, &lua, false, false);
         let column = |scene: &Scene| scene.surface("bar@TEST").unwrap().children[0].clone();
@@ -1212,46 +1184,34 @@ pub(super) mod tests {
         assert_eq!(target, [("x".to_string(), vec![10.0]), ("y".to_string(), vec![20.0])]);
     }
 
+    /// A bad `secure_submit` fails its surface instead of leaving a plain field; the second reads
+    /// `action` from a nested signal that answers nil. `hittable` has no parser to drop a bad value
+    /// for its default; it once panicked here instead.
     #[test]
-    fn a_bad_secure_submit_fails_its_surface_instead_of_leaving_a_plain_field() {
-        // The second reads `action` from a nested signal that answers nil.
-        for target in [r#"{ capability = "polkit" }"#, r#"{ capability = "polkit", action = state("act") }"#] {
+    fn a_bad_secure_submit_or_non_boolean_hittable_fails_its_surface() {
+        for (child, error) in [
+            (r#"textfield { width = 10, secure_submit = { capability = "polkit" } }"#, "`secure_submit`"),
+            (
+                r#"textfield { width = 10, secure_submit = { capability = "polkit", action = state("act") } }"#,
+                "`secure_submit`",
+            ),
+            (r#"rect { hittable = "yes" }"#, "`hittable`: expected a boolean, got string \"yes\""),
+        ] {
             let mut scene = Scene::new();
             let shaping = ShapingHandle::spawn();
             let lua = scene_lua();
-            let tables: Vec<mlua::Table> = lua
-                .load(format!(
-                    r#"return {{ panel {{ id = "prompt", child = textfield {{ width = 10, secure_submit = {target} }} }},
-                            panel {{ id = "bar" }} }}"#
-                ))
-                .eval()
-                .unwrap();
-            let surfaces: Vec<VirtualNode> = tables.iter().map(|table| deserialize_lua_table(table).unwrap()).collect();
+            let surfaces = surfaces_from(
+                &lua,
+                &format!(r#"return {{ panel {{ id = "bar", child = {child} }}, panel {{ id = "dock" }} }}"#),
+            );
             let instances: Vec<_> = surfaces.iter().map(|surface| instance_at(surface, full())).collect();
             let report = scene.apply_locked(&surfaces, &instances, &shaping, &lua, false, false).unwrap().unwrap();
-            assert!(report.to_string().contains("`secure_submit`"), "{report}");
-            assert!(scene.surface("prompt@TEST").is_none() && scene.surface("bar@TEST").is_some());
+            assert!(report.to_string().contains(error), "{report}");
+            assert!(scene.surface("bar@TEST").is_none() && scene.surface("dock@TEST").is_some());
+            // A reload and `mantle check` refuse it the same way, where `hittable` once passed.
+            let strict = scene.apply_locked(&surfaces, &instances, &shaping, &lua, false, true).unwrap_err();
+            assert_eq!(strict.to_string(), report.to_string());
         }
-    }
-
-    /// `hittable` has no parser to drop a bad value for its default; it once panicked here instead.
-    #[test]
-    fn a_non_boolean_hittable_fails_its_surface() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let lua = scene_lua();
-        let tables: Vec<mlua::Table> = lua
-            .load(r#"return { panel { id = "bar", child = rect { hittable = "yes" } }, panel { id = "dock" } }"#)
-            .eval()
-            .unwrap();
-        let surfaces: Vec<VirtualNode> = tables.iter().map(|table| deserialize_lua_table(table).unwrap()).collect();
-        let instances: Vec<_> = surfaces.iter().map(|surface| instance_at(surface, full())).collect();
-        let report = scene.apply_locked(&surfaces, &instances, &shaping, &lua, false, false).unwrap().unwrap();
-        assert!(report.to_string().contains("`hittable`: expected a boolean, got string \"yes\""), "{report}");
-        assert!(scene.surface("bar@TEST").is_none() && scene.surface("dock@TEST").is_some());
-        // A reload and `mantle check` refuse it the same way, where it once passed.
-        let strict = scene.apply_locked(&surfaces, &instances, &shaping, &lua, false, true).unwrap_err();
-        assert_eq!(strict.to_string(), report.to_string());
     }
 
     /// A `panel` wrapping `rows` nested `row`s around one `rect`, so the deepest level is
