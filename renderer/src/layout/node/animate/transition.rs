@@ -7,7 +7,9 @@ use super::easing::Easing;
 use crate::layout::node::input::required_duration;
 use crate::layout::node::prop::Prop;
 use crate::layout::node::properties::Property;
-use crate::layout::node::{LayoutError, expected, invalid, preview_for_error, preview_str, value_as_f32};
+use crate::layout::node::{
+    LayoutError, expected, invalid, optional_table, preview_for_error, preview_str, value_as_f32,
+};
 use crate::lua::luacats::{lua_shape, spelled};
 
 // ADR-0181: how a `retain`ing image crosses from the picture it is holding to the one that has
@@ -56,16 +58,9 @@ spelled!(TransitionSpec => TransitionInput::lua());
 impl Prop for TransitionSpec {
     type Out = Option<TransitionSpec>;
     fn read(_: &Property, value: Option<&Value>) -> Result<Option<TransitionSpec>, LayoutError> {
-        parse_transition(value)
+        let Some(table) = optional_table("transition", "a table of transition fields", value)? else { return Ok(None) };
+        TransitionInput::read("transition", table)?.into_transition().map(Some)
     }
-}
-
-fn parse_transition(value: Option<&Value>) -> Result<Option<TransitionSpec>, LayoutError> {
-    let Some(value) = value else { return Ok(None) };
-    let Value::Table(table) = value else {
-        return Err(expected("transition", "a table of transition fields", value));
-    };
-    TransitionInput::read("transition", table)?.into_transition().map(Some)
 }
 
 impl TransitionInput {

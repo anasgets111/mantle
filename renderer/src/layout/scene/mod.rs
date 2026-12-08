@@ -583,22 +583,16 @@ impl Scene {
     }
 }
 
-/// Admits all four root roles as containers with one `child` tree, including a lock tree
-/// before the compositor has handed out a surface (ADR-0040 decision 1, ADR-0052 decision 2).
-fn ensure_supported_kind(kind: &str) -> Result<(), LayoutError> {
-    if crate::layout::node::properties::KINDS.contains(&kind) {
-        Ok(())
-    } else {
-        Err(LayoutError::UnsupportedNodeKind(kind.to_string()))
-    }
-}
-
 /// Checks kind and depth before any `resolve_declared` call. Resolution runs Lua (ADR-0044), so
 /// checking afterward once ran a self-generating `children` getter 64 times against the 64-level
 /// cap, and ran every getter on unsupported kinds before refusing them. Children are checked at
 /// `depth + 1`.
 fn ensure_node_admissible(kind: &str, depth: u32) -> Result<(), LayoutError> {
-    ensure_supported_kind(kind)?;
+    // `KINDS` admits all four root roles as containers with one `child` tree, including a lock
+    // tree before the compositor has handed out a surface (ADR-0040 decision 1, ADR-0052 decision 2).
+    if !crate::layout::node::properties::KINDS.contains(&kind) {
+        return Err(LayoutError::UnsupportedNodeKind(kind.to_string()));
+    }
     // `>=` admits levels 0..63, exactly 64. `>` would admit 65 while claiming 64 and disagree with
     // `MAX_SIGNAL_NESTING_DEPTH`; the reported depth is the 1-based refused level.
     if depth >= MAX_TREE_DEPTH {

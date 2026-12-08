@@ -142,7 +142,7 @@ impl Multiline {
 }
 
 /// Parsed paint properties with no `mlua::Value`. A kind admitted by
-/// `layout::scene::ensure_supported_kind` but absent here draws nothing. Lua tables compare by
+/// `layout::scene::ensure_node_admissible` but absent here draws nothing. Lua tables compare by
 /// identity, so keeping one here would make a signal-resolved table repaint forever (ADR-0063).
 #[derive(Debug, Clone, PartialEq)]
 pub enum PaintStyle {

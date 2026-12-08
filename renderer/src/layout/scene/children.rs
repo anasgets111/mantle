@@ -22,7 +22,7 @@ fn children_of(kind: &str, properties: &PropMap) -> Result<Vec<VirtualNode>, Lay
         "row" | "column" => fields::flow::children.read(properties),
         "list" => unreachable!("`prepare` builds a list's items through `node::list_children`"),
         "text" | "icon" | "image" | "capture" | "shader" | "path" | "textfield" => Ok(Vec::new()),
-        other => unreachable!("ensure_supported_kind already rejected `{other}`"),
+        other => unreachable!("ensure_node_admissible already rejected `{other}`"),
     }
 }
 
