@@ -726,6 +726,13 @@ pub(crate) mod tests {
         .ok()
     }
 
+    /// A `width`x`height` headless context and a painter on it; `None` skips the test without one.
+    pub(crate) fn test_painter(width: u32, height: u32) -> Option<(egl::Instance<egl::Static>, TextPainter)> {
+        let instance = init_headless_egl(width as i32, height as i32)?;
+        let painter = text_painter(&instance, &ShapingHandle::spawn(), width, height)?;
+        Some((instance, painter))
+    }
+
     /// `#RRGGBBAA` at logical `(x, y)` from `canvas.screenshot()` -- femtovg's own `screenshot`
     /// already does the GL readback and the row flip, so this harness needs no raw `glReadPixels`.
     /// `scale` here is always `1.0`, so logical and physical pixel coordinates coincide.
@@ -920,12 +927,8 @@ pub(crate) mod tests {
     #[test]
     fn a_scaled_buffer_paints_boxes_and_paths_at_physical_edges() {
         for (scale, extent) in [(1.5, 96), (2.0, 128)] {
-            let Some(instance) = init_headless_egl(extent, extent) else { return };
             let lua = Lua::new();
-            let shaping = ShapingHandle::spawn();
-            let Some(mut painter) = text_painter(&instance, &shaping, extent as u32, extent as u32) else {
-                return;
-            };
+            let Some((_, mut painter)) = test_painter(extent as u32, extent as u32) else { return };
             let root = resolved_surface(
                 &lua,
                 r##"return panel { id = "bar", width = 64, height = 64, child = rect { width = "fill", height = "fill", children = {
@@ -979,12 +982,8 @@ pub(crate) mod tests {
     fn text_ink_grows_with_the_buffer_without_changing_layout() {
         let mut bounds = Vec::new();
         for (scale, extent) in [(1.0, 64), (2.0, 128)] {
-            let Some(instance) = init_headless_egl(extent, extent) else { return };
             let lua = Lua::new();
-            let shaping = ShapingHandle::spawn();
-            let Some(mut painter) = text_painter(&instance, &shaping, extent as u32, extent as u32) else {
-                return;
-            };
+            let Some((_, mut painter)) = test_painter(extent as u32, extent as u32) else { return };
             let root = resolved_surface(
                 &lua,
                 r##"return panel { id = "bar", width = 64, height = 64,
@@ -1121,9 +1120,7 @@ pub(crate) mod tests {
     fn an_svg_image_decodes_on_a_worker_and_an_svg_icon_inline() {
         let dir = tempfile::tempdir().unwrap();
         let (red, green) = (solid_svg(dir.path(), "red.svg", "red"), solid_svg(dir.path(), "green.svg", "lime"));
-        let Some(instance) = init_headless_egl(64, 64) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 64) else { return };
+        let Some((_, mut painter)) = test_painter(64, 64) else { return };
         let root = |child: String| {
             let src = format!(r#"return panel {{ id = "bar", width = 64, height = 64, child = {child} }}"#);
             resolved_surface(&Lua::new(), &src, LogicalSize { width: 64.0, height: 64.0 })
@@ -1166,9 +1163,7 @@ pub(crate) mod tests {
         points: &[(usize, usize)],
     ) -> Option<Vec<(u8, u8, u8, u8)>> {
         let edge = (32.0 * scale).ceil() as u32;
-        let instance = init_headless_egl(edge as i32, edge as i32)?;
-        let shaping = ShapingHandle::spawn();
-        let mut painter = text_painter(&instance, &shaping, edge, edge)?;
+        let (_, mut painter) = test_painter(edge, edge)?;
         let src = format!(r#"return panel {{ id = "bar", width = 32, height = 32, child = {child} }}"#);
         let root = resolved_surface(&Lua::new(), &src, LogicalSize { width: 32.0, height: 32.0 });
         paint_tree(&mut painter, images, &root, scale);
@@ -1210,9 +1205,7 @@ pub(crate) mod tests {
             path
         };
         let (red, green) = (solid("red.png", [255, 0, 0, 255]), solid("green.png", [0, 255, 0, 255]));
-        let Some(instance) = init_headless_egl(64, 32) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 32) else { return };
+        let Some((instance, mut painter)) = test_painter(64, 32) else { return };
         let src = format!(
             r#"return panel {{ id = "bar", width = 64, height = 32, child = image {{ width = 64, height = 32, opacity = 0.5, fit = "tile", source = "{}" }} }}"#,
             red.display()
@@ -1261,9 +1254,7 @@ pub(crate) mod tests {
     fn an_image_radius_rounds_a_shader_cross_too() {
         let dir = tempfile::tempdir().unwrap();
         let (red, green) = (solid_svg(dir.path(), "red.svg", "red"), solid_svg(dir.path(), "green.svg", "lime"));
-        let Some(instance) = init_headless_egl(64, 32) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 32) else { return };
+        let Some((instance, mut painter)) = test_painter(64, 32) else { return };
         // `contain` puts the square picture at x 16..48: its own corner, not the box's, is rounded.
         for (fit, corner, centre) in [("cover", (1, 1), (32, 16)), ("contain", (17, 1), (32, 16))] {
             let src = format!(
@@ -1292,9 +1283,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_window_or_popup_root_paints_its_own_box_exactly_as_a_panel_root_does() {
-        let Some(instance) = init_headless_egl(64, 64) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 64) else { return };
+        let Some((_, mut painter)) = test_painter(64, 64) else { return };
 
         for (kind, colour, expected) in
             [("window", "#FF0000FF", (255, 0, 0, 255)), ("popup", "#0000FFFF", (0, 0, 255, 255))]
@@ -1316,9 +1305,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_lock_root_paints_its_own_background_over_the_whole_output_it_covers() {
-        let Some(instance) = init_headless_egl(64, 64) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 64) else { return };
+        let Some((_, mut painter)) = test_painter(64, 64) else { return };
 
         let lua = Lua::new();
         let root = resolved_surface(
@@ -1340,9 +1327,7 @@ pub(crate) mod tests {
     #[test]
     fn the_caret_draws_the_width_height_radius_and_colour_the_caret_table_sets() {
         use super::super::FieldFocus;
-        let Some(instance) = init_headless_egl(80, 60) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 80, 60) else { return };
+        let Some((_, mut painter)) = test_painter(80, 60) else { return };
         // The field's line is rows 20..44; a 0.5 height bar is rows 26..38, starting at x = 20.
         let root = resolved_surface(
             &Lua::new(),
@@ -1380,7 +1365,7 @@ pub(crate) mod tests {
         let src = r##"return panel { id = "bar", width = 120, height = 64, child = textfield { width = 120, font_size = 40,
             on_change = function(text) end, selection = { background = "#FF0000", foreground = "#0000FF" } } }"##;
         let points: Vec<_> = (0..64).flat_map(|y| (0..120).map(move |x| (x, y))).collect();
-        let Some(px) = paint_with_selection(src, (120, 64), &points, Some("MMM")) else { return };
+        let Some(px) = paint_with_selection(src, (120, 64), &points, Some("MMM"), None) else { return };
         let near = |p: &(u8, u8, u8, u8), c: [u8; 3]| [p.0, p.1, p.2].iter().zip(c).all(|(a, b)| a.abs_diff(b) <= 3);
         assert!(near(&px[2 * 120 + 2], [255, 0, 0]), "highlight above the glyphs: {:?}", px[2 * 120 + 2]);
         assert!(px.iter().any(|p| near(p, [0, 0, 255])), "no selected glyph pixel took the foreground");
@@ -1421,9 +1406,7 @@ pub(crate) mod tests {
     /// pixels; the composite samples past the used edge, so the slack must be cleared (ADR-0425).
     #[test]
     fn a_rotated_text_raster_shows_nothing_of_its_pooled_targets_past_contents() {
-        let Some(instance) = init_headless_egl(100, 100) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 100, 100) else { return };
+        let Some((_instance, mut painter)) = test_painter(100, 100) else { return };
         let classes = [64, 128, 192, 256, 320];
         let stale: Vec<_> = classes
             .iter()
@@ -1564,10 +1547,8 @@ pub(crate) mod tests {
     /// its parent must not paint past the parent's own box.
     #[test]
     fn an_oversized_child_rect_is_clipped_to_its_parents_box() {
-        let Some(instance) = init_headless_egl(80, 80) else { return };
         let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 80, 80) else { return };
+        let Some((_, mut painter)) = test_painter(80, 80) else { return };
 
         let root = resolved_surface(
             &lua,
@@ -1587,10 +1568,8 @@ pub(crate) mod tests {
     /// centred in a 64x48 black panel, scaled 2x, covers 32px around the same centre.
     #[test]
     fn a_scaled_node_paints_about_its_origin_and_its_layout_box_is_unchanged() {
-        let Some(instance) = init_headless_egl(64, 48) else { return };
         let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 48) else { return };
+        let Some((_, mut painter)) = test_painter(64, 48) else { return };
         let root = resolved_surface(
             &lua,
             r##"return panel { id = "bar", width = 64, height = 48, background = "#000000ff", child = rect {
@@ -1614,20 +1593,20 @@ pub(crate) mod tests {
         size: (u32, u32),
         points: &[(usize, usize)],
     ) -> Option<Vec<(u8, u8, u8, u8)>> {
-        paint_with_selection(src, size, points, None)
+        paint_with_selection(src, size, points, None, None)
     }
 
     /// [`paint_with_gl`] with the root's first child, a `textfield`, focused on `selected` text
-    /// selected whole.
+    /// selected whole, and the painter's textures capped at `cap` px a side.
     pub(super) fn paint_with_selection(
         src: &str,
         size: (u32, u32),
         points: &[(usize, usize)],
         selected: Option<&str>,
+        cap: Option<usize>,
     ) -> Option<Vec<(u8, u8, u8, u8)>> {
-        let instance = init_headless_egl(size.0 as i32, size.1 as i32)?;
-        let shaping = ShapingHandle::spawn();
-        let mut painter = text_painter(&instance, &shaping, size.0, size.1)?;
+        let (instance, mut painter) = test_painter(size.0, size.1)?;
+        cap.into_iter().for_each(|cap| painter.cap_texture(cap));
         let root = resolved_surface(&Lua::new(), src, LogicalSize { width: size.0 as f32, height: size.1 as f32 });
         let gl = test_gl(&instance);
         let mut stage = image_shader::ShaderStage::default();
@@ -1785,9 +1764,7 @@ pub(crate) mod tests {
             LogicalSize { width: 64.0, height: 48.0 },
         );
         root.children[0].movement = Some(Box::new(MoveTween::test((16.0, 0.0))));
-        let Some(instance) = init_headless_egl(64, 48) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 48) else { return };
+        let Some((instance, mut painter)) = test_painter(64, 48) else { return };
         let gl = test_gl(&instance);
         let mut stage = image_shader::ShaderStage::default();
         let whole = PhysicalRect { x0: 0, y0: 0, x1: 64, y1: 48 };

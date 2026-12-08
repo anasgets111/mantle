@@ -417,9 +417,7 @@ pub(super) fn apply_mask(
 mod tests {
     use mlua::Lua;
 
-    use super::super::tests::{
-        init_headless_egl, paint_points, pixel_at, pixels_at, surface_96x64, test_gl, text_painter,
-    };
+    use super::super::tests::{paint_points, paint_with_selection, pixel_at, surface_96x64, test_gl, test_painter};
     use super::super::{Shaders, execute, paint_tree};
     use super::{Draw, DrawCmd};
     use crate::image::ImageCache;
@@ -427,15 +425,12 @@ mod tests {
     use crate::layout::image_shader;
     use crate::layout::paint::tests::resolved_surface;
     use crate::layout::scene::LogicalSize;
-    use crate::text::shaping::ShapingHandle;
     use crate::text::snap::PhysicalRect;
 
     #[test]
     fn a_fractional_rounded_clip_uses_the_physical_corner() {
-        let Some(instance) = init_headless_egl(96, 96) else { return };
         let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 96, 96) else { return };
+        let Some((_, mut painter)) = test_painter(96, 96) else { return };
         let root = resolved_surface(
             &lua,
             r##"return panel { id = "bar", width = 64, height = 64,
@@ -476,21 +471,7 @@ mod tests {
             child = rect { width = 64, height = 64, clip = "box", children = {
                 rect { width = 96, height = 64, background = "#0000FFFF", effect = { blur = 4 },
                     children = { rect { width = 32, height = 64, background = "#FFFFFFFF" } } } } } }"##;
-        let paint = |src: &str, cap: usize, points: &[(usize, usize)]| {
-            let instance = init_headless_egl(96, 96)?;
-            let shaping = ShapingHandle::spawn();
-            let mut painter = text_painter(&instance, &shaping, 96, 96)?;
-            painter.cap_texture(cap);
-            let root = resolved_surface(&Lua::new(), src, LogicalSize { width: 96.0, height: 96.0 });
-            let gl = test_gl(&instance);
-            let mut stage = image_shader::ShaderStage::default();
-            let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
-            let whole = PhysicalRect { x0: 0, y0: 0, x1: 96, y1: 96 };
-            let (images, captures) = (&mut ImageCache::inline(), &mut CaptureCache::default());
-            let list = super::super::build(&root, 1.0, None);
-            let _ = execute("test", &mut painter, images, captures, &list, 1.0, (96.0, 96.0), &[whole], shaders);
-            Some(pixels_at(painter.canvas_mut(), points))
-        };
+        let paint = |src, cap, points: &[_]| paint_with_selection(src, (96, 96), points, None, Some(cap));
         // The layer is the parent's 64 px box: a cap of 64 holds it, 32 does not.
         for cap in [64, 32] {
             let Some(px) = paint(src, cap, &[(38, 40), (60, 40), (80, 40)]) else { return };
@@ -542,10 +523,8 @@ mod tests {
     /// lozenge instead.
     #[test]
     fn a_rounded_clip_cuts_a_child_by_the_parents_arc() {
-        let Some(instance) = init_headless_egl(96, 48) else { return };
         let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 96, 48) else { return };
+        let Some((_, mut painter)) = test_painter(96, 48) else { return };
 
         let root = resolved_surface(
             &lua,
@@ -580,10 +559,8 @@ mod tests {
     /// the inner subtree sent to the framebuffer it would paint unmasked and outside the outer arc.
     #[test]
     fn a_rounded_clip_nests_inside_another_one() {
-        let Some(instance) = init_headless_egl(96, 96) else { return };
         let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 96, 96) else { return };
+        let Some((_, mut painter)) = test_painter(96, 96) else { return };
 
         // A 64x64 circle at (16, 16), holding a 64x64 child that is itself a rounded clip holding a
         // square block covering the whole box. Both arcs have to survive.
@@ -610,10 +587,8 @@ mod tests {
     /// compositing without `PREMULTIPLIED` multiplies the alpha in a second time.
     #[test]
     fn a_translucent_child_under_a_rounded_clip_blends_once() {
-        let Some(instance) = init_headless_egl(96, 48) else { return };
         let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 96, 48) else { return };
+        let Some((_, mut painter)) = test_painter(96, 48) else { return };
 
         // Blue at 50% over the panel's red: one blend is 128 of each, two would be 64 blue.
         let root = resolved_surface(
@@ -635,10 +610,8 @@ mod tests {
     /// a pill's outline most worth seeing.
     #[test]
     fn a_rounded_clips_border_paints_over_its_children() {
-        let Some(instance) = init_headless_egl(96, 48) else { return };
         let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 96, 48) else { return };
+        let Some((_, mut painter)) = test_painter(96, 48) else { return };
 
         let root = resolved_surface(
             &lua,
@@ -663,10 +636,8 @@ mod tests {
     /// is where the two coordinate systems have to agree.
     #[test]
     fn a_rounded_clip_hanging_off_its_parent_still_lands_where_it_belongs() {
-        let Some(instance) = init_headless_egl(96, 48) else { return };
         let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 96, 48) else { return };
+        let Some((_, mut painter)) = test_painter(96, 48) else { return };
 
         // A 64-wide pill starting 40px into a 60px-wide parent, so its right 44px are cut away by
         // the parent's box and the group's clip runs (48, 8) to (108, 40) intersected to x < 68.
@@ -703,9 +674,7 @@ mod tests {
                         background = {{ gradient = "linear", stops = {{ {{ 0, "#00FF00FF" }}, {{ 1, "#000000FF" }} }} }} }},
                     rect {{ width = 40, height = 10, background = "#FFFFFFFF" }}, {glass} }} }} }}"##
             );
-            let Some(instance) = init_headless_egl(96, 64) else { return };
-            let shaping = ShapingHandle::spawn();
-            let Some(mut painter) = text_painter(&instance, &shaping, 96, 64) else { return };
+            let Some((instance, mut painter)) = test_painter(96, 64) else { return };
             let gl = test_gl(&instance);
             let mut stage = image_shader::ShaderStage::default();
             let list = surface_96x64(&src);
@@ -764,9 +733,7 @@ mod tests {
                     children = {{ rect {{ width = 96, height = 40, background = "#00FF00" }} }} }} }}"##
             )
         };
-        let Some(instance) = init_headless_egl(96, 64) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 96, 64) else { return };
+        let Some((_, mut painter)) = test_painter(96, 64) else { return };
         let (mut images, lua, size) = (ImageCache::new(), Lua::new(), LogicalSize { width: 96.0, height: 64.0 });
         for width in [41, 47] {
             let root = resolved_surface(&lua, &src(width, 0.0), size);
@@ -785,9 +752,7 @@ mod tests {
     /// transforms, and redraws when a child moves or the mask changes; image masks stay uncached.
     #[test]
     fn a_stable_gradient_masked_subtree_reuses_its_kept_layer_and_invalidates_on_changes() {
-        let Some(instance) = init_headless_egl(96, 64) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 96, 64) else { return };
+        let Some((_, mut painter)) = test_painter(96, 64) else { return };
         let (mut images, lua, size) = (ImageCache::new(), Lua::new(), LogicalSize { width: 96.0, height: 64.0 });
 
         let card = |angle: f32, child_x: u32, invert: bool| {

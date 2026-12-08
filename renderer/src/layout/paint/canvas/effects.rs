@@ -897,7 +897,7 @@ fn replace_with(canvas: &mut Canvas<OpenGl>, path: &Path, cut: &Paint, paint: &P
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{init_headless_egl, paint_with_gl, pixel_at, surface_96x64, test_gl, text_painter};
+    use super::super::tests::{paint_with_gl, pixel_at, surface_96x64, test_gl, test_painter};
     use super::super::*;
     use super::*;
 
@@ -907,7 +907,6 @@ mod tests {
     use crate::layout::node::Fill;
     use crate::layout::paint::tests::resolved_surface;
     use crate::layout::scene::LogicalSize;
-    use crate::text::shaping::ShapingHandle;
 
     /// A 32px box at (16, 16) on a white 64x96 panel, painted with `effect` properties and read
     /// down its middle column.
@@ -1141,9 +1140,7 @@ mod tests {
         use crate::image::capture::{DamageRect, PendingFrame};
         use crate::layout::node::CaptureTarget;
         let dir = tempfile::tempdir().unwrap();
-        let Some(instance) = init_headless_egl(64, 32) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 32) else { return };
+        let Some((instance, mut painter)) = test_painter(64, 32) else { return };
         let gl = test_gl(&instance);
         let mut stage = image_shader::ShaderStage::default();
         let frosted = "backdrop = { blur = 4 },";
@@ -1336,9 +1333,7 @@ mod tests {
     /// change under its list.
     #[test]
     fn an_unchanged_layer_composites_what_it_last_finished() {
-        let Some(instance) = init_headless_egl(96, 64) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 96, 64) else { return };
+        let Some((instance, mut painter)) = test_painter(96, 64) else { return };
         let list = |child: &str| {
             surface_96x64(&format!(
                 r##"return panel {{ id = "bar", width = 96, height = 64, padding = 16, child = {child} }}"##
@@ -1464,9 +1459,7 @@ mod tests {
     /// blur in pooled textures of 256, their slack painted green, matches it bit for bit.
     #[test]
     fn the_engines_blur_matches_the_reference_gaussian() {
-        let Some(instance) = init_headless_egl(250, 250) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 250, 250) else { return };
+        let Some((instance, mut painter)) = test_painter(250, 250) else { return };
         let gl = test_gl(&instance);
         let mut stage = image_shader::ShaderStage::default();
         let (images, captures) = (&mut ImageCache::new(), &mut CaptureCache::default());
@@ -1541,9 +1534,7 @@ mod tests {
     /// A gone surface's layers and the pooled offscreens are deleted at release, not aged out by paints that never come; another surface's layers stay.
     #[test]
     fn releasing_a_surface_deletes_its_layers_and_the_pool() {
-        let Some(instance) = init_headless_egl(8, 8) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 8, 8) else { return };
+        let Some((instance, mut painter)) = test_painter(8, 8) else { return };
         let src = r##"return panel { id = "bar", width = 96, height = 64, background = "#FF0000FF" }"##;
         let command = surface_96x64(src).commands[0].clone();
         let mut image =
@@ -1617,9 +1608,7 @@ mod tests {
     /// one kept from the last paint.
     #[test]
     fn a_param_change_or_a_saved_file_replaces_the_kept_layer() {
-        let Some(instance) = init_headless_egl(64, 96) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 96) else { return };
+        let Some((instance, mut painter)) = test_painter(64, 96) else { return };
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("effect.frag");
         std::fs::write(&path, "uniform float k; void main() { fragColor = vec4(k, 0.0, 0.0, 1.0); }").unwrap();

@@ -715,7 +715,7 @@ fn wound(subpath: &[PathEl], hole: bool) -> BezPath {
 }
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{init_headless_egl, paint_points, pixel_at, text_painter};
+    use super::super::tests::{paint_points, pixel_at, test_painter};
     use super::super::*;
     use super::*;
 
@@ -723,7 +723,6 @@ mod tests {
 
     use crate::layout::paint::tests::resolved_surface;
     use crate::layout::scene::LogicalSize;
-    use crate::text::shaping::ShapingHandle;
 
     /// CSS geometry: a linear gradient runs top to bottom unless turned, a radial one from the centre
     /// out to the edges.
@@ -754,10 +753,8 @@ mod tests {
     /// fill covers everything else exactly once: no fold where an arc meets a straight edge.
     #[test]
     fn a_scooped_box_cuts_each_corner_in_and_fills_the_rest_once() {
-        let Some(instance) = init_headless_egl(64, 64) else { return };
         let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 64) else { return };
+        let Some((_, mut painter)) = test_painter(64, 64) else { return };
 
         let root = resolved_surface(
             &lua,
@@ -951,10 +948,8 @@ mod tests {
     /// The corner must show the parent through the fill while the mid-edge stays border.
     #[test]
     fn a_radius_of_half_the_box_fills_a_stadium_not_a_square() {
-        let Some(instance) = init_headless_egl(64, 64) else { return };
         let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 64) else { return };
+        let Some((_, mut painter)) = test_painter(64, 64) else { return };
 
         // side, radius. The third asks for more than half, which must clamp to the same stadium
         // rather than square off.
@@ -1003,10 +998,8 @@ mod tests {
     /// of the dirty ones, so it fails against a plain `rounded_rect`.
     #[test]
     fn a_translucent_ground_at_half_radius_blends_once_not_twice() {
-        let Some(instance) = init_headless_egl(96, 96) else { return };
         let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 96, 96) else { return };
+        let Some((_, mut painter)) = test_painter(96, 96) else { return };
 
         // Black at 42% over the panel's red: one blend is 255 * 0.58, two is 255 * 0.58^2 = 86.
         let root = resolved_surface(
@@ -1060,10 +1053,8 @@ mod tests {
     fn a_border_at_a_fractional_position_is_exactly_its_width_in_pixel_rows() {
         // (border width, padding.top, first white row)
         for (width, padding, first) in [(1usize, "10.3", 10usize), (4, "31.3", 31)] {
-            let Some(instance) = init_headless_egl(64, 64) else { return };
             let lua = Lua::new();
-            let shaping = ShapingHandle::spawn();
-            let Some(mut painter) = text_painter(&instance, &shaping, 64, 64) else { return };
+            let Some((_, mut painter)) = test_painter(64, 64) else { return };
 
             let root = resolved_surface(
                 &lua,
@@ -1100,10 +1091,8 @@ mod tests {
     /// pixels and passes without any snapping.
     #[test]
     fn a_uniform_stroked_border_at_a_fractional_position_covers_whole_pixel_columns() {
-        let Some(instance) = init_headless_egl(64, 64) else { return };
         let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 64) else { return };
+        let Some((_, mut painter)) = test_painter(64, 64) else { return };
 
         let root = resolved_surface(
             &lua,
@@ -1134,10 +1123,8 @@ mod tests {
     /// fill fringe must not bleed outside the box's left or right edge.
     #[test]
     fn a_per_edge_rounded_border_stays_inside_its_box() {
-        let Some(instance) = init_headless_egl(136, 104) else { return };
         let lua = Lua::new();
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 136, 104) else { return };
+        let Some((_, mut painter)) = test_painter(136, 104) else { return };
 
         let root = resolved_surface(
             &lua,
@@ -1163,9 +1150,7 @@ mod tests {
     /// on some frames and not others.
     #[test]
     fn a_box_a_hair_narrower_than_tall_is_still_a_circle() {
-        let Some(instance) = init_headless_egl(64, 48) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 48) else { return };
+        let Some((_, mut painter)) = test_painter(64, 48) else { return };
         let white = &Fill::Color(Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 });
         for (name, w) in [("a hair narrower", 31.999_998), ("a hair wider", 32.000_004), ("square", 32.0)] {
             let canvas = painter.canvas_mut();
@@ -1243,9 +1228,7 @@ mod tests {
     /// A slider's fill at 0% is a zero-width box; it once drew a 1px line.
     #[test]
     fn a_zero_width_box_paints_nothing() {
-        let Some(instance) = init_headless_egl(64, 48) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 48) else { return };
+        let Some((_, mut painter)) = test_painter(64, 48) else { return };
         let canvas = painter.canvas_mut();
         canvas.clear_rect(0, 0, 64, 48, Color::rgbaf(0.0, 0.0, 0.0, 1.0));
         let white = &Fill::Color(Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 });
