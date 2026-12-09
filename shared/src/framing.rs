@@ -91,31 +91,38 @@ pub async fn write_frame<W: AsyncWrite + Unpin>(writer: &mut W, payload: &[u8]) 
     Ok(())
 }
 
+/// The body of [`read_frame`] and [`read_frame_blocking`]; `$($await)*` is `.await` for the first.
+macro_rules! read_frame_from {
+    ($reader:ident, $($await:tt)*) => {{
+        let mut len_bytes = [0u8; 4];
+        $reader.read_exact(&mut len_bytes)$($await)*?;
+        let len = frame_len(len_bytes)?;
+        let mut payload = payload_buf(len);
+        if len <= SMALL_FRAME_LEN {
+            $reader.read_exact(&mut payload)$($await)*?;
+        } else {
+            let mut received = crate::SecureBuffer::default();
+            let mut remaining = len;
+            while remaining != 0 {
+                let count = remaining.min(payload.len());
+                $reader.read_exact(&mut payload[..count])$($await)*?;
+                received.push_bytes(&payload[..count]);
+                remaining -= count;
+            }
+            return Ok(received.into_bytes());
+        }
+        // Moving the allocation out leaves an empty `Vec` to drop; the bytes travel on to the caller.
+        Ok(std::mem::take(&mut *payload))
+    }};
+}
+
 /// Reads the prefix and exactly that many bytes, rejecting an oversized length before allocation.
 ///
 /// The buffer is scrubbed if the read fails partway or the future is dropped mid-`await`, so a
 /// half-received secret leaves nothing behind. On success the allocation is handed to the caller
 /// unchanged, and scrubbing it becomes theirs: [`read_json_frame`] wraps it straight back up.
 pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Vec<u8>, FramingError> {
-    let mut len_bytes = [0u8; 4];
-    reader.read_exact(&mut len_bytes).await?;
-    let len = frame_len(len_bytes)?;
-    let mut payload = payload_buf(len);
-    if len <= SMALL_FRAME_LEN {
-        reader.read_exact(&mut payload).await?;
-    } else {
-        let mut received = crate::SecureBuffer::default();
-        let mut remaining = len;
-        while remaining != 0 {
-            let count = remaining.min(payload.len());
-            reader.read_exact(&mut payload[..count]).await?;
-            received.push_bytes(&payload[..count]);
-            remaining -= count;
-        }
-        return Ok(received.into_bytes());
-    }
-    // Moving the allocation out leaves an empty `Vec` to drop; the bytes travel on to the caller.
-    Ok(std::mem::take(&mut *payload))
+    read_frame_from!(reader, .await)
 }
 
 /// [`write_frame`] for synchronous writers, such as the PAM worker's stdout inside nonstick's
@@ -129,24 +136,7 @@ pub fn write_frame_blocking(mut writer: impl std::io::Write, payload: &[u8]) -> 
 
 /// [`read_frame`] for synchronous readers, with the same limits and scrubbing on failure.
 pub fn read_frame_blocking(mut reader: impl std::io::Read) -> Result<Vec<u8>, FramingError> {
-    let mut len_bytes = [0u8; 4];
-    reader.read_exact(&mut len_bytes)?;
-    let len = frame_len(len_bytes)?;
-    let mut payload = payload_buf(len);
-    if len <= SMALL_FRAME_LEN {
-        reader.read_exact(&mut payload)?;
-    } else {
-        let mut received = crate::SecureBuffer::default();
-        let mut remaining = len;
-        while remaining != 0 {
-            let count = remaining.min(payload.len());
-            reader.read_exact(&mut payload[..count])?;
-            received.push_bytes(&payload[..count]);
-            remaining -= count;
-        }
-        return Ok(received.into_bytes());
-    }
-    Ok(std::mem::take(&mut *payload))
+    read_frame_from!(reader,)
 }
 
 /// `serde_json`'s sink, backed by the buffer that already knows how to grow without leaving
