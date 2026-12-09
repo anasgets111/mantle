@@ -398,7 +398,6 @@ pub(super) fn place(n: f32, share: [f32; 2], (w, h): (f32, f32)) -> f32 {
     (n + share[0] * w + share[1] * h).clamp(-COORD_MAX, COORD_MAX)
 }
 
-/// `points` as a closed path.
 pub(super) fn closed(points: impl IntoIterator<Item = Point>) -> BezPath {
     let mut path = BezPath::new();
     for (i, p) in points.into_iter().enumerate() {

@@ -9,7 +9,6 @@ use crate::text::snap::LogicalRect;
 const MAX_SAFE_INTEGER: i64 = (1i64 << 53) - 1;
 const MIN_SAFE_INTEGER: i64 = -MAX_SAFE_INTEGER;
 
-/// Maximum string size: 64KB.
 pub(crate) const MAX_STRING_BYTES: usize = 64 * 1024;
 
 /// `path` with a leading `~/` expanded under `$HOME`, or a Lua error naming `what` but not the

@@ -172,7 +172,6 @@ fn node_textures(clocks: &super::HashMap<NodeId, Vec<NodeClock>>, key: &CacheKey
     clocks.values().flatten().filter(|own| own.texture.as_ref().is_some_and(|texture| texture.key == *key)).count()
 }
 
-/// A texture of `anim`'s first frame.
 fn first_frame(canvas: &mut Canvas<OpenGl>, anim: &Animation) -> Option<ImageId> {
     let base = femtovg::imgref::Img::new(anim.base.as_rgba(), anim.width as usize, anim.height as usize);
     canvas.create_image(ImageSource::from(base), anim.flags).ok()

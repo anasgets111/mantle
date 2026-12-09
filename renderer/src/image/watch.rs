@@ -22,7 +22,6 @@ const MASK: AddWatchFlags = AddWatchFlags::IN_CLOSE_WRITE
     .union(AddWatchFlags::IN_MOVE_SELF)
     .union(AddWatchFlags::IN_ONLYDIR);
 
-/// What one drain found.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Drained {
     /// Watched paths an event named, to re-stat.

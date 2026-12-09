@@ -258,7 +258,6 @@ struct Decoded {
 }
 
 impl Decoded {
-    /// One still frame.
     fn still(
         base: Vec<u8>,
         (width, height): (u32, u32),

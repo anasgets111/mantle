@@ -130,7 +130,6 @@ impl DirtyFlag {
         });
     }
 
-    /// Marks a specific reactive cell dirty.
     pub(crate) fn mark_cell(&self, id: CellId) {
         note_write(id);
         self.0.borrow_mut().cells.insert(id);
