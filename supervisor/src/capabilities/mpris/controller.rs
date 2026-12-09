@@ -12,7 +12,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::collections::{PlaylistsState, property, read_playlists};
 use super::metadata::clamp_seek_target;
-use super::proxies::{MprisPlaylistsProxy, MprisTrackListProxy};
+use super::player::PlayerEntry;
 use super::watcher::{service_name_for_id, spawn_discovery};
 use shared::action::PlayerCommand;
 use shared::state::mpris::LoopStatus;
@@ -71,10 +71,7 @@ impl MprisController {
     }
 
     pub async fn track_list_add_track(&self, id: &str, uri: &str, after: &str, set_as_current: bool) {
-        let Some(proxy) = self.find_track_list(id) else {
-            debug!("TrackList AddTrack for {id:?} failed: {}", UNKNOWN_PLAYER);
-            return;
-        };
+        let Some(proxy) = self.find(id, "TrackList AddTrack", |entry| entry.track_list.clone()) else { return };
         if !matches!(property(proxy.inner(), "CanEditTracks").await, Ok(true)) {
             debug!("TrackList AddTrack for {id:?} ignored because CanEditTracks is false or unavailable");
             return;
@@ -89,10 +86,7 @@ impl MprisController {
     }
 
     pub async fn track_list_remove_track(&self, id: &str, track_id: &str) {
-        let Some(proxy) = self.find_track_list(id) else {
-            debug!("TrackList RemoveTrack for {id:?} failed: {}", UNKNOWN_PLAYER);
-            return;
-        };
+        let Some(proxy) = self.find(id, "TrackList RemoveTrack", |entry| entry.track_list.clone()) else { return };
         if track_id == NO_TRACK {
             debug!("TrackList RemoveTrack for {id:?} ignored because NoTrack is not removable");
             return;
@@ -111,10 +105,7 @@ impl MprisController {
     }
 
     pub async fn track_list_go_to(&self, id: &str, track_id: &str) {
-        let Some(proxy) = self.find_track_list(id) else {
-            debug!("TrackList GoTo for {id:?} failed: {}", UNKNOWN_PLAYER);
-            return;
-        };
+        let Some(proxy) = self.find(id, "TrackList GoTo", |entry| entry.track_list.clone()) else { return };
         if track_id == NO_TRACK {
             debug!("TrackList GoTo for {id:?} ignored because NoTrack is not a track");
             return;
@@ -153,10 +144,7 @@ impl MprisController {
     }
 
     pub async fn playlists_activate(&self, id: &str, playlist_id: &str) {
-        let Some(proxy) = self.find_playlists(id) else {
-            debug!("ActivatePlaylist for {id:?} failed: {}", UNKNOWN_PLAYER);
-            return;
-        };
+        let Some(proxy) = self.find(id, "ActivatePlaylist", |entry| entry.playlists.clone()) else { return };
         let Ok(playlist_id) = zbus::zvariant::ObjectPath::try_from(playlist_id) else {
             debug!("ActivatePlaylist for {id:?} ignored because playlist_id is not an object path");
             return;
@@ -166,14 +154,14 @@ impl MprisController {
         }
     }
 
-    fn find_track_list(&self, id: &str) -> Option<MprisTrackListProxy<'static>> {
-        let bus_name = service_name_for_id(id);
-        self.registry.lock().expect("mutex poisoned").get(&bus_name).and_then(|entry| entry.track_list.clone())
-    }
-
-    fn find_playlists(&self, id: &str) -> Option<MprisPlaylistsProxy<'static>> {
-        let bus_name = service_name_for_id(id);
-        self.registry.lock().expect("mutex poisoned").get(&bus_name).and_then(|entry| entry.playlists.clone())
+    /// What `pick` clones out of `id`'s entry, under one lock. An unknown player, or one without
+    /// what `pick` wants, is `None`, logged under `action` unless that is empty.
+    fn find<T>(&self, id: &str, action: &str, pick: impl FnOnce(&PlayerEntry) -> Option<T>) -> Option<T> {
+        let found = self.registry.lock().expect("mutex poisoned").get(&service_name_for_id(id)).and_then(pick);
+        if found.is_none() && !action.is_empty() {
+            debug!("{action} for {id:?} failed: {UNKNOWN_PLAYER}");
+        }
+        found
     }
 
     fn store_playlists(&self, bus_name: &str, request: u64, state: Option<PlaylistsState>) {
@@ -218,10 +206,7 @@ impl MprisController {
     }
 
     async fn call_root(&self, id: &str, raise: bool) {
-        let Some(root) = self.find_root(id) else {
-            debug!("root action for {id:?} failed: {}", UNKNOWN_PLAYER);
-            return;
-        };
+        let Some(root) = self.find(id, "root action", |entry| Some(entry.root.clone())) else { return };
         let result = if raise { root.raise().await } else { root.quit().await };
         if let Err(err) = result {
             debug!("root action for {id:?} failed: {err}");
@@ -233,10 +218,7 @@ impl MprisController {
             debug!("OpenUri rejected an invalid URI for {id:?}");
             return;
         }
-        let Some(player) = self.find_player(id) else {
-            debug!("OpenUri for {id:?} failed: {}", UNKNOWN_PLAYER);
-            return;
-        };
+        let Some(player) = self.find(id, "OpenUri", |entry| Some(entry.player.clone())) else { return };
         if let Err(err) = player.open_uri(uri).await {
             debug!("OpenUri for {id:?} failed: {err}");
         }
@@ -255,7 +237,8 @@ impl MprisController {
         }
     }
     pub async fn set_rate(&self, id: &str, value: f64) {
-        let within_limits = self.find_rate_limits(id).is_none_or(|(minimum, maximum)| {
+        let limits = self.find(id, "", |entry| Some((entry.last_known.minimum_rate, entry.last_known.maximum_rate)));
+        let within_limits = limits.is_none_or(|(minimum, maximum)| {
             (minimum <= 0.0 || value >= minimum) && (maximum <= 0.0 || value <= maximum)
         });
         if !value.is_finite() || value <= 0.0 || !within_limits {
@@ -361,18 +344,6 @@ impl MprisController {
     fn find_player(&self, id: &str) -> Option<super::proxies::MprisPlayerProxy<'static>> {
         let bus_name = service_name_for_id(id);
         self.registry.lock().expect("mutex poisoned").get(&bus_name).map(|entry| entry.player.clone())
-    }
-
-    fn find_root(&self, id: &str) -> Option<super::proxies::MprisRootProxy<'static>> {
-        let bus_name = service_name_for_id(id);
-        self.registry.lock().expect("mutex poisoned").get(&bus_name).map(|entry| entry.root.clone())
-    }
-
-    /// `(MinimumRate, MaximumRate)` as last read.
-    fn find_rate_limits(&self, id: &str) -> Option<(f64, f64)> {
-        let bus_name = service_name_for_id(id);
-        let guard = self.registry.lock().expect("mutex poisoned");
-        guard.get(&bus_name).map(|entry| (entry.last_known.minimum_rate, entry.last_known.maximum_rate))
     }
 
     fn find_seek_context(&self, id: &str) -> Option<SeekContext> {
