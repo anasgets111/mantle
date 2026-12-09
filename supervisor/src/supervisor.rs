@@ -27,7 +27,6 @@ use crate::snapshot::{Published, push_snapshot};
 use crate::socket;
 use crate::{process, send_frame_logged};
 
-/// Supervisor loop state.
 pub(crate) struct Supervisor {
     /// Live Renderer connections by generation.
     pub(crate) registry: socket::GenerationRegistry,

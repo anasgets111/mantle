@@ -26,7 +26,6 @@ pub struct LaunchTarget {
     pub dir: Option<PathBuf>,
 }
 
-/// One scan's result.
 pub struct ScanResult {
     /// Entries sorted by display name. Sorting in Lua would repeat work on every reload.
     pub entries: Vec<AppSummary>,

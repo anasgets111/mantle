@@ -32,7 +32,6 @@ pub(super) fn from_upower(state: u32) -> BatteryStatus {
 /// this reads it directly instead of calling `GetDisplayDevice()`.
 pub(crate) const DISPLAY_DEVICE: &str = "/org/freedesktop/UPower/devices/DisplayDevice";
 
-/// UPower's `Type` value for a battery.
 const UPOWER_TYPE_BATTERY: u32 = 2;
 
 pub(super) fn get<'a, T: TryFrom<&'a OwnedValue>>(all: &'a HashMap<String, OwnedValue>, name: &str) -> Option<T> {

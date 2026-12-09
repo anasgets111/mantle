@@ -52,7 +52,6 @@ pub fn dispatch(controller: &NotificationsController, envelope: &shared::Command
     }
 }
 
-/// Well-known bus name and object path for `org.freedesktop.Notifications`.
 pub const NOTIFICATIONS_BUS_NAME: &str = "org.freedesktop.Notifications";
 pub const NOTIFICATIONS_OBJECT_PATH: &str = "/org/freedesktop/Notifications";
 

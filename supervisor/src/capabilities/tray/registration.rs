@@ -160,8 +160,6 @@ pub(super) fn item_id(unique_name: &str, object_path: &str) -> String {
 mod tests {
     use super::*;
 
-    // ---- classify_service_arg ----
-
     #[test]
     fn classify_service_arg_splits_a_name_from_an_optional_path() {
         let path = |p: &str| p.to_string();

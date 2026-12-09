@@ -15,7 +15,6 @@ pub use shared::state::tray::TrayState;
 
 use shared::action::TrayAction;
 
-/// Well-known bus name and object path for `org.kde.StatusNotifierWatcher`.
 const WATCHER_BUS_NAME: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_OBJECT_PATH: &str = "/StatusNotifierWatcher";
 /// Fixed item path when `RegisterStatusNotifierItem`'s `service` is a bus name (ADR-0031).

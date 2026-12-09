@@ -80,7 +80,6 @@ pub fn parse_nvidia_smi(csv_text: &str) -> Option<GpuTelemetry> {
     Some(GpuTelemetry { name, util_percent, temp, mem_used, mem_total })
 }
 
-/// Reads AMD GPU metrics from DRM sysfs paths when available.
 pub fn read_amd_sysfs(drm_device: &Path) -> Option<GpuTelemetry> {
     let busy = read_attr(drm_device, "gpu_busy_percent")?;
     let util_percent = busy.parse::<u8>().ok().map(|u| u.min(100));

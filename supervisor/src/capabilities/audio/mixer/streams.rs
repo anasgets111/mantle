@@ -310,7 +310,6 @@ mod tests {
         assert_eq!(running(&apps).len(), 1, "the same node going Running must publish without a re-parse");
     }
 
-    /// A later state event cannot resurrect a node whose props were rejected.
     #[test]
     fn a_state_event_cannot_resurrect_a_node_whose_props_were_rejected() {
         let mut props = capture_props("Stream/Input/Audio");

@@ -152,7 +152,6 @@ fn paint(from: &mut impl Read, to: &mut impl Write, pending: &mut Vec<u8>) -> io
     Ok(())
 }
 
-/// Whether `fd` points to `/dev/null`.
 fn goes_to_dev_null(fd: BorrowedFd) -> bool {
     fstat(fd).is_ok_and(|stat| std::fs::metadata("/dev/null").is_ok_and(|null| null.rdev() == stat.st_rdev))
 }

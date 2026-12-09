@@ -16,7 +16,6 @@ use crate::capabilities::{Dict, DictFields, Hint, shm_icons, truncate_utf8_bytes
 /// Maximum byte size for a menu item's raw `icon-data` PNG (512 KB).
 const MAX_MENU_ICON_BYTES: usize = 512 * 1024;
 
-/// 8-byte PNG file header.
 const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 /// Recursion cap for [`Node`]. A session-bus peer controls `GetLayout`, so an encoded deep tree

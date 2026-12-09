@@ -110,7 +110,6 @@ fn classify_tag(raw: &str) -> ClassifiedTag {
     }
 }
 
-/// Whether `raw` closes `opaque_name`.
 fn is_closing_tag_named(raw: &str, opaque_name: &str) -> bool {
     let inner = raw.trim_start_matches('<').trim_end_matches('>');
     inner.strip_prefix('/').is_some_and(|name| name.trim().eq_ignore_ascii_case(opaque_name))
