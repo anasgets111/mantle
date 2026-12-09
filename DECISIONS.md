@@ -9675,3 +9675,21 @@ ancestors stay dirty, so the next full solve places it again, and a box with a `
 because `prior_position` reads that location. A 300-row window with one tweening bar, timed headless: 190 to 36 us
 a tick. `tools/heavy-shell`'s effects window, where eight boxes tween at once: 47.4% to 46.4% of a
 core.
+
+## 0427. A box with a gradient femtovg rebuilds each flush draws from a kept raster
+
+femtovg 0.27 turns any gradient but two stops at 0 and 1 into a texture and frees it at the next
+flush, so a striped or conic `background` or `border_color` was rebuilt every frame the box was
+repainted: about 11% of a core on `tools/heavy-shell`'s effects window. Such a box now draws once
+into a pooled raster of its clip, kept per command in the layer cache, and composites that until
+its command changes. It is kept only once its command repeats from the surface's last paint, so a
+gradient that changes every frame stays direct. A box rastered while its layer's effect animated
+stays kept, unread, once that layer settles, ready for the next animation. Only where the raster lands texel on pixel (`aligned`), at full fade, and up
+to a quarter of `LAYER_BYTES`; anything else draws directly. The cost is pixels: the gradient's
+dither follows the raster's pixels rather than the surface's, and a translucent layer rounds once
+more, so a cached box is within two colour steps of the direct draw (in the test's translucent-only
+box, 73 of 12,000 pixels two off, 1,618 one). Rejected: baking gradients into 1-D image strips (no
+dither anywhere, seams on a conic) and patching femtovg. Effects window, 4 A/B pairs: 46.6% to
+43.7% of a core; with every width-tweened card also carrying a striped background, 3 pairs: 45.8%
+to 43.7%. Keeping only a repeated command, its own A/B: 43.6% to 43.3%, and 44.1% to 42.8% on the
+striped variant.

@@ -904,6 +904,7 @@ mod tests {
     use femtovg::{ImageFlags, PixelFormat};
     use mlua::Lua;
 
+    use super::super::shape::fill_rect;
     use crate::layout::node::Fill;
     use crate::layout::paint::tests::resolved_surface;
     use crate::layout::scene::LogicalSize;

@@ -124,6 +124,29 @@ fn smoothed_path(rect: LogicalRect, radii: &Radii) -> Path {
     outline.path
 }
 
+/// A box's fill layers, the first on top, then its border unless a dashed one draws apart. No
+/// layers skips the fill; alpha 0 remains an explicit transparent rect.
+pub(super) fn paint_box(
+    canvas: &mut Canvas<OpenGl>,
+    rect: LogicalRect,
+    radius: &Radii,
+    background: &[Fill],
+    border: Option<(&BorderPaint, EdgeInsets)>,
+) {
+    for fill in background.iter().rev() {
+        fill_rect(canvas, rect, radius, fill);
+    }
+    if let Some((border, widths)) = border {
+        paint_border(canvas, rect, radius, border, widths);
+    }
+}
+
+/// Whether femtovg builds `gradient` a texture, which it frees on the next flush: anything but two
+/// stops spanning the box.
+pub(super) fn rebuilt_each_flush(gradient: &Gradient) -> bool {
+    !matches!(gradient.stops.as_slice(), [(start, _), (end, _)] if *start == 0.0 && *end == 1.0)
+}
+
 /// The background fill, rounded when the node asked for it. See [`box_path`] for why a radius at
 /// half the box is its own shape rather than a `rounded_rect` argument.
 pub(super) fn fill_rect(canvas: &mut Canvas<OpenGl>, rect: LogicalRect, radius: &Radii, fill: &Fill) {

@@ -11,6 +11,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 - Changed: a box that reads what is under it (`effect.backdrop`, a `blend`, an `effect.shader` with a backdrop or desktop input) uses less CPU per frame. With the change above, that effects window uses 46.9% of a core.
 - Changed: a background drawn by a full-size first child of a `rect`, under the content, now saves as much CPU as a `background` on the content's own parent: the input region no longer traces each rotated or shaped box in front of it every frame. The effects window above, built that way, uses 47.4% of a core instead of 51.6%.
 - Changed: an animated `width`, `height`, `padding` or other layout property inside a box whose `width` and `height` are both numbers lays out only that box each frame, not the whole surface, unless something outside such a box animates its layout too, the box moves or leaves, or it is inside a `scroll` or a `list`. A 300-row window with one animating progress bar spends 36 µs a frame on it instead of 190 µs.
+- Changed: a box whose `background` or `border_color` is a gradient of more than two stops, or of two not at 0 and 1, is drawn once and reused from its second unchanged frame while it sits on whole pixels and is not rotated or scaled, instead of rebuilding the gradient every frame. Such a box may differ from before by up to two colour steps. The effects window uses 43.7% of a core instead of 46.6%.
 
 ## 0.16.3 - 2026-11-29
 

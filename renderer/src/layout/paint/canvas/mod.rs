@@ -28,7 +28,7 @@ use crate::text::snap::{LogicalRect, PhysicalRect};
 use super::build;
 use super::{DisplayList, Draw, DrawCmd};
 use effects::{draw_backdrop, draw_layer, paint_inset_shadow, paint_shadow, paint_shape_inset};
-use shape::{box_path, fill_rect, paint_border};
+use shape::{box_path, paint_box, rebuilt_each_flush};
 
 /// Timing breakdown of what [`execute`] drew.
 #[derive(Clone, Copy, Default, Debug)]
@@ -230,13 +230,12 @@ fn run(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, commands: &[DrawCmd],
         match &command.draw {
             Draw::Path(path, scale) => vector_path::paint(painter.canvas_mut(), rect, path, *scale),
             Draw::Box { background, radius, border, widths, dash } => {
-                // No layers skips the fill; alpha 0 remains an explicit transparent rect. The first layer is on top.
-                for fill in background.iter().rev() {
-                    fill_rect(painter.canvas_mut(), rect, radius, fill);
-                }
                 if dash.lengths.is_empty() {
-                    paint_border(painter.canvas_mut(), rect, radius, border, *widths);
+                    if !(frame.fade == 1.0 && draw_kept_box(painter, walk, command, target)) {
+                        paint_box(painter.canvas_mut(), rect, radius, background, Some((border, *widths)));
+                    }
                 } else {
+                    paint_box(painter.canvas_mut(), rect, radius, background, None);
                     let dash = vector_path::Dashes::new(dash, 1.0);
                     draw_dashed_border(painter, walk, rect, clip, radius, border, *widths, &dash, target);
                     current_clip = None;
@@ -554,6 +553,67 @@ fn draw_text(
     canvas.set_render_target(target);
     let paint = pooled_paint(canvas, image, size, area, 1.0);
     canvas.fill_path(&box_path(area, &node::Radii::default()), &paint);
+}
+
+/// Draws a box whose gradient femtovg rebuilds on every flush once into a pooled raster of its
+/// clip, kept per command, and composites that: the rebuild was about 11% of a core on
+/// `tools/heavy-shell`'s effects window (ADR-0427). Only a command the surface's last paint drew
+/// too, so a gradient that changes every frame stays direct; only where the raster lands texel on
+/// pixel; and up to a quarter of the layer budget, so one wallpaper-sized box cannot evict blurs
+/// and shadows. False leaves the box to draw directly.
+/// ponytail: a box rastered while its layer's effect animated stays kept, unread, once that layer
+/// is kept, held for the effect's next animation; it counts against the layer budget until the box
+/// changes or leaves. Refreshing a box's hold only when drawn is the upgrade, at the price of
+/// evicting every gradient box outside a partial repaint.
+fn draw_kept_box(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, command: &DrawCmd, target: RenderTarget) -> bool {
+    let Draw::Box { background, radius, border, widths, .. } = &command.draw else { return false };
+    let border_gradient = match border {
+        node::BorderPaint::Gradient(gradient) if *widths != node::EdgeInsets::default() => Some(gradient),
+        _ => None,
+    };
+    let mut gradients = background
+        .iter()
+        .filter_map(|fill| match fill {
+            node::Fill::Gradient(gradient) => Some(gradient),
+            node::Fill::Color(_) => None,
+        })
+        .chain(border_gradient);
+    let clip = command.clip;
+    let used = effects::rect_size(clip);
+    if !gradients.any(rebuilt_each_flush)
+        || !offscreen::aligned(painter.canvas_mut())
+        || used.0 == 0
+        || used.1 == 0
+        || used.0.next_multiple_of(64) * used.1.next_multiple_of(64) * 4 > crate::text::atlas::LAYER_BYTES / 4
+    {
+        return false;
+    }
+    let image = match painter.layer(walk.surface, command) {
+        Some(((_, image), ..)) => image,
+        None => {
+            if !painter.repeated_box(walk.surface, command) {
+                return false;
+            }
+            let Some(image) = scratch(painter, walk, used, false) else { return false };
+            let canvas = painter.canvas_mut();
+            draw_into(canvas, image, Some(canvas.image_size(image).unwrap_or(used)));
+            canvas.scissor(0.0, 0.0, used.0 as f32, used.1 as f32);
+            canvas.translate(-(clip.x0 as f32), -(clip.y0 as f32));
+            paint_box(canvas, command.rect, radius, background, Some((border, *widths)));
+            canvas.restore();
+            walk.scratch.retain(|(id, _)| *id != image);
+            let retired = painter.keep_layer(walk.surface, command, (Vec::new(), image), false, used);
+            walk.scratch.extend(retired);
+            image
+        }
+    };
+    let canvas = painter.canvas_mut();
+    canvas.set_render_target(target);
+    let at = LogicalRect { x: clip.x0 as f32, y: clip.y0 as f32, width: used.0 as f32, height: used.1 as f32 };
+    // Whole pixels: a fringe would only blend the edge row again.
+    let paint = pooled_paint(canvas, image, used, at, 1.0).with_anti_alias(false);
+    canvas.fill_path(&box_path(at, &node::Radii::default()), &paint);
+    true
 }
 
 /// `draw` upright into the `size` top-left of `image`, which covers `area` at `scale`; the rest is
@@ -1419,6 +1479,86 @@ pub(crate) mod tests {
         let ((_, image), _, used) = painter.layer("test", &commands[1]).expect("the rotated text is kept");
         let size = painter.canvas_mut().image_size(image).expect("kept image");
         assert!(size.0 % 64 == 0 && size.1 % 64 == 0 && size != used, "{size:?} for {used:?}");
+    }
+
+    /// ADR-0427: a box painting a gradient femtovg rebuilds each flush draws directly on its first
+    /// paint and from a kept raster of its clip once it repeats. The raster matches the direct draw
+    /// within two colour steps, whether made on a full paint or a partial one; a hit matches the
+    /// miss exactly; a box its parent cuts keeps a raster of the cut alone; a two-stop gradient and
+    /// a rotated box keep nothing.
+    #[test]
+    fn a_multi_stop_gradient_box_draws_from_a_kept_raster_of_its_clip() {
+        let Some((_instance, mut painter)) = test_painter(120, 100) else { return };
+        const STRIPES: &str = r##"local stripes = {}
+            for k = 1, 6 do
+                local color = k % 2 == 0 and "#F38BA8AA" or "#89B4FA55"
+                stripes[#stripes + 1] = { (k - 1) / 6, color }
+                stripes[#stripes + 1] = { k / 6, color }
+            end"##;
+        let src = format!(
+            r##"{STRIPES}
+            return panel {{ id = "bar", width = 120, height = 100, background = "#202030", child = column {{
+              padding = 5.5, spacing = 4, children = {{
+                rect {{ width = 60.5, height = 30, radius = 9, border_width = 2,
+                  border_color = {{ gradient = "conic", stops = {{ {{ 0, "#CBA6F7" }}, {{ 0.5, "#89B4FA" }}, {{ 1, "#CBA6F7" }} }} }},
+                  background = {{ {{ gradient = "linear", angle = 45, stops = stripes }}, "#31324480" }} }},
+                rect {{ width = 40, height = 20, clip = "box", children = {{
+                  rect {{ width = 80, height = 20, background = {{ {{ gradient = "radial", stops = stripes }} }} }} }} }},
+                rect {{ width = 40, height = 10, background = {{ {{ gradient = "linear", stops = {{ {{ 0, "#F38BA8" }}, {{ 1, "#89B4FA" }} }} }} }} }},
+              }} }} }}"##
+        );
+        let root = resolved_surface(&Lua::new(), &src, LogicalSize { width: 120.0, height: 100.0 });
+        let list = build(&root, 1.0, None);
+        let whole = PhysicalRect { x0: 0, y0: 0, x1: 120, y1: 100 };
+        let (mut images, mut captures) = (ImageCache::new(), CaptureCache::default());
+        let mut paint = |painter: &mut TextPainter, list: &DisplayList, region: PhysicalRect| {
+            painter.canvas_mut().clear_rect(0, 0, 120, 100, Color::rgba(0, 0, 0, 0));
+            execute("test", painter, &mut images, &mut captures, list, 1.0, (120.0, 100.0), &[region], None);
+            painter.canvas_mut().screenshot().expect("screenshot")
+        };
+        let gradients: Vec<_> = list
+            .commands
+            .iter()
+            .filter(|command| matches!(&command.draw, Draw::Box { background, .. } if background.iter().any(|fill| matches!(fill, node::Fill::Gradient(_)))))
+            .collect();
+        assert_eq!(gradients.len(), 3, "{:?}", list.commands);
+        let kept = |painter: &TextPainter| {
+            gradients.iter().map(|command| painter.layer("test", command).map(|(.., used)| used)).collect::<Vec<_>>()
+        };
+
+        let direct = paint(&mut painter, &list, whole);
+        assert_eq!(kept(&painter), [None, None, None], "a first paint draws directly");
+        let missed = paint(&mut painter, &list, whole);
+        let cut = effects::rect_size(gradients[1].clip);
+        assert_eq!(cut, (41, 21), "the raster holds the cut, not the 80 px box");
+        assert_eq!(kept(&painter), [Some(effects::rect_size(gradients[0].clip)), Some(cut), None]);
+        assert!(painter.layer("test", &list.commands[0]).is_none(), "a solid box draws directly");
+        assert!(paint(&mut painter, &list, whole) == missed, "a hit draws the miss");
+        // A list without the boxes retires them; a partial paint then rasters each whole.
+        paint(&mut painter, &DisplayList::default(), whole);
+        paint(&mut painter, &list, PhysicalRect { x0: 0, y0: 0, x1: 30, y1: 100 });
+        paint(&mut painter, &list, PhysicalRect { x0: 0, y0: 0, x1: 30, y1: 100 });
+        assert!(paint(&mut painter, &list, whole) == missed, "a raster made on a partial paint");
+
+        let off = direct.pixels().zip(missed.pixels()).fold(0, |off, (a, b)| {
+            let channels = [(a.r, b.r), (a.g, b.g), (a.b, b.b), (a.a, b.a)];
+            channels.iter().fold(off, |off, &(a, b)| off.max(a.abs_diff(b)))
+        });
+        // The dither follows the target's pixels, and a translucent layer rounds once more in the
+        // raster: 73 of these 12,000 pixels are two steps off, 1,618 one.
+        assert!(off <= 2, "kept raster off the direct draw by {off}");
+
+        let rotated = format!(
+            r##"{STRIPES}
+            return panel {{ id = "bar", width = 120, height = 100, child = rect {{ width = 40, height = 20, rotate = 10,
+              background = {{ {{ gradient = "linear", stops = stripes }} }} }} }}"##
+        );
+        let root = resolved_surface(&Lua::new(), &rotated, LogicalSize { width: 120.0, height: 100.0 });
+        let list = build(&root, 1.0, None);
+        paint(&mut painter, &list, whole);
+        paint(&mut painter, &list, whole);
+        let Draw::Transformed { commands, .. } = &list.commands[1].draw else { panic!("{:?}", list.commands) };
+        assert!(painter.layer("test", &commands[0]).is_none(), "a rotated box draws directly");
     }
 
     /// The face the first glyph of "hello" is shaped in: in `family`, or the declared chain.

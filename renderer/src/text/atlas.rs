@@ -38,7 +38,7 @@ const SCRATCH_BYTES: usize = 64 << 20;
 /// paint of a live one sweeps its own. A pooled size its own surface has not asked for in more than
 /// as many of its paints is deleted too.
 pub(crate) const LAYER_PAINTS: u64 = 1000;
-const LAYER_BYTES: usize = 64 << 20;
+pub(crate) const LAYER_BYTES: usize = 64 << 20;
 
 /// A layer's shadows, one image per layer it casts, and content, finished on one surface for the
 /// command that drew them, whether every kept image is safe to sample off texel centres (exact size,
@@ -96,6 +96,9 @@ pub struct TextPainter {
     /// Subtrees of layers retired on the current paint of a surface, used to detect active filter
     /// tweens without retaining unfiltered sources for static layers.
     retired_layers: Vec<Vec<DrawCmd>>,
+    /// Gradient boxes drawn directly, with their surface's paint: one drawn again on the next
+    /// paint is kept as a raster (ADR-0427).
+    drawn_boxes: Vec<(String, DrawCmd, u64)>,
     /// `GL_MAX_TEXTURE_SIZE`: femtovg 0.27 creates a larger texture without checking, and its
     /// framebuffer comes out incomplete, so the subtree drew into the parent with no clip.
     max_texture: usize,
@@ -322,6 +325,7 @@ impl TextPainter {
             layers: Vec::new(),
             sources: Vec::new(),
             retired_layers: Vec::new(),
+            drawn_boxes: Vec::new(),
             max_texture: usize::try_from(max_texture).unwrap_or(0),
         })
     }
@@ -405,6 +409,19 @@ impl TextPainter {
             .find(|(on, at, kept, ..)| on == surface && *at == clip && kept.as_slice() == commands)?;
         entry.4 = paints;
         Some(entry.3)
+    }
+
+    /// Whether `surface`'s last paint drew `command` too, noting it for the next paint otherwise.
+    pub fn repeated_box(&mut self, surface: &str, command: &DrawCmd) -> bool {
+        let (_, now) = self.coming(surface);
+        self.drawn_boxes.retain(|(on, _, at)| on != surface || at + 1 >= now);
+        let last =
+            |(on, drawn, at): &(String, DrawCmd, u64)| on == surface && at + 1 == now && drawn.same_layer(command);
+        if self.drawn_boxes.iter().any(last) {
+            return true;
+        }
+        self.drawn_boxes.push((surface.to_owned(), command.clone(), now));
+        false
     }
 
     /// Whether a layer with `commands` was just retired on this paint (its filter parameters moved).
@@ -642,6 +659,7 @@ impl TextPainter {
         let pooled: Vec<_> =
             owned.into_iter().filter_map(|key| self.scratch.remove(&key)).flat_map(|(.., free)| free).collect();
         self.painted.remove(surface);
+        self.drawn_boxes.retain(|(on, ..)| on != surface);
         for id in layers.chain(sources).chain(pooled) {
             self.delete_scratch(id);
         }
