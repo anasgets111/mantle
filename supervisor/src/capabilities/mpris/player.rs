@@ -122,27 +122,8 @@ async fn resync(
     // Everything but `Position` is taken before awaiting it, as zbus's cache answered: a change
     // landing during the call is the next resync's, with any `Seeked` that came before it.
     let props = changes.lock().props.clone();
-    let Props {
-        playback_status: status,
-        can_go_next,
-        can_go_previous,
-        can_seek,
-        can_play,
-        can_pause,
-        volume,
-        loop_status,
-        shuffle,
-        rate,
-        minimum_rate,
-        maximum_rate,
-        metadata,
-        identity: player_identity,
-        desktop_entry,
-        can_raise,
-        can_quit,
-        ..
-    } = props;
     let previous_state = previous.as_ref().map(|p| &p.state);
+    let status = props.playback_status;
     let play_state = match status.as_deref().and_then(parse_play_state) {
         Some(status) => status,
         None => {
@@ -150,39 +131,14 @@ async fn resync(
             previous_state.map(|s| s.play_state).unwrap_or_default()
         }
     };
-    let can_go_next = can_go_next.unwrap_or_else(|| previous_state.is_some_and(|s| s.can_go_next));
-    let can_go_previous = can_go_previous.unwrap_or_else(|| previous_state.is_some_and(|s| s.can_go_previous));
-    let can_seek = can_seek.unwrap_or_else(|| previous_state.is_some_and(|s| s.can_seek));
-    let can_play = can_play.unwrap_or_else(|| previous_state.is_some_and(|s| s.can_play));
-    let can_pause = can_pause.unwrap_or_else(|| previous_state.is_some_and(|s| s.can_pause));
-    let can_raise = can_raise.unwrap_or_else(|| previous_state.is_some_and(|s| s.can_raise));
-    let can_quit = can_quit.unwrap_or_else(|| previous_state.is_some_and(|s| s.can_quit));
-    let volume = volume
-        .filter(|value| value.is_finite() && *value >= 0.0)
-        .map(percent_from_fraction)
-        .unwrap_or_else(|| previous_state.map_or(100.0, |s| s.volume));
-    let loop_status = match loop_status {
-        Some(status) => parse_loop_status(&status),
-        None => previous_state.and_then(|s| s.loop_status),
-    };
-    let shuffle = shuffle.unwrap_or_else(|| previous_state.is_some_and(|s| s.shuffle));
-    let rate = rate
-        .filter(|value| value.is_finite() && *value > 0.0)
-        .unwrap_or_else(|| previous_state.map_or(1.0, |s| s.rate));
-    let minimum_rate = minimum_rate
-        .filter(|value| value.is_finite())
-        .unwrap_or_else(|| previous_state.map_or(0.0, |s| s.minimum_rate));
-    let maximum_rate = maximum_rate
-        .filter(|value| value.is_finite())
-        .unwrap_or_else(|| previous_state.map_or(0.0, |s| s.maximum_rate));
-    // `player_identity` is MediaPlayer2.Identity, not the TrackIdentity key below.
-    let player_identity = resolved_player_identity(player_identity, previous_state, bus_name);
+    // `props.identity` is MediaPlayer2.Identity, not the TrackIdentity key below.
+    let player_identity = resolved_player_identity(props.identity, previous_state, bus_name);
     // Optional and absent on several players: unread means "I have none", not a stale value.
-    let desktop_entry = truncate_utf8_bytes(&desktop_entry.unwrap_or_default(), MAX_METADATA_TEXT_BYTES);
+    let desktop_entry = truncate_utf8_bytes(&props.desktop_entry.unwrap_or_default(), MAX_METADATA_TEXT_BYTES);
 
     // A full Metadata read failure keeps metadata-derived fields instead of resetting them and
     // causing a spurious track change.
-    let parsed = match &metadata {
+    let parsed = match &props.metadata {
         Some(Dict(metadata)) => Some(parse_metadata(metadata)),
         None => {
             debug!("Metadata unread for {bus_name}; keeping the last known title/artist/art/length/trackid this round");
@@ -195,29 +151,31 @@ async fn resync(
     let raw_position = property(player.inner(), "Position").await;
     let (position, position_updated_at) =
         resolve_position(raw_position, previous_state, same_track, play_state, bus_name);
-    let Previous { state: kept, identity, trackid } = previous.unwrap_or_default();
-    let mut state = PlayerState {
-        id: player_id(bus_name).to_string(),
-        identity: player_identity,
-        play_state,
-        can_go_next,
-        can_go_previous,
-        can_seek,
-        can_play,
-        can_pause,
-        can_raise,
-        can_quit,
-        volume,
-        loop_status,
-        shuffle,
-        rate,
-        minimum_rate,
-        maximum_rate,
-        position,
-        position_updated_at,
-        desktop_entry,
-        ..kept
-    };
+    // An unread property keeps the previous value; a first resync starts from these.
+    let first =
+        || Previous { state: PlayerState { volume: 100.0, rate: 1.0, ..Default::default() }, ..Default::default() };
+    let Previous { mut state, identity, trackid } = previous.unwrap_or_else(first);
+    state.id = player_id(bus_name).to_string();
+    state.identity = player_identity;
+    state.play_state = play_state;
+    state.can_go_next = props.can_go_next.unwrap_or(state.can_go_next);
+    state.can_go_previous = props.can_go_previous.unwrap_or(state.can_go_previous);
+    state.can_seek = props.can_seek.unwrap_or(state.can_seek);
+    state.can_play = props.can_play.unwrap_or(state.can_play);
+    state.can_pause = props.can_pause.unwrap_or(state.can_pause);
+    state.can_raise = props.can_raise.unwrap_or(state.can_raise);
+    state.can_quit = props.can_quit.unwrap_or(state.can_quit);
+    state.volume =
+        props.volume.filter(|v| v.is_finite() && *v >= 0.0).map(percent_from_fraction).unwrap_or(state.volume);
+    if let Some(status) = props.loop_status {
+        state.loop_status = parse_loop_status(&status);
+    }
+    state.shuffle = props.shuffle.unwrap_or(state.shuffle);
+    state.rate = props.rate.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(state.rate);
+    state.minimum_rate = props.minimum_rate.filter(|v| v.is_finite()).unwrap_or(state.minimum_rate);
+    state.maximum_rate = props.maximum_rate.filter(|v| v.is_finite()).unwrap_or(state.maximum_rate);
+    (state.position, state.position_updated_at) = (position, position_updated_at);
+    state.desktop_entry = desktop_entry;
     let (Some(parsed), Some(new_identity)) = (parsed, new_identity) else {
         return Resynced { state, identity, trackid };
     };
@@ -586,6 +544,9 @@ mod identity_tests {
         let previous = Previous { state: state.clone(), identity: identity.clone(), trackid: Some("/t/1".into()) };
         let after = resync("org.mpris.MediaPlayer2.test", &player, &root, &Changes::new(), Some(previous)).await;
         assert_eq!((after.state, after.identity, after.trackid.as_deref()), (state, identity, Some("/t/1")));
+        // A first resync that reads nothing starts at full volume and normal rate, not at zero.
+        let first = resync("org.mpris.MediaPlayer2.test", &player, &root, &Changes::new(), None).await.state;
+        assert_eq!((first.volume, first.rate, first.id.as_str()), (100.0, 1.0, "test"));
     }
 }
 
