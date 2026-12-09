@@ -9658,3 +9658,20 @@ kept raster records its used size, because two scales can now share a class. RTX
 window: 52.2% to 47.8% of a core at the same 165 frames a second; pooled targets held 3.4 MiB before
 and after, kept layers 0.8 to 0.9 MiB. ADR-0370's rejection of a cleared slack stands for other
 targets, whose edges are not transparent.
+
+## 0426. A layout tween inside a fixed-size box relays out that box alone (amends ADR-0145)
+
+A running `width`, `padding` or other layout tween made every tick re-prepare and re-solve its
+whole surface, so one progress bar's fill in a long window paid for every row each frame. A box
+whose `width` and `height` both reach taffy as pixels keeps that size whatever its content does:
+`taffy_style` gives every item no shrink and no automatic minimum. A stretched axis reaches it as
+`auto` and sizes from the parent, so the check reads the solver's style, not the declared size. So when every running layout tween of a tree
+sits inside such boxes, the tick prepares and solves each outermost one as its own taffy root at the
+size it holds, puts it back at the place it had, and advances the rest as the paint-only tick does.
+Anything else takes the full relayout: a scroll or a `list` on the way to the box (they read their
+descendants' extents), a box that moves or leaves, or one that comes out another size. The root
+solve leaves the box's taffy location at its margin, and taffy keeps no public setter for it; its
+ancestors stay dirty, so the next full solve places it again, and a box with a `move` is excluded
+because `prior_position` reads that location. A 300-row window with one tweening bar, timed headless: 190 to 36 us
+a tick. `tools/heavy-shell`'s effects window, where eight boxes tween at once: 47.4% to 46.4% of a
+core.

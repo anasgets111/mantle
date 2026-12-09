@@ -3,12 +3,13 @@ use std::time::{Duration, Instant};
 use mlua::{Lua, Value};
 use shared::debug;
 
+use super::finish::finish;
 use super::geometry::publish_geometry;
 use super::pass::{prior_position, solve_instance};
 use super::resolve::drop_injected_sizes;
 use super::solver::{
-    Measure, ParentFlow, hold_leavers, measure_for, new_solver_node, set_solver_children, taffy_failed, taffy_style,
-    update_solver_node,
+    Measure, ParentFlow, hold_leavers, measure_for, new_solver_node, set_solver_children, solve, taffy_failed,
+    taffy_style, update_solver_node,
 };
 use super::{LayoutStyle, LogicalSize, PreparedNode, ResolvedNode, Scene, close, open_span};
 use crate::layout::instance::SurfaceInstance;
@@ -58,13 +59,41 @@ impl Scene {
             // `animating`. Selecting afterwards would drop exactly that frame.
             relaid.push(key.to_string());
             if retained.tick_is_paint_only() {
-                let advanced = advance_paint_only(retained, now, lua)
+                let advanced = advance_paint_only(retained, now, lua, &[], &mut Vec::new())
                     .and_then(|()| if budget.exceeded() { Err(LayoutError::PassBudgetExceeded) } else { Ok(()) });
                 if let Err(err) = advanced {
                     debug!("{key}: advancing a paint-only tween failed, stopping it: {err}");
                     strip_tweens(retained, lua);
                 }
                 continue;
+            }
+            // A layout tween inside a box of fixed pixel size moves nothing outside it: those boxes
+            // are solved alone and the rest advances as paint (ADR-0426).
+            let mut boxes = Vec::new();
+            if super::pass::keep_allowed()
+                && let Some(solver) = self.solver_trees.get_mut(key)
+                && fixed_boxes(solver, retained, &mut Vec::new(), &mut boxes)
+            {
+                let mut at = open_span();
+                let fonts = (shaping, &self.field_drafts, (self.font_generation, self.restyles));
+                let outcome = relayout_boxes(solver, retained, &boxes, fonts, lua, now)
+                    .and_then(|done| if budget.exceeded() { Err(LayoutError::PassBudgetExceeded) } else { Ok(done) });
+                close(&mut at, &mut self.tick_split.solve);
+                match outcome {
+                    Ok(true) => {
+                        publish_ticked(retained, key, lua);
+                        continue;
+                    }
+                    Ok(false) => {}
+                    Err(err) => {
+                        debug!("{key}: relaying out a tween failed, snapping it: {err}");
+                        strip_tweens(retained, lua);
+                        // Holds styles `retained` does not: the next pass builds it again, as after
+                        // a failed full relayout.
+                        self.solver_trees.remove(key);
+                        continue;
+                    }
+                }
             }
             // ponytail: the clone is the rollback. A relayout consumes the tree and can fail
             // partway: an animated edge table's `__index` can run during re-parse, and a tweened
@@ -87,13 +116,7 @@ impl Scene {
             .and_then(|tree| if budget.exceeded() { Err(LayoutError::PassBudgetExceeded) } else { Ok(tree) });
             match outcome {
                 Ok(tree) => {
-                    // Geometry readers update when the tween settles (ADR-0131).
-                    if let Err(err) = publish_geometry(&tree, 0.0, 0.0, lua, true, None) {
-                        debug!("{key}: writing a geometry signal failed: {err}");
-                    }
-                    if tree.tick_is_paint_only() {
-                        note_settled_geometry(&tree, lua);
-                    }
+                    publish_ticked(&tree, key, lua);
                     self.solver_trees.insert(key.to_string(), solver);
                     *retained = tree;
                 }
@@ -108,6 +131,104 @@ impl Scene {
         }
         relaid
     }
+}
+
+/// Geometry readers update when the tween settles (ADR-0131).
+fn publish_ticked(tree: &ResolvedNode, key: &str, lua: &Lua) {
+    if let Err(err) = publish_geometry(tree, 0.0, 0.0, lua, true, None) {
+        debug!("{key}: writing a geometry signal failed: {err}");
+    }
+    if tree.tick_is_paint_only() {
+        note_settled_geometry(tree, lua);
+    }
+}
+
+/// Collects in `boxes`, as child-index paths, the outermost boxes of fixed pixel size below
+/// `node` that hold its running layout tweens. Such a box keeps its size whatever its content does
+/// (`taffy_style` gives it no shrink and no automatic minimum), so nothing outside it moves. False
+/// when a layout tween has no such box, or the way to it passes a node whose layout reads its
+/// descendants' extents (a scroll, a list) or one that moves or leaves.
+///
+/// ponytail: a box gaining `animate.move` before the surface's next full solve after a scoped tick
+/// slides in from its margin, the taffy location a solve alone leaves (`prior_position`). Taffy
+/// 0.16 has no public location setter; restoring it there is the upgrade if a config toggles `move`.
+fn fixed_boxes(
+    tree: &taffy::TaffyTree<Measure>,
+    node: &ResolvedNode,
+    path: &mut Vec<usize>,
+    boxes: &mut Vec<Vec<usize>>,
+) -> bool {
+    if node.tick_is_paint_only() {
+        return true;
+    }
+    let tweens = node.tweens.iter().any(|tween| !tween.resting && !node::is_paint_only(tween.property));
+    // A moving box's taffy location is what its next `move` starts from, and a solve alone resets it.
+    let moves = node.move_spec.is_some() || node.movement.is_some();
+    if tweens || moves || node.leaving || node.list_memo.is_some() || node.properties.contains_key("scroll") {
+        return false;
+    }
+    // The solver's size, not the declared one: `taffy_style` blanks a stretched pixel axis to `auto`.
+    let fixed = node
+        .taffy
+        .and_then(|id| tree.style(id).ok())
+        .is_some_and(|style| style.size.width.into_option().is_some() && style.size.height.into_option().is_some());
+    if !path.is_empty() && fixed {
+        boxes.push(path.clone());
+        return true;
+    }
+    node.children.iter().enumerate().all(|(at, child)| {
+        path.push(at);
+        let held = fixed_boxes(tree, child, path, boxes);
+        path.pop();
+        held
+    })
+}
+
+/// Relays out each of `boxes` as its own solver root at the size it holds, then advances the rest
+/// of `root` as paint. A root's solve puts it at its margin; its ancestors stay dirty, so the next
+/// full solve places it again, and its rect keeps the place it has. `Ok(false)` leaves `root` as it
+/// was, for the full relayout: a box that came out another size. Every box is sized before any is
+/// finished, since finishing writes scroll signals.
+fn relayout_boxes(
+    tree: &mut taffy::TaffyTree<Measure>,
+    root: &mut ResolvedNode,
+    boxes: &[Vec<usize>],
+    fonts: (&ShapingHandle, &super::field::FieldDrafts, (u64, u64)),
+    lua: &Lua,
+    now: Instant,
+) -> Result<bool, LayoutError> {
+    let mut prepared = Vec::with_capacity(boxes.len());
+    for path in boxes {
+        let (last, up) = path.split_last().expect("a box is below the root");
+        let parent = up.iter().fold(&*root, |node, &at| &node.children[at]);
+        let boxed = &parent.children[*last];
+        let flow = ParentFlow::of(parent.kind, &parent.properties, &parent.layout_style)?;
+        let rect = boxed.rect;
+        let ready = prepare_retained(tree, boxed.clone(), (flow, parent.scrolled), lua, now, false, false)?;
+        // A clean box keeps its cached layout; only its location may be stale, and `rect` has it.
+        if tree.dirty(ready.taffy).map_err(taffy_failed)? {
+            solve(tree, ready.taffy, LogicalSize { width: rect.width, height: rect.height }, (fonts.0, fonts.1))?;
+        }
+        let size = tree.layout(ready.taffy).map_err(taffy_failed)?.size;
+        if (size.width, size.height) != (rect.width, rect.height) {
+            return Ok(false);
+        }
+        prepared.push((ready, rect));
+    }
+    // Before the boxes are written: a refused paint value then leaves them as they were.
+    advance_paint_only(root, now, lua, boxes, &mut Vec::new())?;
+    let mut solved = Vec::with_capacity(boxes.len());
+    for (ready, rect) in prepared {
+        let (mut node, _) = finish(tree, ready, fonts, now, None)?;
+        (node.rect.x, node.rect.y) = (rect.x, rect.y);
+        #[cfg(test)]
+        tests::BOXES_SOLVED.set(tests::BOXES_SOLVED.get() + 1);
+        solved.push(node);
+    }
+    for (path, node) in boxes.iter().zip(solved) {
+        *path.iter().fold(&mut *root, |node, &at| &mut node.children[at]) = node;
+    }
+    Ok(true)
 }
 
 /// Every in-flow `geometry` rect under `node` as moved: the quiet ticks wrote them, and a reader
@@ -449,10 +570,16 @@ fn overlaid(style: &mut LayoutStyle, samples: &[(&str, node::Animatable)]) -> Re
 /// `node::is_paint_only` is the set of properties that cannot change the answer. So this walks the
 /// tree the tweens are already in, advances them, and re-derives the node's parsed state. No clone,
 /// no solver tree, no measurement, and no geometry to publish, because no rect moved.
-fn advance_paint_only(node: &mut ResolvedNode, now: Instant, lua: &Lua) -> Result<(), LayoutError> {
+fn advance_paint_only(
+    node: &mut ResolvedNode,
+    now: Instant,
+    lua: &Lua,
+    solved: &[Vec<usize>],
+    path: &mut Vec<usize>,
+) -> Result<(), LayoutError> {
     // Frozen, tweens included (ADR-0124): `animating` does not count a hidden subtree, and
-    // `tick_is_paint_only` passes over it for the same reason.
-    if !node.visible {
+    // `tick_is_paint_only` passes over it for the same reason. A box `relayout_boxes` solved is done.
+    if !node.visible || solved.contains(path) {
         return Ok(());
     }
     // Outside the tween gate below, and before it: a dissolve is the only motion on a node that
@@ -463,8 +590,10 @@ fn advance_paint_only(node: &mut ResolvedNode, now: Instant, lua: &Lua) -> Resul
     if node.tweens.iter().any(|tween| !tween.resting && tween.property != "scroll") {
         advance_paint_only_node(node, now, lua)?;
     }
-    for child in &mut node.children {
-        advance_paint_only(child, now, lua)?;
+    for (at, child) in node.children.iter_mut().enumerate() {
+        path.push(at);
+        advance_paint_only(child, now, lua, solved, path)?;
+        path.pop();
     }
     Ok(())
 }
@@ -558,6 +687,8 @@ mod tests {
     thread_local! {
         /// Styles a tick updated through [`reread_geometry`] rather than a full parse, on this thread (#200).
         pub(super) static GEOMETRY_REREADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        /// Fixed boxes a tick solved alone ([`relayout_boxes`]), on this thread.
+        pub(super) static BOXES_SOLVED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
     use crate::layout::scene::*;
 
@@ -1496,6 +1627,108 @@ mod tests {
             matches!(&written.paint, Some(PaintStyle::Text { content, .. }) if &**content == "written"),
             "{written:?}"
         );
+    }
+
+    /// ADR-0426: a layout tween inside a box of fixed pixel size relays out that box alone, and
+    /// every tick, and the pass after them, comes out as the full relayout's: boxes off whole
+    /// pixels, a child overflowing its box, a box inside a box, a tween that ends, a paint-only
+    /// sibling and a geometry reader on a tweening node. A stretched pixel box is no box, though a
+    /// box inside it is; under a scroll the tick takes the full path.
+    #[test]
+    fn a_layout_tween_in_a_fixed_box_relays_out_that_box_alone_as_the_full_relayout_would() {
+        use crate::layout::scene::pass::tests::with_forced_built;
+        const SRC: &str = r##"written = state("written", "before")
+            local function loop(a, b) return { duration = 200, keyframes = { a, b, a }, loops = "infinite" } end
+            local function card(child) return rect { width = 50, height = 40, background = "#202020", children = { child } } end
+            return panel { id = "bar", child = column { padding = 1.5, spacing = 2.25, children = {
+              row { wrap = true, spacing = 3, children = {
+                card(rect { height = 10, background = "#ff0000", animate = { width = loop(10, 30) },
+                  children = { rect { width = 4, height = 4 } } }),
+                card(rect { width = 20, height = 10, background = "#000000", animate = { background = loop("#000000", "#ffffff") } }),
+                card(rect { height = 10, background = "#00ff00", geometry = geometry("inner"), animate = { width = loop(40, 70) } }),
+                card(rect { width = 30, height = 30, children = { rect { height = 5, animate = { width = loop(5, 25) } } } }),
+                card(rect { width = 10, height = 10, animate = { width = { duration = 100, keyframes = { 10, 20 } } } }),
+                card(text { content = written }),
+              } },
+            } } }"##;
+        const STRETCHED: &str = r##"local tween = { duration = 200, keyframes = { 5, 25, 5 }, loops = "infinite" }
+            return panel { id = "bar", child = row { height = 100, children = {
+              row { width = 50, height = 40, align_v = "stretch", children = {
+                rect { width = 10, height = 100 },
+                rect { width = 10, height = "50%" },
+                rect { width = 20, height = 20, children = { rect { height = 5, animate = { width = tween } } } },
+              } },
+            } } }"##;
+        const SCROLLED: &str = r##"return panel { id = "bar", child = row { width = 60, scroll = scroll("s"), children = {
+              rect { width = 50, height = 40, children = { rect { height = 10, animate = { width = { duration = 200, keyframes = { 10, 30, 10 }, loops = "infinite" } } } } },
+            } } }"##;
+        // A box that moves, and one a list places, take the full relayout.
+        const MOVED: &str = r##"return panel { id = "bar", child = row { children = {
+              rect { width = 50, height = 40, animate = { move = 100 }, children = { rect { height = 10, animate = { width = { duration = 200, keyframes = { 10, 30, 10 }, loops = "infinite" } } } } },
+            } } }"##;
+        const LISTED: &str = r##"return panel { id = "bar", child = list { items = { 1 }, each = function()
+              return rect { width = 50, height = 40, children = { rect { height = 10, animate = { width = { duration = 200, keyframes = { 10, 30, 10 }, loops = "infinite" } } } } }
+            end } }"##;
+        fn walk(node: &ResolvedNode, out: &mut Vec<(&'static str, LogicalRect)>) {
+            out.push((node.kind, node.rect));
+            let fresh =
+                LayoutStyle { window: node.layout_style.window, ..LayoutStyle::parse(&node.properties).unwrap() };
+            assert_eq!(*node.layout_style, fresh, "{}: style", node.kind);
+            node.children.iter().for_each(|child| walk(child, out));
+        }
+        let rects = |scene: &Scene| {
+            let mut out = Vec::new();
+            walk(scene.surface("bar@TEST").unwrap(), &mut out);
+            out
+        };
+        let shaping = ShapingHandle::spawn();
+        for (src, boxes, after) in [(SRC, 4, 3), (STRETCHED, 1, 1), (SCROLLED, 0, 0), (MOVED, 0, 0), (LISTED, 0, 0)] {
+            let [(scoped_lua, scoped_surface), (built_lua, built_surface)] = [(); 2].map(|()| surface_from(src));
+            let (mut scoped, mut built) = (Scene::new(), Scene::new());
+            let start = Instant::now();
+            for lua in [&scoped_lua, &built_lua] {
+                lua.set_app_data(crate::lua::timer::SimClock(start));
+            }
+            apply_at(&mut scoped, std::slice::from_ref(&scoped_surface), full(), &shaping, &scoped_lua).unwrap();
+            with_forced_built(|| {
+                apply_at(&mut built, std::slice::from_ref(&built_surface), full(), &shaping, &built_lua)
+            })
+            .unwrap();
+            for ms in [30, 70, 100, 130, 190] {
+                BOXES_SOLVED.set(0);
+                let now = start + std::time::Duration::from_millis(ms);
+                assert!(!scoped.tick(&[instance_at(&scoped_surface, full())], &shaping, &scoped_lua, now).is_empty());
+                assert_eq!(BOXES_SOLVED.take(), if ms > 100 { after } else { boxes }, "{ms} ms: boxes solved alone");
+                with_forced_built(|| built.tick(&[instance_at(&built_surface, full())], &shaping, &built_lua, now));
+                assert_eq!(rects(&scoped), rects(&built), "{ms} ms: rects");
+                let (s, b) = (scoped.surface("bar@TEST").unwrap(), built.surface("bar@TEST").unwrap());
+                assert_eq!(
+                    crate::layout::paint::build(s, 1.0, None),
+                    crate::layout::paint::build(b, 1.0, None),
+                    "{ms} ms"
+                );
+                if src == SRC {
+                    let inner = |lua: &mlua::Lua| {
+                        lua.load(r#"local g = geometry("inner"):get() return g.x, g.y, g.width"#)
+                            .eval::<(f32, f32, f32)>()
+                            .unwrap()
+                    };
+                    assert_eq!(inner(&scoped_lua), inner(&built_lua), "{ms} ms: published geometry");
+                }
+            }
+            if src == SRC {
+                // The pass after the ticks places the boxes again from the surface's solve.
+                for lua in [&scoped_lua, &built_lua] {
+                    lua.load(r#"written:set("after")"#).exec().unwrap();
+                }
+            }
+            apply_at(&mut scoped, std::slice::from_ref(&scoped_surface), full(), &shaping, &scoped_lua).unwrap();
+            with_forced_built(|| {
+                apply_at(&mut built, std::slice::from_ref(&built_surface), full(), &shaping, &built_lua)
+            })
+            .unwrap();
+            assert_eq!(rects(&scoped), rects(&built), "the pass after the ticks");
+        }
     }
 
     /// What one tick costs on `read_seam_cost`'s 162-node tree, one node tweening, and on #200's

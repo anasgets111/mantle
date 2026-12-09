@@ -125,10 +125,12 @@ Path coordinates stay within `[-8192, 8192]` and arc radii at 0 or more.
 | Tween on | Each frame |
 | :--- | :--- |
 | `opacity`, colours, `radius`, `translate`, `scale`, `rotate`, `origin`, `progress`, `commands`, `shape`, `fill`, `stroke`, `stroke_width`, `taper_start`, `taper_end`, `trim_start`, `trim_end`, `stroke_dash_offset`, `border_dash_offset`, `shift`, `corner_smoothing`, `shadows`, `ring`, `effect` | Repaints; no layout pass |
-| Anything else: `width`, `height`, `margin`, `padding`, `spacing`, `font_size`, … | Lays the surface out again |
+| Anything else: `width`, `height`, `margin`, `padding`, `spacing`, `font_size`, … | Lays the surface out again, or only the nearest box around it with a pixel `width` and `height` |
 
 Slide with `translate` and grow on hover with `scale` when surrounding nodes should stay put.
-Both skip layout; `width` and `margin` lay out the surface on every animation frame.
+Both skip layout; `width` and `margin` lay out the surface on every animation frame unless a box
+with a pixel `width` and `height` holds them. That box must not stretch, move, leave or sit in a
+`scroll` or `list`.
 
 ### Lua cost
 
