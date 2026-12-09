@@ -11,12 +11,8 @@ use shared::debug;
 /// uses `&SysinfoController` directly.
 pub struct SysinfoController {
     state: std::sync::Arc<std::sync::Mutex<SysinfoState>>,
-    cpu_interval: tokio::sync::watch::Sender<Duration>,
-    ram_interval: tokio::sync::watch::Sender<Duration>,
-    temp_interval: tokio::sync::watch::Sender<Duration>,
-    disk_interval: tokio::sync::watch::Sender<Duration>,
-    gpu_interval: tokio::sync::watch::Sender<Duration>,
-    net_interval: tokio::sync::watch::Sender<Duration>,
+    /// cpu, ram, temp, disk, gpu and net.
+    intervals: [tokio::sync::watch::Sender<Duration>; 6],
 }
 
 impl SysinfoController {
@@ -30,12 +26,8 @@ impl SysinfoController {
     ) -> Self {
         let state = std::sync::Arc::new(std::sync::Mutex::new(SysinfoState::default()));
 
-        let (cpu_interval, cpu_rx) = tokio::sync::watch::channel(Duration::ZERO);
-        let (ram_interval, ram_rx) = tokio::sync::watch::channel(Duration::ZERO);
-        let (temp_interval, temp_rx) = tokio::sync::watch::channel(Duration::ZERO);
-        let (disk_interval, disk_rx) = tokio::sync::watch::channel(Duration::ZERO);
-        let (gpu_interval, gpu_rx) = tokio::sync::watch::channel(Duration::ZERO);
-        let (net_interval, net_rx) = tokio::sync::watch::channel(Duration::ZERO);
+        let intervals = std::array::from_fn(|_| tokio::sync::watch::Sender::new(Duration::ZERO));
+        let [cpu_rx, ram_rx, temp_rx, disk_rx, gpu_rx, net_rx] = intervals.each_ref().map(|tx| tx.subscribe());
 
         tokio::spawn(run_cpu_task(proc_root.clone(), cpu_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
         tokio::spawn(run_ram_task(proc_root.clone(), ram_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
@@ -44,7 +36,7 @@ impl SysinfoController {
         tokio::spawn(run_gpu_task(hwmon_root, gpu_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
         tokio::spawn(run_net_task(proc_root, net_rx, std::sync::Arc::clone(&state), signal_tx));
 
-        Self { state, cpu_interval, ram_interval, temp_interval, disk_interval, gpu_interval, net_interval }
+        Self { state, intervals }
     }
 
     /// Applies parsed `sysinfo:configure(cfg)`: present intervals wake, retime, or suspend their
@@ -59,20 +51,24 @@ impl SysinfoController {
             cfg.gpu_interval,
             cfg.net_interval
         );
-        let send = |seconds: Option<u64>, sender: &tokio::sync::watch::Sender<Duration>, name: &str| {
+        let seconds = [
+            cfg.cpu_interval,
+            cfg.ram_interval,
+            cfg.temp_interval,
+            cfg.disk_interval,
+            cfg.gpu_interval,
+            cfg.net_interval,
+        ];
+        for ((seconds, sender), name) in
+            seconds.into_iter().zip(&self.intervals).zip(["cpu", "ram", "temp", "disk", "gpu", "net"])
+        {
             if let Some(sec) = seconds
                 // Capped because tokio's `interval` adds it to an `Instant`, which aborts near `i64::MAX` seconds.
                 && sender.send(Duration::from_secs(sec.min(u32::MAX.into()))).is_err()
             {
                 debug!("{name} task is gone, {name}_interval update dropped");
             }
-        };
-        send(cfg.cpu_interval, &self.cpu_interval, "cpu");
-        send(cfg.ram_interval, &self.ram_interval, "ram");
-        send(cfg.temp_interval, &self.temp_interval, "temp");
-        send(cfg.disk_interval, &self.disk_interval, "disk");
-        send(cfg.gpu_interval, &self.gpu_interval, "gpu");
-        send(cfg.net_interval, &self.net_interval, "net");
+        }
     }
 
     /// Current combined state for `main.rs`'s signal-channel `select!` snapshot push.
@@ -324,16 +320,8 @@ mod tests {
     #[test]
     fn dispatch_sets_each_present_interval_and_ignores_the_rest() {
         let channels: [_; 6] = std::array::from_fn(|_| tokio::sync::watch::channel(Duration::ZERO));
-        let [cpu, ram, temp, disk, gpu, net] = channels.each_ref().map(|(tx, _)| tx.clone());
-        let controller = super::SysinfoController {
-            state: Default::default(),
-            cpu_interval: cpu,
-            ram_interval: ram,
-            temp_interval: temp,
-            disk_interval: disk,
-            gpu_interval: gpu,
-            net_interval: net,
-        };
+        let intervals = channels.each_ref().map(|(tx, _)| tx.clone());
+        let controller = super::SysinfoController { state: Default::default(), intervals };
         let dispatch = dispatcher(shared::Capability::Sysinfo, super::super::dispatch, &controller);
         let intervals = || channels.each_ref().map(|(_, rx)| rx.borrow().as_secs());
 
