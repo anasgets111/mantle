@@ -217,6 +217,10 @@ Layout writes the rect after it solves. A change triggers one follow-up pass ove
 that read the rect, and never two passes in a row, so a binding that feeds its own measurement
 cannot loop.
 
+A tween on a layout property such as `width` or `font_size` is the exception. It writes the rect
+every frame, so `:get()` sees it move, but readers resolve again only when the tween settles, which
+keeps Lua out of every frame. Any other pass mid-tween, such as a state write, catches them up once.
+
 ```lua
 local track = geometry("track")
 
@@ -379,7 +383,7 @@ builds fresh. Give each view its own `id`: [switching views with ids](../nodes/i
 | `delay(sig, ms)` | signal | `sig`'s value once a new value has held for `ms`, and the old value until then. A change that reverts sooner is dropped |
 | `pulse(sig, ms)` | boolean signal | `true` for `ms` after `sig` changes, `false` otherwise. A change inside the window restarts it. Starts `false` |
 | `pointer(name)` | `{ x, y }` or nil signal | Bind it as a node's `pointer`. The pointer's position from that node's top-left corner while it is over the node, `nil` otherwise ([input](input.md#pointer-position)) |
-| `geometry(name)` | rect signal | Bind it as a node's `geometry`. Layout writes that node's `{ x, y, width, height }` in surface coordinates. Zero until the first layout |
+| `geometry(name)` | rect signal | Bind it as a node's `geometry`. Layout writes that node's `{ x, y, width, height }` in surface coordinates. Zero until the first layout. Readers lag a tween on a layout property until it settles ([details](#geometry-read-a-nodes-laid-out-rect)) |
 | `elided(name)` | boolean signal | Bind it as a text node's `elided`. Reports content removed by `elide` or `max_lines`; `false` until measured |
 | `settled(name)` | boolean signal | Bind it as any node's `settled`. `false` while that node has an `animate` tween or `move` running; `true` at rest ([animation](animation.md#settled-know-when-a-node-stops-moving)) |
 | `image_status(name)` | `{ state, width?, height? }` signal | Bind it as an image's `status`. Its `source`'s load: `"empty"`, `"loading"`, `"ready"` with the file's size, or `"failed"` ([details](#image_status-read-an-images-load)) |
