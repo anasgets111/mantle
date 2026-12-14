@@ -58,6 +58,7 @@ One `Type=Application` desktop entry; display data only, argv stays private.
 | Field | Type | Description |
 | --- | --- | --- |
 | `actions` | `AppAction[]` | Additional actions declared in `Actions=`, in declared order; empty without the key or any launchable `[Desktop Action ...]` group. |
+| `categories` | `string[]` | `Categories=` split on `;`, in declared order; empty without the key. |
 | `comment?` | `string` | Localized `Comment=`, e.g. `"Web Browser"`; `nil` without the key. |
 | `generic_name?` | `string` | Localized `GenericName=`, e.g. `"Text Editor"`; `nil` without the key. |
 | `icon?` | `string` | Localized `Icon=` as written, a theme name or absolute path, both accepted by `icon { name }`; `nil` without the key. |

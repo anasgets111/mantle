@@ -7,6 +7,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 
 ## Unreleased
 
+- Added: `mantle.applications` exposes each entry's `Categories=` list on `entries[].categories`, split on `;` in declared order and empty without the key.
 - Changed: `text` inside a box whose `rotate` or `scale` animates no longer allocates a new texture each frame. An effects window of 36 animating cards uses 47.8% of a CPU core instead of 52.2%.
 - Changed: a box that reads what is under it (`effect.backdrop`, a `blend`, an `effect.shader` with a backdrop or desktop input) uses less CPU per frame. That effects window uses 46.9% of a core instead of 48.0% in its own A/B.
 - Changed: a background drawn by a full-size first child of a `rect`, under the content, now saves as much CPU as a `background` on the content's own parent: the input region no longer traces each rotated or shaped box in front of it every frame. The effects window above, built that way, uses 47.4% of a core instead of 51.6%.

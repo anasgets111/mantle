@@ -135,13 +135,8 @@ pub fn scan(dirs: &[PathBuf], locale: Option<&str>) -> ScanResult {
                 no_display: flag(group, "NoDisplay"),
                 comment: localized(group, "Comment", &locales).map(str::to_string),
                 generic_name: localized(group, "GenericName", &locales).map(str::to_string),
-                // The specification's trailing `;` leaves an empty last field. `\;` is not
-                // unescaped: no shipped entry uses it, and a stray backslash costs one keyword.
-                keywords: localized(group, "Keywords", &locales)
-                    .map(|value| {
-                        value.split(';').map(str::trim).filter(|word| !word.is_empty()).map(String::from).collect()
-                    })
-                    .unwrap_or_default(),
+                keywords: localized(group, "Keywords", &locales).map(semicolon_list).unwrap_or_default(),
+                categories: group.get("Categories").map(String::as_str).map(semicolon_list).unwrap_or_default(),
                 actions,
             });
         }
@@ -150,6 +145,14 @@ pub fn scan(dirs: &[PathBuf], locale: Option<&str>) -> ScanResult {
     entries.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
     let by_app_id = build_app_id_map(&entries, &wm_classes);
     ScanResult { entries, by_app_id, launch, launch_actions }
+}
+
+/// Splits a desktop-entry `;`-delimited list, trimming whitespace and dropping empty segments.
+///
+/// The specification's trailing `;` leaves an empty last field. `\;` is not unescaped: no shipped
+/// entry uses it, and a stray backslash costs one item.
+fn semicolon_list(value: &str) -> Vec<String> {
+    value.split(';').map(str::trim).filter(|item| !item.is_empty()).map(String::from).collect()
 }
 
 /// Ways an `app_id` finds an entry, strongest first.
@@ -284,6 +287,7 @@ mod tests {
         }
         assert!(!result.by_app_id.contains_key("hidden"));
         assert_eq!(result.entries.len(), 2);
+        assert!(result.entries.iter().all(|entry| entry.categories.is_empty()));
         let shown: Vec<&str> =
             result.entries.iter().filter(|entry| !entry.no_display).map(|entry| entry.name.as_str()).collect();
         assert_eq!(shown, vec!["Shown"]);
@@ -320,6 +324,8 @@ Comment=Browse the Web
 Comment[ar]=تصفح الويب
 Keywords=Internet;Browser;
 Keywords[ar]=إنترنت;متصفح;
+Categories=Network; WebBrowser ;;X-Custom;
+Categories[ar]=شبكة;
 Exec=firefox %u
 Path=/tmp
 Terminal=true
@@ -352,6 +358,7 @@ Exec=firefox --orphan
         assert_eq!(entry.generic_name.as_deref(), Some("متصفح ويب"));
         assert_eq!(entry.comment.as_deref(), Some("تصفح الويب"));
         assert_eq!(entry.keywords, vec!["إنترنت".to_string(), "متصفح".to_string()]);
+        assert_eq!(entry.categories, vec!["Network", "WebBrowser", "X-Custom"]);
         assert_eq!(
             entry.actions,
             vec![

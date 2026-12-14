@@ -55,6 +55,8 @@ pub struct AppSummary {
     pub generic_name: Option<String>,
     /// Localized `Keywords=` split on `;`, for search; empty without the key.
     pub keywords: Vec<String>,
+    /// `Categories=` split on `;`, in declared order; empty without the key.
+    pub categories: Vec<String>,
     /// Additional actions declared in `Actions=`, in declared order; empty without the key or any
     /// launchable `[Desktop Action ...]` group.
     pub actions: Vec<AppAction>,

@@ -98,6 +98,7 @@
 ---@class AppSummary
 ---One `Type=Application` desktop entry; display data only, argv stays private (ADR-0061).
 ---@field actions AppAction[] Additional actions declared in `Actions=`, in declared order; empty without the key or any launchable `[Desktop Action ...]` group.
+---@field categories string[] `Categories=` split on `;`, in declared order; empty without the key.
 ---@field comment? string Localized `Comment=`, e.g. `"Web Browser"` (ADR-0112); `nil` without the key.
 ---@field generic_name? string Localized `GenericName=`, e.g. `"Text Editor"`; `nil` without the key.
 ---@field icon? string Localized `Icon=` as written, a theme name or absolute path, both accepted by `icon { name }`; `nil` without the key.
