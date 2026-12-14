@@ -201,6 +201,8 @@ impl RendererClient {
         // handing over evaluated computeds so they evaluate exactly once per dirty push, and
         // from a pass to its follow-up.
         let _memo = crate::lua::signal::EvaluationMemo::resume(self.loader.lua());
+        // Inside the memo, so a `delay` and its reader's pass share one run of each computed.
+        lua::signal::follow_unread(self.loader.lua());
         // After a failure the read tracker is reset, so any mark retries the whole scene.
         let scope = if self.holds_session_lock || self.re_resolve_failure.is_some() {
             if !self.dirty.take() {

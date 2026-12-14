@@ -388,8 +388,10 @@ pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
             let (source_ud, source) = signal_source("delay", source.0)?;
             let hold = parse_hold("delay", ms.0)?;
             let held = source.get_value(lua)?;
-            let ud = new_derived(lua, SignalKind::Delayed { hold, due: Rc::default(), cell: super::next_cell_id() }, None, vec![source_ud])?;
+            let cell = super::next_cell_id();
+            let ud = new_derived(lua, SignalKind::Delayed { hold, due: Rc::default(), cell }, None, vec![source_ud])?;
             ud.set_nth_user_value(HELD_SLOT, held)?;
+            super::registry(lua, super::DELAYS)?.raw_set(cell.0, &ud)?;
             Ok(SignalOf::new(ud))
         }
     )?;

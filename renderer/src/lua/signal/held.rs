@@ -1,13 +1,18 @@
 //! `delay` and `pulse`: signals driven by a clock rather than a write. Each keeps only its clock
 //! in Rust and the values it holds as user values on its userdata (see `SignalKind::Delayed`);
-//! a read arms a wake, which the poll loop turns into a write of the signal's own cell.
+//! a read arms a wake, which the poll loop turns into a write of the signal's own cell. A `delay`
+//! is also read once per turn after its source changes, so it counts a change nothing read.
 
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use mlua::{Lua, Value};
 
-use super::{CellId, CpuBudget, FIRST_SOURCE_SLOT, HELD_SLOT, PENDING_SLOT, equality::compare, note_read, source_at};
+use super::tracking::current_clock;
+use super::{
+    CellId, CpuBudget, DELAYS, FIRST_SOURCE_SLOT, HELD_SLOT, PENDING_SLOT, Signal, SignalKind, equality::compare,
+    note_read, registry, source_at, untracked, written_since,
+};
 
 /// The same table or an equal one: a source that builds its table anew each read has not changed.
 /// Tables [`compare`] gives up on count as a change until the hold is `due`, then as the same, so a
@@ -53,6 +58,44 @@ pub fn take_due_wake(lua: &Lua, now: Instant) -> Vec<CellId> {
     let (due, later): (Vec<_>, Vec<_>) = slot.0.drain(..).partition(|(at, _)| *at <= now);
     slot.0 = later;
     due.into_iter().map(|(_, cell)| cell).collect()
+}
+
+/// The write clock at the last [`follow_unread`].
+struct Followed(u64);
+
+/// Reads each `delay` whose source or wake was written since the last call, so one nothing reads
+/// still sees each change and counts its hold from it. Once per turn, after the `on_change`
+/// handlers. A raise is left to a reader's pass to report.
+// ponytail: a hold counts from the turn that saw the write, and a change reverted within one turn
+// is unseen; sampling in the writer would need a Lua handle every writer lacks.
+pub fn follow_unread(lua: &Lua) {
+    let since = lua.app_data_ref::<Followed>().map_or(0, |followed| followed.0);
+    // Nothing written since the last follow: skip the scan, so idle turns stay free.
+    if current_clock() == since {
+        return;
+    }
+    let Ok(delays) = registry(lua, DELAYS) else { return };
+    let written = delays
+        .pairs::<u64, mlua::AnyUserData>()
+        .filter_map(Result::ok)
+        .filter(|(own, ud)| watched(ud, CellId(*own)).is_ok_and(|cells| written_since(since, &cells)));
+    for (_, ud) in written.collect::<Vec<_>>() {
+        let _ = untracked(lua, || super::read(lua, &ud));
+    }
+    lua.set_app_data(Followed(current_clock()));
+}
+
+/// A `delay`'s own cell, which its wake writes, and its source's.
+fn watched(ud: &mlua::AnyUserData, own: CellId) -> mlua::Result<[CellId; 2]> {
+    let source = match source_at(ud, FIRST_SOURCE_SLOT)? {
+        Signal(SignalKind::Derived(source)) => match &source.borrow::<Signal>()?.0 {
+            SignalKind::Computed { out, .. } => out.cell,
+            SignalKind::Delayed { cell, .. } | SignalKind::Pulse { cell, .. } => *cell,
+            _ => own,
+        },
+        source => source.cell_id().unwrap_or(own),
+    };
+    Ok([own, source])
 }
 
 /// A `delay`'s read: the held value, adopting a pending one once it has held for `hold`.
@@ -209,10 +252,54 @@ mod tests {
         assert!(lua.load("return flash:get()").eval::<bool>().unwrap(), "the change opens a window");
         let deadline = next_wake_deadline(&lua).expect("a change arms a wake");
         lua.set_app_data(crate::lua::timer::SimClock(deadline));
-        assert_eq!(take_due_wake(&lua, deadline).len(), 2);
+        let woke = take_due_wake(&lua, deadline);
+        assert_eq!(woke.len(), 2);
+        // The wake's turn reads `held` in `follow_unread`, then in its reader's pass, under one memo.
+        woke.into_iter().for_each(|cell| _ = super::super::note_write(cell));
+        let memo = super::super::EvaluationMemo::enter(&lua);
+        follow_unread(&lua);
         assert_eq!(lua.load("return held:get().n").eval::<i64>().unwrap(), 3, "the new value is adopted");
+        drop(memo);
         assert!(!lua.load("return flash:get()").eval::<bool>().unwrap(), "the window closes");
         assert!(next_wake_deadline(&lua).is_none(), "and nothing is armed again");
+    }
+
+    #[test]
+    fn an_unread_delay_counts_each_change_from_the_turn_it_lands() {
+        let (lua, _dirty) = lua_with_state();
+        lua.load(
+            r#"src, other, runs = state("src", true), state("other", 0), 0
+            held = delay(src:map(function(v) runs = runs + 1 return v end), 700)
+            chained = delay(delay(src, 300), 300)"#,
+        )
+        .exec()
+        .unwrap();
+        let (t0, ms) = (Instant::now(), Duration::from_millis);
+        let held = || lua.load("return held:get()").eval::<bool>().unwrap();
+        let runs = || lua.globals().get::<i64>("runs").unwrap();
+        // One poll turn that writes `write`, with nothing reading the delay.
+        let turn = |at, write: &str| {
+            lua.load(write).exec().unwrap();
+            lua.set_app_data(crate::lua::timer::SimClock(at));
+            take_due_wake(&lua, at).into_iter().for_each(|cell| _ = super::super::note_write(cell));
+            follow_unread(&lua);
+        };
+        turn(t0, "src:set(false)");
+        let before = runs();
+        turn(t0 + ms(300), "other:set(1)");
+        assert_eq!(runs(), before, "an idle or unrelated turn reads no source");
+        turn(t0 + ms(600), "");
+        let chained = lua.load("return chained:get()").eval::<bool>().unwrap();
+        assert!(!chained, "a delay over a delay follows the inner one's wake");
+        turn(t0 + ms(700), "");
+        turn(t0 + ms(2000), "src:set(true)");
+        assert!(!held(), "false was adopted unread, and the new change holds");
+        turn(t0 + ms(2100), "src:set(false)");
+        turn(t0 + ms(2200), "src:set(true)");
+        turn(t0 + ms(2850), "");
+        assert!(!held(), "the change reverted at 2100 was dropped");
+        turn(t0 + ms(2900), "");
+        assert!(held(), "the hold counts from the write at 2200");
     }
 
     #[test]

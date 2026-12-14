@@ -38,7 +38,7 @@ pub(crate) use globals::{
     forget_unheld, geometry_cells, layout_changed_len, note_layout_changed, reset, reset_target,
     truncate_layout_changed,
 };
-pub use held::{next_wake_deadline, take_due_wake};
+pub use held::{follow_unread, next_wake_deadline, take_due_wake};
 pub(crate) use scroll::ScrollRequest;
 use scroll::finite;
 pub use state_handlers::{clear as clear_state_handlers, run as run_state_handlers};
@@ -128,7 +128,8 @@ enum SignalKind {
     /// `delay(signal, ms)` (ADR-0146): follows `source` once it has held a new value for `hold`.
     /// A read notes the pending value and its due time, arms a wake through `held::WakeDeadline`, and
     /// keeps answering the held value until a read after the due time adopts the new one; the
-    /// wake writes `cell`, so its readers make that read (ADR-0275). A source that returns to the
+    /// wake writes `cell`, so its readers make that read (ADR-0275), and [`held::follow_unread`]
+    /// makes it when nothing else does, and after each source write. A source that returns to the
     /// held value before then cancels the change, which makes this a trailing debounce as well
     /// as a close-hold.
     Delayed { hold: Duration, due: Rc<Cell<Option<Instant>>>, cell: CellId },
@@ -388,7 +389,7 @@ fn new_derived(
     let out = if let SignalKind::Computed { out, .. } = &kind { Some(out.cell) } else { None };
     let ud = lua.create_userdata(Signal(kind))?;
     if let Some(out) = out {
-        computeds(lua)?.raw_set(out.0, &ud)?;
+        registry(lua, COMPUTEDS)?.raw_set(out.0, &ud)?;
     }
     if let Some(func) = func {
         ud.set_nth_user_value(FUNCTION_SLOT, func)?;
@@ -399,17 +400,21 @@ fn new_derived(
     Ok(ud)
 }
 
-/// Every live computed by its output cell, weakly, for [`DirtyFlag::take_scope`] to run again.
-fn computeds(lua: &Lua) -> mlua::Result<mlua::Table> {
-    const KEY: &str = "mantle.signal.computeds";
-    if let Some(table) = lua.named_registry_value::<Option<mlua::Table>>(KEY)? {
+/// Every live computed by its output cell, for [`DirtyFlag::take_scope`] to run again.
+const COMPUTEDS: &str = "mantle.signal.computeds";
+/// Every live `delay` by its own cell, for [`held::follow_unread`].
+const DELAYS: &str = "mantle.signal.delays";
+
+/// The weak table named `key`, created on first use.
+fn registry(lua: &Lua, key: &str) -> mlua::Result<mlua::Table> {
+    if let Some(table) = lua.named_registry_value::<Option<mlua::Table>>(key)? {
         return Ok(table);
     }
     let table = lua.create_table()?;
     let weak = lua.create_table()?;
     weak.raw_set("__mode", "v")?;
     table.set_metatable(Some(weak))?;
-    lua.set_named_registry_value(KEY, &table)?;
+    lua.set_named_registry_value(key, &table)?;
     Ok(table)
 }
 

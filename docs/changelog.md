@@ -8,6 +8,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 ## Unreleased
 
 - Fixed: a `geometry(name)` signal reads zero again once its node is removed, instead of keeping the removed node's rect until a new node under that name is laid out. A hidden node still keeps its last rect.
+- Fixed: a `delay` that nothing reads, such as one read only from Lua or bound to a node that is unmounted, sees each change of its source when it happens. Its hold counts from the change, and a change that came and went while it was unread is no longer missed.
 - Added: `mantle.applications` exposes each entry's `Categories=` list on `entries[].categories`, split on `;` in declared order and empty without the key.
 - Fixed: shader `images` entries over 2048 px downscale to 2048 px on their longer side instead of their shorter side.
 - Changed: `text` inside a box whose `rotate` or `scale` animates no longer allocates a new texture each frame. An effects window of 36 animating cards uses 47.8% of a CPU core instead of 52.2%.

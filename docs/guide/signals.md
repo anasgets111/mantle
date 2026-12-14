@@ -402,7 +402,7 @@ Only `state` can be written from Lua. `:set` on any other kind raises an error t
 | :--- | :--- | :---: | :---: | :--- |
 | State | `state(name, initial)` | ✓ | | The config, `mantle set`, `mantle toggle` |
 | Capability | `mantle.<name>` | | | The capability's snapshot pushes |
-| Derived | `:map`, `computed`, `delay`, `pulse` | | | Nobody: recomputed on read |
+| Derived | `:map`, `computed`, `delay`, `pulse` | | | Nobody: recomputed on read; a `delay` also on each change of its source |
 | Stored | A `persistent_table` key ([scripting](scripting.md)) | | | The table's own `:set(key, value)` |
 | Geometry | `geometry(name)` | | | Layout |
 | Elision | `elided(name)` | | | Text fitting |

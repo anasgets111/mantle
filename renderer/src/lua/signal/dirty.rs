@@ -7,7 +7,7 @@ use std::rc::Rc;
 use mlua::{Lua, Value};
 
 use super::tracking::{EvaluationMemo, ReadTracker, current_clock, downstream, outputs_written_since};
-use super::{CellId, ScrollRequest, computeds, note_write, read};
+use super::{COMPUTEDS, CellId, ScrollRequest, note_write, read, registry};
 
 /// Rust handle for [`super::Signal::new_live`] storage, used for `StateSnapshot` pushes. Lua reads the
 /// latest value, with no memoization.
@@ -192,7 +192,7 @@ fn rerun_computeds(lua: &Lua, cells: &rustc_hash::FxHashSet<CellId>) {
     if outs.is_empty() {
         return;
     }
-    let Ok(table) = computeds(lua) else { return };
+    let Ok(table) = registry(lua, COMPUTEDS) else { return };
     let _memo = EvaluationMemo::enter(lua);
     for out in outs {
         if let Ok(Some(ud)) = table.raw_get::<Option<mlua::AnyUserData>>(out.0)
