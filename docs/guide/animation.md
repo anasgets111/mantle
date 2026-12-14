@@ -83,11 +83,11 @@ inside one. An entry's timing read from a signal applies to the run already unde
 | Situation | Result |
 | :--- | :--- |
 | Number, `"NN%"` size, `"#rrggbb[aa]"` colour, number edge table `{ top, right, bottom, left }`, corner table `{ top_left, top_right, bottom_right, bottom_left }`, `{ x, y }` table | Tweens against a new value of the same shape. A missing edge, corner or axis reads as `0` (`1` for `scale`, `0.5` for `origin`) |
-| A `path`'s `commands` | Tweens point by point against a list with the same ops and `hole` flags in the same order; any other list snaps. A spring retargeted mid-flight restarts from rest |
+| A `path`'s `commands`, or a box's `shape` | `commands` tweens point by point against a list with the same ops and `hole` flags in the same order; `shape` tweens matching commands or melts with the same number of parts; any other change snaps |
 | `"fill"`, booleans, strings that are not colours, per-edge colour tables, gradients, or a change of shape (`2` to `{ x = 2 }` or `{ top_left = 2 }`, `"50%"` to `"fill"`) | Snaps |
 | A `width` or `height` you did not set (sized to its content) with an eased entry | After each pass the engine measures the content and eases the box from its size on screen to the measured one, laying siblings and children out at every frame. Children are cut to the moving box only under `clip = "box"` or `"rounded"`, or in a scroll viewport or surface. A first layout, a spring and keyframe entries snap. A root axis the compositor sizes (`window`, `lock`, a `panel` anchored at both opposite edges) never eases |
 | New node, or a property the node did not set last pass | Starts at the entry's `from`, else snaps. `from` needs the node to set the property itself |
-| Target changes mid-flight | An eased tween returning to its prior endpoint shortens the run according to the progress already covered. Other eased targets and keyframe entries start over from the value on screen. A spring keeps its velocity ([spring](#spring)) |
+| Target changes mid-flight | An eased tween returning to its prior endpoint shortens the run according to the progress already covered; other eased targets start over from the value on screen. A changed keyframe entry starts from its first frame, or from the value on screen when that frame is `"current"`. A spring keeps its velocity ([spring](#spring)), except on `commands`, `shape`, `shadows`, `ring` and `background`, which restart from rest |
 | Property removed from `animate` | Its tween stops and the property snaps to the resolved value |
 | Hidden subtree (`visible = false`) | Tweens freeze and request no frames; they settle when it shows again. Showing the subtree cancels its moves |
 | `z`, `column_span`, `row_span`, `animate`, or a name the node kind does not accept | Refused: the pass fails with an error naming the entry. `move`, `exit` and `scroll` are special entries |
@@ -99,32 +99,41 @@ shape decides whether it moves. The ones that do:
 
 | Shape | Properties |
 | :--- | :--- |
-| Number | `width`, `height`, `min_*`, `max_*`, `padding`, `margin`, `opacity`, `scale`, `rotate`; on boxes `radius`, `border_width`; `spacing` on `row`, `column`, `list`; `font_size` on `text` and `textfield`; `size` on `icon`; `progress` on `shader`; `stroke_width` and `stroke_dash_offset` on `path`; `border_dash_offset` on boxes |
+| Number | `width`, `height`, `min_*`, `max_*`, `padding`, `margin`, `opacity`, `scale`, `rotate`; on boxes and `image` `radius`, `corner_smoothing`; on boxes `border_width`, `border_dash_offset`; `spacing` on `row`, `column`, `list` and `line_spacing` on `row`, `column`; `font_size`, `line_height`, `letter_spacing`, `font_weight` on `text` and `textfield`; `size` on `icon`; `source_blur` on `image`; `live` (as a number) on `capture`; `progress` on `shader`; `stroke_width`, `taper_start`, `taper_end`, `trim_start`, `trim_end`, `stroke_dash_offset` on `path`; `geometry_inset` on `window` |
 | `"NN%"` | `width`, `height` |
-| Colour | `background`, `border_color` (single colour), `foreground`; `fill` and `stroke` on `path` |
-| `{ top, right, bottom, left }` | `padding`, `margin`, `border_width` as tables |
-| `{ top_left, top_right, bottom_right, bottom_left }` | `radius` as a table |
-| `{ x, y }` | `translate`, `scale`, `origin` |
-| `{ blur, saturate, brightness, contrast, backdrop = { .. } }` | `effect`; a key only one side sets tweens from or to its off value, `0` for a blur and `1` for a colour filter |
+| Colour | `background`, `border_color` (single colour), `foreground`, `placeholder_color` on `textfield`; `fill` and `stroke` (single colour) on `path` |
+| Background layer list | `background` as a layer list; colour layers mix layer by layer and a missing side fades, gradients and `blend` snap ([background layers](paint.md#background-layers)) |
+| `{ top, right, bottom, left }` | `padding`, `margin`, `border_width` as tables; `geometry_inset` as a table on `window` |
+| `{ top_left, top_right, bottom_right, bottom_left }` | `radius` as a table on boxes and `image` |
+| `{ x, y }` | `translate`, `scale`, `origin`; `shift` on `path`; `offset` on `popup` |
+| `{ blur, saturate, brightness, contrast, backdrop = { .. }, shader = { progress = .. } }` | `effect`; a key only one side sets tweens from or to its off value (`0` for a blur or `shader.progress`, `1` for a colour filter); `backdrop.mask` and the rest of `shader` snap |
 | Shadow list | `shadows`, layer by layer ([layered shadows](paint.md#layered-shadows)) |
+| Ring | `ring` on boxes (`{ width, color, offset }`, [ring](paint.md#ring)) |
 | Path commands | `commands` on `path` ([morphing](../nodes/path.md)) |
+| Shape | `shape` on boxes; tweens between shapes with the same commands or the same number of melt parts, else snaps ([shape](paint.md#shape)) |
 
 An `image` crossfading between sources uses its own `transition` property, not `animate`
 ([image](../nodes/image.md)).
 
 ### Range clamp
 
-Every frame's value is clamped to the property's [range](runtime.md#limits-and-budgets), which
-catches overshoot from `Back`, `Elastic`, a Bezier with `y` outside `[0, 1]`, or a spring. Only
-`margin`, `spacing`, `line_spacing`, `translate`, `rotate`, `progress` and a `shadows` layer's `offset` and
-`spread` may go negative. `padding` and icon `size` have no range as plain values but tween within `[0, 8192]`.
-Path coordinates stay within `[-8192, 8192]` and arc radii at 0 or more.
+Each intermediate frame is clamped to the property's [range](runtime.md#limits-and-budgets), which
+catches overshoot from `Back`, `Elastic`, a Bezier with `y` outside `[0, 1]`, or a spring; the
+final frame lands on the resolved target as given. Only `margin`, `spacing`, `line_spacing`,
+`letter_spacing`, `translate`, `rotate`, `progress` (on `shader` and `effect.shader`),
+`border_dash_offset`, `stroke_dash_offset`, `shift`, a `ring`'s `offset`, and a `shadows` layer's
+`offset` and `spread` interpolate into negative values. `padding` is validated and clamped to
+`[0, 8192]`. Icon `size` and `popup` `offset` have no validation range as plain values (and
+`capture` `live` validates `[0.001, 1000]`), yet intermediate frames clamp to `[0, 8192]`, so a
+negative `popup` `offset` holds at `0` in flight and jumps to its target when done. Path and
+`shape` coordinates stay within `[-8192, 8192]`, arc, `corner` and melt radii at `0` or more, and
+`corner_smoothing` in `[0, 1]`.
 
 ### Layout cost
 
 | Tween on | Each frame |
 | :--- | :--- |
-| `opacity`, colours, `radius`, `translate`, `scale`, `rotate`, `origin`, `progress`, `commands`, `shape`, `fill`, `stroke`, `stroke_width`, `taper_start`, `taper_end`, `trim_start`, `trim_end`, `stroke_dash_offset`, `border_dash_offset`, `shift`, `corner_smoothing`, `shadows`, `ring`, `effect` | Repaints; no layout pass |
+| `opacity`, `background`, `border_color`, `foreground`, `radius`, `translate`, `scale`, `rotate`, `origin`, `progress`, `commands`, `shape`, `fill`, `stroke`, `stroke_width`, `taper_start`, `taper_end`, `trim_start`, `trim_end`, `stroke_dash_offset`, `border_dash_offset`, `shift`, `corner_smoothing`, `shadows`, `ring`, `effect` | Repaints; no layout pass |
 | Anything else: `width`, `height`, `margin`, `padding`, `spacing`, `font_size`, … | Lays the surface out again, or only the nearest box around it with a pixel `width` and `height` |
 
 Slide with `translate` and grow on hover with `scale` when surrounding nodes should stay put.
