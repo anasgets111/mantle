@@ -102,9 +102,10 @@ armed click; `on_drag` gets no `"end"` and `on_click` does not fire.
 **Drag.** A left press on an `on_drag` node calls `"start"` at once, so clicking a slider track
 also seeks. Every pointer motion on that surface then calls `"move"`, wherever the pointer is.
 `"end"` comes on the left release, when the pointer leaves the surface, or when the surface closes.
-`rect` stays the box from the press for the whole drag, but `pointer` is measured against the
-node's current box, so a node that moves mid-drag shifts it. On release, `"end"` fires first and the
-click (if the node also has `on_click`) after it; a leave ends the drag and cancels the click.
+`rect` is the node's current box and `pointer` is measured against it, so a node that moves mid-drag
+shifts both. A node hidden or removed mid-drag keeps reporting against the last box it had. On
+release, `"end"` fires first and the click (if the node also has `on_click`) after it; a leave ends
+the drag and cancels the click.
 
 `velocity` is how fast the pointer moved over the last 100 ms, in surface logical px per second,
 timed by the compositor's event clock rather than when the shell got round to the event. It is

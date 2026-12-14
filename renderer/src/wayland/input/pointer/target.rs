@@ -32,16 +32,23 @@ fn local_pointer(
         .unwrap_or(layout::hit::LogicalPoint { x: point.x - rect.x, y: point.y - rect.y })
 }
 
-/// A held drag's current rect and [`local_pointer`], through the node's current path, so a node
-/// that moves under its own drag reports one frame. A node gone from `root` keeps the press rect.
+/// A held drag's rect and [`local_pointer`], through the node's current path, so a node that moves
+/// under its own drag reports one frame. Each lookup that finds the node stores its rect and
+/// transform on `drag`; a node hidden or gone from `root` keeps answering against the last pair.
 pub(super) fn drag_local(
     root: Option<&layout::ResolvedNode>,
-    drag: &PressTarget,
+    drag: &mut PressTarget,
     point: layout::hit::LogicalPoint,
 ) -> (LogicalRect, layout::hit::LogicalPoint) {
-    let path = root.and_then(|root| layout::hit::path_to_node(root, drag.id)).unwrap_or_default();
-    let rect = layout::hit::absolute_rect(&path).unwrap_or(drag.rect);
-    (rect, local_pointer(&path, rect, point))
+    if let Some(path) = root.and_then(|root| layout::hit::path_to_node(root, drag.id))
+        && let Some(rect) = layout::hit::absolute_rect(&path)
+    {
+        // `path_transform` depends on the rect through each `paint_matrix`: refresh both or neither.
+        (drag.rect, drag.matrix) = (rect, layout::hit::path_transform(&path));
+    }
+    let rect = drag.rect;
+    let raw = layout::hit::LogicalPoint { x: point.x - rect.x, y: point.y - rect.y };
+    (rect, layout::hit::local_in(rect, drag.matrix, point).unwrap_or(raw))
 }
 
 /// Innermost node with callable `handler` (`on_press`, `on_double_click` or `on_drag`); unhandled nodes are
@@ -56,7 +63,8 @@ pub(super) fn press_target(
         let node = path[depth];
         let handler = handler(node)?;
         let rect = layout::hit::absolute_rect(&path[..=depth])?;
-        Some(PressTarget { rect, handler, at: local_pointer(&path[..=depth], rect, point), id: node.id })
+        let (at, matrix) = (local_pointer(&path[..=depth], rect, point), layout::hit::path_transform(&path[..=depth]));
+        Some(PressTarget { rect, handler, at, id: node.id, matrix })
     })
 }
 
@@ -102,13 +110,14 @@ pub(super) fn wheel_target(path: &[&layout::ResolvedNode]) -> Option<(usize, Log
 
 /// The `on_press`, `on_double_click` or `on_drag` node under the pointer, with its rect and the
 /// node-local pointer. For a drag, `id` is re-found each event so the pointer is mapped through
-/// the node's current transform.
+/// the node's current transform; `rect` and `matrix` hold the last box and path transform found.
 #[derive(Clone)]
 pub(super) struct PressTarget {
     pub(super) rect: LogicalRect,
     pub(super) handler: Function,
     pub(super) at: layout::hit::LogicalPoint,
     pub(super) id: layout::scene::NodeId,
+    pub(super) matrix: layout::node::Affine,
 }
 
 /// Press/release target: handler, click-identity rect (see [`ArmedClick`]), and link `href`.
@@ -338,6 +347,7 @@ mod tests {
             handler: lua.create_function(|_, ()| Ok(())).unwrap(),
             at: pt(0.0, 0.0),
             id,
+            matrix: layout::node::IDENTITY_AFFINE,
         };
         let point = pt(25.0, 8.0);
         type Case = (&'static str, fn(&mut layout::ResolvedNode), layout::hit::LogicalPoint);
@@ -349,13 +359,48 @@ mod tests {
         let now = LogicalRect { x: 10.0, y: 4.0, width: 40.0, height: 24.0 };
         for (name, mutate, want) in cases {
             let (root, id) = build(mutate);
-            assert_eq!(drag_local(Some(&root), &drag(id), point), (now, want), "{name}");
+            assert_eq!(drag_local(Some(&root), &mut drag(id), point), (now, want), "{name}");
         }
         let (root, _) = build(|_| {});
-        let gone = drag(layout::scene::NodeId::test(u64::MAX));
+        let mut gone = drag(layout::scene::NodeId::test(u64::MAX));
         let pressed = (drag(gone.id).rect, pt(23.0, 4.0));
-        assert_eq!(drag_local(Some(&root), &gone, point), pressed, "removed mid-drag");
-        assert_eq!(drag_local(None, &gone, point), pressed, "surface gone");
+        assert_eq!(drag_local(Some(&root), &mut gone, point), pressed, "removed mid-drag");
+        assert_eq!(drag_local(None, &mut gone, point), pressed, "surface gone");
+    }
+
+    /// Issue #218: a dragged node hidden or removed mid-drag keeps reporting against the last box
+    /// and transforms it was found with, never the raw surface point.
+    #[test]
+    fn a_dragged_node_hidden_mid_drag_keeps_its_last_box_and_transform() {
+        let lua = Lua::new();
+        let mut node = hit_node(&lua, "rect", (10.0, 4.0, 40.0, 24.0), false);
+        std::rc::Rc::make_mut(&mut node.properties).insert("on_drag", handler(&lua));
+        node.transform.translate = (100.0, 0.0);
+        let mut root = hit_node(&lua, "panel", (0.0, 0.0, 3000.0, 400.0), false);
+        root.children.push(node);
+        let with = |edit: &dyn Fn(&mut layout::ResolvedNode)| {
+            let mut root = root.clone();
+            edit(&mut root.children[0]);
+            root
+        };
+        let hide = |n: &mut layout::ResolvedNode| n.visible = false;
+        let at = pt(125.0, 8.0);
+        let mut drag = press_target(&layout::hit::hit_path(&root, at), at, 0, on_drag).expect("the node's on_drag");
+        let pressed = (LogicalRect { x: 10.0, y: 4.0, width: 40.0, height: 24.0 }, pt(15.0, 4.0));
+        assert_eq!(drag_local(Some(&with(&hide)), &mut drag, at), pressed, "hidden before any move");
+
+        let shift = |n: &mut layout::ResolvedNode| {
+            (n.rect.x, n.transform.translate) = (30.0, (200.0, 0.0));
+        };
+        let at = pt(245.0, 8.0);
+        let last = (LogicalRect { x: 30.0, y: 4.0, width: 40.0, height: 24.0 }, pt(15.0, 4.0));
+        assert_eq!(drag_local(Some(&with(&shift)), &mut drag, at), last, "found: refreshed");
+        let shifted_and_hidden = with(&|n| {
+            shift(n);
+            hide(n);
+        });
+        assert_eq!(drag_local(Some(&shifted_and_hidden), &mut drag, at), last, "hidden: the last box");
+        assert_eq!(drag_local(None, &mut drag, at), last, "surface gone: the last box");
     }
 
     #[test]

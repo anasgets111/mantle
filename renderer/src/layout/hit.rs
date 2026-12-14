@@ -246,8 +246,13 @@ pub(crate) fn path_transform(path: &[&ResolvedNode]) -> Affine {
 /// `point` in the untransformed space of `path`'s last node, relative to its top-left corner, or
 /// `None` when the path is empty or a degenerate matrix paints nothing.
 pub fn node_local(path: &[&ResolvedNode], point: LogicalPoint) -> Option<LogicalPoint> {
-    let rect = absolute_rect(path)?;
-    let (x, y) = apply_affine(invert_affine(path_transform(path))?, point.x, point.y);
+    local_in(absolute_rect(path)?, path_transform(path), point)
+}
+
+/// `point` mapped back through `matrix` (a [`path_transform`]) and made relative to `rect`, the
+/// box it was taken with, or `None` when the matrix is degenerate.
+pub(crate) fn local_in(rect: LogicalRect, matrix: Affine, point: LogicalPoint) -> Option<LogicalPoint> {
+    let (x, y) = apply_affine(invert_affine(matrix)?, point.x, point.y);
     Some(LogicalPoint { x: x - rect.x, y: y - rect.y })
 }
 

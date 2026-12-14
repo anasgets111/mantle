@@ -356,7 +356,7 @@ impl App {
         };
         let velocity = drag.motion.velocity(time.map(|time| (time, position)));
         let point = layout::hit::LogicalPoint::from_position(position);
-        let (rect, local) = drag_local(self.client.scene().surface(instance_id), &drag.target, point);
+        let (rect, local) = drag_local(self.client.scene().surface(instance_id), &mut drag.target, point);
         let handler = drag.target.handler.clone();
         if phase == DragPhase::End {
             self.drag = None;
@@ -762,5 +762,29 @@ mod tests {
             click(&mut app, 50.0, 50.0);
             assert_eq!(counts(&app), (want_outside, want_inside), "{over}");
         }
+    }
+
+    /// #218: hiding the dragged node mid-drag keeps `pointer` in its own box, against the last box
+    /// it had, rather than surface coordinates.
+    #[test]
+    fn a_dragged_node_hidden_mid_drag_reports_against_its_last_box() {
+        let (mut app, _dir) = App::test_app(
+            r#"
+            log, hide = {}, state("hide", false)
+            return panel { id = "rig", layer = "overlay", output = "active", width = 600, height = 300,
+                child = rect { width = "fill", height = "fill", children = {
+                    rect { width = 60, height = 60, translate = { x = 100, y = 100 },
+                        visible = hide:map(function(h) return not h end),
+                        on_drag = function(_, p, phase) log[#log + 1] = string.format("%s %g,%g", phase, p.x, p.y) end },
+                } } }
+            "#,
+        );
+        let step = |app: &mut App, steps| app.inject_input(&shared::Inject { surface: "rig".into(), steps }).unwrap();
+        use shared::{InputButton::Left, InputStep::*};
+        step(&mut app, vec![Move { x: 130.0, y: 130.0 }, Press(Left), Move { x: 200.0, y: 140.0 }]);
+        app.client.lua().load("hide:set(true)").exec().unwrap();
+        assert!(app.client.re_resolve_if_dirty());
+        step(&mut app, vec![Move { x: 450.0, y: 160.0 }, Release(Left)]);
+        assert_eq!(app.lua_log(), ["start 30,30", "move 100,40", "move 350,60", "end 350,60"]);
     }
 }
