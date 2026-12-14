@@ -68,7 +68,7 @@ pub(super) struct PlainEdit {
     pub(super) submitted: bool,
     /// Escape with `on_cancel` drops focus and fires it.
     pub(super) cancelled: bool,
-    /// An arrow the caret cannot take: the key is not the field's and goes up to `on_key`.
+    /// An arrow or Home/End the caret cannot take: the key is not the field's and goes up to `on_key`.
     pub(super) passed: bool,
     /// Caret or selection moved with the text unchanged: repaint, tell the config nothing.
     pub(super) moved: bool,
@@ -290,8 +290,9 @@ pub(super) fn edit_plain_buffer(
             let next = (if shift { anchor } else { moved_to }, moved_to);
             let moved = next != *selection;
             *selection = next;
-            // An arrow the caret cannot take goes to the config, so a grid under the field can use it.
-            let passed = !moved && !shift && matches!(motion, Motion::Left | Motion::Right);
+            // An arrow or Home/End the caret cannot take goes to the config, so a list or grid under it can use it.
+            let passed =
+                !moved && !shift && matches!(motion, Motion::Left | Motion::Right | Motion::Start | Motion::End);
             PlainEdit { moved, passed, ..PlainEdit::NONE }
         }
         KeyAction::SelectAll => {
@@ -304,8 +305,8 @@ pub(super) fn edit_plain_buffer(
     }
 }
 
-/// Whether the field used `action`, else the key is the config's: an arrow the caret cannot take,
-/// an Escape with nothing to clear or cancel, and the keys no edit binds.
+/// Whether the field used `action`, else the key is the config's: an arrow or Home/End the caret
+/// cannot take, an Escape with nothing to clear or cancel, and the keys no edit binds.
 pub(super) fn field_took(action: KeyAction<'_>, edit: &PlainEdit) -> bool {
     match action {
         KeyAction::Ignore => false,
@@ -538,7 +539,11 @@ mod tests {
         assert_eq!(selection, (1, 1), "and back in one press");
         move_to(&mut selection, Motion::End, false);
         assert_eq!(selection, (5, 5));
-        assert_eq!(move_to(&mut selection, Motion::End, false), PlainEdit::NONE, "already there");
+        assert_eq!(
+            move_to(&mut selection, Motion::End, false),
+            PlainEdit { passed: true, ..PlainEdit::NONE },
+            "already there"
+        );
         // Shift leaves the anchor behind, which is what makes a selection.
         move_to(&mut selection, Motion::Left, true);
         assert_eq!(selection, (5, 4));
@@ -608,11 +613,12 @@ mod tests {
 
     #[test]
     fn a_field_passes_up_the_keys_it_does_not_use_and_takes_the_ones_it_edits_with() {
-        let took = |buffer: &str, action: KeyAction<'_>, shift: bool| {
-            let (mut text, mut selection) = (buffer.to_string(), (0, 0));
+        let took_at = |buffer: &str, mut selection: (usize, usize), action: KeyAction<'_>, shift: bool| {
+            let mut text = buffer.to_string();
             let edit = edit_plain_buffer(&mut text, &mut selection, action, shift, Escape::Clear, false);
             field_took(action, &edit)
         };
+        let took = |buffer: &str, action: KeyAction<'_>, shift: bool| took_at(buffer, (0, 0), action, shift);
         assert!(took("ab", KeyAction::Append("x"), false));
         assert!(took("ab", KeyAction::Erase(Motion::Left), false), "an edit that does nothing is still the field's");
         assert!(took("ab", KeyAction::Submit, false));
@@ -622,6 +628,16 @@ mod tests {
         assert!(!took("ab", KeyAction::Ignore, false), "F-keys and Ctrl chords");
         assert!(took("ab", KeyAction::Clear, false), "Escape clears text");
         assert!(!took("", KeyAction::Clear, false), "Escape in an empty field goes up");
+        assert!(!took_at("ab", (0, 0), KeyAction::Move(Motion::Start), false), "Home at start goes up");
+        assert!(took_at("ab", (0, 0), KeyAction::Move(Motion::Start), true), "Shift+Home stays");
+        assert!(took_at("ab", (2, 2), KeyAction::Move(Motion::Start), false), "Home moves to start");
+        assert!(!took_at("ab", (2, 2), KeyAction::Move(Motion::End), false), "End at end goes up");
+        assert!(took_at("ab", (2, 2), KeyAction::Move(Motion::End), true), "Shift+End stays");
+        assert!(took_at("ab", (0, 0), KeyAction::Move(Motion::End), false), "End moves to end");
+        assert!(!took("", KeyAction::Move(Motion::Start), false) && !took("", KeyAction::Move(Motion::End), false));
+        assert!(took_at("ab", (2, 0), KeyAction::Move(Motion::Start), false), "Home collapses selection");
+        assert!(took_at("ab", (0, 2), KeyAction::Move(Motion::End), false), "End collapses selection");
+        assert!(took_at("ab", (0, 0), KeyAction::Move(Motion::To(0)), false), "row Home/End stays in multiline");
     }
 
     #[test]

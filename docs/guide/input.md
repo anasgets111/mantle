@@ -513,7 +513,7 @@ a press.
 | `on_change(text)` | Every edit that changes the text, with the whole draft. Caret moves call nothing |
 | `on_submit(text)` | Enter, with the whole draft (possibly `""`). The draft then clears and `on_change("")` follows; the field keeps focus. A held Enter does not repeat |
 | `on_cancel(cleared)` | Escape. The draft clears, the field drops focus, `on_change("")` fires if there was text, then `on_cancel` gets whether text was removed. Without `on_cancel`, Escape clears and the field keeps focus |
-| `on_key(key)` | The keys the field does not edit with, from its own `on_key` up ([key handlers](#key-handlers)): Up, Down, paging, Left and Right when the caret cannot move that way and Shift is up, and Tab when the field is the only control. The draft is untouched |
+| `on_key(key)` | The keys the field does not edit with, from its own `on_key` up ([key handlers](#key-handlers)): Up, Down, paging, Left, Right, Home and End when the caret cannot move that way, nothing is selected and Shift is up, and Tab when the field is the only control. The draft is untouched |
 | `escape` | What Escape does: `"clear"` (the default) as under `on_cancel`; `"blur"` keeps the draft and drops focus, then calls `on_cancel(false)`; `"pass"` keeps the draft and focus and does not take the key, which goes up through `on_key` and then to the surface's `on_escape`. A `secure_submit` field ignores it |
 | `autofocus` | `true`: take the keys, with the draft reset to `initial_text` (`""` when unset) and a call to `on_change` with it, when the surface gains keyboard focus or the field appears under it, or when its panel's `keyboard_interactivity` turns on from `"none"` and no control holds focus. The first visible such field or [focusable control](#keyboard-controls-and-accessibility) in document order wins. A field never takes over from one already typing, nor re-takes one the user just clicked away from or left with Escape under `on_cancel`; that one waits until the surface next gains keyboard focus, its panel's `keyboard_interactivity` turns on, or it hides and shows again. A control arms only while no control holds focus, once per appearance or keyboard enter |
 | `focus_target` | A `focus_target(name)` handle. `:request()` from an `on_click`, `on_key`, or an edit typed or committed into the field (`on_change`, `on_submit`, `on_cancel`) focuses the first visible plain field with that name on the same keyboard-focused surface or a popup under it, after the callback's state changes appear. It keeps that field's draft and caret and does not call `on_change`. A key callback's request shows the focus outline |
@@ -532,14 +532,14 @@ a press.
 | Escape | Clears; with `on_cancel`, also drops focus | Clears, stays armed, `on_cancel` |
 | Backspace, Delete | One character, or the selection | Backspace only |
 | Ctrl+Backspace, Ctrl+Delete | One word | Nothing |
-| Left, Right, Home, End | Move the caret; Ctrl+Left/Right by word; Shift selects. Left/Right with nowhere to go (and no Shift) pass up to `on_key` | Nothing |
+| Left, Right, Home, End | Move the caret; Ctrl+Left/Right by word; Shift selects. Left, Right, Home and End with nowhere to go (nothing selected, no Shift) pass up to `on_key` | Nothing |
 | Ctrl+A | Selects all | Nothing |
 | Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y | Undo or redo the last plain edits; `on_change` | Nothing |
 | Ctrl+C | Copies selected text | Nothing |
 | Ctrl+X | Copies selected text and deletes it as one undo step; `on_change`. Nothing without a selection | Nothing |
 | Ctrl+V | Replaces selection with clipboard text; `on_change` | Appends clipboard text to the native buffer |
 | Up, Down, Page Up, Page Down | Pass up to `on_key` | Nothing |
-| Multiline: Return, Up, Down, Home, End | Return inserts a newline and `submit_key` submits; Up and Down move by visual row (from the first or last row they pass up to `on_key`); Home and End go to the row's ends, Ctrl+Home and Ctrl+End to the text's | Never multiline |
+| Multiline: Return, Up, Down, Home, End | Return inserts a newline and `submit_key` submits; Up and Down move by visual row (from the first or last row they pass up to `on_key`); Home and End go to the row's ends and stay in the field, while Ctrl+Home and Ctrl+End go to the text's ends (passing up to `on_key` when already there with nothing selected and Shift up) | Never multiline |
 | Tab, Shift+Tab | Moves between controls; when the field is the only control, passes up to `on_key` (`"ISO_Left_Tab"` for Shift+Tab) | Moves between controls |
 | Any other Ctrl chord | Left to the compositor | Same |
 

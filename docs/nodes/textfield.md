@@ -119,9 +119,9 @@ follows the node, so give the field a stable `id` when siblings before it come a
 submits; `submit_key = "return"` swaps them, with Shift+Return inserting the newline. The field
 grows from `min_lines` to `max_lines` rows; past that, or at a fixed `height`, its rows scroll to
 keep the caret in view, and the wheel scrolls them. Up and Down move by visual row, Home and End
-to its ends, Ctrl+Home and Ctrl+End to the text's. Up on the first row and Down on the last reach
-`on_key`. Paste, input-method commits and `set_text` keep newlines; a `secure_submit` field cannot
-be multiline.
+to its ends (staying in the field), and Ctrl+Home and Ctrl+End to the text's. Up on the first row,
+Down on the last, and unshifted Ctrl+Home and Ctrl+End at the text's ends with nothing selected reach `on_key`. Paste,
+input-method commits and `set_text` keep newlines; a `secure_submit` field cannot be multiline.
 
 <!-- shot-alt: An empty three-row message box whose placeholder wraps onto a second row. -->
 ```lua,shot
