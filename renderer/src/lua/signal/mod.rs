@@ -35,7 +35,8 @@ pub use globals::{
     promote_states, register, take_layout_changed, write_drop_hover, write_selection, write_state,
 };
 pub(crate) use globals::{
-    forget_unheld, layout_changed_len, note_layout_changed, reset, reset_target, truncate_layout_changed,
+    forget_unheld, geometry_cells, layout_changed_len, note_layout_changed, reset, reset_target,
+    truncate_layout_changed,
 };
 pub use held::{next_wake_deadline, take_due_wake};
 pub(crate) use scroll::ScrollRequest;

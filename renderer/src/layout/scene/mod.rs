@@ -298,6 +298,7 @@ impl Scene {
             crate::lua::signal::finish_computed_undo(lua, &[], false);
             crate::lua::signal::forget_unheld(lua, || self.field_targets());
             self.publish_marks(lua);
+            self.zero_unbound_geometry(lua);
             self.publish_image_status(lua);
             self.forget_gone_fields();
         }
@@ -549,6 +550,7 @@ impl Scene {
         self.surfaces.remove(instance_id);
         self.solver_trees.remove(instance_id);
         self.publish_marks(lua);
+        self.zero_unbound_geometry(lua);
         self.publish_image_status(lua);
     }
 

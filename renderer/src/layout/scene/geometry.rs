@@ -1,11 +1,14 @@
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use mlua::{Lua, Value};
+use shared::debug;
 
-use super::ResolvedNode;
+use super::{ResolvedNode, Scene};
 use crate::layout::node;
 use crate::lua::signal::CellId;
+use crate::text::snap::LogicalRect;
 
 /// Prior state of one `geometry(name)` cell modified during a speculative pass, for rollback.
 pub(super) struct GeometryWrite {
@@ -50,30 +53,78 @@ pub(super) fn publish_geometry(
     }
     let rect = node.at(origin_x, origin_y);
     if let Some((id, cell)) = node::signal_at(&node.properties, "geometry").and_then(|signal| signal.geometry_cell()) {
-        const KEYS: [&str; 4] = ["x", "y", "width", "height"];
-        let fresh = [rect.x, rect.y, rect.width, rect.height];
-        let same = match &*cell.borrow() {
-            Value::Table(old) => KEYS.into_iter().zip(fresh).all(|(key, v)| old.get::<f32>(key).ok() == Some(v)),
-            _ => false,
-        };
-        if !same {
-            let table = Value::Table(crate::lua::marshal::rect_table(lua, rect)?);
-            let prev_value = cell.replace(table);
-            if let Some(log) = undo.as_deref_mut() {
-                let prev_stamp = crate::lua::signal::note_write(id);
-                log.push(GeometryWrite { id, cell, prev_value, prev_stamp });
-            } else {
-                crate::lua::signal::note_write(id);
-            }
-            if !quiet {
-                crate::lua::signal::note_layout_changed(lua, id);
-            }
-        }
+        write_rect(lua, id, cell, rect, quiet, undo.as_deref_mut())?;
     }
     for child in &node.children {
         publish_geometry(child, rect.x, rect.y, lua, quiet, undo.as_deref_mut())?;
     }
     Ok(())
+}
+
+/// Writes `rect` into one `geometry` cell if it differs, noting the write as `publish_geometry` says.
+fn write_rect(
+    lua: &Lua,
+    id: CellId,
+    cell: Rc<RefCell<Value>>,
+    rect: LogicalRect,
+    quiet: bool,
+    undo: Option<&mut Vec<GeometryWrite>>,
+) -> mlua::Result<()> {
+    const KEYS: [&str; 4] = ["x", "y", "width", "height"];
+    let fresh = [rect.x, rect.y, rect.width, rect.height];
+    let same = match &*cell.borrow() {
+        Value::Table(old) => KEYS.into_iter().zip(fresh).all(|(key, v)| old.get::<f32>(key).ok() == Some(v)),
+        _ => false,
+    };
+    if same {
+        return Ok(());
+    }
+    let prev_value = cell.replace(Value::Table(crate::lua::marshal::rect_table(lua, rect)?));
+    let prev_stamp = crate::lua::signal::note_write(id);
+    if let Some(log) = undo {
+        log.push(GeometryWrite { id, cell, prev_value, prev_stamp });
+    }
+    if !quiet {
+        crate::lua::signal::note_layout_changed(lua, id);
+    }
+    Ok(())
+}
+
+impl Scene {
+    /// Writes zero, the value before the first layout, to each `geometry` name no retained node
+    /// binds any more, owing its readers a pass. A hidden node still binds its cell and keeps its
+    /// last rect; a removed one is gone even while its `exit` plays. Runs on committed trees only,
+    /// so nothing here rolls back.
+    pub(super) fn zero_unbound_geometry(&self, lua: &Lua) {
+        let cells = crate::lua::signal::geometry_cells(lua);
+        if cells.is_empty() {
+            return;
+        }
+        let mut bound = HashSet::new();
+        for tree in self.surfaces.values() {
+            collect_bound(tree, &mut bound);
+        }
+        for (id, cell) in cells {
+            if !bound.contains(&id)
+                && let Err(err) = write_rect(lua, id, cell, LogicalRect::default(), false, None)
+            {
+                debug!("zeroing a removed node's geometry failed: {err}");
+            }
+        }
+    }
+}
+
+/// Every `geometry` cell `node` and its subtree bind. A hidden node binds; a leaving one is gone.
+fn collect_bound(node: &ResolvedNode, bound: &mut HashSet<CellId>) {
+    if node.leaving {
+        return;
+    }
+    if let Some((id, _)) = node::signal_at(&node.properties, "geometry").and_then(|signal| signal.geometry_cell()) {
+        bound.insert(id);
+    }
+    for child in &node.children {
+        collect_bound(child, bound);
+    }
 }
 
 #[cfg(test)]
@@ -101,5 +152,39 @@ mod tests {
         assert!(crate::lua::signal::take_layout_changed(&lua).is_empty(), "an unchanged rect notes nothing");
         let err = lua.load("g:set(1)").exec().unwrap_err().to_string();
         assert!(err.contains("a geometry"), "{err}");
+    }
+
+    /// A hidden node keeps its last rect; a removed one reads zero again and owes its readers a pass.
+    #[test]
+    fn a_removed_nodes_geometry_returns_to_zero_and_a_hidden_one_keeps_its_rect() {
+        let mut scene = Scene::new();
+        let shaping = ShapingHandle::spawn();
+        let (lua, surface) = surface_from(
+            r#"g = geometry("card")
+            shown, mounted = state("shown", true), state("mounted", true)
+            local card = rect { width = 30, height = 20, visible = shown, geometry = g,
+                animate = { exit = { duration = 100, opacity = 0 } } }
+            return panel { id = "bar", child = column { padding = { left = 10 },
+                children = mounted:map(function(m) return m and { card } or {} end) } }"#,
+        );
+        let pass = |scene: &mut Scene| {
+            apply_at(scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
+            let rect: (f32, f32, f32, f32) =
+                lua.load("local r = g:get() return r.x, r.y, r.width, r.height").eval().unwrap();
+            (rect, !crate::lua::signal::take_layout_changed(&lua).is_empty())
+        };
+        assert_eq!(pass(&mut scene), ((10.0, 0.0, 30.0, 20.0), true));
+        lua.load("shown:set(false)").exec().unwrap();
+        assert_eq!(pass(&mut scene), ((10.0, 0.0, 30.0, 20.0), false), "hidden keeps its last rect");
+        lua.load("shown:set(true)").exec().unwrap();
+        pass(&mut scene);
+        lua.load("mounted:set(false)").exec().unwrap();
+        assert_eq!(pass(&mut scene), ((0.0, 0.0, 0.0, 0.0), true), "removed reads zero mid-exit, owing a pass");
+        assert!(!pass(&mut scene).1, "zero is written once");
+        lua.load("mounted:set(true)").exec().unwrap();
+        assert_eq!(pass(&mut scene).0, (10.0, 0.0, 30.0, 20.0));
+        scene.forget("bar@TEST", &lua);
+        let width: f32 = lua.load("return g:get().width").eval().unwrap();
+        assert_eq!(width, 0.0, "a forgotten surface's node is removed too");
     }
 }

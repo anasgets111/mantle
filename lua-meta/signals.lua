@@ -143,8 +143,8 @@ function hover_rect(name) end
 
 ---The absolute rect of the node whose `geometry` is bound to this signal, in its surface's logical
 ---coordinates (the space of `on_click` and `hover_rect`); layout writes it (ADR-0147). Zero before
----the first layout. A change earns one follow-up pass, so a binding feeding its own measurement cannot loop.
----Readers lag a tween on a layout property until it settles.
+---the first layout and once the node is removed. A change earns one follow-up pass, so a binding feeding its own measurement cannot loop.
+---Readers lag a tween on a layout property until every layout tween in that surface settles.
 ---[docs](https://anasgets111.github.io/mantle/guide/signals.html#geometry-read-a-nodes-laid-out-rect)
 ---@param name string One name, one signal, across reloads.
 ---@return Signal<Rect>

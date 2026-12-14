@@ -214,6 +214,13 @@ pub fn write_drop_hover(lua: &Lua, over: &[Signal]) {
     }
 }
 
+/// Every `geometry` name's cell, for `Scene::zero_unbound_geometry`.
+pub(crate) fn geometry_cells(lua: &Lua) -> Vec<(CellId, Rc<RefCell<Value>>)> {
+    lua.app_data_ref::<SlotRegistry>().map_or_else(Vec::new, |registry| {
+        registry.0[SlotKind::Geometry as usize].values().filter_map(Signal::geometry_cell).collect()
+    })
+}
+
 /// Drops each `hover`, `focused`, `focus_visible`, `has_selection`, `drop_hover`, `pointer`, `scroll` and `geometry`
 /// name that only its registry holds: no retained tree binds it, no Lua value reaches it and no
 /// computed or surface last read its cell, so asking again makes a fresh one. No node binds
@@ -537,8 +544,8 @@ pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
         lua,
         /// The absolute rect of the node whose `geometry` is bound to this signal, in its surface's logical
         /// coordinates (the space of `on_click` and `hover_rect`); layout writes it (ADR-0147). Zero before
-        /// the first layout. A change earns one follow-up pass, so a binding feeding its own measurement cannot loop.
-        /// Readers lag a tween on a layout property until it settles.
+        /// the first layout and once the node is removed. A change earns one follow-up pass, so a binding feeding its own measurement cannot loop.
+        /// Readers lag a tween on a layout property until every layout tween in that surface settles.
         /// [docs](https://anasgets111.github.io/mantle/guide/signals.html#geometry-read-a-nodes-laid-out-rect)
         fn geometry(
             lua,
