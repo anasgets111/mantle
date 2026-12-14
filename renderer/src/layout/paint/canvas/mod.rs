@@ -269,6 +269,7 @@ fn run(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, commands: &[DrawCmd],
                         blur_px: 0,
                         wants_size: false,
                         clock: None,
+                        fit_inside: false,
                     };
                     let draw = FileDraw {
                         request,
@@ -304,6 +305,7 @@ fn run(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, commands: &[DrawCmd],
                     blur_px: *blur_px,
                     wants_size: *wants_size,
                     clock: Some((*node, *playing)),
+                    fit_inside: false,
                 };
                 let draw = FileDraw { request, rect, alpha: *alpha, load: *load, radius, scale };
                 let under = retained.as_deref().map(|under| draw.of(std::path::Path::new(under)));
@@ -642,13 +644,7 @@ fn sampler_images<'a>(
     cache: &mut ImageCache,
     files: &'a [super::SamplerFile],
 ) -> Vec<(&'a str, Option<ImageId>)> {
-    let mut load = |path: &str| {
-        cache.image(
-            canvas,
-            &ImageRequest::mask(std::path::Path::new(path), (image::MAX_SAMPLER_EDGE, image::MAX_SAMPLER_EDGE)),
-            Load::Inline,
-        )
-    };
+    let mut load = |path: &str| cache.image(canvas, &ImageRequest::sampler(std::path::Path::new(path)), Load::Inline);
     files.iter().map(|(name, path, _)| (name.as_str(), load(path))).collect()
 }
 
@@ -1962,6 +1958,28 @@ pub(crate) mod tests {
             px,
             [(255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 255, 255), (255, 255, 255, 255), (255, 255, 0, 255)]
         );
+        let wide = tests::png(dir.path(), "wide.png", (2060, 100), &vec![255; 2060 * 100 * 4]);
+        let Some((_instance, mut painter)) = test_painter(16, 16) else { return };
+        let mut cache = ImageCache::inline();
+        let files = [("tex".into(), wide.to_string_lossy().into_owned(), image::FileVersion::read(&wide))];
+        let bound = sampler_images(painter.canvas_mut(), &mut cache, &files);
+        let id = bound[0].1.expect("wide PNG uploads through sampler_images");
+        assert_eq!(painter.canvas_mut().image_size(id).ok(), Some((2048, 99)));
+        let wide_src = format!(
+            r##"return panel {{ id = "bar", width = 64, height = 16, child = shader {{ width = 64, height = 16,
+                source = "{}", images = {{ tex = "{}" }} }} }}"##,
+            frag.display(),
+            wide.display()
+        );
+        let list =
+            build(&resolved_surface(&Lua::new(), &wide_src, LogicalSize { width: 64.0, height: 16.0 }), 1.0, None);
+        cache.set_texture_budget(0);
+        cache.trim(|| {
+            let mut pinned = Vec::new();
+            list.image_requests(&mut pinned);
+            pinned
+        });
+        assert!(!cache.take_freed() && cache.census().evicted == 0 && cache.census().ready == 1);
     }
 
     /// A file that is not there samples transparent black, one pixel in size, and the node still

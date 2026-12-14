@@ -402,12 +402,9 @@ impl DisplayList {
     pub(crate) fn image_requests<'a>(&'a self, out: &mut Vec<image::ImageRequest<'a>>) {
         fn walk<'a>(commands: &'a [DrawCmd], out: &mut Vec<image::ImageRequest<'a>>) {
             for command in commands {
-                out.extend(sampler_images(&command.draw).iter().map(|(_, path, _)| {
-                    image::ImageRequest::mask(
-                        std::path::Path::new(path),
-                        (image::MAX_SAMPLER_EDGE, image::MAX_SAMPLER_EDGE),
-                    )
-                }));
+                for (_, path, _) in sampler_images(&command.draw) {
+                    out.push(image::ImageRequest::sampler(std::path::Path::new(path)));
+                }
                 match &command.draw {
                     Draw::Image { node, source, box_px, fit, blur_px, retained, playing, .. } => {
                         for path in std::iter::once(source).chain(retained.iter()) {
@@ -419,6 +416,7 @@ impl DisplayList {
                                 blur_px: *blur_px,
                                 wants_size: false,
                                 clock: Some((*node, *playing)),
+                                fit_inside: false,
                             });
                         }
                     }
@@ -680,6 +678,9 @@ mod tests {
             source = "/tmp/fx.frag", images = { tex = "/tmp/tex.png" } } }"##;
         let list = build(&resolved_surface(&lua, src, LogicalSize { width: 64.0, height: 16.0 }), 1.0, None);
         assert!(list.draws_any_of(&[std::path::PathBuf::from("/tmp/tex.png")]));
+        let mut requests = Vec::new();
+        list.image_requests(&mut requests);
+        assert_eq!(requests, [image::ImageRequest::sampler(std::path::Path::new("/tmp/tex.png"))]);
     }
 
     /// `child` in a 96x48 panel, built at scale 1.

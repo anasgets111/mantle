@@ -239,6 +239,7 @@ fn compatible_stand_in(wanted: &CacheKey, candidate: &CacheKey) -> bool {
         || wanted.blur_px != candidate.blur_px
         || wanted.plays != candidate.plays
         || wanted.tiled != candidate.tiled
+        || wanted.fit_inside != candidate.fit_inside
         || wanted.font_generation != candidate.font_generation
         || wanted.box_px == candidate.box_px
     {
@@ -424,5 +425,13 @@ mod tests {
             let out = victims(vec![(full.clone(), 10, 1), (tile.clone(), 10, 2)].into_iter(), 5, &pinned);
             assert_eq!(out, vec![tile]);
         }
+    }
+
+    #[test]
+    fn compatible_stand_in_rejects_mismatched_fit_inside() {
+        let (a, b) = (key("/a.png", 100, FileVersion::default()), key("/a.png", 200, FileVersion::default()));
+        let fit = CacheKey { fit_inside: true, ..b.clone() };
+        assert!(compatible_stand_in(&a, &b) && !compatible_stand_in(&a, &fit) && !compatible_stand_in(&fit, &a));
+        assert!(compatible_stand_in(&fit, &CacheKey { fit_inside: true, ..a }));
     }
 }

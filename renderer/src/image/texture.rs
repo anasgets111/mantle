@@ -530,6 +530,7 @@ pub(in crate::image) mod tests {
             blur_px: 0,
             wants_size: false,
             clock: Some((NodeId::test(node), playing)),
+            fit_inside: false,
         };
         // A frame is due within its 50 ms delay; the file's 500 ms stat recheck is not a frame.
         let start = Instant::now();

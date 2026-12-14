@@ -9,8 +9,8 @@ use shared::{debug, error};
 use super::budget::{Budget, Charge, Permit};
 use super::svg::rasterize_svg;
 use super::{
-    CacheKey, DECODE_POOL_BYTES, Decoded, Job, MAX_DECODE_EDGE, MAX_DECODE_WORKERS, MAX_INFLIGHT_DECODES,
-    MAX_TILE_EDGE, Natural, Pool, thumbnails,
+    CacheKey, DECODE_POOL_BYTES, Decoded, Job, MAX_DECODE_EDGE, MAX_DECODE_WORKERS, MAX_INFLIGHT_DECODES, Natural,
+    Pool, thumbnails,
 };
 use crate::layout::node::Rgba;
 
@@ -186,7 +186,7 @@ pub(super) fn decode(
     animation_bytes: usize,
     fonts: &crate::text::shaping::FontDatabase,
 ) -> Result<Decoded, String> {
-    let CacheKey { path, box_px, cropped, blur_px, plays, tiled, .. } = key;
+    let CacheKey { path, box_px, cropped, blur_px, plays, tiled, fit_inside, .. } = key;
     // An SVG rasterizes to `box_px`, not to whatever the file declares, so it is bounded by the
     // request, and by `MAX_DECODE_EDGE` like a raster. `MAX_SVG_BYTES` is what bounds the parse.
     if is_vector(path) {
@@ -211,16 +211,16 @@ pub(super) fn decode(
     // is not known to animate until it decodes, so there each `source_blur` value is a slot.
     // Upgrade: re-key a landed animation to blur 0.
     if is_gif(path) {
-        return super::animation::decode_gif(path, *box_px, *cropped, *tiled, charge, animation_bytes);
+        return super::animation::decode_gif(path, *box_px, *cropped, *fit_inside, charge, animation_bytes);
     }
     if *plays
         && let Some(animation) =
-            super::animation::decode_frames(path, *box_px, *cropped, *tiled, charge, animation_bytes)
+            super::animation::decode_frames(path, *box_px, *cropped, *fit_inside, charge, animation_bytes)
     {
         return Ok(animation);
     }
     let (mut pixels, mut width, mut height, natural) =
-        decode_raster(path, *box_px, *cropped, *tiled, thumbnails, charge, still_wanted)?;
+        decode_raster(path, *box_px, *cropped, *fit_inside, thumbnails, charge, still_wanted)?;
     // A downscale already cropped as it resampled; this is for a raster `decode_raster` returns unscaled.
     if *cropped && let Some(kept) = crop_to_box(&pixels, width, height, *box_px) {
         (pixels, width, height) = kept; // drops the uncropped source before the blur
@@ -392,15 +392,13 @@ pub(super) fn fit_inside(width: u32, height: u32, edge: u32) -> (u32, u32) {
 
 /// Stored raster size for a `box_px` box (ADR-0122): scale by the larger ratio to cover as
 /// `Fit::Cover` crops, never upscale a small file. Use the same rule for every `Fit`; `Contain`
-/// could be smaller, but one rule keeps one slot per box. A `tiled` source is sized by itself, not
-/// a box, so it only fits inside [`MAX_TILE_EDGE`], every frame of an animation included; under
-/// it, the tile's own `MAX_TILE_EDGE` square box keeps it whole.
-pub(super) fn stored_size(width: u32, height: u32, box_px: (u32, u32), tiled: bool) -> (u32, u32) {
-    if tiled && width.max(height) > MAX_TILE_EDGE {
-        return fit_inside(width, height, MAX_TILE_EDGE);
-    }
+/// could be smaller, but one rule keeps one slot per box; `fit_box` fits inside `box_px` instead.
+pub(super) fn stored_size(width: u32, height: u32, box_px: (u32, u32), fit_box: bool) -> (u32, u32) {
     if width == 0 || height == 0 || (width <= box_px.0 && height <= box_px.1) {
         return (width, height);
+    }
+    if fit_box {
+        return fit_inside(width, height, box_px.0.min(box_px.1));
     }
     let scale = (box_px.0 as f64 / width as f64).max(box_px.1 as f64 / height as f64);
     if scale >= 1.0 {
@@ -424,7 +422,7 @@ fn decode_raster(
     path: &Path,
     box_px: (u32, u32),
     cropped: bool,
-    tiled: bool,
+    fit_box: bool,
     thumbnails: Option<&Path>,
     charge: Charge<'_>,
     still_wanted: &dyn Fn() -> bool,
@@ -444,7 +442,7 @@ fn decode_raster(
             slots.push(slot);
             continue;
         };
-        let stored = stored_size(width, height, box_px, tiled);
+        let stored = stored_size(width, height, box_px, fit_box);
         if stored == (width, height) {
             return Ok((pixels, width, height, None));
         }
@@ -457,7 +455,7 @@ fn decode_raster(
     // covering thumbnail is never made to wait for room it does not need (ADR-0187).
     let (decoded, _permit) = decode_within_limits(path, MAX_DECODE_EDGE, charge, still_wanted)?;
     let (width, height) = (decoded.width(), decoded.height());
-    let (stored_width, stored_height) = stored_size(width, height, box_px, tiled);
+    let (stored_width, stored_height) = stored_size(width, height, box_px, fit_box);
     // Sized to the stored raster rather than the box, so the next open finds one that covers.
     let slot = slots.into_iter().find(|slot| slot.px >= stored_width.max(stored_height));
     // The thumbnail this pass writes is also the best source for the texture, whenever it still
@@ -598,7 +596,7 @@ pub(super) fn decode_within_limits<'a>(
 #[cfg(test)]
 mod tests {
     use super::super::tests::{PIL_2X2_RGBA_PNG, key};
-    use super::super::{FileVersion, STARTING_TEXTURE_BUDGET};
+    use super::super::{FileVersion, Fit, ImageCache, ImageRequest, MAX_SAMPLER_EDGE, STARTING_TEXTURE_BUDGET};
     use super::*;
 
     #[test]
@@ -632,6 +630,26 @@ mod tests {
         // Thumbnails fit inside their square instead, and a sliver keeps one pixel.
         assert_eq!(fit_inside(3840, 2160, 128), (128, 72));
         assert_eq!(fit_inside(10_000, 10, 128), (128, 1));
+        assert_eq!(
+            [(1920, 1080), (2912, 1632), (4096, 1024), (1024, 4096), (5162, 2160), (7680, 4320), (0, 3000), (3000, 0)]
+                .map(|(w, h)| stored_size(w, h, (2048, 2048), true)),
+            [(1920, 1080), (2048, 1148), (2048, 512), (512, 2048), (2048, 857), (2048, 1152), (0, 3000), (3000, 0)]
+        );
+    }
+
+    #[test]
+    fn a_shader_sampler_caps_its_longer_edge_without_repeating() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wide.png");
+        ::image::RgbaImage::from_pixel(2060, 100, ::image::Rgba([1, 2, 3, 255])).save(&path).unwrap();
+        let mut cache = ImageCache::inline();
+        let mask = ImageRequest::mask(&path, (MAX_SAMPLER_EDGE, MAX_SAMPLER_EDGE));
+        let sampler = cache.key_for(&ImageRequest::sampler(&path));
+        let tile = cache.key_for(&ImageRequest { fit: Fit::Tile, ..mask });
+        assert!(sampler.fit_inside && !sampler.tiled && !sampler.cropped && tile.fit_inside && tile.tiled);
+        assert!(sampler != cache.key_for(&mask) && sampler != tile);
+        let decoded = decode(&sampler, None, None, Charge::Free, &|| true, 0, &Default::default()).unwrap();
+        assert_eq!((decoded.width, decoded.height), (2048, 99));
     }
 
     /// ADR-0317. A one-pixel checker of white and transparent black averages to white at half

@@ -105,9 +105,8 @@ const MAX_INFLIGHT_DECODES: usize = 64;
 const MAX_DECODE_EDGE: u32 = 8_192;
 
 /// 16 MiB a sampler image, 128 MiB for a node's eight: they are decoded inline and pinned past the texture budget.
-/// A shader's `images` entry is requested as a mask over a box of this size: whole and uncropped (a
-/// larger file is downscaled), since a sampler reads texels and not a fitted picture.
-pub(crate) const MAX_SAMPLER_EDGE: u32 = 2_048;
+/// [`ImageRequest::sampler`] fits a shader's `images` entry inside this on its longer edge, whole and uncropped.
+const MAX_SAMPLER_EDGE: u32 = 2_048;
 
 /// Longest stored edge of a `fit = "tile"` source: 16 MiB, as a sampler image, since a tile's
 /// texture follows its source rather than its box.
@@ -159,6 +158,8 @@ struct CacheKey {
     /// [`Fit::Tile`]: stored at the source's own size on a texture that repeats, so a clamped
     /// slot of the same file never stands in for it.
     tiled: bool,
+    /// Fit inside `box_px` on its longer edge instead of covering it (`Fit::Tile`, shader `images`).
+    fit_inside: bool,
     font_generation: u64,
 }
 
@@ -178,12 +179,28 @@ pub(crate) struct ImageRequest<'a> {
     /// The `image` node drawing it and its `playing`, which time its animation; `None` uses the
     /// slot's own clock, always playing. Not part of the slot's key.
     pub clock: Option<(NodeId, bool)>,
+    /// Fit inside `box_px` on its longer edge instead of covering it.
+    pub fit_inside: bool,
 }
 
 impl ImageRequest<'_> {
     /// An image `mask`'s file, stretched over a box of `box_px`.
     pub(crate) fn mask(path: &Path, box_px: (u32, u32)) -> ImageRequest<'_> {
-        ImageRequest { path, box_px, tint: None, fit: Fit::Stretch, blur_px: 0, wants_size: false, clock: None }
+        ImageRequest {
+            path,
+            box_px,
+            tint: None,
+            fit: Fit::Stretch,
+            blur_px: 0,
+            wants_size: false,
+            clock: None,
+            fit_inside: false,
+        }
+    }
+
+    /// A shader `images` entry, clamped and fit inside [`MAX_SAMPLER_EDGE`] on its longer edge.
+    pub(crate) fn sampler(path: &Path) -> ImageRequest<'_> {
+        ImageRequest { fit: Fit::Contain, fit_inside: true, ..Self::mask(path, (MAX_SAMPLER_EDGE, MAX_SAMPLER_EDGE)) }
     }
 }
 
@@ -759,7 +776,8 @@ impl ImageCache {
         Some(loaded)
     }
 
-    fn key_for(&mut self, &ImageRequest { path, box_px, tint, fit, blur_px, clock, .. }: &ImageRequest) -> CacheKey {
+    fn key_for(&mut self, request: &ImageRequest) -> CacheKey {
+        let &ImageRequest { path, box_px, tint, fit, blur_px, clock, fit_inside, .. } = request;
         let vector = is_vector(path);
         // Bounded by the slots, not wholesale: a forgotten path with a texture on screen would miss
         // its next rewrite. Paths without a slot are the transient ones, refused for capacity.
@@ -787,6 +805,7 @@ impl ImageCache {
             blur_px: if is_gif(path) { 0 } else { blur_px },
             plays: clock.is_some() && decode::may_animate(path),
             tiled,
+            fit_inside: tiled || fit_inside,
         }
     }
 
@@ -869,6 +888,7 @@ mod tests {
             blur_px: 0,
             wants_size: false,
             clock: None,
+            fit_inside: false,
         }
     }
 
@@ -882,6 +902,7 @@ mod tests {
             blur_px: 0,
             plays: false,
             tiled: false,
+            fit_inside: false,
             font_generation: 0,
         }
     }
