@@ -20,7 +20,7 @@ use super::proxies::{
 };
 use super::{NetworkSignal, NetworkState};
 use crate::capabilities::bind_uncached;
-use shared::state::network::WifiDeviceInfo;
+use shared::state::network::{WifiDeviceInfo, WifiDeviceState};
 use shared::state::network_profiles::NetworkProfilesState;
 
 /// Shared network proxies and state. Clones can move into spawned writes.
@@ -106,6 +106,25 @@ fn primary_wifi_index(
             (u8::from(route) * 2 + u8::from(*state == Some(DEVICE_STATE_ACTIVATED)), std::cmp::Reverse(*index))
         })
         .map(|(index, _)| index)
+}
+
+/// Maps NetworkManager's `NMDeviceState` (`nm-dbus-interface.h`) to [`WifiDeviceState`].
+/// `UNKNOWN` (0), `UNMANAGED` (10) and any unrecognized number fold into [`WifiDeviceState::Unknown`].
+fn wifi_device_state(state: u32) -> WifiDeviceState {
+    match state {
+        20 => WifiDeviceState::Unavailable,
+        30 => WifiDeviceState::Disconnected,
+        40 => WifiDeviceState::Prepare,
+        50 => WifiDeviceState::Config,
+        60 => WifiDeviceState::NeedAuth,
+        70 => WifiDeviceState::IpConfig,
+        80 => WifiDeviceState::IpCheck,
+        90 => WifiDeviceState::Secondaries,
+        DEVICE_STATE_ACTIVATED => WifiDeviceState::Activated,
+        110 => WifiDeviceState::Deactivating,
+        120 => WifiDeviceState::Failed,
+        _ => WifiDeviceState::Unknown,
+    }
 }
 
 fn display_ssid(wired: bool, primary: Option<&WifiDeviceInfo>) -> Option<String> {
@@ -267,6 +286,7 @@ impl NetworkController {
             let (wifi_ip, dns) = read_ip(&self.connection, Some(&device.device)).await;
             wifi_devices.push(WifiDeviceInfo {
                 id: device.id.clone(),
+                state: state.map(wifi_device_state).unwrap_or_default(),
                 connected: state == Some(DEVICE_STATE_ACTIVATED),
                 ssid: associated.map(|ap| ap.ssid.clone()),
                 strength: associated.map_or(0, |ap| ap.strength),
@@ -631,5 +651,68 @@ mod tests {
         nm_conn.object_server().remove::<ListedProfiles, _>(sp).await.unwrap();
         controller.handle_signal(NetworkSignal::SavedChanged).await;
         assert!(ssids().is_empty() && vpn_ids().is_empty());
+    }
+
+    #[test]
+    fn networkmanager_device_states_map_and_serialize_to_documented_names() {
+        let cases = [
+            (0, WifiDeviceState::Unknown, "unknown"),
+            (10, WifiDeviceState::Unknown, "unknown"),
+            (20, WifiDeviceState::Unavailable, "unavailable"),
+            (30, WifiDeviceState::Disconnected, "disconnected"),
+            (40, WifiDeviceState::Prepare, "prepare"),
+            (50, WifiDeviceState::Config, "config"),
+            (60, WifiDeviceState::NeedAuth, "need_auth"),
+            (70, WifiDeviceState::IpConfig, "ip_config"),
+            (80, WifiDeviceState::IpCheck, "ip_check"),
+            (90, WifiDeviceState::Secondaries, "secondaries"),
+            (100, WifiDeviceState::Activated, "activated"),
+            (110, WifiDeviceState::Deactivating, "deactivating"),
+            (120, WifiDeviceState::Failed, "failed"),
+            (999, WifiDeviceState::Unknown, "unknown"),
+        ];
+        for (raw, expected, wire) in cases {
+            let mapped = wifi_device_state(raw);
+            assert_eq!(mapped, expected, "raw state {raw}");
+            assert_eq!(serde_json::to_value(mapped).unwrap(), serde_json::json!(wire), "raw state {raw}");
+        }
+    }
+
+    #[tokio::test]
+    async fn wifi_device_publishes_activating_state_and_updates_on_state_change() {
+        use super::super::devices::tests::{FakeDevice, serve_devices};
+        use super::super::proxies::DEVICE_TYPE_WIFI;
+
+        let bus = private_bus().await;
+        let (nm_conn, paths, _) = serve_devices(&bus, &[("wlan0", DEVICE_TYPE_WIFI, "wlan0")]).await;
+        let iface = nm_conn.object_server().interface::<_, FakeDevice>(paths[0].clone()).await.unwrap();
+        iface.get().await.2.store(50, Ordering::SeqCst);
+
+        let (events, mut signals) = tokio::sync::mpsc::unbounded_channel();
+        let network = NetworkController::new(bus.connection().await, events, tokio::sync::mpsc::unbounded_channel().0)
+            .await
+            .unwrap();
+        let initial = network.handle_signal(NetworkSignal::Changed).await;
+        assert_eq!(initial.wifi_devices.len(), 1);
+        assert_eq!(initial.wifi_devices[0].state, WifiDeviceState::Config);
+        assert!(!initial.wifi_devices[0].connected);
+        assert_eq!(initial.connecting_ssid, None);
+
+        for (raw, expected, connected) in [
+            (70, WifiDeviceState::IpConfig, false),
+            (100, WifiDeviceState::Activated, true),
+            (120, WifiDeviceState::Failed, false),
+        ] {
+            iface.get().await.2.store(raw, Ordering::SeqCst);
+            iface.get().await.state_changed(iface.signal_emitter()).await.unwrap();
+            loop {
+                let signal = within(signals.recv()).await.unwrap();
+                let state = network.handle_signal(signal).await;
+                if state.wifi_devices[0].state == expected {
+                    assert_eq!(state.wifi_devices[0].connected, connected);
+                    break;
+                }
+            }
+        }
     }
 }

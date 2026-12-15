@@ -7,6 +7,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 
 ## Unreleased
 
+- Added: `mantle.network` reports each Wi-Fi interface's NetworkManager state on `wifi_devices[].state` (`"prepare"`, `"config"`, `"need_auth"`, `"ip_config"`, `"ip_check"` and `"secondaries"` while connecting; also `"unavailable"`, `"disconnected"`, `"activated"`, `"deactivating"`, `"failed"` and `"unknown"`), covering autoconnect, roams and activations started outside the shell.
 - Added: `mantle.sysinfo` reports each disk's `read_bytes_sec`, `write_bytes_sec` and `busy_percent` from `/proc/diskstats`, read every `io_interval` seconds (`0`, the default, stops them). They fill only disks `disk_interval` has listed.
 - Added: `mantle.network` lists the DNS servers each device uses, IPv4 then IPv6, on `wifi_devices[].dns` and `ethernet_dns`, including servers from DHCP or router advertisements. Empty when the device has none or is not activated.
 - Added: `mantle.sysinfo` gives each mounted partition a `label`: its filesystem label, else its partition label, `nil` when it has neither. Btrfs subvolumes mounted from one partition share it.

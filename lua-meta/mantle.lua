@@ -675,8 +675,25 @@
 ---@field password_ssid? string SSID awaiting a password on this interface, or `nil`.
 ---@field scanning boolean A scan is in flight on this interface.
 ---@field ssid? string Associated SSID, or `nil`.
+---@field state WifiDeviceState NetworkManager `Device.State`; `"prepare"`, `"config"`, `"need_auth"`, `"ip_config"`, `"ip_check"` and `"secondaries"` mean connecting.
 ---@field strength integer Associated access point strength, `0` to `100`.
 ---@field wifi_ip? string IPv4 address without prefix, or `nil`.
+
+---@alias WifiDeviceState
+---| "unknown" # Unknown, unmanaged, unreadable, or an unrecognized state number.
+---| "unavailable" # Cannot activate now, such as radio off.
+---| "disconnected" # Ready and not connected.
+---| "prepare" # Connecting: preparing the interface.
+---| "config" # Connecting: associating with the access point.
+---| "need_auth" # Connecting: waiting for a key or secret.
+---| "ip_config" # Connecting: requesting IP configuration.
+---| "ip_check" # Connecting: verifying IP connectivity.
+---| "secondaries" # Connecting: waiting for secondary connections such as a VPN.
+---| "activated" # Connected.
+---| "deactivating" # Disconnecting.
+---| "failed" # Activation failed.
+---`wifi_devices[].state`: NetworkManager's `Device.State`. Connecting states are `"prepare"`,
+---`"config"`, `"need_auth"`, `"ip_config"`, `"ip_check"` and `"secondaries"`.
 
 ---@class WindowEntry
 ---One toplevel window. `nil` optional fields are ones the backend does not report.

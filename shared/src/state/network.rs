@@ -82,6 +82,39 @@ pub struct VpnSecretRequest {
     pub retry: bool,
 }
 
+/// `wifi_devices[].state`: NetworkManager's `Device.State`. Connecting states are `"prepare"`,
+/// `"config"`, `"need_auth"`, `"ip_config"`, `"ip_check"` and `"secondaries"`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum WifiDeviceState {
+    /// Unknown, unmanaged, unreadable, or an unrecognized state number.
+    #[default]
+    Unknown,
+    /// Cannot activate now, such as radio off.
+    Unavailable,
+    /// Ready and not connected.
+    Disconnected,
+    /// Connecting: preparing the interface.
+    Prepare,
+    /// Connecting: associating with the access point.
+    Config,
+    /// Connecting: waiting for a key or secret.
+    NeedAuth,
+    /// Connecting: requesting IP configuration.
+    IpConfig,
+    /// Connecting: verifying IP connectivity.
+    IpCheck,
+    /// Connecting: waiting for secondary connections such as a VPN.
+    Secondaries,
+    /// Connected.
+    Activated,
+    /// Disconnecting.
+    Deactivating,
+    /// Activation failed.
+    Failed,
+}
+
 /// One Wi-Fi interface, with its own scan, join, address and access points. `connected` means
 /// activated here, while the flat `connected` means a default route; `ssid` never uses `"Ethernet"`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -89,6 +122,9 @@ pub struct VpnSecretRequest {
 pub struct WifiDeviceInfo {
     /// Interface name, such as `"wlan0"`; pass it to actions ending in `_device`.
     pub id: String,
+    /// NetworkManager `Device.State`; `"prepare"`, `"config"`, `"need_auth"`, `"ip_config"`,
+    /// `"ip_check"` and `"secondaries"` mean connecting.
+    pub state: WifiDeviceState,
     /// A scan is in flight on this interface.
     pub scanning: bool,
     /// This interface has an activated connection.

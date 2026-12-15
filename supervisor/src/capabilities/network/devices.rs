@@ -403,7 +403,7 @@ pub(super) mod tests {
         }
     }
 
-    struct FakeDevice(u32, String, AtomicUsize, Arc<AtomicUsize>);
+    pub(crate) struct FakeDevice(u32, String, pub(crate) AtomicUsize, Arc<AtomicUsize>);
 
     #[zbus::interface(name = "org.freedesktop.NetworkManager.Device")]
     impl FakeDevice {
@@ -442,7 +442,7 @@ pub(super) mod tests {
         }
     }
 
-    async fn serve_devices(
+    pub(crate) async fn serve_devices(
         bus: &PrivateBus,
         specs: &[(&str, u32, &str)],
     ) -> (zbus::Connection, Vec<OwnedObjectPath>, Vec<Arc<AtomicUsize>>) {
