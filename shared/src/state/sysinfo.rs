@@ -36,6 +36,10 @@ pub struct SysinfoState {
 pub struct DiskPartition {
     /// Mountpoint path, e.g. "/" or "/home".
     pub mount_point: String,
+    /// Filesystem label, else the GPT partition label; `nil` when it has neither. Btrfs subvolumes
+    /// mounted from one partition share it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     /// Bytes in use on this filesystem.
     pub used_bytes: u64,
     /// Total bytes on this filesystem.

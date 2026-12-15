@@ -231,6 +231,7 @@
 
 ---@class DiskPartition
 ---One mounted partition under a physical block device.
+---@field label? string Filesystem label, else the GPT partition label; `nil` when it has neither. Btrfs subvolumes mounted from one partition share it.
 ---@field mount_point string Mountpoint path, e.g. "/" or "/home".
 ---@field percent integer Percentage in use, 0 to 100.
 ---@field total_bytes integer Total bytes on this filesystem.

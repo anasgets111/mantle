@@ -54,6 +54,7 @@ One mounted partition under a physical block device.
 
 | Field | Type | Description |
 | --- | --- | --- |
+| `label?` | `string` | Filesystem label, else the GPT partition label; `nil` when it has neither. Btrfs subvolumes mounted from one partition share it. |
 | `mount_point` | `string` | Mountpoint path, e.g. "/" or "/home". |
 | `percent` | `integer` | Percentage in use, 0 to 100. |
 | `total_bytes` | `integer` | Total bytes on this filesystem. |

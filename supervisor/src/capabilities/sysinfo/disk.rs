@@ -23,6 +23,8 @@ struct LsblkDevice {
     device_type: Option<String>,
     #[serde(default)]
     mountpoints: Vec<Option<String>>,
+    label: Option<String>,
+    partlabel: Option<String>,
     fsused: Option<serde_json::Value>,
     fssize: Option<serde_json::Value>,
     #[serde(default)]
@@ -45,8 +47,10 @@ fn collect_partitions(
         *disk_used = disk_used.saturating_add(used_bytes);
         *disk_total = disk_total.saturating_add(total_bytes);
         let percent = ((used_bytes as u128 * 100) / total_bytes as u128).min(100) as u8;
+        let label = [&node.label, &node.partlabel].into_iter().flatten().find(|l| !l.is_empty()).cloned();
         for mp in points {
-            partitions.push(DiskPartition { mount_point: mp.to_string(), used_bytes, total_bytes, percent });
+            let mount_point = mp.to_string();
+            partitions.push(DiskPartition { mount_point, label: label.clone(), used_bytes, total_bytes, percent });
         }
     }
 
@@ -102,7 +106,7 @@ static LSBLK_BUSY: AtomicBool = AtomicBool::new(false);
 /// Reads storage topology by invoking `lsblk`. `None` on any failure, so the caller keeps the last
 /// good list instead of publishing an empty one.
 pub async fn read_disks() -> Option<Vec<DiskDevice>> {
-    let args = ["--json", "--bytes", "--output", "NAME,TYPE,MOUNTPOINTS,FSUSED,FSSIZE"];
+    let args = ["--json", "--bytes", "--output", "NAME,TYPE,MOUNTPOINTS,LABEL,PARTLABEL,FSUSED,FSSIZE"];
     let stdout = run_logged("lsblk", &args, Duration::from_secs(3), &LSBLK_BUSY, false).await?;
     parse_lsblk(&String::from_utf8_lossy(&stdout))
 }
@@ -158,8 +162,8 @@ mod tests {
     const SAMPLE_LSBLK: &str = r#"{"blockdevices":[
         {"name":"zram0","type":"disk","mountpoints":["[SWAP]"]},
         {"name":"nvme0n1","type":"disk","children":[
-            {"name":"nvme0n1p1","type":"part","mountpoints":["/boot"],"fsused":60000000,"fssize":1000000000},
-            {"name":"nvme0n1p2","type":"part","mountpoints":["/home","/"],"fsused":50000000000,"fssize":100000000000}
+            {"name":"nvme0n1p1","type":"part","mountpoints":["/boot"],"label":"","partlabel":"EFI","fsused":60000000,"fssize":1000000000},
+            {"name":"nvme0n1p2","type":"part","mountpoints":["/home","/"],"label":"Arch","partlabel":"root","fsused":50000000000,"fssize":100000000000}
         ]}
     ]}"#;
 
@@ -176,6 +180,10 @@ mod tests {
         assert_eq!(nvme.partitions[1].percent, 50);
         assert_eq!(nvme.partitions[2].mount_point, "/");
         assert_eq!(nvme.partitions[2].percent, 50);
+        // An empty filesystem label falls back to the partition label; subvolumes share one.
+        assert_eq!(nvme.partitions[0].label.as_deref(), Some("EFI"));
+        assert_eq!(nvme.partitions[1].label.as_deref(), Some("Arch"));
+        assert_eq!(nvme.partitions[2].label.as_deref(), Some("Arch"));
 
         // Mountpoints on one filesystem share its capacity.
         assert_eq!(nvme.used_bytes, 50_060_000_000);
