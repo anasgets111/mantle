@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 
 ## Unreleased
 
+## 0.17.0 - 2026-12-15
+
 - Added: `mantle.network` reports each Wi-Fi interface's NetworkManager state on `wifi_devices[].state` (`"prepare"`, `"config"`, `"need_auth"`, `"ip_config"`, `"ip_check"` and `"secondaries"` while connecting; also `"unavailable"`, `"disconnected"`, `"activated"`, `"deactivating"`, `"failed"` and `"unknown"`), covering autoconnect, roams and activations started outside the shell.
 - Added: `mantle.sysinfo` reports what `temp_cores` measures on `temp_source`: `"core"` (one entry per core), `"ccd"` (one per AMD core die, so a 12-core Ryzen 5900X lists 2), `"package"` (one reading for the whole CPU) or `"acpi"` (the ACPI thermal zone). `nil` when `temp_cores` is empty.
 - Added: `mantle.battery` reports `charge_threshold` (`supported`, `enabled`, `start`, `end`) from the system battery, or `nil` when UPower does not expose threshold properties, and `mantle.battery:enable_charge_threshold(enabled)` toggles it through UPower.
