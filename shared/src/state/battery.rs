@@ -44,9 +44,27 @@ pub struct BatteryState {
     /// batteries. `nil` when UPower reports no design capacity.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub health: Option<u8>,
+    /// System battery charge threshold from UPower, or `nil` when UPower does not expose threshold properties.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub charge_threshold: Option<ChargeThreshold>,
     /// UPower batteries outside the system supply, ordered by object path. This may include devices
     /// also shown by `mantle.bluetooth`.
     pub peripherals: Vec<PeripheralBattery>,
+}
+
+/// System battery charge threshold reported by UPower.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ChargeThreshold {
+    /// UPower's `ChargeThresholdSupported`: whether the battery can limit charging.
+    pub supported: bool,
+    /// UPower's `ChargeThresholdEnabled`: whether the charge limit is active.
+    pub enabled: bool,
+    /// UPower's `ChargeStartThreshold`, `0` to `100`: charge percentage below which charging resumes.
+    pub start: u8,
+    /// UPower's `ChargeEndThreshold`, `0` to `100`: charge percentage at which charging stops. Read as
+    /// `charge_threshold["end"]` because `end` is a Lua keyword.
+    pub end: u8,
 }
 
 /// One UPower battery outside the system supply.

@@ -2,7 +2,7 @@
 
 # battery
 
-UPower: system battery charge, state and time estimates, plus peripheral batteries.
+UPower: system battery charge, state, time estimates and charge threshold, plus peripheral batteries.
 
 ```lua
 text {
@@ -24,6 +24,7 @@ text {
 
 | Field | Type | Description |
 | --- | --- | --- |
+| `charge_threshold?` | `ChargeThreshold` | System battery charge threshold from UPower, or `nil` when UPower does not expose threshold properties. |
 | `health?` | `integer` | Battery health: full charge as a percent of design capacity, `0` to `100`, combined over the system batteries. `nil` when UPower reports no design capacity. |
 | `percent` | `integer` | UPower's `Percentage`, rounded to `0` to `100`; a spurious `0` while not draining keeps the last value. |
 | `peripherals` | `PeripheralBattery[]` | UPower batteries outside the system supply, ordered by object path. This may include devices also shown by `mantle.bluetooth`. |
@@ -46,6 +47,17 @@ text {
 | `"pending_charge"` | On mains, neither draining nor taking current: a charge limit, weak charger or thermal pause. |
 | `"pending_discharge"` | Waiting to discharge. |
 
+### `ChargeThreshold`
+
+System battery charge threshold reported by UPower.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `enabled` | `boolean` | UPower's `ChargeThresholdEnabled`: whether the charge limit is active. |
+| `end` | `integer` | UPower's `ChargeEndThreshold`, `0` to `100`: charge percentage at which charging stops. Read as `charge_threshold["end"]` because `end` is a Lua keyword. |
+| `start` | `integer` | UPower's `ChargeStartThreshold`, `0` to `100`: charge percentage below which charging resumes. |
+| `supported` | `boolean` | UPower's `ChargeThresholdSupported`: whether the battery can limit charging. |
+
 ### `PeripheralBattery`
 
 One UPower battery outside the system supply.
@@ -62,15 +74,19 @@ One UPower battery outside the system supply.
 
 ## Actions
 
-None: read-only, so any method but `get`, `map` and `on_change` raises.
+Call each as `mantle.battery:<action>(arguments...)`; `?` marks an argument you may omit.
+
+| Action | Arguments | Description |
+| --- | --- | --- |
+| `enable_charge_threshold` | `enabled: boolean` | Turns the system battery's charge threshold on or off through UPower (`EnableChargeThreshold`, polkit-guarded). Ignored when no system battery reports `charge_threshold`. |
 
 ## Backend
 
 | Contract | Behavior |
 | :--- | :--- |
-| Source | UPower's `DisplayDevice` for the system battery; `EnumerateDevices` for `peripherals` and `health`, which sums each system battery's `EnergyFull` over its `EnergyFullDesign` because `DisplayDevice` reports no design capacity |
-| Updates | Re-reads the display device on `PropertiesChanged`; follows peripheral add, remove and property changes; retries failed enumeration after one second |
-| No system battery | `present = false`, `percent = 0`, `state = "unknown"`, no time estimates; peripherals may remain |
+| Source | UPower's `DisplayDevice` for the system battery; `EnumerateDevices` for `peripherals`, `charge_threshold` (from the system battery device) and `health`, which sums each system battery's `EnergyFull` over its `EnergyFullDesign` because `DisplayDevice` reports no design capacity |
+| Updates | Re-reads the display device on `PropertiesChanged`; follows peripheral and system-battery add, remove and property changes; retries failed enumeration after one second |
+| No system battery | `present = false`, `percent = 0`, `state = "unknown"`, no time estimates or `charge_threshold`; peripherals may remain |
 | No UPower | The same display defaults, with `peripherals = {}` |
 
 ## How do I…

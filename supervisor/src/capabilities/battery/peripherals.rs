@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use futures_util::StreamExt;
-use shared::state::battery::{BatteryStatus, PeripheralBattery};
+use shared::state::battery::{BatteryStatus, ChargeThreshold, PeripheralBattery};
 use shared::{debug, error};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
@@ -95,15 +95,34 @@ fn from_properties(id: &str, all: &HashMap<String, OwnedValue>) -> Option<Periph
     })
 }
 
+fn is_system_battery(id: &str, all: &HashMap<String, OwnedValue>) -> bool {
+    id != DISPLAY_DEVICE
+        && get::<u32>(all, "Type") == Some(2)
+        && get::<bool>(all, "PowerSupply") == Some(true)
+        && get::<bool>(all, "IsPresent") == Some(true)
+}
+
 /// A present system battery's `EnergyFull` and `EnergyFullDesign`, both reported. The display
 /// device leaves `Capacity` at `0`, so health comes from the real batteries.
 fn system_energy(id: &str, all: &HashMap<String, OwnedValue>) -> Option<(f64, f64)> {
-    let system = id != DISPLAY_DEVICE
-        && get::<u32>(all, "Type") == Some(2)
-        && get::<bool>(all, "PowerSupply") == Some(true)
-        && get::<bool>(all, "IsPresent") == Some(true);
+    if !is_system_battery(id, all) {
+        return None;
+    }
     let energy = (get::<f64>(all, "EnergyFull")?, get::<f64>(all, "EnergyFullDesign")?);
-    (system && energy.0 > 0.0 && energy.1 > 0.0).then_some(energy)
+    (energy.0 > 0.0 && energy.1 > 0.0).then_some(energy)
+}
+
+/// A present system battery's charge threshold, or `None` when UPower lacks the properties.
+fn system_charge_threshold(id: &str, all: &HashMap<String, OwnedValue>) -> Option<ChargeThreshold> {
+    if !is_system_battery(id, all) {
+        return None;
+    }
+    Some(ChargeThreshold {
+        supported: get::<bool>(all, "ChargeThresholdSupported")?,
+        enabled: get::<bool>(all, "ChargeThresholdEnabled")?,
+        start: get::<u32>(all, "ChargeStartThreshold")?.min(100) as u8,
+        end: get::<u32>(all, "ChargeEndThreshold")?.min(100) as u8,
+    })
 }
 
 /// Combined health of every system battery, weighted by design energy, as UPower rounds `Capacity`.
@@ -112,8 +131,15 @@ fn health((full, design): (f64, f64)) -> Option<u8> {
     percent.is_finite().then(|| percent.clamp(0.0, 100.0).round() as u8)
 }
 
-/// What [`run`] sends: the peripherals and the system batteries' [`health`].
-pub(super) type Readings = (Vec<PeripheralBattery>, Option<u8>);
+/// What [`run`] sends: peripherals, combined [`health`], and the first system battery's charge
+/// threshold with the D-Bus path `enable_charge_threshold` calls.
+#[derive(Default)]
+pub(super) struct Readings {
+    pub(super) peripherals: Vec<PeripheralBattery>,
+    pub(super) health: Option<u8>,
+    pub(super) charge_threshold: Option<ChargeThreshold>,
+    pub(super) threshold_device: Option<OwnedObjectPath>,
+}
 
 async fn watch(
     connection: &zbus::Connection,
@@ -134,15 +160,16 @@ async fn refresh(
     changed: &UnboundedSender<()>,
     updates: &UnboundedSender<Readings>,
 ) {
-    let paths = match upower.enumerate_devices().await {
+    let mut paths = match upower.enumerate_devices().await {
         Ok(paths) => paths,
         Err(err) => {
             debug!("UPower device enumeration failed: {err}");
             return;
         }
     };
+    paths.sort_by(|a, b| a.as_str().cmp(b.as_str()));
     watches.retain(|path, _| paths.contains(path));
-    let mut peripherals = Vec::new();
+    let mut readings = Readings::default();
     let mut energy = (0.0, 0.0);
     for path in paths {
         if !watches.contains_key(&path) {
@@ -153,7 +180,7 @@ async fn refresh(
                 Err(err) => {
                     debug!("cannot watch UPower device {path}: {err}");
                     if let Some(device) = from_properties(path.as_str(), &HashMap::new()) {
-                        peripherals.push(device);
+                        readings.peripherals.push(device);
                     }
                     continue;
                 }
@@ -164,12 +191,20 @@ async fn refresh(
         if let Some((full, design)) = system_energy(path.as_str(), &all) {
             energy = (energy.0 + full, energy.1 + design);
         }
+        // ponytail: first system battery by path only; dual-battery laptops show and toggle BAT0.
+        // Upgrade: per-battery list, or call EnableChargeThreshold on each.
+        if readings.charge_threshold.is_none()
+            && let Some(threshold) = system_charge_threshold(path.as_str(), &all)
+        {
+            readings.charge_threshold = Some(threshold);
+            readings.threshold_device = Some(path.clone());
+        }
         if let Some(device) = from_properties(path.as_str(), &all) {
-            peripherals.push(device);
+            readings.peripherals.push(device);
         }
     }
-    peripherals.sort_by(|a, b| a.id.cmp(&b.id));
-    let _ = updates.send((peripherals, health(energy)));
+    readings.health = health(energy);
+    let _ = updates.send(readings);
 }
 
 pub(super) async fn run(connection: zbus::Connection, updates: UnboundedSender<Readings>) {
@@ -207,7 +242,7 @@ pub(super) async fn run(connection: zbus::Connection, updates: UnboundedSender<R
             Some(_) = device_changes.recv() => {},
             Some(_) = owners.next() => {
                 watches.clear();
-                if updates.send((Vec::new(), None)).is_err() { return; }
+                if updates.send(Readings::default()).is_err() { return; }
             },
         }
     }
@@ -268,6 +303,22 @@ mod tests {
             let properties = properties(&[("Type", 5u32.into()), ("Percentage", value.into())]);
             assert_eq!(from_properties("/mouse", &properties).unwrap().percent, None, "Percentage = {value}");
         }
+        assert_eq!(system_charge_threshold("/battery_BAT0", &supply), None);
+        for key in ["EnergyFull", "EnergyFullDesign"] {
+            let mut zero = supply.clone();
+            zero.insert(key.into(), 0.0f64.into());
+            assert_eq!(system_energy("/battery_BAT0", &zero), None);
+        }
+        let mut with_threshold = supply.clone();
+        with_threshold.extend(properties(&[
+            ("ChargeThresholdSupported", true.into()),
+            ("ChargeThresholdEnabled", true.into()),
+            ("ChargeStartThreshold", 75u32.into()),
+            ("ChargeEndThreshold", 120u32.into()),
+        ]));
+        let expected = ChargeThreshold { supported: true, enabled: true, start: 75, end: 100 };
+        assert_eq!(system_charge_threshold("/battery_BAT0", &with_threshold), Some(expected));
+        assert_eq!(system_charge_threshold(DISPLAY_DEVICE, &with_threshold), None);
     }
 
     async fn next_matching(
@@ -275,7 +326,7 @@ mod tests {
         matches: impl Fn(&[PeripheralBattery]) -> bool,
     ) -> Vec<PeripheralBattery> {
         loop {
-            let (next, _) = within(updates.recv()).await.unwrap();
+            let next = within(updates.recv()).await.unwrap().peripherals;
             if matches(&next) {
                 return next;
             }

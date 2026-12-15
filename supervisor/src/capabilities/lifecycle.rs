@@ -10,7 +10,7 @@ use super::android_connect::{self, AndroidConnectController};
 use super::appearance::AppearanceController;
 use super::applications::{self, ApplicationsController};
 use super::audio::{self, mixer::PrivacySources};
-use super::battery::BatteryController;
+use super::battery::{self, BatteryController};
 use super::bluetooth::{self, BluetoothController};
 use super::brightness::{self, BrightnessController};
 use super::clock::{self, ClockController};
@@ -583,7 +583,7 @@ impl Capabilities {
 
     /// Routes a command to its module (ADR-0037). Optional controllers exist only after the config
     /// reads their member (ADR-0070), so missing ones call `log_unstarted`; `lock` and `polkit`
-    /// are the Supervisor's, and read-only `battery`/`privacy` have no dispatch.
+    /// are the Supervisor's, and read-only capabilities have no dispatch.
     pub fn dispatch(&mut self, capability: Capability, envelope: &CommandEnvelope) {
         debug!(2; "dispatching command: {capability} {}", envelope.params.action);
         macro_rules! to {
@@ -603,6 +603,7 @@ impl Capabilities {
             Capability::Mpris => to!(self.mpris, mpris::dispatch),
             Capability::Sysinfo => to!(self.sysinfo, sysinfo::dispatch),
             Capability::Keyboard => queue(self.keyboard.as_ref(), envelope, keyboard::dispatch),
+            Capability::Battery => to!(self.battery, battery::dispatch),
             Capability::Brightness => to!(self.brightness, brightness::dispatch),
             Capability::Radio => to!(self.radio, radio::dispatch),
             Capability::Workspaces => to!(self.workspaces, workspaces::dispatch),
@@ -623,7 +624,6 @@ impl Capabilities {
             Capability::Appearance
             | Capability::AudioLevels
             | Capability::NetworkProfiles
-            | Capability::Battery
             | Capability::Privacy
             | Capability::Secrets => {
                 debug!(

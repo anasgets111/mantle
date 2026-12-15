@@ -85,7 +85,7 @@ roster! {
     Updates => "updates", updates::UpdatesState, UpdatesAction, "Pending package upgrades (pacman, optionally AUR), install progress and whether a reboot is due.",
     Lock => "lock", lock::LockState, LockAction, "The session lock: whether it is held, authentication progress and the last failure.",
     Polkit => "polkit", polkit::PolkitState, PolkitAction, "The pending polkit authentication request, its progress and the last failure.",
-    Battery => "battery", battery::BatteryState, "UPower: system battery charge, state and time estimates, plus peripheral batteries.",
+    Battery => "battery", battery::BatteryState, BatteryAction, "UPower: system battery charge, state, time estimates and charge threshold, plus peripheral batteries.",
     Clock => "clock", clock::ClockState, ClockAction, "Wall and monotonic clocks, pushed once a second until `configure` sets the interval.",
     Brightness => "brightness", brightness::BrightnessState, BrightnessAction, "The screen backlight percentage; `nil` without a backlight.",
     Workspaces => "workspaces", workspaces::WorkspacesState, WorkspacesAction, "Workspaces per output, special workspaces and the focused window.",

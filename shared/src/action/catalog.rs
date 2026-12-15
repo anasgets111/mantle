@@ -201,6 +201,15 @@ pub enum VirtualKind {
 #[derive(Debug, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+pub enum BatteryAction {
+    /// Turns the system battery's charge threshold on or off through UPower (`EnableChargeThreshold`,
+    /// polkit-guarded). Ignored when no system battery reports `charge_threshold`.
+    EnableChargeThreshold { enabled: bool },
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 pub enum BluetoothAction {
     /// Powers the adapter on or off.
     SetEnabled { enabled: bool },

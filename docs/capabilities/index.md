@@ -77,7 +77,7 @@ still exists.
 | A state field read off the capability (`mantle.audio.sinks`) | Raises at the read: ``did you mean `mantle.audio:get().sinks`?`` |
 | A misspelled action (`mantle.audio:set_volum(1)`) | Raises at the read: ``did you mean `mantle.audio:set_volume(...)`?`` |
 | Any other unknown name | Raises at the read, listing the actions the capability takes |
-| Any other method but `get`, `map` and `on_change` on `appearance`, `audio_levels`, `battery`, `network_profiles`, `privacy` or `clock` | Raises: they have no actions |
+| Any other method but `get`, `map` and `on_change` on `appearance`, `audio_levels`, `network_profiles`, `privacy` or `clock` | Raises: they have no actions |
 | A function or userdata argument | Raises at the call, naming its slot |
 | Wrong type, range or argument count | Raises at the call: `mantle.audio:set_volume: bad argument #2: expected a number, got string`, or `mantle.audio:set_volume: expects 2 arguments, got 3` |
 | A value the type rules out | Raises at the call: an empty name, a relative `folders:watch` path, a negative `hold_expiry` |

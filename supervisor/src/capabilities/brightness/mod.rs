@@ -1,6 +1,5 @@
 //! `mantle.brightness` reports display backlight percent, reads sysfs through a udev `backlight`
-//! watch, and writes through logind (ADR-0053). Its write action is `brightness:set(pct)`, unlike
-//! read-only `battery`.
+//! watch, and writes through logind (ADR-0053). Its write action is `brightness:set(pct)`.
 //!
 //! No device means no push, not a placeholder: `brightness` has no absence sentinel, and `0`
 //! means "backlight is off", not "no hardware". Lua therefore keeps `mantle.brightness` `nil`

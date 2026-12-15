@@ -174,6 +174,13 @@
 ---@field name string PipeWire's untranslated id, e.g. `"output:hdmi-stereo"` or `"off"`.
 ---@field outputs integer Sinks the profile makes; `0` for an input-only profile or `off`.
 
+---@class ChargeThreshold
+---System battery charge threshold reported by UPower.
+---@field enabled boolean UPower's `ChargeThresholdEnabled`: whether the charge limit is active.
+---@field end integer UPower's `ChargeEndThreshold`, `0` to `100`: charge percentage at which charging stops. Read as `charge_threshold["end"]` because `end` is a Lua keyword.
+---@field start integer UPower's `ChargeStartThreshold`, `0` to `100`: charge percentage below which charging resumes.
+---@field supported boolean UPower's `ChargeThresholdSupported`: whether the battery can limit charging.
+
 ---@class ClockConfigure
 ---`clock:configure`'s table. An absent `interval` keeps the current one.
 ---@field interval? integer Seconds between pushes, each on a multiple of it since the epoch, so `60` lands on every minute; `1` is the default and `0` stops them.
@@ -859,6 +866,7 @@
 
 ---@class BatteryState
 ---`mantle.battery`'s payload. Without a system battery, `present = false`; peripherals may remain.
+---@field charge_threshold? ChargeThreshold System battery charge threshold from UPower, or `nil` when UPower does not expose threshold properties.
 ---@field health? integer Battery health: full charge as a percent of design capacity, `0` to `100`, combined over the system batteries. `nil` when UPower reports no design capacity.
 ---@field percent integer UPower's `Percentage`, rounded to `0` to `100`; a spurious `0` while not draining keeps the last value.
 ---@field peripherals PeripheralBattery[] UPower batteries outside the system supply, ordered by object path. This may include devices also shown by `mantle.bluetooth`.
@@ -1094,8 +1102,8 @@ local PrivacyCapability = {}
 ---@field select_identity fun(self: PolkitCapability, uid: integer) Authenticates as `uid`, one of `identities`. Clears the prompt and error; the next submit starts PAM for it. After a submit it ends that conversation, which PAM may count as a failure.
 
 ---[docs](https://anasgets111.github.io/mantle/capabilities/battery.html)
----@class BatteryCapability: ReadOnlyCapability<BatteryState>, userdata
-local BatteryCapability = {}
+---@class BatteryCapability: Capability<BatteryState>, userdata
+---@field enable_charge_threshold fun(self: BatteryCapability, enabled: boolean) Turns the system battery's charge threshold on or off through UPower (`EnableChargeThreshold`, polkit-guarded). Ignored when no system battery reports `charge_threshold`.
 
 ---[docs](https://anasgets111.github.io/mantle/capabilities/clock.html)
 ---@class ClockCapability: Capability<ClockState>, userdata
@@ -1223,7 +1231,7 @@ local AudioLevelsCapability = {}
 ---@field updates UpdatesCapability Pending package upgrades (pacman, optionally AUR), install progress and whether a reboot is due.
 ---@field lock LockCapability The session lock: whether it is held, authentication progress and the last failure.
 ---@field polkit PolkitCapability The pending polkit authentication request, its progress and the last failure.
----@field battery BatteryCapability UPower: system battery charge, state and time estimates, plus peripheral batteries.
+---@field battery BatteryCapability UPower: system battery charge, state, time estimates and charge threshold, plus peripheral batteries.
 ---@field clock ClockCapability Wall and monotonic clocks, pushed once a second until `configure` sets the interval.
 ---@field brightness BrightnessCapability The screen backlight percentage; `nil` without a backlight.
 ---@field workspaces WorkspacesCapability Workspaces per output, special workspaces and the focused window.
