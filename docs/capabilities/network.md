@@ -29,6 +29,7 @@ text {
 | `connect_error?` | `JoinError` | The last failed join on any Wi-Fi device, or `nil` before any or after a success. Kept until the next `connect`, `cancel_connect` or `abort_connect`; check its `ssid` before showing it. |
 | `connected` | `boolean` | A connection carries the default route; `false` means offline. |
 | `connecting_ssid?` | `string` | The current join's SSID on any Wi-Fi device, or `nil`; clears on a verdict or `abort_connect`. |
+| `ethernet_dns` | `string[]` | The first activated wired device's DNS servers, IPv4 then IPv6; empty when it has none or none is activated. |
 | `ethernet_enabled` | `boolean` | A wired device is activated; `set_ethernet_enabled`'s read-back, unlike carrier. |
 | `ethernet_ip?` | `string` | The first activated wired device's IPv4 address without prefix, or `nil`. |
 | `ethernet_present` | `boolean` | At least one wired device exists, cable or not. |
@@ -118,6 +119,7 @@ activated here, while the flat `connected` means a default route; `ssid` never u
 | `connect_error?` | `JoinError` | Failed join on this interface, or `nil`; cleared by the next join or `cancel_connect`. |
 | `connected` | `boolean` | This interface has an activated connection. |
 | `connecting_ssid?` | `string` | SSID of this interface's current join, or `nil`. |
+| `dns` | `string[]` | DNS servers this interface uses, IPv4 then IPv6, as NetworkManager lists them; empty when it has none or is not activated. |
 | `id` | `string` | Interface name, such as `"wlan0"`; pass it to actions ending in `_device`. |
 | `password_ssid?` | `string` | SSID awaiting a password on this interface, or `nil`. |
 | `scanning` | `boolean` | A scan is in flight on this interface. |

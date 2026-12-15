@@ -8,6 +8,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 ## Unreleased
 
 - Added: `mantle.sysinfo` reports each disk's `read_bytes_sec`, `write_bytes_sec` and `busy_percent` from `/proc/diskstats`, read every `io_interval` seconds (`0`, the default, stops them). They fill only disks `disk_interval` has listed.
+- Added: `mantle.network` lists the DNS servers each device uses, IPv4 then IPv6, on `wifi_devices[].dns` and `ethernet_dns`, including servers from DHCP or router advertisements. Empty when the device has none or is not activated.
 - Fixed: a `geometry(name)` signal reads zero again once its node is removed, instead of keeping the removed node's rect until a new node under that name is laid out. A hidden node still keeps its last rect.
 - Fixed: a `delay` that nothing reads, such as one read only from Lua or bound to a node that is unmounted, sees each change of its source when it happens. Its hold counts from the change, and a change that came and went while it was unread is no longer missed.
 - Fixed: `on_drag`'s `pointer` stays in the node's own box when the node is hidden or removed mid-drag, measured against the last box it had, instead of switching to surface coordinates.

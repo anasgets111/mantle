@@ -101,6 +101,9 @@ pub struct WifiDeviceInfo {
     /// IPv4 address without prefix, or `nil`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wifi_ip: Option<String>,
+    /// DNS servers this interface uses, IPv4 then IPv6, as NetworkManager lists them; empty when
+    /// it has none or is not activated.
+    pub dns: Vec<String>,
     /// SSID of this interface's current join, or `nil`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub connecting_ssid: Option<String>,
@@ -141,6 +144,8 @@ pub struct NetworkState {
     /// The first activated wired device's IPv4 address without prefix, or `nil`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ethernet_ip: Option<String>,
+    /// The first activated wired device's DNS servers, IPv4 then IPv6; empty when it has none or none is activated.
+    pub ethernet_dns: Vec<String>,
     /// That wired device's link speed in Mb/s; `nil` when unknown or none is activated.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ethernet_speed: Option<u32>,

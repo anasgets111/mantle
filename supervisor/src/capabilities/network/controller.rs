@@ -2,19 +2,22 @@
 //! every signal, and the networking, radio and wired switches.
 
 use std::collections::HashMap;
+use std::net::Ipv6Addr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use shared::{debug, warn};
 use tokio::sync::mpsc::UnboundedSender;
 use zbus::names::OwnedUniqueName;
-use zbus::zvariant::OwnedObjectPath;
+use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 use super::devices::{
     Devices, EthernetDevice, WifiDevice, forward, resolve_devices, spawn_manager_forwarder, watch_devices,
 };
 use super::join::JoinState;
-use super::proxies::{DEVICE_STATE_ACTIVATED, DeviceProxy, IP4ConfigProxy, NetworkManagerProxy, SettingsProxy};
+use super::proxies::{
+    DEVICE_STATE_ACTIVATED, DeviceProxy, IP4ConfigProxy, IP6ConfigProxy, NetworkManagerProxy, SettingsProxy,
+};
 use super::{NetworkSignal, NetworkState};
 use crate::capabilities::bind_uncached;
 use shared::state::network::WifiDeviceInfo;
@@ -64,14 +67,31 @@ fn carry_scan(next: &mut NetworkState, previous: Option<&NetworkState>, signal: 
     }
 }
 
-/// `device`'s first IPv4 address without its prefix, read uncached because `Ip4Config`'s path
-/// changes per activation. ponytail: a DHCP renewal without a state change shows the old address
-/// until the next rebuild. Upgrade path: watch `AddressData`.
-async fn read_ipv4(connection: &zbus::Connection, device: Option<&DeviceProxy<'static>>) -> Option<String> {
-    let path = device?.ip4_config().await.ok().filter(|path| path.as_str() != "/")?;
-    let config = bind_uncached::<IP4ConfigProxy>(connection, path).await.ok()?;
-    let addresses = config.address_data().await.ok()?;
-    String::try_from(addresses.first()?.get("address")?.clone()).ok()
+/// `device`'s first IPv4 address without its prefix, and its DNS servers, IPv4 then IPv6. Read
+/// uncached because the config paths change per activation. ponytail: a DHCP renewal without a
+/// state change shows the old address and servers until the next rebuild. Upgrade path: watch the
+/// configs' `PropertiesChanged`.
+async fn read_ip(
+    connection: &zbus::Connection,
+    device: Option<&DeviceProxy<'static>>,
+) -> (Option<String>, Vec<String>) {
+    let (mut address, mut dns) = (None, Vec::new());
+    let Some(device) = device else { return (address, dns) };
+    let text = |entry: &HashMap<String, OwnedValue>| String::try_from(entry.get("address")?.clone()).ok();
+    if let Some(path) = device.ip4_config().await.ok().filter(|path| path.as_str() != "/")
+        && let Ok(config) = bind_uncached::<IP4ConfigProxy>(connection, path).await
+    {
+        address = config.address_data().await.ok().and_then(|addresses| text(addresses.first()?));
+        dns.extend(config.nameserver_data().await.unwrap_or_default().iter().filter_map(text));
+    }
+    if let Some(path) = device.ip6_config().await.ok().filter(|path| path.as_str() != "/")
+        && let Ok(config) = bind_uncached::<IP6ConfigProxy>(connection, path).await
+    {
+        let servers = config.nameservers().await.unwrap_or_default();
+        let servers = servers.into_iter().filter_map(|bytes| <[u8; 16]>::try_from(bytes).ok());
+        dns.extend(servers.map(|bytes| Ipv6Addr::from(bytes).to_string()));
+    }
+    (address, dns)
 }
 
 fn primary_wifi_index(
@@ -244,12 +264,14 @@ impl NetworkController {
                 )
                 .await;
             let associated = available_networks.iter().find(|ap| ap.active);
+            let (wifi_ip, dns) = read_ip(&self.connection, Some(&device.device)).await;
             wifi_devices.push(WifiDeviceInfo {
                 id: device.id.clone(),
                 connected: state == Some(DEVICE_STATE_ACTIVATED),
                 ssid: associated.map(|ap| ap.ssid.clone()),
                 strength: associated.map_or(0, |ap| ap.strength),
-                wifi_ip: read_ipv4(&self.connection, Some(&device.device)).await,
+                wifi_ip,
+                dns,
                 available_networks,
                 ..WifiDeviceInfo::default()
             });
@@ -258,7 +280,8 @@ impl NetworkController {
             promote_primary(&mut wifi_devices, index);
         }
         let ethernet = self.activated_ethernet().await;
-        let ethernet_ip = read_ipv4(&self.connection, ethernet.as_ref().map(|ethernet| &ethernet.device)).await;
+        let (ethernet_ip, ethernet_dns) =
+            read_ip(&self.connection, ethernet.as_ref().map(|ethernet| &ethernet.device)).await;
         NetworkState {
             connected,
             ssid: display_ssid(wired, wifi_devices.first()),
@@ -269,6 +292,7 @@ impl NetworkController {
             networking_enabled: self.nm.networking_enabled().await.unwrap_or_default(),
             ethernet_enabled: ethernet.is_some(),
             ethernet_ip,
+            ethernet_dns,
             // NetworkManager reports an unknown speed as `0`.
             ethernet_speed: match &ethernet {
                 Some(ethernet) => ethernet.wired.speed().await.ok().filter(|speed| *speed > 0),
@@ -374,7 +398,7 @@ impl NetworkController {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capabilities::test_support::{PrivateBus, poll_until, private_bus, within};
+    use crate::capabilities::test_support::{PrivateBus, p2p_pair_serving, poll_until, private_bus, within};
 
     struct FakeNm(OwnedObjectPath);
 
@@ -444,6 +468,76 @@ mod tests {
             }
             assert!(network.vpn.lock().unwrap().secret.is_none(), "the prompt left with the NetworkManager that asked");
         }
+    }
+
+    struct FakeIpDevice(&'static str, &'static str);
+
+    #[zbus::interface(name = "org.freedesktop.NetworkManager.Device")]
+    impl FakeIpDevice {
+        #[zbus(property)]
+        fn ip4_config(&self) -> OwnedObjectPath {
+            OwnedObjectPath::try_from(self.0).unwrap()
+        }
+
+        #[zbus(property)]
+        fn ip6_config(&self) -> OwnedObjectPath {
+            OwnedObjectPath::try_from(self.1).unwrap()
+        }
+    }
+
+    struct FakeIp4;
+
+    #[zbus::interface(name = "org.freedesktop.NetworkManager.IP4Config")]
+    impl FakeIp4 {
+        #[zbus(property)]
+        fn address_data(&self) -> Vec<HashMap<String, OwnedValue>> {
+            vec![HashMap::from([("address".into(), super::super::tests::owned("10.0.0.5"))])]
+        }
+
+        #[zbus(property)]
+        fn nameserver_data(&self) -> Vec<HashMap<String, OwnedValue>> {
+            ["1.1.1.1", "9.9.9.9"]
+                .map(|ip| HashMap::from([("address".into(), super::super::tests::owned(ip))]))
+                .to_vec()
+        }
+    }
+
+    struct FakeIp6;
+
+    #[zbus::interface(name = "org.freedesktop.NetworkManager.IP6Config")]
+    impl FakeIp6 {
+        #[zbus(property)]
+        fn nameservers(&self) -> Vec<Vec<u8>> {
+            // A short entry is not an address and is skipped.
+            vec!["2606:4700:4700::1111".parse::<std::net::Ipv6Addr>().unwrap().octets().to_vec(), vec![0; 4]]
+        }
+    }
+
+    /// IPv4 servers come before IPv6 ones, each half survives the other's absence, and a device
+    /// without configs, as when not activated, reads nothing.
+    #[tokio::test]
+    async fn a_device_reads_its_address_and_dns_servers_ipv4_first() {
+        let cases = [
+            ("/d/1", "/ip4", "/ip6", Some("10.0.0.5"), &["1.1.1.1", "9.9.9.9", "2606:4700:4700::1111"][..]),
+            ("/d/2", "/", "/ip6", None, &["2606:4700:4700::1111"]),
+            ("/d/3", "/ip4", "/", Some("10.0.0.5"), &["1.1.1.1", "9.9.9.9"]),
+            ("/d/4", "/", "/", None, &[]),
+        ];
+        let (connection, _peer) = p2p_pair_serving(|mut peer| {
+            for (path, ip4, ip6, ..) in cases {
+                peer = peer.serve_at(path, FakeIpDevice(ip4, ip6))?;
+            }
+            peer.serve_at("/ip4", FakeIp4)?.serve_at("/ip6", FakeIp6)
+        })
+        .await;
+        for (path, _, _, address, dns) in cases {
+            let device =
+                crate::capabilities::bind(&connection, OwnedObjectPath::try_from(path).unwrap()).await.unwrap();
+            let (read_address, read_dns) = read_ip(&connection, Some(&device)).await;
+            assert_eq!(read_address.as_deref(), address, "{path}");
+            assert_eq!(read_dns, dns, "{path}");
+        }
+        assert_eq!(read_ip(&connection, None).await, (None, Vec::new()));
     }
 
     #[test]
