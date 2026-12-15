@@ -220,11 +220,14 @@
 
 ---@class DiskDevice
 ---One physical block device and its mounted partitions.
+---@field busy_percent integer Share of the interval the device had I/O in flight, `0` to `100` (`iostat`'s `%util`); `0` until two samples form a delta.
 ---@field name string Kernel block device name, e.g. "nvme0n1" or "sda".
 ---@field partitions DiskPartition[] Mounted partitions under this block device.
 ---@field percent integer Aggregate percentage in use, 0 to 100.
+---@field read_bytes_sec integer Bytes read per second, from `/proc/diskstats` on `io_interval`; `0` until two samples form a delta.
 ---@field total_bytes integer Aggregate total bytes across mounted partitions.
 ---@field used_bytes integer Aggregate bytes in use across mounted partitions.
+---@field write_bytes_sec integer Bytes written per second, from `/proc/diskstats` on `io_interval`; `0` until two samples form a delta.
 
 ---@class DiskPartition
 ---One mounted partition under a physical block device.
@@ -558,6 +561,7 @@
 ---@field cpu_interval? integer Seconds between CPU reads; `0` (the default) stops them.
 ---@field disk_interval? integer Seconds between disk space reads; `0` (the default) stops them.
 ---@field gpu_interval? integer Seconds between GPU telemetry reads; `0` (the default) stops them.
+---@field io_interval? integer Seconds between per-disk I/O rate reads; `0` (the default) stops them. Rates fill only disks that `disk_interval` has listed.
 ---@field net_interval? integer Seconds between network throughput reads; `0` (the default) stops them.
 ---@field ram_interval? integer Seconds between memory and swap reads; `0` (the default) stops them.
 ---@field temp_interval? integer Seconds between temperature reads; `0` (the default) stops them.

@@ -589,6 +589,9 @@ pub struct SysinfoConfigure {
     pub gpu_interval: Option<u64>,
     /// Seconds between network throughput reads; `0` (the default) stops them.
     pub net_interval: Option<u64>,
+    /// Seconds between per-disk I/O rate reads; `0` (the default) stops them. Rates fill only disks
+    /// that `disk_interval` has listed.
+    pub io_interval: Option<u64>,
 }
 
 #[derive(Debug, serde::Deserialize)]

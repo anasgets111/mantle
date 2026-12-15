@@ -1,5 +1,5 @@
-//! `mantle.sysinfo` provides CPU/RAM/swap/temperature telemetry with three independently
-//! Lua-configurable poll intervals (ADR-0035).
+//! `mantle.sysinfo` provides CPU, memory, temperature, disk, GPU, network and disk I/O telemetry,
+//! each on its own Lua-configurable poll interval (ADR-0035).
 
 use std::io;
 use std::process::Stdio;

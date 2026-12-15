@@ -21,6 +21,7 @@ text {
 | `disks` | `lsblk --json --bytes` block devices and mounted partitions (`FSUSED` and `FSSIZE`) | `disk_interval` |
 | `gpu` | `nvidia-smi`, `nvtop -s` or DRM sysfs | `gpu_interval` |
 | `net_rx_bytes_sec`, `net_tx_bytes_sec` | `/proc/net/dev` non-loopback interface counter deltas | `net_interval` |
+| `disks[].read_bytes_sec`, `write_bytes_sec`, `busy_percent` | `/proc/diskstats` sector and `io_ticks` deltas, for disks `disks` already lists | `io_interval` |
 
 The chips are picked once, when `sysinfo` starts; a driver loaded later needs a Supervisor
 restart. A reading pushes only when it changed a field. Intervals live in the Supervisor, so they
@@ -57,6 +58,7 @@ text {
 | `gpu` stays `nil` | No supported GPU tool (`nvidia-smi`, `nvtop`) or DRM sysfs was found, or `gpu_interval` is unset |
 | `disks` stays empty | `lsblk` is missing or returned no mounted partitions, or `disk_interval` is unset |
 | `net_rx_bytes_sec` stays `0` | Rate calculation needs two consecutive samples. Set `net_interval` to `1` or higher |
+| A disk's `read_bytes_sec` and `busy_percent` stay `0` | Set `io_interval` and `disk_interval`. Rates fill only disks in `disks`, which leaves out a disk with no mounted partition |
 | Network rates look high with bridges or tunnels | The counters include every non-loopback interface, including virtual ones; the same traffic may cross more than one |
 
 See also: [clock](clock.md) for clock time; [battery](battery.md) for charge and power; [network](network.md) for Wi-Fi and connectivity.

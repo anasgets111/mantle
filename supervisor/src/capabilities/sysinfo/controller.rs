@@ -11,8 +11,8 @@ use shared::debug;
 /// uses `&SysinfoController` directly.
 pub struct SysinfoController {
     state: std::sync::Arc<std::sync::Mutex<SysinfoState>>,
-    /// cpu, ram, temp, disk, gpu and net.
-    intervals: [tokio::sync::watch::Sender<Duration>; 6],
+    /// cpu, ram, temp, disk, gpu, net and io.
+    intervals: [tokio::sync::watch::Sender<Duration>; 7],
 }
 
 impl SysinfoController {
@@ -27,14 +27,15 @@ impl SysinfoController {
         let state = std::sync::Arc::new(std::sync::Mutex::new(SysinfoState::default()));
 
         let intervals = std::array::from_fn(|_| tokio::sync::watch::Sender::new(Duration::ZERO));
-        let [cpu_rx, ram_rx, temp_rx, disk_rx, gpu_rx, net_rx] = intervals.each_ref().map(|tx| tx.subscribe());
+        let [cpu_rx, ram_rx, temp_rx, disk_rx, gpu_rx, net_rx, io_rx] = intervals.each_ref().map(|tx| tx.subscribe());
 
         tokio::spawn(run_cpu_task(proc_root.clone(), cpu_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
         tokio::spawn(run_ram_task(proc_root.clone(), ram_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
         tokio::spawn(run_temp_task(hwmon_root.clone(), temp_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
         tokio::spawn(run_disk_task(disk_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
         tokio::spawn(run_gpu_task(hwmon_root, gpu_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
-        tokio::spawn(run_net_task(proc_root, net_rx, std::sync::Arc::clone(&state), signal_tx));
+        tokio::spawn(run_net_task(proc_root.clone(), net_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
+        tokio::spawn(run_io_task(proc_root, io_rx, std::sync::Arc::clone(&state), signal_tx));
 
         Self { state, intervals }
     }
@@ -43,13 +44,14 @@ impl SysinfoController {
     /// task at `0`; absent ones stay unchanged. `send` errors only after task panic, logged here.
     pub fn configure(&self, cfg: SysinfoConfigure) {
         debug!(
-            "configure: cpu={:?} ram={:?} temp={:?} disk={:?} gpu={:?} net={:?}",
+            "configure: cpu={:?} ram={:?} temp={:?} disk={:?} gpu={:?} net={:?} io={:?}",
             cfg.cpu_interval,
             cfg.ram_interval,
             cfg.temp_interval,
             cfg.disk_interval,
             cfg.gpu_interval,
-            cfg.net_interval
+            cfg.net_interval,
+            cfg.io_interval
         );
         let seconds = [
             cfg.cpu_interval,
@@ -58,9 +60,10 @@ impl SysinfoController {
             cfg.disk_interval,
             cfg.gpu_interval,
             cfg.net_interval,
+            cfg.io_interval,
         ];
         for ((seconds, sender), name) in
-            seconds.into_iter().zip(&self.intervals).zip(["cpu", "ram", "temp", "disk", "gpu", "net"])
+            seconds.into_iter().zip(&self.intervals).zip(["cpu", "ram", "temp", "disk", "gpu", "net", "io"])
         {
             if let Some(sec) = seconds
                 // Capped because tokio's `interval` adds it to an `Instant`, which aborts near `i64::MAX` seconds.
@@ -232,8 +235,13 @@ async fn run_disk_task(
     signal_tx: tokio::sync::mpsc::UnboundedSender<()>,
 ) {
     run_async_ticker(interval_rx, |_| async {
-        let disks = super::disk::read_disks().await;
-        publish_if_changed(&state, &signal_tx, |state| replace_if_sampled(&mut state.disks, disks));
+        let mut disks = super::disk::read_disks().await;
+        publish_if_changed(&state, &signal_tx, |state| {
+            if let Some(disks) = &mut disks {
+                super::disk::keep_io_rates(&state.disks, disks);
+            }
+            replace_if_sampled(&mut state.disks, disks)
+        });
     })
     .await
 }
@@ -287,6 +295,37 @@ async fn run_net_task(
     .await
 }
 
+/// Per-disk I/O rate task, shaped like [`run_net_task`]. Only disks the `disks` task has listed
+/// get rates, which keeps out zram, loop and dm devices and partitions.
+async fn run_io_task(
+    proc_root: std::path::PathBuf,
+    interval_rx: tokio::sync::watch::Receiver<Duration>,
+    state: std::sync::Arc<std::sync::Mutex<SysinfoState>>,
+    signal_tx: tokio::sync::mpsc::UnboundedSender<()>,
+) {
+    run_ticker(interval_rx, |previous: &mut Option<(super::disk::IoSample, std::time::Instant)>| {
+        match super::disk::read_io_sample(&proc_root) {
+            Ok(sample) => {
+                let now = std::time::Instant::now();
+                if let Some((prev_sample, prev_time)) = previous.take() {
+                    let elapsed = (now - prev_time).as_secs_f64();
+                    publish_if_changed(&state, &signal_tx, |state| {
+                        state.disks.iter_mut().fold(false, |changed, disk| {
+                            let rates = super::disk::io_rates(&prev_sample, &sample, &disk.name, elapsed);
+                            let old = (disk.read_bytes_sec, disk.write_bytes_sec, disk.busy_percent);
+                            (disk.read_bytes_sec, disk.write_bytes_sec, disk.busy_percent) = rates;
+                            changed | (old != rates)
+                        })
+                    });
+                }
+                *previous = Some((sample, now));
+            }
+            Err(err) => debug!("failed to read /proc/diskstats: {err}"),
+        }
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -319,7 +358,7 @@ mod tests {
 
     #[test]
     fn dispatch_sets_each_present_interval_and_ignores_the_rest() {
-        let channels: [_; 6] = std::array::from_fn(|_| tokio::sync::watch::channel(Duration::ZERO));
+        let channels: [_; 7] = std::array::from_fn(|_| tokio::sync::watch::channel(Duration::ZERO));
         let intervals = channels.each_ref().map(|(tx, _)| tx.clone());
         let controller = super::SysinfoController { state: Default::default(), intervals };
         let dispatch = dispatcher(shared::Capability::Sysinfo, super::super::dispatch, &controller);
@@ -327,15 +366,15 @@ mod tests {
 
         let all = serde_json::json!({
             "cpu_interval": 1, "ram_interval": 2, "temp_interval": 3,
-            "disk_interval": 4, "gpu_interval": 5, "net_interval": 6,
+            "disk_interval": 4, "gpu_interval": 5, "net_interval": 6, "io_interval": 7,
         });
         dispatch("configure", vec![all]);
-        assert_eq!(intervals(), [1, 2, 3, 4, 5, 6]);
+        assert_eq!(intervals(), [1, 2, 3, 4, 5, 6, 7]);
         dispatch("configure", vec![serde_json::json!({ "cpu_interval": "often" })]);
         dispatch("configure", vec![]);
         dispatch("nonsense", vec![serde_json::json!({ "cpu_interval": 9 })]);
         dispatch("configure", vec![serde_json::json!({ "net_interval": 0 })]);
-        assert_eq!(intervals(), [1, 2, 3, 4, 5, 0], "an absent interval keeps the current one");
+        assert_eq!(intervals(), [1, 2, 3, 4, 5, 0, 7], "an absent interval keeps the current one");
     }
 
     /// A controller over `root`'s `proc` and `hwmon`, polling only what `intervals` sets, and the
@@ -435,6 +474,36 @@ mod tests {
             write(dev.clone(), &counters(received, sent));
             published(&mut rx).await;
             assert_eq!(moving(controller.snapshot()), expected, "{received} received, {sent} sent");
+        }
+    }
+
+    /// Only a disk `lsblk` listed gets rates; a partition or zram line in `/proc/diskstats` adds none.
+    /// Both disks move in the same tick, so one disk's change cannot cancel the other's.
+    #[tokio::test(start_paused = true)]
+    async fn the_io_task_fills_rates_on_listed_disks_only() {
+        let root = tempfile::tempdir().unwrap();
+        let stats = root.path().join("proc/diskstats");
+        let counters = |read: u64, written: u64| {
+            ["sda", "sda1", "sdb", "zram0"]
+                .map(|name| format!("8 0 {name} 0 0 {read} 0 0 0 {written} 0 0 0 0\n"))
+                .concat()
+        };
+        write(stats.clone(), &counters(0, 0));
+        let (controller, mut rx) = polling(root.path(), serde_json::json!({ "io_interval": 60 }));
+        let mut disk = crate::capabilities::sysinfo::disk::parse_lsblk(
+            r#"{"blockdevices":[{"name":"sda","type":"disk","mountpoints":["/"],"fsused":1,"fssize":2},
+                {"name":"sdb","type":"disk","mountpoints":["/home"],"fsused":1,"fssize":2}]}"#,
+        )
+        .unwrap();
+        controller.state.lock().unwrap().disks.append(&mut disk);
+        first_tick().await;
+        let moving = |state: shared::state::sysinfo::SysinfoState| {
+            state.disks.iter().map(|d| (d.read_bytes_sec > 0, d.write_bytes_sec > 0)).collect::<Vec<_>>()
+        };
+        for (read, written, expected) in [(8, 8, (true, true)), (8, 8, (false, false)), (16, 8, (true, false))] {
+            write(stats.clone(), &counters(read, written));
+            published(&mut rx).await;
+            assert_eq!(moving(controller.snapshot()), [expected; 2], "{read} {written}");
         }
     }
 }

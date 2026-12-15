@@ -1,7 +1,9 @@
-//! Disk and partition capacity telemetry.
+//! Disk and partition capacity telemetry, and per-disk I/O rates from `/proc/diskstats`.
 
 pub use shared::state::sysinfo::{DiskDevice, DiskPartition};
 
+use std::collections::HashMap;
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
@@ -84,6 +86,9 @@ pub fn parse_lsblk(json_text: &str) -> Option<Vec<DiskDevice>> {
             total_bytes: disk_total,
             percent,
             partitions,
+            read_bytes_sec: 0,
+            write_bytes_sec: 0,
+            busy_percent: 0,
         });
     }
 
@@ -100,6 +105,50 @@ pub async fn read_disks() -> Option<Vec<DiskDevice>> {
     let args = ["--json", "--bytes", "--output", "NAME,TYPE,MOUNTPOINTS,FSUSED,FSSIZE"];
     let stdout = run_logged("lsblk", &args, Duration::from_secs(3), &LSBLK_BUSY, false).await?;
     parse_lsblk(&String::from_utf8_lossy(&stdout))
+}
+
+/// Keeps each disk's I/O rates across an `lsblk` refresh, which knows only capacity, so a
+/// `disk_interval` tick does not zero them until the next `io_interval` tick.
+pub fn keep_io_rates(old: &[DiskDevice], fresh: &mut [DiskDevice]) {
+    for disk in fresh {
+        if let Some(prev) = old.iter().find(|prev| prev.name == disk.name) {
+            (disk.read_bytes_sec, disk.write_bytes_sec, disk.busy_percent) =
+                (prev.read_bytes_sec, prev.write_bytes_sec, prev.busy_percent);
+        }
+    }
+}
+
+/// Sectors read, sectors written and `io_ticks` (ms with I/O in flight) by block device name.
+pub type IoSample = HashMap<String, [u64; 3]>;
+
+/// Parses `/proc/diskstats`; fields past `io_ticks` (discard and flush, newer kernels) are ignored.
+pub fn parse_diskstats(content: &str) -> IoSample {
+    content
+        .lines()
+        .filter_map(|line| {
+            let mut cols = line.split_whitespace();
+            let name = cols.nth(2)?;
+            let mut next = |skip| cols.nth(skip)?.parse::<u64>().ok();
+            Some((name.to_string(), [next(2)?, next(3)?, next(2)?]))
+        })
+        .collect()
+}
+
+/// Reads `{proc_root}/diskstats`.
+pub fn read_io_sample(proc_root: &Path) -> std::io::Result<IoSample> {
+    Ok(parse_diskstats(&std::fs::read_to_string(proc_root.join("diskstats"))?))
+}
+
+/// Bytes read and written per second and busy percent for `name` between two samples; zeros
+/// without both samples or elapsed time, and for a counter that went backwards (device reset).
+pub fn io_rates(prev: &IoSample, current: &IoSample, name: &str, elapsed_secs: f64) -> (u64, u64, u8) {
+    let (Some(old), Some(new)) = (prev.get(name), current.get(name)) else { return (0, 0, 0) };
+    if elapsed_secs <= 0.0 {
+        return (0, 0, 0);
+    }
+    let [read, written, ticks] = std::array::from_fn(|i| new[i].saturating_sub(old[i]) as f64);
+    let bytes_sec = |sectors: f64| (sectors * 512.0 / elapsed_secs).round() as u64;
+    (bytes_sec(read), bytes_sec(written), (ticks / (elapsed_secs * 10.0)).round().min(100.0) as u8)
 }
 
 #[cfg(test)]
@@ -132,5 +181,46 @@ mod tests {
         assert_eq!(nvme.used_bytes, 50_060_000_000);
         assert_eq!(nvme.total_bytes, 101_000_000_000);
         assert_eq!(nvme.percent, 49);
+    }
+
+    #[test]
+    fn parse_diskstats_reads_sectors_and_io_ticks_and_skips_short_lines() {
+        let stats = parse_diskstats(concat!(
+            " 259 0 nvme0n1 395699 24119 35287792 311949 3303922 95000 192963953 5128467 0 650579 5657309",
+            " 234991 0 1217708888 76592 58856 140300\n",
+            "   8 0 sda 10 0 20 0 30 0 40 0 0 50 0\n",
+            "   8 1 sda1 1 2 3\n",
+        ));
+        assert_eq!(stats.len(), 2);
+        assert_eq!(stats["nvme0n1"], [35_287_792, 192_963_953, 650_579]);
+        assert_eq!(stats["sda"], [20, 40, 50]);
+    }
+
+    #[test]
+    fn io_rates_are_per_second_clamped_and_zero_without_a_valid_delta() {
+        // (label, prev, current, elapsed seconds, expected)
+        type Row<'a> = (&'a str, Option<[u64; 3]>, [u64; 3], f64, (u64, u64, u8));
+        let cases: [Row; 6] = [
+            ("per second", Some([0, 0, 0]), [2, 4, 500], 1.0, (1024, 2048, 50)),
+            ("over two seconds", Some([0, 0, 0]), [2, 4, 500], 2.0, (512, 1024, 25)),
+            ("busy is clamped", Some([0, 0, 0]), [0, 0, 1500], 1.0, (0, 0, 100)),
+            ("a counter going backwards reads zero", Some([100, 100, 100]), [2, 4, 50], 1.0, (0, 0, 0)),
+            ("a new device has no delta", None, [2, 4, 500], 1.0, (0, 0, 0)),
+            ("zero elapsed time has no rate", Some([0, 0, 0]), [2, 4, 500], 0.0, (0, 0, 0)),
+        ];
+        for (label, prev, current, elapsed, expected) in cases {
+            let prev = prev.map(|c| ("sda".to_string(), c)).into_iter().collect();
+            let current = [("sda".to_string(), current)].into();
+            assert_eq!(io_rates(&prev, &current, "sda", elapsed), expected, "{label}");
+        }
+    }
+
+    #[test]
+    fn an_lsblk_refresh_keeps_each_disks_io_rates() {
+        let mut old = parse_lsblk(SAMPLE_LSBLK).unwrap();
+        (old[0].read_bytes_sec, old[0].write_bytes_sec, old[0].busy_percent) = (1, 2, 3);
+        let mut fresh = parse_lsblk(SAMPLE_LSBLK).unwrap();
+        keep_io_rates(&old, &mut fresh);
+        assert_eq!(fresh, old);
     }
 }

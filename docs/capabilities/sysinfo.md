@@ -39,11 +39,14 @@ One physical block device and its mounted partitions.
 
 | Field | Type | Description |
 | --- | --- | --- |
+| `busy_percent` | `integer` | Share of the interval the device had I/O in flight, `0` to `100` (`iostat`'s `%util`); `0` until two samples form a delta. |
 | `name` | `string` | Kernel block device name, e.g. "nvme0n1" or "sda". |
 | `partitions` | `DiskPartition[]` | Mounted partitions under this block device. |
 | `percent` | `integer` | Aggregate percentage in use, 0 to 100. |
+| `read_bytes_sec` | `integer` | Bytes read per second, from `/proc/diskstats` on `io_interval`; `0` until two samples form a delta. |
 | `total_bytes` | `integer` | Aggregate total bytes across mounted partitions. |
 | `used_bytes` | `integer` | Aggregate bytes in use across mounted partitions. |
+| `write_bytes_sec` | `integer` | Bytes written per second, from `/proc/diskstats` on `io_interval`; `0` until two samples form a delta. |
 
 ### `DiskPartition`
 
@@ -85,6 +88,7 @@ Call each as `mantle.sysinfo:<action>(arguments...)`; `?` marks an argument you 
 | `cpu_interval?` | `integer` | Seconds between CPU reads; `0` (the default) stops them. |
 | `disk_interval?` | `integer` | Seconds between disk space reads; `0` (the default) stops them. |
 | `gpu_interval?` | `integer` | Seconds between GPU telemetry reads; `0` (the default) stops them. |
+| `io_interval?` | `integer` | Seconds between per-disk I/O rate reads; `0` (the default) stops them. Rates fill only disks that `disk_interval` has listed. |
 | `net_interval?` | `integer` | Seconds between network throughput reads; `0` (the default) stops them. |
 | `ram_interval?` | `integer` | Seconds between memory and swap reads; `0` (the default) stops them. |
 | `temp_interval?` | `integer` | Seconds between temperature reads; `0` (the default) stops them. |
@@ -100,6 +104,7 @@ Call each as `mantle.sysinfo:<action>(arguments...)`; `?` marks an argument you 
 | `disks` | `lsblk --json --bytes` block devices and mounted partitions (`FSUSED` and `FSSIZE`) | `disk_interval` |
 | `gpu` | `nvidia-smi`, `nvtop -s` or DRM sysfs | `gpu_interval` |
 | `net_rx_bytes_sec`, `net_tx_bytes_sec` | `/proc/net/dev` non-loopback interface counter deltas | `net_interval` |
+| `disks[].read_bytes_sec`, `write_bytes_sec`, `busy_percent` | `/proc/diskstats` sector and `io_ticks` deltas, for disks `disks` already lists | `io_interval` |
 
 The chips are picked once, when `sysinfo` starts; a driver loaded later needs a Supervisor
 restart. A reading pushes only when it changed a field. Intervals live in the Supervisor, so they
@@ -136,6 +141,7 @@ text {
 | `gpu` stays `nil` | No supported GPU tool (`nvidia-smi`, `nvtop`) or DRM sysfs was found, or `gpu_interval` is unset |
 | `disks` stays empty | `lsblk` is missing or returned no mounted partitions, or `disk_interval` is unset |
 | `net_rx_bytes_sec` stays `0` | Rate calculation needs two consecutive samples. Set `net_interval` to `1` or higher |
+| A disk's `read_bytes_sec` and `busy_percent` stay `0` | Set `io_interval` and `disk_interval`. Rates fill only disks in `disks`, which leaves out a disk with no mounted partition |
 | Network rates look high with bridges or tunnels | The counters include every non-loopback interface, including virtual ones; the same traffic may cross more than one |
 
 See also: [clock](clock.md) for clock time; [battery](battery.md) for charge and power; [network](network.md) for Wi-Fi and connectivity.

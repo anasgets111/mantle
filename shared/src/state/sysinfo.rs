@@ -58,6 +58,13 @@ pub struct DiskDevice {
     pub percent: u8,
     /// Mounted partitions under this block device.
     pub partitions: Vec<DiskPartition>,
+    /// Bytes read per second, from `/proc/diskstats` on `io_interval`; `0` until two samples form a delta.
+    pub read_bytes_sec: u64,
+    /// Bytes written per second, from `/proc/diskstats` on `io_interval`; `0` until two samples form a delta.
+    pub write_bytes_sec: u64,
+    /// Share of the interval the device had I/O in flight, `0` to `100` (`iostat`'s `%util`); `0` until
+    /// two samples form a delta.
+    pub busy_percent: u8,
 }
 
 /// Telemetry metrics for the first detected GPU device.
