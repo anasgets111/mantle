@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use shared::state::sysinfo::TempSource;
+
 use super::super::read_attr;
 
 /// Converts milli-Celsius to whole Celsius, rounding half away from zero. Plain division makes
@@ -85,18 +87,22 @@ const GENERIC_TEMP_FALLBACK: &str = "acpitz";
 /// Controller-construction preference for `temp_gpu` (ADR-0035, ADR-0282).
 const GPU_TEMP_PREFERENCE: &[&str] = &["amdgpu", "nouveau", "nvidia", "i915", "xe"];
 
-/// `temp_cores` inputs: a CPU chip's per-core sensors, else its primary one, else `acpitz`'s
-/// (ADR-0035). Resolved at startup and again by [`sample_temp_cores`] after a failed read.
-pub fn resolve_temp_cores_inputs(hwmon_root: &Path) -> Vec<PathBuf> {
+/// `temp_cores` inputs and their source: a CPU chip's per-core sensors, else its primary one, else
+/// `acpitz`'s (ADR-0035); no source without an input. Resolved at startup and again by
+/// [`sample_temp_cores`] after a failed read.
+pub fn resolve_temp_cores_inputs(hwmon_root: &Path) -> (Option<TempSource>, Vec<PathBuf>) {
     if let Some(chip_dir) = resolve_chip(hwmon_root, CPU_TEMP_PREFERENCE) {
         let cores = core_inputs(&chip_dir);
         // A monolithic Ryzen APU exposes only `Tctl`; one aggregate beats an empty list.
-        return if cores.is_empty() { primary_input(&chip_dir).into_iter().collect() } else { cores };
+        if cores.is_empty() {
+            let primary = primary_input(&chip_dir);
+            return (primary.is_some().then_some(TempSource::Package), primary.into_iter().collect());
+        }
+        let per_ccd = read_attr(&chip_dir, "name").as_deref() == Some("k10temp");
+        return (Some(if per_ccd { TempSource::Ccd } else { TempSource::Core }), cores);
     }
-    resolve_chip(hwmon_root, &[GENERIC_TEMP_FALLBACK])
-        .and_then(|chip_dir| primary_input(&chip_dir))
-        .into_iter()
-        .collect()
+    let acpi = resolve_chip(hwmon_root, &[GENERIC_TEMP_FALLBACK]).and_then(|chip_dir| primary_input(&chip_dir));
+    (acpi.is_some().then_some(TempSource::Acpi), acpi.into_iter().collect())
 }
 
 /// `temp_cores` from resolved inputs; an unreadable one is skipped.
@@ -104,15 +110,19 @@ pub fn read_temp_cores(inputs: &[PathBuf]) -> Vec<i64> {
     inputs.iter().filter_map(|input| read_celsius(input)).collect()
 }
 
-/// [`read_temp_cores`], resolving again when no input is known or one failed: a driver reload
-/// renumbers `hwmonN`, and a late-loading chip appears after startup.
-pub fn sample_temp_cores(inputs: &mut Vec<PathBuf>, hwmon_root: &Path) -> Vec<i64> {
-    let temps = read_temp_cores(inputs);
-    if !inputs.is_empty() && temps.len() == inputs.len() {
-        return temps;
+/// [`read_temp_cores`] and its source, resolving again when no input is known or one failed: a
+/// driver reload renumbers `hwmonN`, and a late-loading chip appears after startup. The source is
+/// `None` when no input reads.
+pub fn sample_temp_cores(
+    resolved: &mut (Option<TempSource>, Vec<PathBuf>),
+    hwmon_root: &Path,
+) -> (Option<TempSource>, Vec<i64>) {
+    let mut temps = read_temp_cores(&resolved.1);
+    if resolved.1.is_empty() || temps.len() != resolved.1.len() {
+        *resolved = resolve_temp_cores_inputs(hwmon_root);
+        temps = read_temp_cores(&resolved.1);
     }
-    *inputs = resolve_temp_cores_inputs(hwmon_root);
-    read_temp_cores(inputs)
+    (resolved.0.filter(|_| !temps.is_empty()), temps)
 }
 
 /// `temp_gpu` from its resolved input, resolving again when the input is unknown or unreadable;
@@ -135,8 +145,8 @@ pub(super) mod tests {
     use super::*;
 
     /// Test-only resolve-and-read convenience; production resolves once and reads per tick.
-    fn resolve_and_read_temp_cores(hwmon_root: &Path) -> Vec<i64> {
-        read_temp_cores(&resolve_temp_cores_inputs(hwmon_root))
+    fn resolve_and_read_temp_cores(hwmon_root: &Path) -> (Option<TempSource>, Vec<i64>) {
+        sample_temp_cores(&mut (None, Vec::new()), hwmon_root)
     }
 
     /// Builds fake `hwmon_root` chips under `dir`, each with only a `name` file, for
@@ -182,12 +192,26 @@ pub(super) mod tests {
         write_sensor(&chip_dir, 1, "Tctl", 71000); // excluded: control aggregate
         write_sensor(&chip_dir, 4, "Tccd2", 63000);
         write_sensor(&chip_dir, 3, "Tccd1", 66000);
-        assert_eq!(resolve_and_read_temp_cores(dir.path()), vec![66, 63]);
+        assert_eq!(resolve_and_read_temp_cores(dir.path()), (Some(TempSource::Ccd), vec![66, 63]));
 
         std::fs::remove_file(chip_dir.join("temp3_label")).unwrap();
         std::fs::remove_file(chip_dir.join("temp3_input")).unwrap();
         std::fs::remove_file(chip_dir.join("temp4_label")).unwrap();
         std::fs::remove_file(chip_dir.join("temp4_input")).unwrap();
-        assert_eq!(resolve_and_read_temp_cores(dir.path()), vec![71]);
+        assert_eq!(resolve_and_read_temp_cores(dir.path()), (Some(TempSource::Package), vec![71]));
+
+        // Every input failing leaves `temp_cores` empty, so the source goes with it.
+        std::fs::write(chip_dir.join("temp1_input"), "garbage\n").unwrap();
+        assert_eq!(resolve_and_read_temp_cores(dir.path()), (None, vec![]));
+
+        std::fs::remove_dir_all(&chip_dir).unwrap();
+        write_chip(dir.path(), "hwmon0", "acpitz");
+        write_sensor(&dir.path().join("hwmon0"), 1, "", 55000);
+        let mut resolved = resolve_temp_cores_inputs(dir.path());
+        assert_eq!(sample_temp_cores(&mut resolved, dir.path()), (Some(TempSource::Acpi), vec![55]));
+
+        // A driver reload renumbers the chip; the stale input fails and resolution runs again.
+        std::fs::rename(dir.path().join("hwmon0"), dir.path().join("hwmon7")).unwrap();
+        assert_eq!(sample_temp_cores(&mut resolved, dir.path()), (Some(TempSource::Acpi), vec![55]));
     }
 }

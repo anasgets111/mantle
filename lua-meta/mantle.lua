@@ -567,6 +567,13 @@
 ---@field ram_interval? integer Seconds between memory and swap reads; `0` (the default) stops them.
 ---@field temp_interval? integer Seconds between temperature reads; `0` (the default) stops them.
 
+---@alias TempSource
+---| "core" # One entry per core (`coretemp` `Core N`).
+---| "ccd" # One entry per core complex die (`k10temp` `TccdN`), not per core.
+---| "package" # One reading for the whole CPU chip, such as `Tctl` on a monolithic Ryzen.
+---| "acpi" # One ACPI thermal-zone reading (`acpitz`), used without a CPU sensor chip.
+---`sysinfo.temp_source`: what each `temp_cores` entry measures, e.g. `s.temp_source == "ccd"`.
+
 ---@alias ToggleType
 ---| "checkmark" # A check box.
 ---| "radio" # One of a group of mutually exclusive entries.
@@ -786,8 +793,9 @@
 ---@field net_tx_bytes_sec integer Upload rate across active non-loopback interfaces in bytes per second; 0 until two samples form a delta.
 ---@field ram_percent integer Physical memory in use (`MemTotal - MemAvailable`), `0` to `100`, rounded down.
 ---@field swap_percent integer Swap in use, `0` to `100`, rounded down; also `0` without swap.
----@field temp_cores integer[] CPU temperatures in whole Celsius: per core (`coretemp`) or per CCD (`k10temp`), else one package or `acpitz` reading; empty without a sensor. An unreadable sensor is skipped.
+---@field temp_cores integer[] CPU temperatures in whole Celsius: per core (`coretemp`) or per CCD (`k10temp`), else one package or `acpitz` reading; empty without a sensor. An unreadable sensor is skipped. `temp_source` says which.
 ---@field temp_gpu? integer `amdgpu`, `nouveau`, `nvidia`, `i915` or `xe` hwmon temperature in whole Celsius, or `nil` without a readable one.
+---@field temp_source? TempSource What each `temp_cores` entry measures; `nil` exactly when `temp_cores` is empty.
 
 ---@class KeyboardState
 ---`mantle.keyboard`'s payload (ADR-0034). Lock keys read `false` when no source resolves.

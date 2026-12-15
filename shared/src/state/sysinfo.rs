@@ -15,7 +15,11 @@ pub struct SysinfoState {
     pub swap_percent: u8,
     /// CPU temperatures in whole Celsius: per core (`coretemp`) or per CCD (`k10temp`), else one
     /// package or `acpitz` reading; empty without a sensor. An unreadable sensor is skipped.
+    /// `temp_source` says which.
     pub temp_cores: Vec<i64>,
+    /// What each `temp_cores` entry measures; `nil` exactly when `temp_cores` is empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub temp_source: Option<TempSource>,
     /// `amdgpu`, `nouveau`, `nvidia`, `i915` or `xe` hwmon temperature in whole Celsius, or `nil` without a
     /// readable one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -28,6 +32,21 @@ pub struct SysinfoState {
     pub net_rx_bytes_sec: u64,
     /// Upload rate across active non-loopback interfaces in bytes per second; 0 until two samples form a delta.
     pub net_tx_bytes_sec: u64,
+}
+
+/// `sysinfo.temp_source`: what each `temp_cores` entry measures, e.g. `s.temp_source == "ccd"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TempSource {
+    /// One entry per core (`coretemp` `Core N`).
+    Core,
+    /// One entry per core complex die (`k10temp` `TccdN`), not per core.
+    Ccd,
+    /// One reading for the whole CPU chip, such as `Tctl` on a monolithic Ryzen.
+    Package,
+    /// One ACPI thermal-zone reading (`acpitz`), used without a CPU sensor chip.
+    Acpi,
 }
 
 /// One mounted partition under a physical block device.

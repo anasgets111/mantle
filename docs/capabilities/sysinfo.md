@@ -30,8 +30,9 @@ Pushes only on a change.
 | `net_tx_bytes_sec` | `integer` | Upload rate across active non-loopback interfaces in bytes per second; 0 until two samples form a delta. |
 | `ram_percent` | `integer` | Physical memory in use (`MemTotal - MemAvailable`), `0` to `100`, rounded down. |
 | `swap_percent` | `integer` | Swap in use, `0` to `100`, rounded down; also `0` without swap. |
-| `temp_cores` | `integer[]` | CPU temperatures in whole Celsius: per core (`coretemp`) or per CCD (`k10temp`), else one package or `acpitz` reading; empty without a sensor. An unreadable sensor is skipped. |
+| `temp_cores` | `integer[]` | CPU temperatures in whole Celsius: per core (`coretemp`) or per CCD (`k10temp`), else one package or `acpitz` reading; empty without a sensor. An unreadable sensor is skipped. `temp_source` says which. |
 | `temp_gpu?` | `integer` | `amdgpu`, `nouveau`, `nvidia`, `i915` or `xe` hwmon temperature in whole Celsius, or `nil` without a readable one. |
+| `temp_source?` | `TempSource` | What each `temp_cores` entry measures; `nil` exactly when `temp_cores` is empty. |
 
 ### `DiskDevice`
 
@@ -72,6 +73,17 @@ Telemetry metrics for the first detected GPU device.
 | `temp?` | `integer` | GPU temperature in whole Celsius, or `nil` if no sensor reported. |
 | `util_percent?` | `integer` | GPU core utilization percentage, 0 to 100. |
 
+### `TempSource`
+
+`sysinfo.temp_source`: what each `temp_cores` entry measures, e.g. `s.temp_source == "ccd"`.
+
+| Value | Description |
+| --- | --- |
+| `"core"` | One entry per core (`coretemp` `Core N`). |
+| `"ccd"` | One entry per core complex die (`k10temp` `TccdN`), not per core. |
+| `"package"` | One reading for the whole CPU chip, such as `Tctl` on a monolithic Ryzen. |
+| `"acpi"` | One ACPI thermal-zone reading (`acpitz`), used without a CPU sensor chip. |
+
 ## Actions
 
 Call each as `mantle.sysinfo:<action>(arguments...)`; `?` marks an argument you may omit.
@@ -100,14 +112,15 @@ Call each as `mantle.sysinfo:<action>(arguments...)`; `?` marks an argument you 
 | :--- | :--- | :--- |
 | `cpu_percent` | `/proc/stat`'s `cpu` line, the delta between two reads | `cpu_interval` |
 | `ram_percent`, `swap_percent` | `/proc/meminfo` | `ram_interval` |
-| `temp_cores` | hwmon `k10temp` `Tccd*` or `coretemp` `Core *` sensors, else that chip's first sensor, else `acpitz`'s | `temp_interval` |
+| `temp_cores`, `temp_source` | hwmon `k10temp` `Tccd*` or `coretemp` `Core *` sensors, else that chip's first sensor, else `acpitz`'s | `temp_interval` |
 | `temp_gpu` | The first sensor of hwmon `amdgpu`, `nouveau`, `nvidia`, `i915` or `xe` | `temp_interval` |
-| `disks` | `lsblk --json --bytes` block devices and mounted partitions (`FSUSED` and `FSSIZE`) | `disk_interval` |
+| `disks` | `lsblk --json --bytes` block devices and mounted partitions (`FSUSED`, `FSSIZE`, `LABEL` and `PARTLABEL`) | `disk_interval` |
 | `gpu` | `nvidia-smi`, `nvtop -s` or DRM sysfs | `gpu_interval` |
 | `net_rx_bytes_sec`, `net_tx_bytes_sec` | `/proc/net/dev` non-loopback interface counter deltas | `net_interval` |
 | `disks[].read_bytes_sec`, `write_bytes_sec`, `busy_percent` | `/proc/diskstats` sector and `io_ticks` deltas, for disks `disks` already lists | `io_interval` |
 
-The chips are picked once, when `sysinfo` starts; a driver loaded later needs a Supervisor
+The chips are picked when `sysinfo` starts, and again when none was found or a read fails, as
+after a driver reload; a preferred chip that loads after another was picked needs a Supervisor
 restart. A reading pushes only when it changed a field. Intervals live in the Supervisor, so they
 outlast reloads until the next `configure`. Each read runs on the wall-clock second, first at the
 next one after `configure`, so it lands with `mantle.clock.time`'s tick and the two can share one

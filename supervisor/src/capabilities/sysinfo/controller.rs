@@ -216,12 +216,13 @@ async fn run_temp_task(
     state: std::sync::Arc<std::sync::Mutex<SysinfoState>>,
     signal_tx: tokio::sync::mpsc::UnboundedSender<()>,
 ) {
-    let (mut core_inputs, mut gpu_input) = (Vec::new(), None);
+    let (mut core_inputs, mut gpu_input) = ((None, Vec::new()), None);
     run_ticker(interval_rx, |_: &mut Option<()>| {
-        let temp_cores = super::temp::sample_temp_cores(&mut core_inputs, &hwmon_root);
+        let (temp_source, temp_cores) = super::temp::sample_temp_cores(&mut core_inputs, &hwmon_root);
         let temp_gpu = super::temp::sample_temp_gpu(&mut gpu_input, &hwmon_root);
         publish_if_changed(&state, &signal_tx, |state| {
             replace_if_sampled(&mut state.temp_cores, Some(temp_cores))
+                | replace_if_sampled(&mut state.temp_source, Some(temp_source))
                 | replace_if_sampled(&mut state.temp_gpu, Some(temp_gpu))
         });
     })
@@ -443,17 +444,21 @@ mod tests {
     async fn the_temp_task_publishes_core_and_gpu_temperatures() {
         let root = tempfile::tempdir().unwrap();
         let hwmon = root.path().join("hwmon");
-        write_chip(&hwmon, "hwmon0", "coretemp");
-        write_sensor(&hwmon.join("hwmon0"), 2, "Core 0", 40_000);
         write_chip(&hwmon, "hwmon1", "amdgpu");
         write_sensor(&hwmon.join("hwmon1"), 1, "edge", 51_000);
         let (controller, mut rx) = polling(root.path(), serde_json::json!({ "temp_interval": 60 }));
         published(&mut rx).await;
-        let temps = |state: shared::state::sysinfo::SysinfoState| (state.temp_cores, state.temp_gpu);
-        assert_eq!(temps(controller.snapshot()), (vec![40], Some(51)));
+        let temps = |state: shared::state::sysinfo::SysinfoState| (state.temp_cores, state.temp_source, state.temp_gpu);
+        assert_eq!(temps(controller.snapshot()), (vec![], None, Some(51)));
+        // A late-loading CPU chip changes `temp_cores` and `temp_source` together, `temp_gpu` not.
+        let core = Some(shared::state::sysinfo::TempSource::Core);
+        write_chip(&hwmon, "hwmon0", "coretemp");
+        write_sensor(&hwmon.join("hwmon0"), 2, "Core 0", 40_000);
+        published(&mut rx).await;
+        assert_eq!(temps(controller.snapshot()), (vec![40], core, Some(51)));
         write_sensor(&hwmon.join("hwmon0"), 2, "Core 0", 45_000);
         published(&mut rx).await;
-        assert_eq!(temps(controller.snapshot()), (vec![45], Some(51)));
+        assert_eq!(temps(controller.snapshot()), (vec![45], core, Some(51)));
     }
 
     /// Rates divide by real elapsed time, which the paused clock does not hold still, so only

@@ -16,14 +16,15 @@ text {
 | :--- | :--- | :--- |
 | `cpu_percent` | `/proc/stat`'s `cpu` line, the delta between two reads | `cpu_interval` |
 | `ram_percent`, `swap_percent` | `/proc/meminfo` | `ram_interval` |
-| `temp_cores` | hwmon `k10temp` `Tccd*` or `coretemp` `Core *` sensors, else that chip's first sensor, else `acpitz`'s | `temp_interval` |
+| `temp_cores`, `temp_source` | hwmon `k10temp` `Tccd*` or `coretemp` `Core *` sensors, else that chip's first sensor, else `acpitz`'s | `temp_interval` |
 | `temp_gpu` | The first sensor of hwmon `amdgpu`, `nouveau`, `nvidia`, `i915` or `xe` | `temp_interval` |
-| `disks` | `lsblk --json --bytes` block devices and mounted partitions (`FSUSED` and `FSSIZE`) | `disk_interval` |
+| `disks` | `lsblk --json --bytes` block devices and mounted partitions (`FSUSED`, `FSSIZE`, `LABEL` and `PARTLABEL`) | `disk_interval` |
 | `gpu` | `nvidia-smi`, `nvtop -s` or DRM sysfs | `gpu_interval` |
 | `net_rx_bytes_sec`, `net_tx_bytes_sec` | `/proc/net/dev` non-loopback interface counter deltas | `net_interval` |
 | `disks[].read_bytes_sec`, `write_bytes_sec`, `busy_percent` | `/proc/diskstats` sector and `io_ticks` deltas, for disks `disks` already lists | `io_interval` |
 
-The chips are picked once, when `sysinfo` starts; a driver loaded later needs a Supervisor
+The chips are picked when `sysinfo` starts, and again when none was found or a read fails, as
+after a driver reload; a preferred chip that loads after another was picked needs a Supervisor
 restart. A reading pushes only when it changed a field. Intervals live in the Supervisor, so they
 outlast reloads until the next `configure`. Each read runs on the wall-clock second, first at the
 next one after `configure`, so it lands with `mantle.clock.time`'s tick and the two can share one
