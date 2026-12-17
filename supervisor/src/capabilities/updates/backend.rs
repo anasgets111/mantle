@@ -70,11 +70,7 @@ pub trait Backend: Send + Sync + 'static {
 pub fn detect() -> Option<Box<dyn Backend>> {
     let pacman_db = PathBuf::from("/var/lib/pacman");
     if on_path("pacman") && std::fs::read_dir(pacman_db.join("local")).is_ok_and(|mut dir| dir.next().is_some()) {
-        return Some(Box::new(super::pacman::PacmanBackend::new(
-            PathBuf::from("/etc/pacman.conf"),
-            pacman_db,
-            super::pacman::aur::detect_helper(),
-        )));
+        return Some(Box::new(super::pacman::PacmanBackend::new(super::pacman::aur::detect_helper())));
     }
     if on_path("apt-get") && std::fs::metadata("/var/lib/dpkg/status").is_ok_and(|status| status.len() > 0) {
         return Some(Box::<super::apt::AptBackend>::default());
@@ -92,14 +88,18 @@ const RUN_TIMEOUT: Duration = Duration::from_secs(120);
 /// Stdout of `command` in the C locale with no stdin. `failed` judges the exit code against
 /// stderr; the stderr of a success is logged as warnings.
 pub(super) fn run(command: &mut Command, failed: fn(Option<i32>, &str) -> bool) -> Result<String, String> {
-    run_for(command, failed, RUN_TIMEOUT)
+    run_for(command.stdin(Stdio::null()), failed, RUN_TIMEOUT)
 }
 
-fn run_for(command: &mut Command, failed: fn(Option<i32>, &str) -> bool, limit: Duration) -> Result<String, String> {
+/// [`run`] with the caller's stdin and time limit.
+pub(super) fn run_for(
+    command: &mut Command,
+    failed: fn(Option<i32>, &str) -> bool,
+    limit: Duration,
+) -> Result<String, String> {
     let program = command.get_program().to_string_lossy().into_owned();
     let child = command
         .env("LC_ALL", "C")
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0)

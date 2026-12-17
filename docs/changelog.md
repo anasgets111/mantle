@@ -7,6 +7,9 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 
 ## Unreleased
 
+- Fixed: `mantle.updates` checks on Arch work with a repo that requires signed databases (`SigLevel = Required`). Before, every check failed with `missing required signature`, and the package list stayed stale.
+- Changed: on Arch, `mantle.updates` checks run `checkupdates`, so they need `pacman-contrib` and `fakeroot` installed. The `mantle-bin` package now depends on both. Without them, `check_error` says so.
+
 ## 0.17.0 - 2026-12-15
 
 - Added: `mantle.network` reports each Wi-Fi interface's NetworkManager state on `wifi_devices[].state` (`"prepare"`, `"config"`, `"need_auth"`, `"ip_config"`, `"ip_check"` and `"secondaries"` while connecting; also `"unavailable"`, `"disconnected"`, `"activated"`, `"deactivating"`, `"failed"` and `"unknown"`), covering autoconnect, roams and activations started outside the shell.

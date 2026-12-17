@@ -9693,3 +9693,19 @@ dither anywhere, seams on a conic) and patching femtovg. Effects window, 4 A/B p
 43.7% of a core; with every width-tweened card also carrying a striped background, 3 pairs: 45.8%
 to 43.7%. Keeping only a repeated command, its own A/B: 43.6% to 43.3%, and 44.1% to 42.8% on the
 striped variant.
+
+## 0428. The pacman check syncs through `checkupdates` (supersedes ADR-0276 point 1)
+
+ADR-0276's `curl` sync reimplemented `pacman -Sy` and drifted from it: it never fetched
+`<repo>.db.sig`, so a repo with `SigLevel = Required` failed every check with `missing required
+signature`. `CHECKUPDATES_DB=<sync root> checkupdates --nocolor` now syncs and lists the upgrades,
+so pacman itself downloads with its own config, mirrors, signatures and timeouts. The `-Sddp`,
+`-Si` and `-Qm` reads stay, against the same root. The check's lock goes to `checkupdates` as stdin,
+as it went to `curl`, and a `db.lck` found under that lock is removed as stale.
+
+Cost: `pacman-contrib` and `fakeroot` (outside `base`, though every AUR builder has it) become
+dependencies, and `checkupdates` discards pacman's stderr, so a failed sync reads only `Cannot fetch
+updates`. Rejected: fetching `.sig` in the `curl` path (~60 lines, and the next pacman.conf
+feature would drift again); `unshare --map-root-user pacman -Sy --disable-sandbox` (no new
+dependency, 0.7 s warm, but fails where unprivileged user namespaces are off and owns pacman's
+sandbox flags that `checkupdates` tracks upstream).

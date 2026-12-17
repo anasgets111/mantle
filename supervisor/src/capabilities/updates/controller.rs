@@ -791,7 +791,7 @@ mod tests {
     async fn pacman_piped_install_counts_packages_and_resets_between_runs() {
         use crate::capabilities::updates::pacman::PacmanBackend;
 
-        let backend = Arc::new(PacmanBackend::new(Default::default(), Default::default(), None));
+        let backend = Arc::new(PacmanBackend::new(None));
         // Reconstructed from pacman's C-locale summary and package-operation callbacks.
         for (transcript, expected, exit_code) in [
             ("Packages (2) a-1 b-1\n(1/2) upgrading a\nupgrading a...\n", (1, 2, "a"), 0),
