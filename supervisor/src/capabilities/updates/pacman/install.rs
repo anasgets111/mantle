@@ -3,18 +3,15 @@
 
 use super::super::backend::InstallStep;
 
-#[derive(Default)]
-pub struct Progress {
-    current: u32,
-    total: u32,
-    package: String,
+/// Summary totals include removals as well as additions. Numbered lines supply their own counts.
+pub fn parse_install_step(progress: &mut InstallStep, line: &str) -> bool {
+    parse(progress, line).is_some()
 }
 
-/// Summary totals include removals as well as additions. Numbered lines supply their own counts.
-pub fn parse_install_step(progress: &mut Progress, line: &str) -> Option<InstallStep> {
+fn parse(progress: &mut InstallStep, line: &str) -> Option<()> {
     let line = line.trim();
     if let Some(rest) = line.strip_prefix("Packages (") {
-        *progress = Progress::default();
+        *progress = InstallStep::default();
         let (total, rest) = rest.split_once(')')?;
         if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
             return None;
@@ -55,5 +52,5 @@ pub fn parse_install_step(progress: &mut Progress, line: &str) -> Option<Install
         progress.current = progress.current.saturating_add(1).min(progress.total);
     }
     progress.package = package.to_string();
-    Some(InstallStep { current: progress.current, total: progress.total, package: progress.package.clone() })
+    Some(())
 }

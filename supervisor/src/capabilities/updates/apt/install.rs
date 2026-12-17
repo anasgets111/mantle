@@ -3,19 +3,20 @@
 
 use super::super::backend::InstallStep;
 
-/// Reads `line` against `progress`, the run's `(done, total)`. The summary sets the total and
-/// restarts the count; each package dpkg configures is one step.
-pub fn parse_install_step(progress: &mut (u32, u32), line: &str) -> Option<InstallStep> {
+/// The summary sets the total and restarts the count; each package dpkg configures is one step.
+pub fn parse_install_step(progress: &mut InstallStep, line: &str) -> bool {
     if let Some(total) = transaction_size(line) {
-        *progress = (0, total);
-        return None;
+        *progress = InstallStep { total, ..InstallStep::default() };
+        return false;
     }
     // `Setting up gzip (1.12-1ubuntu3.2) ...`
-    let package = line.strip_prefix("Setting up ")?.split(' ').next()?;
-    let (done, total) = progress;
+    let Some(package) = line.strip_prefix("Setting up ").and_then(|rest| rest.split(' ').next()) else {
+        return false;
+    };
     // A package left unconfigured by an earlier run is set up too, uncounted in the summary.
-    *done = (*done + 1).min(*total);
-    Some(InstallStep { current: *done, total: *total, package: package.to_string() })
+    progress.current = (progress.current + 1).min(progress.total);
+    progress.package = package.to_string();
+    true
 }
 
 /// `4 upgraded, 1 newly installed, 0 to remove and 2 not upgraded.` as `5`.
@@ -51,8 +52,13 @@ Processing triggers for libc-bin (2.39-0ubuntu8.9) ...
 
     #[test]
     fn each_setting_up_line_is_the_next_of_the_summary_count() {
-        let mut progress = (0, 0);
-        let steps: Vec<_> = UBUNTU_INSTALL.lines().filter_map(|line| parse_install_step(&mut progress, line)).collect();
+        let mut progress = InstallStep::default();
+        let mut steps = Vec::new();
+        for line in UBUNTU_INSTALL.lines() {
+            if parse_install_step(&mut progress, line) {
+                steps.push(progress.clone());
+            }
+        }
         let step = |current, package: &str| InstallStep { current, total: 4, package: package.to_string() };
         assert_eq!(
             steps,

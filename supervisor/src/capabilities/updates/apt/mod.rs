@@ -6,7 +6,6 @@ pub mod install;
 
 use std::path::Path;
 use std::process::Command;
-use std::sync::Mutex;
 
 use super::backend::{Backend, CheckReport, InstallCommand, InstallStep, nonzero, run};
 
@@ -20,10 +19,7 @@ const NO_HOOKS: &str =
     "#clear APT::Update::Pre-Invoke;\n#clear APT::Update::Post-Invoke;\n#clear APT::Update::Post-Invoke-Success;\n";
 
 #[derive(Default)]
-pub struct AptBackend {
-    /// `(done, total)` of the running install, from its summary and `Setting up` lines.
-    install: Mutex<(u32, u32)>,
-}
+pub struct AptBackend;
 
 impl Backend for AptBackend {
     fn name(&self) -> &'static str {
@@ -78,8 +74,8 @@ impl Backend for AptBackend {
         }
     }
 
-    fn parse_install_step(&self, line: &str) -> Option<InstallStep> {
-        install::parse_install_step(&mut self.install.lock().expect("mutex poisoned"), line)
+    fn parse_install_step(&self, progress: &mut InstallStep, line: &str) -> bool {
+        install::parse_install_step(progress, line)
     }
 }
 

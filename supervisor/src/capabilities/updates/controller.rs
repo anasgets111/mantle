@@ -14,7 +14,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use super::backend::{Backend, InstallCommand};
+use super::backend::{Backend, InstallCommand, InstallStep};
 use super::reboot::{REBOOT_MARKER, run_reboot_marker_task};
 use crate::capabilities::epoch_seconds;
 use crate::process::registry::BoundedLines;
@@ -338,6 +338,7 @@ async fn run_install_with_child(
     let read = async {
         let Some(output) = output else { return };
         let mut lines = BoundedLines::new(output, "install log".into());
+        let mut progress = InstallStep::default();
         let mut last_push: Option<Instant> = None;
         let mut dirty = false;
         let flush = tokio::time::sleep(Duration::ZERO);
@@ -347,13 +348,13 @@ async fn run_install_with_child(
                 biased;
                 next = lines.next_line() => match next {
                     Ok(Some(line)) => {
-                        let step = backend.parse_install_step(&line);
+                        let stepped = backend.parse_install_step(&mut progress, &line);
                         let mut guard = state.lock().expect("mutex poisoned");
                         push_log_line(&mut guard.install_log, line);
-                        if let Some(step) = step {
-                            guard.install_current_step = step.current;
-                            guard.install_total_steps = step.total;
-                            guard.install_current_package = step.package;
+                        if stepped {
+                            guard.install_current_step = progress.current;
+                            guard.install_total_steps = progress.total;
+                            guard.install_current_package = progress.package.clone();
                         }
                         drop(guard);
                         // Every line (not only progress) marks dirty so non-progress phases such as
@@ -428,7 +429,7 @@ fn push_log_line(log: &mut Vec<String>, mut line: String) {
 mod tests {
     use super::*;
     use crate::capabilities::test_support::{dispatcher, poll_until, within};
-    use crate::capabilities::updates::backend::{CheckReport, InstallStep};
+    use crate::capabilities::updates::backend::CheckReport;
     use crate::process;
 
     /// A marker path under a fresh tempdir, so a scheduler test never watches the real `/run`
@@ -455,8 +456,8 @@ mod tests {
             InstallCommand { program: "true".to_string(), arguments: Vec::new() }
         }
 
-        fn parse_install_step(&self, line: &str) -> Option<InstallStep> {
-            crate::capabilities::updates::pacman::install::parse_install_step(&mut Default::default(), line)
+        fn parse_install_step(&self, progress: &mut InstallStep, line: &str) -> bool {
+            crate::capabilities::updates::pacman::install::parse_install_step(progress, line)
         }
     }
 
@@ -473,8 +474,8 @@ mod tests {
         fn install_command(&self) -> InstallCommand {
             StubBackend.install_command()
         }
-        fn parse_install_step(&self, _: &str) -> Option<InstallStep> {
-            None
+        fn parse_install_step(&self, _: &mut InstallStep, _: &str) -> bool {
+            false
         }
     }
 
@@ -674,8 +675,8 @@ mod tests {
             self.0.store(true, std::sync::atomic::Ordering::SeqCst);
             std::panic::resume_unwind(Box::new("stopped before the install log"))
         }
-        fn parse_install_step(&self, _: &str) -> Option<InstallStep> {
-            None
+        fn parse_install_step(&self, _: &mut InstallStep, _: &str) -> bool {
+            false
         }
         fn aur_helper(&self) -> Option<&'static str> {
             Some("paru")

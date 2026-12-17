@@ -26,7 +26,7 @@ impl Backend for DnfBackend {
         }
     }
 
-    fn parse_install_step(&self, line: &str) -> Option<InstallStep> {
-        install::parse_install_step(line)
+    fn parse_install_step(&self, progress: &mut InstallStep, line: &str) -> bool {
+        install::parse_install_step(line).map(|step| *progress = step).is_some()
     }
 }

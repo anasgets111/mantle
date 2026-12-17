@@ -19,8 +19,9 @@ pub struct CheckReport {
     pub aur_error: Option<String>,
 }
 
-/// Parsed install progress: which package of how many. `None` for other lines; progress stays put.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Install progress: which package of how many. The controller keeps one per run and each backend
+/// advances it from the run's output lines.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InstallStep {
     pub current: u32,
     pub total: u32,
@@ -51,8 +52,9 @@ pub trait Backend: Send + Sync + 'static {
     /// The command that performs the real upgrade.
     fn install_command(&self) -> InstallCommand;
 
-    /// Parses one [`Backend::install_command`] output line as progress, if applicable.
-    fn parse_install_step(&self, line: &str) -> Option<InstallStep>;
+    /// Advances the run's `progress` from one [`Backend::install_command`] output line; true when
+    /// it reached a new step to publish.
+    fn parse_install_step(&self, progress: &mut InstallStep, line: &str) -> bool;
 
     /// The AUR helper this backend would install through, if it has one (ADR-0250).
     fn aur_helper(&self) -> Option<&'static str> {
