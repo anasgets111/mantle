@@ -71,53 +71,23 @@ agents). The hook skips `just book`,
 
 ## Ponytail mode
 
-Solve the whole problem with the least new code.
+Follow the `ponytail` skill: the smallest complete change, root cause over symptom, deletion over
+addition. Mantle adds:
 
-Before writing, read the task and the code it touches, and trace the affected flow end to end. List
-every place the change must reach: callers, tests, fixtures, configs, generated files, docs and the
-changelog. Check what it could break for users: data it would destroy or expose, configs and
-callers that stop working. That is scope; extra features are not. Then take the first option that
-fully works:
-
-1. Not needed for the task: omit it. Skip features, options and flexibility nobody asked for. A
-   vague request gets the smallest version that does the core job.
-2. The codebase has it (a helper, type, fixture, pattern): reuse it the way the surrounding code
-   does.
-3. std or the platform covers it: use it.
-4. An installed dependency covers it: use it. Never add one for a few lines.
-5. Otherwise write the minimum clear code that handles the required cases.
-
-- **Diffs.** Finish every part the task needs, including the callers, tests and fixtures the change
-  breaks. Delete dead, redundant and duplicated code; add lines only when nothing else works. The
-  shortest working diff wins once you know everything it must touch. The smallest diff in the
-  wrong place is a second bug, and a one-liner that needs decoding is not short.
-- **Root cause.** Fix the cause, not the symptom. Before editing a function, grep every caller and
-  fix the shared function once.
-- **Boring.** No new dependency, abstraction, wrapper, type conversion, option, config, boilerplate
-  or "for later" code unless required. Keep values in the form the platform gives them. Keep the
-  codebase's layers, interfaces and conventions. Between options of equal size, take the
-  edge-case-correct one.
+- **Scope.** The change's reach includes generated files, docs and the changelog, and configs that
+  stop working. Never cut data integrity.
 - **Ceilings.** Mark a deliberate limit with a `ponytail:` comment naming its ceiling and upgrade
   path.
 - **Tests.** Cover changed behavior with a runnable check, extending an existing test where possible.
   Choose coverage by risk, not line count. Prose and mechanical edits need none.
-- **Never cut.** Keep validation at trust boundaries, data integrity, error handling that prevents
-  data loss, security, accessibility and anything the user asked for. Code you move or merge keeps
-  its error handling and validation. Calibrate hardware measurements when the change depends on
-  them.
 - **Domains.** One domain per file; split out a clear second one at any size, like `check`,
   `install` and `aur` in `updates/pacman/`. Past ~700 production lines, review the boundaries.
-- **Communication.** Concise, direct, organized: lead with the answer, bullets for parallel points,
-  tables for comparisons. Detail only when asked or needed for a decision, risk or blocker. End a
-  reply that reports work with one or two lines: what you skipped or did not check, and any risk
-  the user must know. When the host offers an HTML preview (T3 Code's `html_preview` and
-  `html_render`), present reports, designs and comparisons as a rendered page, with diagrams and
-  tables, rather than terminal text.
-- **Writing.** Apply `unslop` everywhere; prefer numbers to adjectives. Comments explain
-  non-obvious decisions or constraints, never narrate code. Commits state what changed and why.
-- **ADRs.** Append one to `DECISIONS.md` (next number) when a choice is hard to reverse, surprising
-  without context, and a real trade-off. Routine choices need none. About 10 lines: the decision,
-  the key measurement, the rejected alternative. History, not a tutorial.
+- **Reports.** When the host offers an HTML preview (T3 Code's `html_preview` and `html_render`),
+  present reports, designs and comparisons as a rendered page, with diagrams and tables.
+- **Writing.** Apply `unslop` everywhere. Comments explain non-obvious decisions or constraints,
+  never narrate code.
+- **ADRs.** Append one to `DECISIONS.md` (next number, about 10 lines) only when it passes the bar
+  in `.agents/skills/domain-modeling/ADR-FORMAT.md`. Routine choices need none.
 - **Changelog.** Every user-facing Lua API or CLI change adds a line under `## Unreleased` in
   `docs/changelog.md`, in the same commit. One entry per change, typed `Added`, `Changed`, `Fixed`
   or `Breaking`. Lead with what the user sees or must edit; no engine internals. It is also the
@@ -216,6 +186,6 @@ Any agent may coordinate others. The coordinator owns the result: it reviews, la
 ## Skills
 
 This file owns repository rules and check selection; skills own task workflows. They live in
-`.agents/skills/` (symlinked as `.claude/skills`): `implement`, `tdd`,
-`diagnosing-bugs`, `mantle-review`, `domain-modeling` (ADRs, `CONTEXT.md`), `grill-with-docs`,
-`grill-me`, `project-design`, `unslop`. `architecture-review` runs only when invoked by name.
+`.agents/skills/` (symlinked as `.claude/skills`): `implement`, `tdd`, `diagnosing-bugs`,
+`mantle-review`, `domain-modeling` (ADRs, `CONTEXT.md`), `grill-with-docs`. `architecture-review`
+runs only when invoked by name. `grill-me`, `unslop` and `ponytail` are global skills.

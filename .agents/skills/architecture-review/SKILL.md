@@ -1,56 +1,48 @@
 ---
 name: architecture-review
-description: Scan codebase for shallow modules. Present deep refactoring targets in a visual HTML report. YAGNI-first.
+description: Find shallow Mantle modules in frequently changed code, confirm each candidate, and report deepening targets. Also the design vocabulary (module, interface, seam, adapter, depth). Run only when the user says architecture review or asks for deepening candidates.
 disable-model-invocation: true
 ---
 
-# Architecture Review
+# Architecture review
 
-Surface architectural friction. Propose **deepening opportunities** (converting shallow modules into deep ones). Optimize for testability and locality.
+Find architectural friction in code that changes often and propose deepening it: a smaller interface over more implementation. Optimize for testability and locality.
 
-**Strict Vocabulary Definition:** 
-Always use: **module**, **interface**, **depth**, **seam**, **adapter**, **leverage**, **locality**. 
-Never use: component, service, API, boundary. Use `CONTEXT.md` for domain terminology. Respect existing `DECISIONS.md`.
+Use the terms in [reference/GLOSSARY.md](reference/GLOSSARY.md): module, interface, depth, seam, adapter, leverage, locality. Never component, service, unit, API, boundary or wrapper. Domain terms come from `CONTEXT.md`. Respect `DECISIONS.md`.
 
-## Process
+## 1. Explore
 
-### 1. Explore (YAGNI)
+Stable code is not worth deepening.
 
-Do not review stable code. Deepening only pays off if the code changes. 
+1. Find hotspots: `git log --format= --name-only | sort | uniq -c | sort -rn | head`.
+2. Read `CONTEXT.md` and the ADRs for each hotspot (`grep -n '^## NNNN\.' DECISIONS.md`).
+3. Spawn a fresh read-only sub-agent to audit the hotspots for:
+   - shallow modules, where the interface is about as complex as the implementation
+   - leaks, such as backend types in Lua payloads or config-specific names in engine code
+   - pure functions extracted for tests while the bugs live in their untested callers
+4. Apply the deletion test. If deleting a module makes its complexity vanish, it is a pass-through: target it. If the complexity reappears across its callers, the module earns its keep.
 
-- **Target Hotspots:** Run `git log --oneline` to locate frequently touched files.
-- **Read Context:** Parse `CONTEXT.md` and `DECISIONS.md` for the target area.
-- **Audit for Friction (Spawn Sub-Agent):**
-  - Locate **shallow modules** (interface complexity ≈ implementation complexity).
-  - Locate leaked abstractions (e.g., backend types leaking into Lua payloads, or config-specific names in engine code).
-  - Identify pure functions lacking **locality** (extracted for tests, but real bugs hide in the untested callers).
-- **The Deletion Test:** Would deleting this module concentrate complexity, or just move it? If it concentrates, it is shallow. Target it.
+## 2. Confirm every candidate
 
-### 2. Confirm Every Candidate
+A claim read off the source is weaker than one proven by a failing test. The report says which kind each claim is.
 
-A claim read off the source and a claim proven by a failing test are not the same claim. Confirm before writing the report, and say in the report which kind each one is.
+- If a claim is provable, prove it. Write a throwaway test, build with the changed feature, or count with a script instead of a naive grep. Then revert the probe and confirm `git status` is clean.
+- A number the first pass got wrong stays visible as a correction.
+- Mark a claim `Read only` when nothing was run.
 
-- **Prove it if it is provable.** Write the throwaway test, run the build with the changed feature, count with a script rather than a naive grep. Then revert the probe and confirm `git status` is clean.
-- **Report corrections as corrections.** A number that was wrong on the first pass stays visible as a correction. A silently fixed count reads as a count nobody checked.
-- **Say `Read only` when nothing was run.** Do not dress a source read up as evidence.
+## 3. Report
 
-### 3. Generate HTML Report
+Render the report with `html_preview` then `html_render` when the host has them. Otherwise print it as a table. Never write it into the repo. Layout and rules: [reference/REPORT.md](reference/REPORT.md).
 
-Write a self-contained HTML file to the OS temp directory. Do not pollute the repo.
+Each candidate gives its files, problem, solution, benefits, strength (`Strong`, `Worth exploring`, `Speculative`), a before and after diagram, and how the claim was confirmed. Show a candidate that conflicts with an ADR only when the friction justifies reopening that ADR, and mark the conflict.
 
-- **Path:** `/tmp/architecture-review-<timestamp>.html` (Fallback: `$TMPDIR`).
-- **Open:** Execute `xdg-open <path>`.
-- **Format:** Refer to `HTML-REPORT.md` for the strict dark-mode visual spec. Hand-written CSS and Mermaid only. No Tailwind, no CSS framework.
-- **Candidate Data:** Files, Problem, Solution, Benefits (using strict vocabulary), Recommendation Strength (`Strong`, `Worth exploring`, `Speculative`), Before/After Diagram, and how the claim was confirmed.
-- **Decision Conflicts:** Only surface a conflicting candidate if the friction justifies reopening the entry in `DECISIONS.md`. Mark it explicitly.
+Propose no interfaces yet. End with: "Which of these do we explore?"
 
-*Do not propose new interfaces yet. Output the file, open it, and ask: "Which of these do we explore?"*
+## 4. Grill the chosen candidate
 
-### 4. The Grilling Loop
+Run `grill-me` on the candidate the user picks. While grilling:
 
-Once the user selects a candidate, execute `grill-me` to stress-test the architectural decision tree.
-
-**Inline Side Effects:**
-- **Missing Domain Term?** Update `CONTEXT.md` immediately.
-- **User Rejects Candidate?** Ask to record an entry in `DECISIONS.md` to prevent future re-suggestions. (Skip if the reason is ephemeral).
-- **Alternative Interfaces?** Spawn parallel sub-agents to design it twice using the `project-design` principles.
+- A missing domain term goes into `CONTEXT.md` at once.
+- If the user rejects a candidate for a lasting reason, offer to record it in `DECISIONS.md` so it is not proposed again.
+- To deepen the module, follow [reference/DEEPENING.md](reference/DEEPENING.md).
+- To compare interfaces, run [reference/DESIGN-IT-TWICE.md](reference/DESIGN-IT-TWICE.md).

@@ -1,6 +1,6 @@
 ---
 name: diagnosing-bugs
-description: Diagnosis loop for hard Mantle bugs and performance regressions, in the Rust framework or the Lua shell.
+description: Diagnosis loop for hard Mantle bugs and performance regressions, in the Rust framework or the Lua shell. Use when the user reports a crash, hang, flicker, wrong layout, leak, slowdown or regression, or says debug, diagnose or why does X happen.
 ---
 
 # Diagnosing bugs

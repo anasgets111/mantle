@@ -1,38 +1,29 @@
 ---
 name: tdd
-description: Test-driven development. Use when the user wants to build features or fix bugs test-first, mentions "red-green-refactor", or wants integration tests.
+description: Test-first work in Mantle at agreed seams. Use when the user wants a feature or bug fix built test-first, says red-green or TDD, or asks for integration tests.
 ---
 
-# Test-Driven Development
+# TDD
 
-TDD is the red → green loop. Use this skill to choose test seams, write behavior tests, avoid common traps, and keep each cycle small. Consult it before and during the loop.
+Red, then green, one seam and one test per cycle. Refactoring belongs to review (`mantle-review`), not the loop.
 
-When exploring the codebase, read `CONTEXT.md` (if it exists) so test names and interface vocabulary match the project's domain language, and respect ADRs in the area you're touching.
+## Agree the seams first
 
-## What a good test is
+Before writing any test, list the seams under test and get the user's agreement, or take them from your brief as a delegate. Write no test at an unconfirmed seam.
 
-Tests verify behavior through public interfaces, not implementation details. Code can change entirely; tests should not. A good test reads like a specification: "atomic reload rolls back every surface instance when a property value fails validation" names the contract and survives internal refactors.
+Likely Mantle seams:
 
-See [tests.md](tests.md) for examples and [mocking.md](mocking.md) for mocking guidelines.
+- instance reconciliation
+- the retained-scene transaction
+- a capability controller
+- the wire types in `shared`
 
-## Seams: where tests go
+If the interface shape itself is in question, use the terms and rules in [../architecture-review/reference/GLOSSARY.md](../architecture-review/reference/GLOSSARY.md).
 
-A **seam** is the module interface where you observe behavior without reaching inside. Tests live at seams, never against internals. In Mantle, likely seams include instance reconciliation, the retained-scene transaction, a capability controller and the wire types in `shared`. Framework tests use inline fixtures, never a user config.
+## Mantle rules
 
-**Test only at pre-agreed seams.** Before writing any test, write down the seams under test and confirm them with the user (or use the seams specified in your brief when running as a delegate). No test is written at an unconfirmed seam. You can't test everything, so agreeing the seams up front is how testing effort lands on the critical paths and complex logic instead of every edge case.
-
-Ask: "What is the public interface, and which Mantle seams should we test?"
-
-When the shape of that interface is itself in question (how deep the module is, where the seam belongs, what the interface should expose), call the Skill tool with "project-design" for the vocabulary. It is the shared source of the module, interface, depth, seam, adapter, leverage and locality terms, and it is a reference to consult, not a session to run.
-
-## Anti-patterns
-
-- **Implementation-coupled**: mocks internal collaborators, tests private methods, or verifies through a side channel (reading a private field instead of using the interface). The tell: the test breaks when you refactor but behavior hasn't changed.
-- **Tautological**: the assertion recomputes the expected value the way the code does (`assert_eq!(add(a, b), a + b)`, a snapshot derived by hand the same way, a constant asserted equal to itself), so it passes by construction and can never disagree with the code. Expected values must come from an independent source of truth: a known-good literal, a worked example, the spec.
-- **Horizontal slicing**: writing all tests first, then all implementation. Bulk tests verify imagined behavior and lock in test structure before the implementation is understood. Work in **vertical slices** instead: one test, one implementation, then repeat. Each test should answer what the previous cycle exposed.
-
-## Rules of the loop
-
-- **Red before green.** Write the failing test first, then only enough code to pass it. Don't anticipate future tests or add speculative features.
-- **One slice at a time.** One seam, one test, one minimal implementation per cycle.
-- **Refactoring is not part of the loop.** It belongs to the review stage (see the `mantle-review` skill), not the red → green implementation cycle.
+- Tests use inline fixtures, never a user config. Lua fixtures run in a tempdir.
+- Name tests by the contract: `atomic_reload_keeps_prior_scene_when_any_surface_fails`.
+- Expected values come from the spec, an ADR or a worked example, never recomputed the way the code does.
+- Mock only at system seams. Details: [mocking.md](mocking.md). Good and bad examples: [tests.md](tests.md).
+- Read `CONTEXT.md` so test names use its terms, and respect the ADRs for the area.
