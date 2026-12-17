@@ -65,6 +65,7 @@ addition. Mantle adds:
   `install` and `aur` in `updates/pacman/`. Past ~700 production lines, review the boundaries.
 - **Reports.** When the host offers an HTML preview, present reports, designs and comparisons as a
   rendered page, with diagrams and tables.
+- **Prose.** Apply `unslop` to all prose here: docs, comments, changelog, commits and issues.
 - **Comments** explain non-obvious decisions or constraints, never narrate code.
 - **ADRs.** Append one to `DECISIONS.md` (next number, about 10 lines) only when it passes the bar
   in `.agents/skills/domain-modeling/ADR-FORMAT.md`. Routine choices need none.
@@ -134,7 +135,7 @@ The running shell is the user's desktop, and the user is often using it.
   test windows. Before any of them, read `docs/development/live.md`.
 - Never start or restart the shell straight from an agent shell; it dies with the agent's scope.
 - Test windows never take focus.
-- Take an unlock password through the host's secret prompt, never chat; relock and turn the display
+- Take an unlock password through the host's secret prompt, never chat; type harmless text first to confirm focus; relock and turn the display
   off when done. Never test suspend remotely.
 
 ## Skills
@@ -143,3 +144,5 @@ This file owns repository rules; `docs/development/` holds the procedures; skill
 workflows. They live in `.agents/skills/` (symlinked as `.claude/skills`): `implement`, `tdd`,
 `mantle-review`, `domain-modeling` (ADRs, `CONTEXT.md`), `grill-with-docs` and
 `architecture-review`. To diagnose a bug, read `docs/development/diagnosing.md`.
+`ponytail`, `unslop`, `grill-me` and `diagnose` are the maintainer's global skills, published in
+[anasgets111/dotfiles](https://github.com/anasgets111/dotfiles/tree/main/skills/.agents/skills).
