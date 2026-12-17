@@ -2,7 +2,7 @@
 
 # updates
 
-Pending package upgrades (pacman, optionally AUR), install progress and whether a reboot is due.
+Pending package upgrades (pacman, dnf or apt; optionally AUR), install progress and whether a reboot is due.
 
 ```lua
 mantle.updates:configure({ interval = 3600 })

@@ -82,7 +82,7 @@ roster! {
     Sysinfo => "sysinfo", sysinfo::SysinfoState, SysinfoAction, "CPU, memory, swap, disks, GPU, network and temperatures. `nil` until `configure` sets intervals.",
     Keyboard => "keyboard", keyboard::KeyboardState, KeyboardAction, "Lock keys, the active layout and the keyboard backlight.",
     Privacy => "privacy", privacy::PrivacyState, "Apps using the camera, microphone or screen capture right now.",
-    Updates => "updates", updates::UpdatesState, UpdatesAction, "Pending package upgrades (pacman, optionally AUR), install progress and whether a reboot is due.",
+    Updates => "updates", updates::UpdatesState, UpdatesAction, "Pending package upgrades (pacman, dnf or apt; optionally AUR), install progress and whether a reboot is due.",
     Lock => "lock", lock::LockState, LockAction, "The session lock: whether it is held, authentication progress and the last failure.",
     Polkit => "polkit", polkit::PolkitState, PolkitAction, "The pending polkit authentication request, its progress and the last failure.",
     Battery => "battery", battery::BatteryState, BatteryAction, "UPower: system battery charge, state, time estimates and charge threshold, plus peripheral batteries.",

@@ -1228,7 +1228,7 @@ local AudioLevelsCapability = {}
 ---@field sysinfo SysinfoCapability CPU, memory, swap, disks, GPU, network and temperatures. `nil` until `configure` sets intervals.
 ---@field keyboard KeyboardCapability Lock keys, the active layout and the keyboard backlight.
 ---@field privacy PrivacyCapability Apps using the camera, microphone or screen capture right now.
----@field updates UpdatesCapability Pending package upgrades (pacman, optionally AUR), install progress and whether a reboot is due.
+---@field updates UpdatesCapability Pending package upgrades (pacman, dnf or apt; optionally AUR), install progress and whether a reboot is due.
 ---@field lock LockCapability The session lock: whether it is held, authentication progress and the last failure.
 ---@field polkit PolkitCapability The pending polkit authentication request, its progress and the last failure.
 ---@field battery BatteryCapability UPower: system battery charge, state, time estimates and charge threshold, plus peripheral batteries.
