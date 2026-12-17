@@ -163,58 +163,43 @@ async fn run_check_task(
 ) {
     loop {
         let interval = *interval_rx.borrow_and_update();
-        if interval.is_zero() {
-            // Dormant still answers `check_now`; a config may use a button without a timer.
+        // `next` is an interval after the last start on tokio's clock, which stops in suspend, so
+        // asking the wall clock every `CHECK_POLL` catches an overdue check and retries a failed
+        // one. A config reload within the interval does not check again (ADR-0113 amendment).
+        let wall = || {
+            let last = state.lock().expect("mutex poisoned").last_successful_check;
+            until_due(last, epoch_seconds(SystemTime::now()), interval)
+        };
+        // Backs off only while a check is due, so a failed manual check beside a recent good one
+        // keeps the overdue poll. Offline with a daily interval, that is 9 checks a day, not 288.
+        let poll = || {
+            let failures = state.lock().expect("mutex poisoned").consecutive_check_failures;
+            let backoff = CHECK_POLL.saturating_mul(2u32.saturating_pow(failures.saturating_sub(1)));
+            if wall().is_zero() { backoff.min(interval) } else { CHECK_POLL }
+        };
+        let mut next = Instant::now() + wall();
+        loop {
             tokio::select! {
-                changed = interval_rx.changed() => {
-                    if changed.is_err() {
-                        return;
+                // Dormant (`interval` 0) still answers `check_now`; a config may use a button
+                // without a timer.
+                _ = tokio::time::sleep_until(next.min(Instant::now() + poll())), if !interval.is_zero() => {
+                    if Instant::now() >= next || wall().is_zero() {
+                        next = Instant::now() + interval;
+                        run_one_check(&backend, &state, &events).await;
                     }
                 }
                 asked = check_now_rx.recv() => {
                     if asked.is_none() {
                         return;
                     }
+                    next = Instant::now() + interval;
                     run_one_check(&backend, &state, &events).await;
                 }
-            }
-        } else {
-            // `next` is an interval after the last start on tokio's clock, which stops in suspend, so
-            // asking the wall clock every `CHECK_POLL` catches an overdue check and retries a failed
-            // one. A config reload within the interval does not check again (ADR-0113 amendment).
-            let wall = || {
-                let last = state.lock().expect("mutex poisoned").last_successful_check;
-                until_due(last, epoch_seconds(SystemTime::now()), interval)
-            };
-            // Backs off only while a check is due, so a failed manual check beside a recent good one
-            // keeps the overdue poll. Offline with a daily interval, that is 9 checks a day, not 288.
-            let poll = || {
-                let failures = state.lock().expect("mutex poisoned").consecutive_check_failures;
-                let backoff = CHECK_POLL.saturating_mul(2u32.saturating_pow(failures.saturating_sub(1)));
-                if wall().is_zero() { backoff.min(interval) } else { CHECK_POLL }
-            };
-            let mut next = Instant::now() + wall();
-            loop {
-                tokio::select! {
-                    _ = tokio::time::sleep_until(next.min(Instant::now() + poll())) => {
-                        if Instant::now() >= next || wall().is_zero() {
-                            next = Instant::now() + interval;
-                            run_one_check(&backend, &state, &events).await;
-                        }
+                changed = interval_rx.changed() => {
+                    if changed.is_err() {
+                        return;
                     }
-                    asked = check_now_rx.recv() => {
-                        if asked.is_none() {
-                            return;
-                        }
-                        next = Instant::now() + interval;
-                        run_one_check(&backend, &state, &events).await;
-                    }
-                    changed = interval_rx.changed() => {
-                        if changed.is_err() {
-                            return;
-                        }
-                        break; // interval reconfigured; rebuild the dormant/ticking outer loop
-                    }
+                    break; // interval reconfigured; rebuild the schedule
                 }
             }
         }
