@@ -2,7 +2,6 @@
 //! root, as pacman itself, and lists the upgrades; `pacman` then reads sizes and repositories there.
 
 use std::collections::HashMap;
-use std::ffi::CString;
 use std::fs::File;
 use std::path::Path;
 use std::process::Command;
@@ -54,29 +53,6 @@ pub fn outdated(programs: &Programs, db_path: &Path, lock: &File) -> Result<Vec<
         .collect())
 }
 
-/// The installed packages no repo under `db_path` carries, as `(name, installed version)`, less
-/// those `IgnorePkg` names: the AUR helpers' `-Syu` skips them, so they would be reported forever.
-pub fn foreign(programs: &Programs, db_path: &Path) -> Result<Vec<(String, String)>, String> {
-    let ignored = run(Command::new(programs.pacman_conf).arg("IgnorePkg"), failed)?;
-    Ok(parse_foreign(&pacman(programs.pacman, db_path, &["-Qm"])?, &ignored))
-}
-
-/// `-Qm` lines, less names an `IgnorePkg` line matches.
-fn parse_foreign(text: &str, ignored: &str) -> Vec<(String, String)> {
-    text.lines()
-        .filter_map(|line| line.split_once(' '))
-        .filter(|(name, _)| !ignored.lines().any(|pattern| fnmatch(pattern, name)))
-        .map(|(name, version)| (name.to_string(), version.to_string()))
-        .collect()
-}
-
-/// libalpm's `_alpm_fnmatch`, which `IgnorePkg` entries match with, globs included.
-fn fnmatch(pattern: &str, name: &str) -> bool {
-    let (Ok(pattern), Ok(name)) = (CString::new(pattern), CString::new(name)) else { return false };
-    // SAFETY: both pointers are NUL-terminated strings that outlive the call.
-    unsafe { libc::fnmatch(pattern.as_ptr(), name.as_ptr(), 0) == 0 }
-}
-
 fn pacman(pacman: &str, db_path: &Path, args: &[&str]) -> Result<String, String> {
     run(Command::new(pacman).arg("--dbpath").arg(db_path).args(["--color", "never"]).args(args), failed)
 }
@@ -91,11 +67,15 @@ fn failed(code: Option<i32>, stderr: &str) -> bool {
     }
 }
 
-/// `checkupdates`' `name old -> new` lines; it has already left out `[ignored]` packages.
-fn parse_upgrades(text: &str) -> Vec<(String, String, String)> {
+/// `name old -> new` lines, as `checkupdates` and the AUR helpers print them. A trailing tag is
+/// yay's age (`[61d18h]`) or paru's `[ignored]`, whose package `-Syu` will not take.
+pub fn parse_upgrades(text: &str) -> Vec<(String, String, String)> {
     text.lines()
+        .filter(|line| !line.ends_with("[ignored]"))
         .filter_map(|line| match line.split_whitespace().collect::<Vec<_>>()[..] {
-            [name, old, "->", new] => Some((name.to_string(), old.to_string(), new.to_string())),
+            [name, old, "->", new] | [name, old, "->", new, _] => {
+                Some((name.to_string(), old.to_string(), new.to_string()))
+            }
             _ => None,
         })
         .collect()
@@ -149,7 +129,7 @@ mod tests {
 
     #[test]
     fn upgrades_are_read() {
-        let text = "linux 6.9.1-1 -> 6.9.2-1\nmesa 1:24.1.0-1 -> 1:24.1.1-1\n";
+        let text = "linux 6.9.1-1 -> 6.9.2-1\nmesa 1:24.1.0-1 -> 1:24.1.1-1 [3d2h]\nnvidia 550-1 -> 555-1 [ignored]\n";
         assert_eq!(
             parse_upgrades(text),
             [("linux", "6.9.1-1", "6.9.2-1"), ("mesa", "1:24.1.0-1", "1:24.1.1-1")].map(|(name, old, new)| (

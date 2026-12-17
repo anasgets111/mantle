@@ -15,19 +15,10 @@ use super::backend::{Backend, CheckReport, InstallCommand, InstallStep};
 /// The programs a check runs, looked up in `PATH`; tests point them at fakes.
 pub struct Programs<'a> {
     pacman: &'a str,
-    pacman_conf: &'a str,
     checkupdates: &'a str,
-    curl: &'a str,
-    vercmp: &'a str,
 }
 
-const PROGRAMS: Programs = Programs {
-    pacman: "pacman",
-    pacman_conf: "pacman-conf",
-    checkupdates: "checkupdates",
-    curl: "curl",
-    vercmp: "vercmp",
-};
+const PROGRAMS: Programs = Programs { pacman: "pacman", checkupdates: "checkupdates" };
 
 /// Checks sync into their own db root; installs use the real one.
 pub struct PacmanBackend {
@@ -59,7 +50,7 @@ impl Backend for PacmanBackend {
         // Per login like `checkupdates`' `/tmp/checkup-db-$UID`, but in the 0700 runtime dir.
         let sync_root =
             shared::runtime_root().map_err(|err| format!("no directory to sync into: {err}"))?.join("pacman");
-        let mut report = check_against_the_sync_root(&PROGRAMS, &sync_root, self.active_helper().is_some())?;
+        let mut report = check_against_the_sync_root(&PROGRAMS, &sync_root, self.active_helper())?;
         report.aur_error = report.aur_error.or_else(|| self.missing_helper());
         Ok(report)
     }
@@ -99,7 +90,11 @@ impl Backend for PacmanBackend {
 /// there without the `-u` would leave a partial upgrade. `checkupdates` links the real `local/` in
 /// and writes only the sync dbs, which persist between checks so an unchanged mirror db is not
 /// downloaded again.
-fn check_against_the_sync_root(programs: &Programs, sync_root: &Path, aur: bool) -> Result<CheckReport, String> {
+fn check_against_the_sync_root(
+    programs: &Programs,
+    sync_root: &Path,
+    aur_helper: Option<&str>,
+) -> Result<CheckReport, String> {
     std::fs::create_dir_all(sync_root).map_err(|err| format!("failed to create {}: {err}", sync_root.display()))?;
     // Every shell in the login shares `sync_root`; each `checkupdates` holds this too.
     // ponytail: a busy lock fails the check, retried on the failed-check backoff. Upgrade: block with
@@ -116,14 +111,8 @@ fn check_against_the_sync_root(programs: &Programs, sync_root: &Path, aur: bool)
     let _ = std::fs::remove_file(sync_root.join("db.lck"));
 
     let mut packages = check::outdated(programs, sync_root, &lock)?;
-    let aur_error = if aur {
-        check::foreign(programs, sync_root)
-            .and_then(|foreign| aur::check(programs, &foreign))
-            .map(|found| packages.extend(found))
-            .err()
-    } else {
-        None
-    };
+    let aur_error =
+        aur_helper.and_then(|helper| aur::check(helper, sync_root).map(|found| packages.extend(found)).err());
     Ok(CheckReport { packages, aur_error })
 }
 
@@ -137,32 +126,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fake =
             |name: &str, answers: &str| fake_program(dir.path(), name, &format!("case \"$*\" in {answers} esac"));
-        let pacman_conf = fake("pacman-conf", "*IgnorePkg) echo 'zoom*' ;;");
         // Fails on a pacman lock, as `checkupdates` does when its `-Sy` cannot lock the db.
         let checkupdates = fake(
             "checkupdates",
             r#"*) [ -e "$CHECKUPDATES_DB/db.lck" ] && { echo '==> ERROR: Cannot fetch updates' >&2; exit 1; }
                echo "db $CHECKUPDATES_DB" >> "$(dirname "$0")/argv"; echo 'linux 6.9.1-1 -> 6.9.2-1' ;;"#,
         );
-        let curl = fake("curl", r#"*aur.archlinux.org*) printf '{"results":[{"Name":"paru","Version":"2.1-1"}]}' ;;"#);
+        let paru = fake("paru", "*-Qua*) echo 'paru 2.0-1 -> 2.1-1' ;;");
         let pacman = fake(
             "pacman",
-            r#"*-Sddp*) echo 'linux 1024' ;; *-Qm) printf 'paru 2.0-1\nzoom 1-1\n' ;;
+            r#"*-Sddp*) echo 'linux 1024' ;;
                *-Si*) printf 'Repository      : core\nName            : linux\nInstalled Size  : 2.00 KiB\n' ;;"#,
         );
-        let vercmp = fake("vercmp", "*) echo 1 ;;");
-        let programs = Programs {
-            pacman: &pacman,
-            pacman_conf: &pacman_conf,
-            checkupdates: &checkupdates,
-            curl: &curl,
-            vercmp: &vercmp,
-        };
+        let programs = Programs { pacman: &pacman, checkupdates: &checkupdates };
         let sync_root = tempfile::tempdir().unwrap();
         // Left by a check whose pacman the timeout killed.
         std::fs::write(sync_root.path().join("db.lck"), "").unwrap();
 
-        let report = check_against_the_sync_root(&programs, sync_root.path(), true).unwrap();
+        let report = check_against_the_sync_root(&programs, sync_root.path(), Some(&paru)).unwrap();
 
         let found: Vec<_> = report
             .packages
@@ -180,12 +161,7 @@ mod tests {
             format!("db {root}"),
             format!("pacman {pacman_args} -Sddp --print-format %n %s linux"),
             format!("pacman {pacman_args} -Si linux"),
-            "pacman-conf IgnorePkg".to_string(),
-            format!("pacman {pacman_args} -Qm"),
-            "curl --silent --show-error --fail --max-time 30 https://aur.archlinux.org/rpc/v5/info \
-             --data-urlencode arg[]=paru"
-                .to_string(),
-            "vercmp 2.1-1 2.0-1".to_string(),
+            format!("paru -Qua --color never --dbpath {root}"),
         ];
         let argv = std::fs::read_to_string(dir.path().join("argv")).unwrap();
         assert_eq!(argv.lines().collect::<Vec<_>>(), expected);
@@ -205,8 +181,8 @@ mod tests {
         let checkupdates_b = fake("checkupdates-b", "exit 2");
         let sync_root = tempfile::tempdir().unwrap();
         let check = |checkupdates: &str| {
-            let programs = Programs { pacman: "", pacman_conf: "", checkupdates, curl: "", vercmp: "" };
-            check_against_the_sync_root(&programs, sync_root.path(), false)
+            let programs = Programs { pacman: "", checkupdates };
+            check_against_the_sync_root(&programs, sync_root.path(), None)
         };
 
         assert!(check(&checkupdates_a).is_ok());

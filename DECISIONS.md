@@ -9709,3 +9709,16 @@ updates`. Rejected: fetching `.sig` in the `curl` path (~60 lines, and the next 
 feature would drift again); `unshare --map-root-user pacman -Sy --disable-sandbox` (no new
 dependency, 0.7 s warm, but fails where unprivileged user namespaces are off and owns pacman's
 sandbox flags that `checkupdates` tracks upstream).
+
+## 0429. The AUR check asks the helper's `-Qua` (amends ADR-0250 point 3)
+
+ADR-0250 checked the AUR natively (`-Qm`, IgnorePkg through `fnmatch`, one `curl` POST to
+`rpc/v5/info`, `vercmp` per package) and rejected `-Qua` because it "needs a helper just to look".
+The check has since run only with a detected helper, so that reason is gone. `<helper> -Qua --color
+never --dbpath <sync root>` now lists the upgrades against the dbs `checkupdates` just synced, with
+the helper's own IgnorePkg and devel settings, the ones its `-Syu` applies. About 110 lines go.
+
+Both helpers exit 1 with no updates; an error writes stderr, so exit 1 with stderr fails. paru can
+exit 0 when every line is `[ignored]`, so stdout decides: lines ending `[ignored]` drop, and yay's
+trailing age tag (`[61d18h]`) is skipped. Verified on yay 13.1; paru from its source only.
+Rejected: `--nodevel` for paru (yay has no such flag, and `-Syu` builds devel packages anyway).

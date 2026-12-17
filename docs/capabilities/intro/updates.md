@@ -28,7 +28,7 @@ verified in containers only, untested on a Fedora or Ubuntu install for now.
 | Part | pacman (Arch) | dnf (Fedora) | apt (Debian, Ubuntu) |
 | :--- | :--- | :--- | :--- |
 | Check | `checkupdates` (pacman-contrib, which needs `fakeroot`) syncs the repo databases into `$XDG_RUNTIME_DIR/mantle/pacman`, signatures included | Metadata goes to your cache (`~/.cache/libdnf5`) | Package lists download to `$XDG_RUNTIME_DIR/mantle/apt` |
-| AUR | With `aur = true`, `pacman -Qm` names the foreign packages, one `curl` POST to the AUR RPC (30 s timeout) covers them, and `vercmp` orders the versions. `aur_helper` is `paru`, else `yay` | None: `aur_helper` is `nil`, `aur` only sets `aur_error` | Same as dnf |
+| AUR | With `aur = true`, `<aur_helper> -Qua` lists the AUR upgrades against the synced databases, under the helper's own config (IgnorePkg, devel packages). `aur_helper` is `paru`, else `yay` | None: `aur_helper` is `nil`, `aur` only sets `aur_error` | Same as dnf |
 | Install | `env LC_ALL=C pkexec pacman -Syu --noconfirm`, or `env LC_ALL=C <aur_helper> -Syu --noconfirm --sudo pkexec` with `aur` on | `pkexec env LC_ALL=C dnf upgrade -y --refresh` | `pkexec env LC_ALL=C DEBIAN_FRONTEND=noninteractive sh -c "apt-get update && apt-get -y ... upgrade --with-new-pkgs"`; a changed config file keeps your copy |
 | Progress | pacman's `(2/5) upgrading name` lines; nothing while downloading, since pacman draws no progress without a tty | `[ 4/12] Upgrading name-...` lines. The total also counts removals of the old versions and, on dnf5, two setup steps; dnf5 cuts a long name to fit its column | Each `Setting up name` line against the `4 upgraded, 1 newly installed` summary; `0` while downloading |
 
