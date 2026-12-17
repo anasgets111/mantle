@@ -1,8 +1,8 @@
 //! Parses one evaluation's surfaces into per-role specs and enforces the surface-set
 //! at-most-one-`lock` rule.
 //!
-//! Kept here, not beside the per-role parsers in `crate::layout::node`: input is [`LoadOutput`],
-//! error is [`LoaderError`], and `crate::layout` has no production dependency on `crate::lua`.
+//! Kept here, not beside the per-role parsers in `crate::layout::node`: input is [`LoadOutput`] and
+//! error is [`LoaderError`], both Lua-side types.
 
 use std::path::Path;
 

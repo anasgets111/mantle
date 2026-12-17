@@ -14,7 +14,7 @@ mod wayland;
 /// retained `Scene`, and live signals because `mlua::Lua` is `!Send` and the scene must reach the
 /// GL-context thread. `socket::spawn_client` owns a dedicated I/O thread with a current-thread
 /// Tokio runtime and only does framed control-socket I/O:
-/// - inbound `SupervisorFrame`s cross `std::sync::mpsc`; `wayland::run` drains them and the socket
+/// - inbound `SupervisorFrame`s cross a bounded `tokio::sync::mpsc`; `wayland::run` drains them and the socket
 ///   thread wakes its eventfd after each frame (ADR-0124).
 /// - outbound `RendererFrame`s queue on `tokio::sync::mpsc` and go to the wire there.
 ///   `UnboundedSender::send` is synchronous and non-blocking, so Wayland sends directly.
