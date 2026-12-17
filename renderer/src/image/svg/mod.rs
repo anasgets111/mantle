@@ -6,7 +6,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-use resvg::usvg::{ImageHrefResolver, ImageKind, Options, Tree};
+use resvg::usvg::{
+    Font, FontData, FontKey, FontResolver, FontdbResolver, ImageHrefResolver, ImageKind, Options, Resolvers, Tree,
+};
 
 use shared::warn;
 
@@ -59,37 +61,49 @@ pub(super) fn rasterize_svg(
         .map(|tint| format!("rect,circle,ellipse,path,polygon,polyline{{fill:#{:06x} !important}}", packed_rgb(tint)));
     // ponytail: SVG text uses the fonts already loaded by Mantle. Assets needing other families
     // declare them in fonts {}; runtime discovery would need to join the shaping worker's queue.
-    // Asked once per text span, nested SVG images included, even when no face matches. The tree
-    // cannot answer instead: usvg drops text it could not lay out, which a later font may fix.
-    let asked_for_a_font = AtomicBool::new(false);
-    let select_font = resvg::usvg::FontResolver::default_font_selector();
+    // Asked at least once per document with text (cached per distinct font, nested SVG images
+    // included), even when no face matches. The tree cannot answer instead: usvg drops text it
+    // could not lay out, which a later font may fix.
+    struct TrackedFonts {
+        inner: FontdbResolver,
+        asked: AtomicBool,
+    }
+
+    impl FontResolver for TrackedFonts {
+        fn select_font(&self, font: &Font) -> Option<FontKey> {
+            self.asked.store(true, Ordering::Relaxed);
+            self.inner.select_font(font)
+        }
+
+        fn select_fallback(&self, c: char, font: &Font, used: &[FontKey]) -> Option<FontKey> {
+            self.inner.select_fallback(c, font, used)
+        }
+
+        fn load(&self, key: FontKey) -> Option<FontData> {
+            self.inner.load(key)
+        }
+    }
+
+    let db = fonts.db.clone();
+    let font_resolver = TrackedFonts { inner: FontdbResolver::new(move || db), asked: AtomicBool::new(false) };
     let (nested_budget, depth) = (AtomicU64::new(MAX_SVG_BYTES), AtomicU32::new(0));
     // resvg decodes every embedded raster `Image`, `<use>` copies included, at its native size.
     let pixels = AtomicU64::new(u64::from(MAX_DECODE_EDGE).pow(2));
     let named_a_file = AtomicBool::new(false);
-    let options = Options {
-        fontdb: fonts.db.clone(),
-        font_family: fonts.primary_family.clone(),
-        font_resolver: resvg::usvg::FontResolver {
-            select_font: Box::new(|font, db| {
-                asked_for_a_font.store(true, Ordering::Relaxed);
-                select_font(font, db)
-            }),
-            select_fallback: resvg::usvg::FontResolver::default_fallback_selector(),
-        },
-        style_sheet,
+    let options = Options { font_family: fonts.primary_family.clone(), style_sheet, ..Default::default() };
+    let resolvers = Resolvers {
+        font: &font_resolver,
         // Only `data:` hrefs (ADR-0384): usvg's default reads any path whole, `/dev/zero` or a
         // FIFO included. Its nested parse already refuses file hrefs below the top level.
-        image_href_resolver: ImageHrefResolver {
-            resolve_data: Box::new(|mime, data, options| {
-                embedded_image(mime, data, options, &nested_budget, &pixels, &depth)
+        image_href: ImageHrefResolver {
+            resolve_data: Box::new(|mime, data, options, resolvers| {
+                embedded_image(mime, data, options, resolvers, &nested_budget, &pixels, &depth)
             }),
-            resolve_string: Box::new(|_, _| {
+            resolve_string: Box::new(|_, _, _| {
                 named_a_file.store(true, Ordering::Relaxed);
                 None
             }),
         },
-        ..Default::default()
     };
     let (doc, _) = parse_xml(&data, MAX_SVG_BYTES).map_err(|err| match err {
         XmlError::EntityLimit => format!("svg expands entities past the {MAX_SVG_BYTES}-byte limit"),
@@ -100,7 +114,7 @@ pub(super) fn rasterize_svg(
             "svg nests past {MAX_SVG_DEPTH} elements, cycles <use>, links past its limits, repeats an image or uses an unsupported filter"
         ));
     }
-    let tree = Tree::from_xmltree(&doc, &options).map_err(|err| err.to_string())?;
+    let tree = Tree::from_xmltree(&doc, &options, &resolvers).map_err(|err| err.to_string())?;
     if named_a_file.load(Ordering::Relaxed) {
         warn!("{:?}: an <image> href that is not a data: URL draws nothing; embed the picture as one", path);
     }
@@ -119,7 +133,7 @@ pub(super) fn rasterize_svg(
         resvg::tiny_skia::Pixmap::new(width, height).ok_or_else(|| format!("no pixmap for {width}x{height}"))?;
     resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
     let natural = (size.width().round() as u32, size.height().round() as u32);
-    Ok((pixmap.take(), width, height, asked_for_a_font.load(Ordering::Relaxed), natural))
+    Ok((pixmap.take(), width, height, font_resolver.asked.load(Ordering::Relaxed), natural))
 }
 
 /// `data`, inflated if it has the gzip magic, or `None` past `cap`. Inflated here rather than by
@@ -144,6 +158,7 @@ fn embedded_image(
     mime: &str,
     data: Arc<Vec<u8>>,
     options: &Options,
+    resolvers: &Resolvers<'_>,
     budget: &AtomicU64,
     pixels: &AtomicU64,
     depth: &AtomicU32,
@@ -175,7 +190,7 @@ fn embedded_image(
             return None;
         }
         depth.fetch_add(1, Ordering::Relaxed);
-        let tree = Tree::from_data_nested(&svg, options);
+        let tree = Tree::from_data_nested(&svg, options, resolvers);
         depth.fetch_sub(1, Ordering::Relaxed);
         return tree.ok().map(ImageKind::SVG);
     };
@@ -519,6 +534,21 @@ pub(super) mod tests {
         let err = rasterize_svg(&bloated, Some(24), None, &FontDatabase::default())
             .expect_err("an oversized svg must be refused");
         assert!(err.contains("over the"), "the refusal should say why: {err}");
+    }
+
+    #[test]
+    fn font_usage_is_tracked_for_unmatched_and_nested_svg_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let asked = |name: &str, doc: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, doc).unwrap();
+            rasterize_svg(&path, Some(16), None, &FontDatabase::default()).unwrap().3
+        };
+        assert!(!asked("rect.svg", RED_SVG), "geometry alone never touches the font resolver");
+        let text_svg = svg(r#"<text x="0" y="2">hi</text>"#);
+        assert!(asked("text.svg", &text_svg), "text sets the flag even when no font matches");
+        let nested = image_doc(&data_url("image/svg+xml", text_svg.as_bytes()));
+        assert!(asked("nested.svg", &nested), "text inside a nested SVG image forwards the resolver");
     }
 
     pub(super) fn gzip(data: &[u8]) -> Vec<u8> {

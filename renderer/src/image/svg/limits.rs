@@ -10,11 +10,12 @@ pub(super) const MAX_SVG_DEPTH: usize = 256;
 const MAX_SVG_LINKS: usize = 256;
 /// A pattern link costs about 8 KiB of stack in release, four times a clip's; icons use 2 at most.
 const MAX_SVG_PATTERNS: usize = 16;
-/// Filter primitives a document may use, QtSvg's set: others overflow or unwrap in usvg and resvg,
-/// aborting the renderer, and no installed icon uses one (ADR-0388). ponytail: a huge offset or
-/// filter region still panics in tiny-skia, a huge `stdDeviation` overflows resvg's box blur, and
-/// CSS `filter: blur()` or `drop-shadow()` reaches it with no `fe*` element for the walk to see.
-/// Upgrade: rasterize in a killable helper process (designed, declined: ADR-0389).
+/// Filter primitives a document may use, QtSvg's set: other primitives widen the parser and filter
+/// code reached by untrusted SVGs (resvg 0.49 overflowed or unwrapped on `order`, `seed` and
+/// morphology radii), and no installed icon uses one (ADR-0388). ponytail: resvg 0.51 runs filters
+/// in `filtra` (which clamps `stdDeviation`), but CSS `filter: blur()` or `drop-shadow()` still
+/// reaches filters with no `fe*` element for this walk to see. Upgrade: rasterize in a killable
+/// helper process (designed, declined: ADR-0389).
 const SVG_FILTERS: [&str; 8] =
     ["feGaussianBlur", "feOffset", "feFlood", "feMerge", "feMergeNode", "feComposite", "feColorMatrix", "feBlend"];
 
@@ -517,8 +518,8 @@ mod tests {
         svg(&format!(r#"<filter id="f">{primitives}</filter><rect width="2" height="2" fill="red" filter="url(#f)"/>"#))
     }
 
-    /// Outside QtSvg's set, usvg and resvg overflow or unwrap on some values (`order`, `seed`,
-    /// a morphology radius in bounding-box units); in release that aborts the renderer.
+    /// Every primitive outside QtSvg's set is refused before usvg/resvg parse or filter it
+    /// (historically `order`, `seed` and morphology radii overflowed or unwrapped in release).
     #[test]
     fn a_filter_primitive_outside_the_allowlist_refuses_the_document_without_panicking() {
         for primitive in [

@@ -15,7 +15,7 @@ workspace = true
 
 [dependencies]
 # Fontique receives only the files selected by `text/fonts.rs`; system discovery stays off.
-parley = { version = "0.12.0", default-features = false, features = ["std"] }
+parley = { version = "0.14.0", default-features = false, features = ["std"] }
 # `swash` is what makes the text look hinted. Without the feature femtovg falls back to
 # `render_glyph`: it tessellates the font outline and supersamples it 8x on the GPU, which
 # runs no hinting bytecode and throws the subpixel position away, so every stem lands as two
@@ -24,12 +24,16 @@ parley = { version = "0.12.0", default-features = false, features = ["std"] }
 # every other app here -- and rasterizes on the CPU at the real subpixel offset. Measured on this
 # machine's bar clock at 11px: whole-lit pixels 4.4% to 6.3% of the box for the same ink.
 #
-# Three crates, and only in this crate's tree: swash, zeno, yazi. skrifa, read-fonts and font-types
-# arrive through Parley too.
+# Three crates, and only in this crate's tree: swash, zeno, yazi. read-fonts and font-types
+# arrive through Parley, and skrifa arrives through usvg.
 #
 # No defaults: `textlayout` is femtovg's own shaper (Parley shapes here) and `image-loading`
 # is `load_image_file` (`image` decodes here).
 femtovg = { version = "0.27.0", default-features = false, features = ["swash"] }
+# swash pulls skrifa with `default-features = false`, leaving `autohint_shaping` off, so GSUB
+# ligatures (`fi`, `ff`) miss layout-table style classification under `HintingMode::Smooth`. Name
+# it here so production builds match FreeType+HarfBuzz and the docs screenshots; adds no crate.
+skrifa = { version = "0.50.0", default-features = false, features = ["autohint_shaping"] }
 # Font discovery and mapped bytes shared by Parley and FemtoVG.
 fontdb = { version = "0.24.0", default-features = false, features = ["std", "fs", "memmap"] }
 # A wrapped line's own direction, for `layout::scene`'s direction mark (ADR-0211).
@@ -65,9 +69,10 @@ kurbo = "0.13.1"
 # A holed `shape` subtracts the union of its holes, curves kept. On kurbo 0.13; its other crates
 # are already in the tree.
 linesweeper = "0.5.0"
-# SVG text uses a snapshot of Mantle's configured fonts. `svgz` reuses flate2 from `png`.
-# `raster-images` draws `<image>` PNG/JPEG/GIF/WebP; its decoders are already compiled for `image`.
-resvg = { version = "0.49.0", default-features = false, features = ["raster-images", "svgz", "text"] }
+# SVG text uses a snapshot of Mantle's configured fonts (`memmap-fonts` enables `text` and `fontdb`
+# and shares mapped faces zero-copy). `svgz` reuses flate2 from `png`. `raster-images` draws
+# `<image>` PNG/JPEG/GIF/WebP; its decoders are already compiled for `image`.
+resvg = { version = "0.51.0", default-features = false, features = ["memmap-fonts", "raster-images", "svgz"] }
 # Parse references exactly as usvg does; already compiled through resvg.
 svgtypes = "0.16.2"
 serde_json.workspace = true
@@ -108,8 +113,6 @@ ahash = "0.8.16"
 indexmap = "2.14.2"
 
 [dev-dependencies]
-# Reads font tables in a shaping test; already in the tree through Parley.
-skrifa = "0.44.0"
 tempfile.workspace = true
 # `time` is test-only (`socket/mod.rs` timeouts).
 tokio = { workspace = true, features = ["time"] }
