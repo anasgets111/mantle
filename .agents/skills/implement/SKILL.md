@@ -1,7 +1,6 @@
 ---
 name: implement
-description: Build one planned Mantle slice against the docs and ADRs, test-first at agreed seams, then review. Use when the user says implement <slice> or implement this. Run only when the user asks.
-disable-model-invocation: true
+description: Build one planned Mantle slice against the docs and ADRs, test-first at agreed seams, then review. Use when the user says implement, build this slice, start the slice, work on this issue or let's do it for a planned Mantle feature.
 ---
 
 # Implement
@@ -12,5 +11,5 @@ Build the slice against the user docs in `docs/` (start at `docs/introduction.md
 - Smallest diff. Delete what the change makes redundant.
 - Test at agreed seams: read [../tdd/SKILL.md](../tdd/SKILL.md).
 - `cargo check` while working, focused `cargo test`, then the `AGENTS.md` checks for the changed paths. As a delegate, run only the rows the commit hook skips; never `just check`.
-- Crossing a Wayland or capability seam: verify on the live session (step 1 of [../diagnosing-bugs/SKILL.md](../diagnosing-bugs/SKILL.md)).
+- Crossing a Wayland or capability seam: verify on the live session (feedback loop 3 in `docs/development/diagnosing.md`).
 - Review with [../mantle-review/SKILL.md](../mantle-review/SKILL.md). Commit only when asked.

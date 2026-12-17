@@ -3,6 +3,8 @@
 Rust engine that runs desktop shells declared in Lua. It ships no shell; `share/starter/shell.lua` is a
 minimal config. Engine code, tests and comments never cite or depend on a user config, and a feature
 missing from one is not an engine gap. Tests use self-contained fixtures.
+Mechanism and state live in Rust so any config can use them; taste and policy live in Lua. Rust
+hard-codes policy only for a privacy or security invariant every config must get, and says so.
 
 Code is the source of truth. Docs follow it: where a doc disagrees, fix the doc. ADRs are history,
 cited only as the why behind behavior the code confirms.
@@ -15,7 +17,7 @@ cited only as the why behind behavior the code confirms.
 | `renderer/` | `mantle-renderer`: Wayland, Lua VM, layout, paint, text |
 | `shared/` | Wire types, capability payloads and actions, paths, log macros |
 | `lua-meta/` | LuaLS stubs for config authors (generated) |
-| `demo/director/` | Demo shell: `shell.lua` the storyboard, `takes.lua` the edits, `stages/take.tpl` the marked shell it types, `stages/*.lua` its modules, `layout.lua` the geometry both shells share. Guide: `docs/development/demo.md` |
+| `demo/director/` | Demo shell that records the README video. Guide: `docs/development/demo.md` |
 | `share/starter/` | Minimal `shell.lua`, embedded in the engine; used by `just run` and `just types` |
 | `packaging/` | Package definitions, PAM stack, pacman polkit rule |
 | `tools/` | Lua formatter, mdBook preprocessor, `heavy-shell/` benchmark config |
@@ -29,45 +31,24 @@ cited only as the why behind behavior the code confirms.
 
 | Command | Use |
 | --- | --- |
-| `just` / `just check` | Full suite: fmt-check, test, lint, rustdoc, lua, types. The commit hook runs the part the staged paths need |
-| `just fmt` | Format Rust and Lua |
+| `just` / `just check` | Full suite. The commit hook runs the part the staged paths need |
 | `just book` | Build the docs and check local links and anchors. `just docs` serves them |
-| `just stubs` | Regenerate the generated files below |
 | `just shots` | Rewrite stale docs screenshots and delete orphaned images, unrelated ones included. Review every changed image |
 | `just run [config]` | Build both binaries and run `config` (default `share/starter`). `cargo run -p supervisor` can launch a stale renderer |
-| `just swap [args]` | Build the `swap` profile, replace the installed pair in `$CARGO_HOME/bin` (default `~/.cargo/bin`), restart detached |
-| `just demo [out]` | Record the demo video; stops every running shell for the take, then restarts it |
-| `just preview <edit>` | Play the demo from one edit (`09-media`) to the end without recording |
-| `just preview-beat <from> <to>` | Play the demo from one edit to another, with screenshots in `target/demo-shots/<from>` |
-| `just demo-check` | Headless demo validation: planner tests, every edit's checkpoint through `mantle check` at three screens, layout fit, typing budget, line length |
-| `just heaptrack [renderer\|supervisor] [secs]` | Dev build under heaptrack for `secs` (default 900), then restore the installed shell |
-| `just tag-release X.Y.Z` | Set the version, run `just stubs`, date the changelog's `Unreleased`, commit (the hook checks) and tag `vX.Y.Z`. Pushing the tag publishes the release |
-| `just hooks` | Install pre-commit checks chosen by staged paths; stale generated files are rewritten and the commit refused |
+| `just swap [args]` | Replace the installed binaries and restart the user's shell. Ask first; read `docs/development/live.md` |
+| `just demo`, `preview`, `demo-check` | Read `docs/development/demo.md` first. Recording and previews stop every running shell |
+| `just heaptrack` | Read `docs/development/performance.md` first. It replaces the running shell |
+| `just tag-release X.Y.Z` | Read `docs/development/release.md` first. Pushing the tag publishes the release |
 
-## Checks by change
+`just --list` shows every other recipe.
 
-Run the rows that match the change; combine rows across categories. Always run `git diff --check`
-(and `git diff --cached --check` for staged edits). Prose alone never needs the full suite.
+## Checks
 
-| Changed | Checks |
-| --- | --- |
-| Prose outside `docs/` (README, AGENTS) | Review wording; verify changed links, paths and commands |
-| Book prose, links, navigation, theme | `just book` |
-| Lua examples, screenshot fixtures, images in `docs/` | `just book` and `cargo test -p renderer every_lua_block_in_the_docs` |
-| `demo/director` edits | `just lua demo-check` |
-| Lua configs | `just lua types` (needs `lua-language-server`). Types covers only the starter, `demo/director` and stubs; check other runnable configs with `mantle -c DIR check` |
-| Rust, Cargo files, compiled fixtures, embedded files | The commit hook; `just check` only when not committing |
-| Generated files or their sources | `just stubs`, then the checks for the changed sources and outputs |
-| Build tools, hooks, packaging, CI | Validate the changed script, recipe or workflow; run the affected checks |
-
-With staged and unstaged edits both present, `just check` sets tracked unstaged edits aside
-(untracked files stay). To check the working tree, run `just fmt-check test lint rustdoc lua types`.
-The commit is the gate: the hook (`just hooks`) runs, on the staged tree, the stub goldens plus
-fmt-check, test, lint and rustdoc for Rust paths, the docs-example test for docs, and `lua types`
-for Lua. Don't run those before committing; on failure, fix and recommit. Delegate branches are the
-exception: they commit without the hook, and the landing's `just check` gates them (Delegating to
-agents). The hook skips `just book`,
-`demo-check` and `mantle -c DIR check`: run those by hand. Report failed or unavailable checks.
+- Before checking or committing a change, read `docs/development/checks.md` and run every row that matches.
+- Always run `git diff --check` (`git diff --cached --check` for staged edits). Prose alone never needs the full suite.
+- The commit hook is the gate for staged Rust, docs and Lua; it skips `just book`, `demo-check` and `mantle -c DIR check`, so run those by hand.
+- Delegate branches commit without the hook; they follow `docs/development/delegating.md`.
+- Report failed or unavailable checks.
 
 ## Ponytail mode
 
@@ -82,38 +63,34 @@ addition. Mantle adds:
   Choose coverage by risk, not line count. Prose and mechanical edits need none.
 - **Domains.** One domain per file; split out a clear second one at any size, like `check`,
   `install` and `aur` in `updates/pacman/`. Past ~700 production lines, review the boundaries.
-- **Reports.** When the host offers an HTML preview (T3 Code's `html_preview` and `html_render`),
-  present reports, designs and comparisons as a rendered page, with diagrams and tables.
-- **Writing.** Apply `unslop` everywhere. Comments explain non-obvious decisions or constraints,
-  never narrate code.
+- **Reports.** When the host offers an HTML preview, present reports, designs and comparisons as a
+  rendered page, with diagrams and tables.
+- **Comments** explain non-obvious decisions or constraints, never narrate code.
 - **ADRs.** Append one to `DECISIONS.md` (next number, about 10 lines) only when it passes the bar
   in `.agents/skills/domain-modeling/ADR-FORMAT.md`. Routine choices need none.
-- **Changelog.** Every user-facing Lua API or CLI change adds a line under `## Unreleased` in
-  `docs/changelog.md`, in the same commit. One entry per change, typed `Added`, `Changed`, `Fixed`
-  or `Breaking`. Lead with what the user sees or must edit; no engine internals. It is also the
-  GitHub release notes.
-- **Perf.** A performance change needs an A/B on real hardware, not only headless.
-  Headless timing can invert.
-- **Deferred work.** Work the user defers to later becomes a GitHub issue on this repo (`gh issue
-  create`) with the findings, measurements and planned fix, so it survives the session.
+- **Changelog.** Every user-facing Lua API or CLI change adds one typed entry under `## Unreleased`
+  in `docs/changelog.md`, in the same commit. Format: `docs/development/release.md`.
+- **Perf.** A performance change needs an A/B against `main` on real hardware, not only headless;
+  settled memory must not grow. Method: `docs/development/performance.md`.
+- **Opt-in effects.** A `desktop` shader input or a melt may cost CPU, memory and GPU. Never cap or
+  degrade one to save it; it must cost nothing while unused.
+- **One spelling.** A general Lua form replaces the old special case, typed `Breaking`. Never keep
+  both.
+- **Deps.** Never pin a crate below its latest compatible version to remove a duplicate. Update to
+  the releases that unify it, or ask.
+- **Supervisor.** No service file and no external restart. Durability is panic containment inside
+  the running Supervisor; Renderer respawn stays.
+- **Publishing.** Pushing (branches or tags) and `just swap` are always the user's explicit call.
+- **Attribution.** No `Co-Authored-By:` or other agent trailers in commits or PR bodies.
+- **Deferred work** becomes a labeled GitHub issue on this repo, so it survives the session. Before
+  filing or labeling, read `docs/development/issues.md`.
 
 ## Generated files
 
-Never hand-edit generated output: change its source, run `just stubs`, commit both. The
-`the_generated_*` golden tests use `shared::check_generated`, which rewrites with `UPDATE_STUBS` set
-and otherwise fails on a stale file.
-
-| Output | Source |
-| --- | --- |
-| `lua-meta/mantle.lua` | `shared/src/state/` payloads and `shared/src/action/` actions; doc comments become descriptions. Test: `supervisor/src/stubs.rs` |
-| `lua-meta/nodes.lua`, `surfaces.lua` | Properties: `renderer/src/layout/node/properties.rs`. Nested fields and keys: `lua_shape!` beside each parser. Composite types: `LuaType`. Alias names and prose: `nodes/stubs.rs`, which holds the test; `every_type_the_stubs_declare_is_accepted_by_the_engine` probes each type |
-| `lua-meta/globals.lua`, `signals.lua` | Signatures and docs registered through `lua::define` and `lua::luacats`; classes beside their Rust types; shared `Signal<T>` and `Bound` header and the test in `renderer/src/lua/mod.rs` |
-| `docs/capabilities/<name>.md` | Rust capability types and `docs/capabilities/intro/<name>.md` |
-| Property tables in `docs/{nodes,surfaces}/*.md`, `docs/guide/paint.md` | `renderer/src/layout/node/properties.rs`; prose outside the generated markers is hand-written |
-
-`renderer/build.rs` derives config-check samples and the Renderer's action names from
-`shared/src/schema/` into Cargo's `OUT_DIR`. They are embedded in the renderer, never checked in or
-touched by `just stubs`.
+Never hand-edit generated output (`lua-meta/`, `docs/capabilities/`, property tables in
+`docs/{nodes,surfaces}/` and `docs/guide/paint.md`): change its source, run `just stubs`, commit
+both. Never check in Cargo `OUT_DIR` output. Before changing a generated file or its source, read
+`docs/development/generated.md` for the source map.
 
 ## Logging
 
@@ -132,60 +109,37 @@ touched by `just stubs`.
 - `unwrap()` is a clippy error outside tests (`unwrap_used`); production code uses `let .. else`, `?`,
   or `expect` naming the invariant. Tests wait by polling inside a bound (`within` in `test_support`),
   never by a fixed sleep.
-- Docs Lua blocks run per their fence tags; `lua,shot` blocks must match their images in
-  `docs/images/`. Rules: `docs/development/documenting.md`.
 
 ## Delegating to agents
 
 Any agent may coordinate others. The coordinator owns the result: it reviews, lands commits on
-`main`, and writes `DECISIONS.md` and `docs/roadmap.md`.
+`main`, and writes `DECISIONS.md` and `docs/roadmap.md`. Before assigning, accepting or landing
+delegated work, read `docs/development/delegating.md`.
 
-- **Brief.** A delegate starts cold and cannot ask. Give it the files, the decisions already made,
-  what must not change, the exact checks, an insertion ceiling, and permission to push back with
-  evidence.
-- **Isolation.** One task per git worktree, on its own branch `wt/<name>` cut from `main`.
-  A delegate commits only there, one commit per change (`--amend` for follow-ups), and never
-  stashes: the stash is shared across worktrees. Research runs read-only.
-- **Shared outputs.** Delegates run `just stubs` and commit the regenerated files with their change.
-  On a rebase conflict in a generated file, take either side, then `just stubs`; resolve
-  changelog conflicts by hand.
-- **Build.** Cargo names workspace artifacts by path relative to the workspace root, so worktrees
-  sharing one `CARGO_TARGET_DIR` overwrite each other's crates and test stale code. Give each its
-  own target dir. A target that was shared keeps foreign artifacts cargo thinks are fresh:
-  `cargo clean -p shared -p supervisor -p renderer` before trusting it again.
-- **Wait.** Record each delegate's process id and arm a notification that fires on exit, so nothing
-  finished sits unread.
-- **Distrust.** A delegate's report is a claim. Check its decisions item by item against the diff,
-  then have three fresh read-only agents with no stake audit it, one lens each: decisions and
-  bugs; size and duplication; tests, lifecycle, security and docs. Slop shows as a diff over its
-  ceiling, helpers that duplicate existing code, a feature quietly narrowed, or tests that assert
-  nothing new. Grep for an existing equivalent of every new function, type and fixture. Audit the
-  commit (`git show wt/<name>`), so new files are included.
-- **Plausibility bar.** A finding blocks only if a plausible config reaches it: ordinary sizes,
-  border widths under half the box, lengths of at least 0.1 px. Reviewers list anything rarer
-  apart, and it never goes back to the delegate. Once a branch's findings are all below the bar,
-  stop the fix rounds and land it, naming the leftovers in a `ponytail:` comment.
-- **Sandbox.** A delegate's sandbox may block sockets, D-Bus and Wayland. Rerun failures it reports
-  outside the sandbox before believing them.
-- **Checks.** A delegate iterates on the tests it touched (`cargo test -p <crate> <filter>`), runs
-  the rows the hook skips, `just fmt`, `cargo clippy -p <crate> --all-targets` and `just stubs` when
-  a generated file's source changed, then commits with `--no-verify`: the hook's full suite runs
-  once per landing instead of on every amend. Never the full `just check`. After committing, it runs `cargo mutants --in-place --in-diff <(git diff main...)
-  -p <crate>` under the lock, and kills each missed mutant with a test or names why it can't. A
-  commit is a full build: commits and builds take one machine-wide lock, so only one runs at a
-  time. The hook and the justfile's build recipes take it when `git config mantle.buildWrapper`
-  names the lock command (shared by every worktree).
-- **Land.** Send real gaps back to the same delegate, which keeps its context and amends on its
-  own base; the coordinator fixes small findings (a trailer, a rewrap, a few lines) itself. Land
-  approved branches as a stack: in one landing worktree on `main`, cherry-pick each branch's
-  commits, run `just check` once on the tip, then fast-forward `main`. Delegate commits never ran
-  the hook, so a single branch lands the same way. A failure there is fixed and the stack
-  rechecked; a cherry-pick conflict goes back to that branch's delegate. Then remove each
-  worktree, branch and target dir.
+- One task per git worktree on its own `wt/<name>` branch. Delegates never stash: the stash is
+  shared across worktrees. Research runs read-only.
+- Each worktree gets its own Cargo target dir on real disk. Never delete `target/debug` while
+  something builds in it.
+- Run every commit and build, bare cargo included, through `git config mantle.buildWrapper` (one
+  machine-wide lock) with `CARGO_BUILD_JOBS=8`: full-core builds have frozen the machine.
+- Wait on a pid with a `timeout`, never a `pgrep -f`, `pkill -f` or output-marker loop.
+- Delegate commits skip the hook, so even a single branch lands only after `just check` passes on
+  the landing tip.
+
+## Live desktop
+
+The running shell is the user's desktop, and the user is often using it.
+
+- Ask the user before forcing anything on the live session: a swap, a restart, input, a recording,
+  test windows. Before any of them, read `docs/development/live.md`.
+- Never start or restart the shell straight from an agent shell; it dies with the agent's scope.
+- Test windows never take focus.
+- Take an unlock password through the host's secret prompt, never chat; relock and turn the display
+  off when done. Never test suspend remotely.
 
 ## Skills
 
-This file owns repository rules and check selection; skills own task workflows. They live in
-`.agents/skills/` (symlinked as `.claude/skills`): `implement`, `tdd`, `diagnosing-bugs`,
-`mantle-review`, `domain-modeling` (ADRs, `CONTEXT.md`), `grill-with-docs`. `architecture-review`
-runs only when invoked by name. `grill-me`, `unslop` and `ponytail` are global skills.
+This file owns repository rules; `docs/development/` holds the procedures; skills own task
+workflows. They live in `.agents/skills/` (symlinked as `.claude/skills`): `implement`, `tdd`,
+`mantle-review`, `domain-modeling` (ADRs, `CONTEXT.md`), `grill-with-docs` and
+`architecture-review`. To diagnose a bug, read `docs/development/diagnosing.md`.

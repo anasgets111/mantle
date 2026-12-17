@@ -5,7 +5,7 @@ description: Test-first work in Mantle at agreed seams. Use when the user wants 
 
 # TDD
 
-Red, then green, one seam and one test per cycle. Refactoring belongs to review (`mantle-review`), not the loop.
+Red, then green, one seam and one test per cycle. Green means only enough code to pass that test: no code for future tests, no speculative features. Refactoring belongs to review (`mantle-review`), not the loop.
 
 ## Agree the seams first
 

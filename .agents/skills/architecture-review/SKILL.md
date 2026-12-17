@@ -1,7 +1,6 @@
 ---
 name: architecture-review
-description: Find shallow Mantle modules in frequently changed code, confirm each candidate, and report deepening targets. Also the design vocabulary (module, interface, seam, adapter, depth). Run only when the user says architecture review or asks for deepening candidates.
-disable-model-invocation: true
+description: "Find shallow Mantle modules in frequently changed code, confirm each candidate and report deepening targets. Also the design vocabulary: module, interface, seam, adapter, depth. Use when the user says architecture review, deepen, shallow modules, refactor targets, design smell or what should we refactor."
 ---
 
 # Architecture review
@@ -14,8 +13,8 @@ Use the terms in [reference/GLOSSARY.md](reference/GLOSSARY.md): module, interfa
 
 Stable code is not worth deepening.
 
-1. Find hotspots: `git log --format= --name-only | sort | uniq -c | sort -rn | head`.
-2. Read `CONTEXT.md` and the ADRs for each hotspot (`grep -n '^## NNNN\.' DECISIONS.md`).
+1. Find source hotspots in the target area: `git log --format= --name-only | grep -E '\.(rs|lua)$' | grep -v '^lua-meta/' | sort | uniq -c | sort -rn | head`.
+2. Read `CONTEXT.md` and the ADRs for each hotspot (`grep -nE '^## [0-9]{4}\.' DECISIONS.md`).
 3. Spawn a fresh read-only sub-agent to audit the hotspots for:
    - shallow modules, where the interface is about as complex as the implementation
    - leaks, such as backend types in Lua payloads or config-specific names in engine code
@@ -32,7 +31,7 @@ A claim read off the source is weaker than one proven by a failing test. The rep
 
 ## 3. Report
 
-Render the report with `html_preview` then `html_render` when the host has them. Otherwise print it as a table. Never write it into the repo. Layout and rules: [reference/REPORT.md](reference/REPORT.md).
+Render the report with `html_preview` then `html_render` when the host has them. Otherwise write one self-contained HTML file in `/tmp` (hand-written CSS, Mermaid from a CDN, no framework or build step) and open it with `xdg-open`. Never write it into the repo. Layout and rules: [reference/REPORT.md](reference/REPORT.md).
 
 Each candidate gives its files, problem, solution, benefits, strength (`Strong`, `Worth exploring`, `Speculative`), a before and after diagram, and how the claim was confirmed. Show a candidate that conflicts with an ADR only when the friction justifies reopening that ADR, and mark the conflict.
 

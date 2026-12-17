@@ -1,5 +1,3 @@
 interface:
   display_name: "Grill with Docs"
   short_description: "Stress-test a Mantle design and record decisions"
-policy:
-  allow_implicit_invocation: false

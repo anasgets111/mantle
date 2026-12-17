@@ -40,9 +40,11 @@ format-checks every snapshot pruned from it.
 2. `just demo-check`: every checkpoint through `mantle check` at 1920x1080, 1920x1200 and
    3440x1440, with and without sample mocks, plus layout fit, at most 120 typed characters and 5 s
    per edit, and lines of at most 108 columns. It stops no shell.
-3. `just preview-beat <from> <to>` plays that range on screen and saves a screenshot per beat. It
-   stops your shells for the run and restarts them.
-4. `just demo [out]` records the take.
+3. `just preview <edit>` plays from one edit (`09-media`) to the end without recording.
+   `just preview-beat <from> <to>` plays that range on screen and saves a screenshot per beat in
+   `target/demo-shots/<from>`. Both stop your shells for the run and restart them.
+4. `just demo [out]` records the take. It stops every running shell for the take, then restarts
+   it.
 
 The take refuses to record unless an empty workspace is focused, and ends the moment the recorded
 output shows another workspace or a foreign window. Keep the screen alone while it runs.

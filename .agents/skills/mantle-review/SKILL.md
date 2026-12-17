@@ -1,6 +1,6 @@
 ---
 name: mantle-review
-description: Review a Mantle diff on three separate axes (standards, spec, correctness) with three fresh sub-agents. Use when asked to review a Mantle diff, branch, commit range or delegate's work.
+description: Review a Mantle diff on three separate axes (standards, spec, correctness) with three fresh sub-agents. Use when the user says review it, review the diff, review the branch, review the delegate's work or review before merge, in Mantle.
 ---
 
 # Mantle review
@@ -11,7 +11,7 @@ Review the diff between `HEAD` and a fixed point on three independent axes:
 2. Spec: does it build exactly what was asked, with no scope creep?
 3. Correctness: assume the diff is wrong and find how.
 
-Run each axis in its own fresh sub-agent, never a fork of the implementing session. A fork inherits the implementer's reasoning, and the correctness reviewer must see the diff and nothing else.
+Run the three axes in parallel, each in its own fresh sub-agent, never a fork of the implementing session. A fork inherits the implementer's reasoning, and the correctness reviewer must see the diff and nothing else.
 
 ## 1. Pin the target
 
@@ -34,7 +34,7 @@ In order: issue references in the commits (`#123`, `Closes #45`), a path the use
 | Speculative generality | Traits, hooks or options for future needs | Delete; inline until a real need exists |
 | Middle man | A function or module that only delegates | Delete; call the target |
 
-Also flag the usual smells: unclear names, duplicated code, feature envy, data clumps, primitive obsession, repeated switches, shotgun surgery, divergent change.
+Also flag the usual smells: unclear names, duplicated code, feature envy, primitive obsession, repeated switches. Data clumps: the same 3 or 4 parameters travel together (extract a struct). Shotgun surgery: one change edits about 10 files (consolidate into one module). Divergent change: one file changes for 5 unrelated reasons (split it).
 
 ## 4. Spawn three sub-agents
 

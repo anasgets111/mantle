@@ -1,7 +1,6 @@
 ---
 name: grill-with-docs
-description: Grill a Mantle plan against CONTEXT.md, the capability docs and the ADRs, recording terms and decisions as they settle. Use when the user says grill with docs or wants a Mantle design stress-tested and written down.
-disable-model-invocation: true
+description: Grill a Mantle plan against CONTEXT.md, the capability docs and the ADRs, recording terms and decisions as they settle. Use when the user says grill with docs, grill this against the docs, record an ADR, or wants a Mantle design stress-tested and written down.
 ---
 
 # Grill with docs
