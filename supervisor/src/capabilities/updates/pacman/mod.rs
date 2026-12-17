@@ -63,7 +63,7 @@ impl Backend for PacmanBackend {
     fn install_command(&self) -> InstallCommand {
         let tail = match self.active_helper() {
             Some(helper) => [vec![helper.to_string()], aur::install_arguments(helper)].concat(),
-            None => ["pkexec", "pacman", "-Syu", "--noconfirm"].map(String::from).to_vec(),
+            None => ["pkexec", "pacman", "-Syu", "--noconfirm", "--color", "never"].map(String::from).to_vec(),
         };
         InstallCommand { program: "env".to_string(), arguments: [vec!["LC_ALL=C".to_string()], tail].concat() }
     }
@@ -199,7 +199,7 @@ mod tests {
 
         let failing = fake("checkupdates-c", "echo '==> ERROR: Cannot fetch updates' >&2; exit 1");
         let error = check(&failing).unwrap_err();
-        assert!(error.ends_with("checkupdates-c failed: ==> ERROR: Cannot fetch updates"), "{error}");
+        assert!(error.ends_with("checkupdates-c failed: Cannot fetch updates"), "{error}");
     }
 
     #[test]
@@ -209,7 +209,7 @@ mod tests {
 
         let command = backend.install_command();
         assert_eq!(command.program, "env");
-        assert_eq!(command.arguments, ["LC_ALL=C", "pkexec", "pacman", "-Syu", "--noconfirm"]);
+        assert_eq!(command.arguments, ["LC_ALL=C", "pkexec", "pacman", "-Syu", "--noconfirm", "--color", "never"]);
     }
 
     #[test]
@@ -219,6 +219,9 @@ mod tests {
 
         assert_eq!(backend.set_aur(true), None);
         let command = backend.install_command();
-        assert_eq!(command.arguments, ["LC_ALL=C", "paru", "-Syu", "--noconfirm", "--sudo", "pkexec", "--nosudoloop"]);
+        assert_eq!(
+            command.arguments,
+            ["LC_ALL=C", "paru", "-Syu", "--noconfirm", "--color", "never", "--sudo", "pkexec", "--nosudoloop"]
+        );
     }
 }

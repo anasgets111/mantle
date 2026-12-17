@@ -27,7 +27,9 @@ pub fn outdated(programs: &Programs, db_path: &Path, lock: &File) -> Result<Vec<
         // 2 means no updates.
         |code, _| !matches!(code, Some(0 | 2)),
         SYNC_TIMEOUT,
-    )?;
+    )
+    // Its makepkg-style banner, not part of the reason.
+    .map_err(|err| err.replace("==> ERROR: ", ""))?;
     let upgrades = parse_upgrades(&listed);
     if upgrades.is_empty() {
         return Ok(Vec::new());

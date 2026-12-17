@@ -25,10 +25,11 @@ fn first_helper(path: &OsStr) -> Option<&'static str> {
 
 /// `--noconfirm` also skips PKGBUILD review, and `--sudo pkexec` sends the elevation prompt to
 /// Mantle's polkit agent, since no terminal can take a `sudo` password. The sudo loop is forced off:
-/// pkexec has no `-v`, and yay retries a failed `-v` forever.
+/// pkexec has no `-v`, and yay retries a failed `-v` forever. yay colours its output even without a
+/// tty, so `--color never` keeps escape codes out of `install_log`.
 pub fn install_arguments(helper: &str) -> Vec<String> {
     let no_sudo_loop = if helper == "yay" { "--sudoloop=false" } else { "--nosudoloop" };
-    ["-Syu", "--noconfirm", "--sudo", "pkexec", no_sudo_loop].map(String::from).to_vec()
+    ["-Syu", "--noconfirm", "--color", "never", "--sudo", "pkexec", no_sudo_loop].map(String::from).to_vec()
 }
 
 /// AUR upgrades, as `helper -Qua` lists them against the synced `db_path`: the helper applies its

@@ -8,6 +8,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 ## Unreleased
 
 - Fixed: `mantle.updates` checks on Arch work with a repo that requires signed databases (`SigLevel = Required`). Before, every check failed with `missing required signature`, and the package list stayed stale.
+- Fixed: `mantle.updates`' `install_log` no longer carries yay's colour escape codes; installs run with `--color never`.
 - Changed: with `aur = true`, `mantle.updates` asks the AUR helper (`paru -Qua` or `yay -Qua`) for AUR upgrades, so the helper's own settings apply: its ignore list, and development (`-git`) packages when its devel check is on.
 - Changed: on Arch, `mantle.updates` checks run `checkupdates`, so they need `pacman-contrib` and `fakeroot` installed. The `mantle-bin` package now depends on both. Without them, `check_error` says so.
 
