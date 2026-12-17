@@ -36,9 +36,6 @@ All three must be true:
 2. **Surprising without context**: a future reader will look at the code and wonder why.
 3. **The result of a real trade-off**: there were alternatives and you picked one for a reason.
 
-If it is easy to reverse, skip it. If it is not surprising, nobody will wonder. If there was no
-alternative, there is nothing to record beyond "we did the obvious thing".
-
 ### What qualifies
 
 - **Architectural shape.** "Renderer generations run in separate processes."

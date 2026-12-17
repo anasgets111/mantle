@@ -1,7 +1,6 @@
 # Live desktop
 
-The running shell is the user's desktop, and the user is often using it. Ask the user before
-forcing anything on the live session: a swap, a restart, input, a recording, test windows.
+Ask the user before forcing anything on the live session: a swap, a restart, input, a recording, test windows.
 
 ## Swap
 

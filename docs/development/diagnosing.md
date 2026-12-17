@@ -1,7 +1,5 @@
 # Diagnosing Mantle bugs
 
-Mantle commands for the diagnosis loop: reproduce, minimize, hypothesize, instrument, fix with a regression test, clean up probes.
-
 - Place the bug: framework (Rust) or config (Lua). A framework bug reproduces with an inline fixture config, never a user config.
 - Read `CONTEXT.md` and the ADRs in `DECISIONS.md` for the area.
 

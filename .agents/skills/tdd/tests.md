@@ -17,14 +17,6 @@ fn atomic_reload_keeps_prior_scene_when_any_surface_fails() {
 }
 ```
 
-Characteristics:
-
-- Tests behavior callers care about
-- Uses the public interface only
-- Survives internal refactors
-- Describes WHAT, not HOW
-- One logical assertion per test
-
 ## Bad tests
 
 **Implementation-detail tests**: Coupled to internal structure.

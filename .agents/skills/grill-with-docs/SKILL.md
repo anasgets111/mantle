@@ -16,4 +16,3 @@ Then:
 - Test the design against the ownership in `docs/capabilities/` (each page's Backend section) and the ADRs for the area.
 - Test it against the layer split: the framework stays generic, and a need of one config alone belongs in Lua.
 - Update `CONTEXT.md` when a term changes. Write an ADR only when it passes the bar in [../domain-modeling/ADR-FORMAT.md](../domain-modeling/ADR-FORMAT.md).
-- Stop after each round and wait for the user's answer.

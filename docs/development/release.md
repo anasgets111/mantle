@@ -2,8 +2,7 @@
 
 ## Changelog
 
-Every user-facing Lua API or CLI change adds a line under `## Unreleased` in `docs/changelog.md`, in
-the same commit. One entry per change, typed `Added`, `Changed`, `Fixed` or `Breaking`. Lead with
+Type each entry `Added`, `Changed`, `Fixed` or `Breaking`. Lead with
 what the user sees or must edit; no engine internals. It is also the GitHub release notes.
 
 ## Tagging a release

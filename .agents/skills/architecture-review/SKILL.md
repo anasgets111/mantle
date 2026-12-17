@@ -7,7 +7,7 @@ description: "Find shallow Mantle modules in frequently changed code, confirm ea
 
 Find architectural friction in code that changes often and propose deepening it: a smaller interface over more implementation. Optimize for testability and locality.
 
-Use the terms in [reference/GLOSSARY.md](reference/GLOSSARY.md): module, interface, depth, seam, adapter, leverage, locality. Never component, service, unit, API, boundary or wrapper. Domain terms come from `CONTEXT.md`. Respect `DECISIONS.md`.
+Use the terms in [reference/GLOSSARY.md](reference/GLOSSARY.md). Domain terms come from `CONTEXT.md`. Respect `DECISIONS.md`.
 
 ## 1. Explore
 
@@ -19,7 +19,7 @@ Stable code is not worth deepening.
    - shallow modules, where the interface is about as complex as the implementation
    - leaks, such as backend types in Lua payloads or config-specific names in engine code
    - pure functions extracted for tests while the bugs live in their untested callers
-4. Apply the deletion test. If deleting a module makes its complexity vanish, it is a pass-through: target it. If the complexity reappears across its callers, the module earns its keep.
+4. Target pass-throughs with the deletion test in [reference/GLOSSARY.md](reference/GLOSSARY.md).
 
 ## 2. Confirm every candidate
 
@@ -31,9 +31,9 @@ A claim read off the source is weaker than one proven by a failing test. The rep
 
 ## 3. Report
 
-Render the report with `html_preview` then `html_render` when the host has them. Otherwise write one self-contained HTML file in `/tmp` (hand-written CSS, Mermaid from a CDN, no framework or build step) and open it with `xdg-open`. Never write it into the repo. Layout and rules: [reference/REPORT.md](reference/REPORT.md).
+Render and lay out the report per [reference/REPORT.md](reference/REPORT.md). Never write it into the repo.
 
-Each candidate gives its files, problem, solution, benefits, strength (`Strong`, `Worth exploring`, `Speculative`), a before and after diagram, and how the claim was confirmed. Show a candidate that conflicts with an ADR only when the friction justifies reopening that ADR, and mark the conflict.
+Use before and after diagrams. Show a candidate that conflicts with an ADR only when the friction justifies reopening that ADR, and mark the conflict.
 
 Propose no interfaces yet. End with: "Which of these do we explore?"
 

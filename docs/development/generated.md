@@ -16,7 +16,4 @@ which rewrites with `UPDATE_STUBS` set and otherwise fails on a stale file.
 `shared/src/schema/` into Cargo's `OUT_DIR`. They are embedded in the renderer, never checked in or
 touched by `just stubs`.
 
-## In delegate branches
-
-Delegates run `just stubs` and commit the regenerated files with their change. On a rebase conflict
-in a generated file, take either side, then `just stubs`; resolve changelog conflicts by hand.
+For delegate regeneration and rebase conflicts, follow [Delegating](delegating.md#assigning).

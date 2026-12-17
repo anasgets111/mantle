@@ -1,6 +1,6 @@
 # Deepening
 
-How to merge a cluster of shallow modules into one deep module. The kind of dependency decides the seam and the tests. Terms: [GLOSSARY.md](GLOSSARY.md).
+The kind of dependency decides the seam and the tests. Terms: [GLOSSARY.md](GLOSSARY.md).
 
 ## Dependency kinds
 
@@ -13,7 +13,7 @@ How to merge a cluster of shallow modules into one deep module. The kind of depe
 
 ## Seams
 
-- Add a port only when it has two concrete adapters, usually production and test. One adapter is a hypothetical seam.
+- Require two concrete adapters before adding a port.
 - A deep module can keep internal seams private. Do not expose them because a test wants them.
 
 ## Tests: replace, don't layer

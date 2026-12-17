@@ -17,12 +17,9 @@ Any agent may coordinate others. The coordinator owns the result: it reviews, la
 
 ## Building
 
-- **Build.** Cargo names workspace artifacts by path relative to the workspace root, so worktrees
-  sharing one `CARGO_TARGET_DIR` overwrite each other's crates and test stale code. Give each its
-  own target dir. A target that was shared keeps foreign artifacts cargo thinks are fresh:
+- **Build.** Give each worktree its own target dir; a shared one tests stale code. A target that was shared keeps foreign artifacts cargo thinks are fresh:
   `cargo clean -p shared -p supervisor -p renderer` before trusting it again. Keep target dirs on
-  real disk, never `/tmp` (tmpfs). `target/swap` is disposable; before `just swap`, run
-  `cargo sweep --time 2`. Never delete `target/debug` while something builds in it.
+  real disk, never `/tmp` (tmpfs). Never delete `target/debug` while something builds in it.
 - **Lock.** A commit is a full build: commits and builds take one machine-wide lock, so only one
   runs at a time. The hook and the justfile's build recipes take it when
   `git config mantle.buildWrapper` names the lock command (shared by every worktree). Run bare

@@ -1,7 +1,5 @@
 # Checks
 
-Which checks a change needs, what the commit hook already runs, and how delegate branches differ.
-
 ## Checks by change
 
 Run the rows that match the change; combine rows across categories. Always run `git diff --check`
@@ -40,11 +38,9 @@ for Lua. Don't run those before committing; on failure, fix and recommit.
 The hook skips `just book`, `demo-check` and `mantle -c DIR check`: run those by hand. Report
 failed or unavailable checks.
 
-Delegate branches are the exception: they commit without the hook, and the landing's `just check`
-gates them. Their checks are in [Delegating](delegating.md).
+Delegate checks follow [Delegating](delegating.md).
 
 ## Tests
 
-- Tests live beside the code in `#[cfg(test)] mod tests`; `shared/tests` is the only exception.
 - Docs Lua blocks run per their fence tags; `lua,shot` blocks must match their images in
   `docs/images/`. Rules: [Documenting](documenting.md).
