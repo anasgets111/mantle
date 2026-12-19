@@ -199,7 +199,8 @@ impl App {
         // text. Only the draft `press_chooses_focus` would resume has a caret (ADR-0108).
         let (click, press, double) = handlers_under(&path, field.as_ref(), point, &self.shaping);
         let held = self
-            .focused_text_field
+            .focus
+            .text_field
             .as_ref()
             .filter(|held| matches!(&field, Some(FieldTarget::Plain { id, .. }) if *id == held.id));
         PointerHit {

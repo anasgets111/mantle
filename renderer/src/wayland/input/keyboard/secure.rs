@@ -54,7 +54,7 @@ impl std::ops::Deref for SecureFocus {
     }
 }
 
-/// Sole writer of `focused_secure_submit`, for `leave`, capability removal and pointer retarget. A
+/// Sole writer of `focus.secure`, for `leave`, capability removal and pointer retarget. A
 /// field change replaces the focus and so scrubs, even between nodes sharing a destination;
 /// re-arming the same node keeps it (ADR-0050 decision 4).
 /// Free for unit-testing without Wayland, as with [`secure_submit_frame`].
@@ -135,7 +135,7 @@ fn secure_submit_frame(
 }
 
 impl App {
-    /// Every write to `focused_secure_submit` in this file, funnelled so [`retarget_secure_submit`]
+    /// Every write to `focus.secure` in this file, funnelled so [`retarget_secure_submit`]
     /// enforces the buffer's lifetime; assigning the field directly anywhere else reopens the leak
     /// that function closes.
     pub(in crate::wayland) fn focus_secure_submit(&mut self, mut next: Option<FocusedField>) {
@@ -146,11 +146,11 @@ impl App {
         {
             field.target.name.clone_from(&self.client.polkit_request_id);
         }
-        if self.focused_secure_submit.as_deref() != next.as_ref() {
+        if self.focus.secure.as_deref() != next.as_ref() {
             self.repeating = None;
         }
         if next.is_some()
-            && let Some(field) = self.focused_text_field.as_mut()
+            && let Some(field) = self.focus.text_field.as_mut()
         {
             field.history.clear();
         }
@@ -158,14 +158,14 @@ impl App {
         if let Some(ref next_field) = next {
             self.mark_field_input_changed(&next_field.surface_id);
         }
-        retarget_secure_submit(&mut self.focused_secure_submit, next);
+        retarget_secure_submit(&mut self.focus.secure, next);
         self.follow_secure_mask();
         self.invalidate_text_input_focus();
     }
 
     /// Applies the focused field's current `masked` through [`follow_mask`].
     fn follow_secure_mask(&mut self) {
-        let Some(field) = self.focused_secure_submit.as_ref() else {
+        let Some(field) = self.focus.secure.as_ref() else {
             return;
         };
         let masked = self
@@ -173,7 +173,7 @@ impl App {
             .scene()
             .surface(&field.surface_id)
             .is_none_or(|tree| super::focus::secure_field_masked(tree, field.id));
-        if let Some(focus) = self.focused_secure_submit.as_mut()
+        if let Some(focus) = self.focus.secure.as_mut()
             && follow_mask(focus, masked)
         {
             self.mark_focused_secure_submit_changed();
@@ -198,13 +198,13 @@ impl App {
     /// the same frame the field armed. Only arm when empty; [`sole_secure_submit_in_scope`] refuses
     /// to guess among several fields (ADR-0050 decision 4).
     pub(in crate::wayland) fn arm_secure_focus_if_the_scope_now_declares_one(&mut self, scope: &[String]) {
-        if self.focused_secure_submit.is_some() || self.keyboard_focus.is_none() {
+        if self.focus.secure.is_some() || self.focus.keyboard.is_none() {
             return;
         }
         let Some(field) = self.field_the_scope_declares(scope, None) else {
             return;
         };
-        // Destroyed surfaces may retain `keyboard_focus` without a `leave`; arming would scrub and
+        // Destroyed surfaces may retain `focus.keyboard` without a `leave`; arming would scrub and
         // re-arm on every pass.
         if !self.surface_is_live(&field.surface_id) {
             return;
@@ -219,7 +219,7 @@ impl App {
     /// Drop stale secure focus and scrub its half-typed secret before every keystroke; all
     /// transitions use [`App::focus_secure_submit`], even when no `leave` followed.
     pub(in crate::wayland::input) fn prune_secure_focus(&mut self) {
-        let Some(field) = self.focused_secure_submit.as_ref() else {
+        let Some(field) = self.focus.secure.as_ref() else {
             return;
         };
         if focus_is_still_armed(field, &self.keyboard_focus_scope(), self.surface_is_live(&field.surface_id)) {
@@ -232,7 +232,7 @@ impl App {
     }
 
     pub(in crate::wayland) fn prune_secure_focus_after_resolve(&mut self) {
-        if let Some(field) = self.focused_secure_submit.as_deref() {
+        if let Some(field) = self.focus.secure.as_deref() {
             let declared = self
                 .client
                 .scene()
@@ -253,7 +253,7 @@ impl App {
     /// would disarm a multi-field press before its matching `enter`, which `sole_secure_submit`
     /// cannot re-choose. This bounds plaintext residency when lock teardown gets no `leave`.
     pub(in crate::wayland) fn drop_secure_focus_if_its_surface_is_gone(&mut self) {
-        let gone = self.focused_secure_submit.as_ref().is_some_and(|field| !self.surface_is_live(&field.surface_id));
+        let gone = self.focus.secure.as_ref().is_some_and(|field| !self.surface_is_live(&field.surface_id));
         if gone {
             debug!(2; "the surface holding the focused secure_submit field is gone; dropping it and scrubbing its buffer");
             self.focus_secure_submit(None);
@@ -266,8 +266,8 @@ impl App {
 
     /// Appends typed or pasted text, cut to the focused field's `max_length`.
     pub(in crate::wayland::input) fn push_secure_text(&mut self, text: &str) {
-        let max = self.focused_secure_submit.as_ref().and_then(|f| self.field_max_length(&f.surface_id, f.id));
-        if let Some(focus) = self.focused_secure_submit.as_mut() {
+        let max = self.focus.secure.as_ref().and_then(|f| self.field_max_length(&f.surface_id, f.id));
+        if let Some(focus) = self.focus.secure.as_mut() {
             push_limited(&mut focus.buffer, text, max);
         }
     }
@@ -277,8 +277,8 @@ impl App {
     pub(super) fn apply_secure_key(&mut self, event: &KeyEvent, repeat: bool) {
         let action = key_action(event, repeat, self.held.ctrl, self.held.shift);
         if !super::focus::secure_key_reaches_field(
-            self.focused_control.as_ref(),
-            self.focused_secure_submit.as_deref(),
+            self.focus.control.as_ref(),
+            self.focus.secure.as_deref(),
             matches!(action, KeyAction::Clear),
         ) {
             // Enter with nothing focused is the shape a stuck lock screen takes: the keys went
@@ -289,7 +289,7 @@ impl App {
             // A plain field taking keys is not that shape: both focuses see every key, so Enter in
             // a notification reply or a search box arrives here with an `on_submit` waiting for it.
             if matches!(action, KeyAction::Submit)
-                && !self.focused_text_field.as_ref().is_some_and(|field| self.text_field_takes_keys(field))
+                && !self.focus.text_field.as_ref().is_some_and(|field| self.text_field_takes_keys(field))
             {
                 debug!(
                     2; "submit pressed while no secure field holds focus; nothing was typed into one and nothing was sent"
@@ -304,15 +304,15 @@ impl App {
             // `pop_grapheme` zeroizes dropped bytes, not just the length. Only the backwards one:
             // every other reach needs a caret, and a secret holds none (ADR-0064).
             KeyAction::Erase(Motion::Left) => {
-                if let Some(focus) = self.focused_secure_submit.as_mut() {
+                if let Some(focus) = self.focus.secure.as_mut() {
                     focus.buffer.pop_grapheme();
                 }
             }
             KeyAction::Erase(_) => {}
             // Scrub through the transition seam, then re-arm: `on_cancel` may keep the prompt open.
             KeyAction::Clear => {
-                let cleared = self.focused_secure_submit.as_ref().is_some_and(|f| !f.buffer.is_empty());
-                let field = self.focused_secure_submit.as_deref().cloned();
+                let cleared = self.focus.secure.as_ref().is_some_and(|f| !f.buffer.is_empty());
+                let field = self.focus.secure.as_deref().cloned();
                 self.focus_secure_submit(None);
                 self.focus_secure_submit(field.clone());
                 if let Some(field) = field
@@ -333,7 +333,7 @@ impl App {
     /// both the destination-missing and empty-buffer paths (ADR-0050 decision 4).
     pub(in crate::wayland::input) fn finish_secure_submit(&mut self) {
         // The log must separate "the password went nowhere" from "you submitted an empty field".
-        let Some(focus) = self.focused_secure_submit.as_mut() else {
+        let Some(focus) = self.focus.secure.as_mut() else {
             debug!(
                 2; "secure_submit dropped: no focused textfield named a capability and action to address it to, so nothing was sent"
             );
@@ -545,14 +545,14 @@ mod tests {
             }}
             "#
         ));
-        app.keyboard_focus = Some("prompt".to_string());
+        app.focus.keyboard = Some("prompt".to_string());
         (app, dir)
     }
 
     fn arm(app: &mut App) {
         let scope = app.keyboard_focus_scope();
         app.arm_secure_focus_if_the_scope_now_declares_one(&scope);
-        assert!(app.focused_secure_submit.is_some());
+        assert!(app.focus.secure.is_some());
     }
 
     /// The turn's end samples whether to search after it drops a dead surface's secure field, so
@@ -564,13 +564,13 @@ mod tests {
             prompt_app(r#"textfield { secure_submit = { capability = "lock", action = "authenticate" } }"#);
         arm(&mut app);
         assert!(!settle_focus_after_turn(&mut app), "a live secure field holds the keys");
-        assert!(app.focused_secure_submit.is_some());
+        assert!(app.focus.secure.is_some());
         // Torn down under a keyboard that stays on another surface, so no `leave` clears the field.
-        app.keyboard_focus = Some("bar".into());
+        app.focus.keyboard = Some("bar".into());
         app.drop_role_object(0);
-        assert!(app.focused_secure_submit.is_some());
+        assert!(app.focus.secure.is_some());
         assert!(settle_focus_after_turn(&mut app));
-        assert!(app.focused_secure_submit.is_none());
+        assert!(app.focus.secure.is_none());
     }
 
     fn press(app: &mut App, keysym: Keysym, utf8: &str) {
@@ -615,7 +615,7 @@ mod tests {
             (9, shared::SecureAction::PolkitAuthenticate, Some("1"))
         );
         assert!(submit.secret == b"pw", "the frame must carry exactly what was typed, less the erased key");
-        assert!(app.focused_secure_submit.as_ref().is_some_and(|f| f.buffer.is_empty()), "armed and scrubbed");
+        assert!(app.focus.secure.as_ref().is_some_and(|f| f.buffer.is_empty()), "armed and scrubbed");
         press(&mut app, Keysym::Return, "\r");
         assert!(rx.try_recv().is_err(), "an Enter on the emptied field sends nothing");
         assert!(app.lua_log().is_empty(), "no key of a secure field reaches on_key");
@@ -630,10 +630,10 @@ mod tests {
         arm(&mut app);
         for (id, expected) in [("2", Some("2")), ("", None)] {
             press(&mut app, Keysym::a, "a");
-            assert!(!app.focused_secure_submit.as_ref().unwrap().buffer.is_empty());
+            assert!(!app.focus.secure.as_ref().unwrap().buffer.is_empty());
             push_polkit_request(&mut app, id);
             assert!(!app.client.re_resolve_if_dirty());
-            let focus = app.focused_secure_submit.as_ref().unwrap();
+            let focus = app.focus.secure.as_ref().unwrap();
             assert!(focus.buffer.is_empty());
             assert_eq!(focus.target.name.as_deref(), expected);
         }
@@ -650,7 +650,7 @@ mod tests {
         arm(&mut app);
         press(&mut app, Keysym::a, "a");
         press(&mut app, Keysym::Escape, "\u{1b}");
-        assert!(app.focused_secure_submit.as_ref().is_some_and(|f| f.buffer.is_empty()), "armed and scrubbed");
+        assert!(app.focus.secure.as_ref().is_some_and(|f| f.buffer.is_empty()), "armed and scrubbed");
         press(&mut app, Keysym::Escape, "\u{1b}");
         assert_eq!(app.lua_log(), ["cancel:true", "cancel:false"]);
     }
@@ -662,7 +662,7 @@ mod tests {
         );
         arm(&mut app);
         press(&mut app, Keysym::a, "a");
-        let revealed = |app: &App| app.focused_secure_submit.as_ref().unwrap().revealed;
+        let revealed = |app: &App| app.focus.secure.as_ref().unwrap().revealed;
         assert!(!revealed(&app));
 
         app.client.lua().load("masked:set(false)").exec().unwrap();
@@ -708,7 +708,7 @@ mod tests {
             "#,
         );
 
-        app.keyboard_focus = Some("prompt".to_string());
+        app.focus.keyboard = Some("prompt".to_string());
         app.repeat_info = Some((std::time::Duration::ZERO, std::time::Duration::ZERO));
         arm(&mut app);
 
@@ -717,7 +717,7 @@ mod tests {
         app.arm_repeat(event.clone());
         assert!(app.repeating.is_some());
         app.fire_due_repeat();
-        assert_eq!(app.focused_secure_submit.as_ref().unwrap().buffer.expose_secret(), b"aa");
+        assert_eq!(app.focus.secure.as_ref().unwrap().buffer.expose_secret(), b"aa");
         assert!(app.lua_log().is_empty(), "an armed secure field silences on_key");
 
         // Remove the secure_submit node while keeping the panel surface alive.
@@ -726,7 +726,7 @@ mod tests {
         app.prune_secure_focus_after_resolve();
 
         assert!(app.surface_is_live("prompt"), "the surface stayed alive");
-        assert!(app.focused_secure_submit.is_none());
+        assert!(app.focus.secure.is_none());
         assert!(app.repeating.is_none(), "dropping secure focus must stop the held key repeat");
 
         app.fire_due_repeat();
@@ -763,7 +763,7 @@ mod tests {
             "#,
         );
 
-        app.keyboard_focus = Some("prompt".to_string());
+        app.focus.keyboard = Some("prompt".to_string());
         app.repeat_info = Some((std::time::Duration::ZERO, std::time::Duration::ZERO));
         arm(&mut app);
 
@@ -773,19 +773,19 @@ mod tests {
         assert!(app.repeating.is_some());
 
         // Focus moves before a resolve prune (e.g. scope changed before next turn's repeat fires).
-        app.keyboard_focus = Some("other".to_string());
+        app.focus.keyboard = Some("other".to_string());
         app.fire_due_repeat();
 
-        assert!(app.focused_secure_submit.is_none());
+        assert!(app.focus.secure.is_none());
         assert!(app.repeating.is_none());
         assert!(app.lua_log().is_empty(), "the held repeat must not leak into the newly focused surface");
 
         // A fresh press while secure focus is stale prunes secure focus and reaches the new surface.
-        app.keyboard_focus = Some("prompt".to_string());
+        app.focus.keyboard = Some("prompt".to_string());
         arm(&mut app);
-        app.keyboard_focus = Some("other".to_string());
+        app.focus.keyboard = Some("other".to_string());
         app.apply_key(&event, false, Some(2));
-        assert!(app.focused_secure_submit.is_none());
+        assert!(app.focus.secure.is_none());
         assert_eq!(app.lua_log(), ["a:false"]);
     }
 
@@ -829,17 +829,17 @@ mod tests {
         app.focus_secure_submit(Some(polkit_field));
         assert!(app.repeating.is_none(), "switching to a different secure field clears the repeat");
         app.fire_due_repeat();
-        assert!(app.focused_secure_submit.as_ref().unwrap().buffer.is_empty());
+        assert!(app.focus.secure.as_ref().unwrap().buffer.is_empty());
 
         // `drop_secure_focus_if_its_surface_is_gone` still clears repeat via `focus_secure_submit(None)`.
         app.apply_key(&event, false, Some(3));
         app.arm_repeat(event);
         assert!(app.repeating.is_some());
-        app.keyboard_focus = None;
+        app.focus.keyboard = None;
         app.drop_role_object(0);
         assert!(!app.surface_is_live("prompt"));
         app.drop_secure_focus_if_its_surface_is_gone();
-        assert!(app.focused_secure_submit.is_none());
+        assert!(app.focus.secure.is_none());
         assert!(app.repeating.is_none());
     }
 }

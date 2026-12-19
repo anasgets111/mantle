@@ -217,7 +217,7 @@ impl IdleProfile {
     }
 
     /// Thread CPU spent in end-of-turn focus maintenance. `searched` is a turn that reached the
-    /// scope search rather than returning at the `keyboard_focus`/armed-field guards.
+    /// scope search rather than returning at the `focus.keyboard`/armed-field guards.
     pub fn focus(&mut self, cpu: Duration, searched: bool) {
         let c = &mut self.counters;
         c.focus_turns += 1;

@@ -84,8 +84,8 @@ impl App {
 
     /// The draft of `(surface_id, id)`: the focused field's, else a parked one, else `""`.
     fn draft_of(&self, surface_id: &str, id: layout::scene::NodeId) -> &str {
-        let focused = self.focused_text_field.as_ref().filter(|field| field.surface_id == surface_id && field.id == id);
-        let parked = || self.parked_drafts.get(&(surface_id.to_owned(), id)).map(|(text, _)| text.as_str());
+        let focused = self.focus.text_field.as_ref().filter(|field| field.surface_id == surface_id && field.id == id);
+        let parked = || self.focus.parked_drafts.get(&(surface_id.to_owned(), id)).map(|(text, _)| text.as_str());
         focused.map(|field| field.buffer.as_str()).or_else(parked).unwrap_or_default()
     }
 
@@ -93,7 +93,7 @@ impl App {
     pub(super) fn field_key_action<'a>(&self, event: &'a KeyEvent, repeat: bool) -> KeyAction<'a> {
         let action = key_action(event, repeat, self.held.ctrl, self.held.shift);
         let multiline =
-            self.focused_text_field.as_ref().and_then(|field| self.field_multiline(&field.surface_id, field.id));
+            self.focus.text_field.as_ref().and_then(|field| self.field_multiline(&field.surface_id, field.id));
         let held = (repeat, self.held.ctrl, self.held.shift, self.held.alt);
         multiline.map_or(action, |lines| multiline_action(event, action, held, lines.submit))
     }
@@ -103,7 +103,7 @@ impl App {
         let KeyAction::Move(motion @ (Motion::Up | Motion::Down | Motion::RowStart | Motion::RowEnd)) = action else {
             // A bare modifier or Escape moves no caret (a clearing Escape leaves byte 0), so upstream holds.
             if let Some(field) =
-                self.focused_text_field.as_mut().filter(|_| !matches!(action, KeyAction::Ignore | KeyAction::Clear))
+                self.focus.text_field.as_mut().filter(|_| !matches!(action, KeyAction::Ignore | KeyAction::Clear))
             {
                 (field.goal_x, field.upstream) = (None, false);
             }
@@ -111,14 +111,14 @@ impl App {
         };
         // A goal taken in other faces names another x (#125).
         let fonts = self.shaping.font_generation();
-        let resolved = self.focused_text_field.as_ref().and_then(|field| {
+        let resolved = self.focus.text_field.as_ref().and_then(|field| {
             let (view, _) = self.field_view(&field.surface_id, field.id)?;
             let goal = field.goal_x.filter(|&(_, at)| at == fonts).map(|(x, _)| x);
             field_rows::with_rows(&field.buffer, view.face, view.width, &self.shaping, |rows| {
                 row_motion(rows, motion, (field.selection.1, field.upstream), goal, (view.align, view.width))
             })
         });
-        let (Some(((to, upstream), goal)), Some(field)) = (resolved, self.focused_text_field.as_mut()) else {
+        let (Some(((to, upstream), goal)), Some(field)) = (resolved, self.focus.text_field.as_mut()) else {
             return KeyAction::Ignore;
         };
         (field.goal_x, field.upstream) = (goal.map(|x| (x, fonts)), upstream);
@@ -130,7 +130,7 @@ impl App {
     pub(in crate::wayland::input) fn fit_field(&mut self, surface_id: &str, id: layout::scene::NodeId) {
         let Some((view, _)) = self.field_view(surface_id, id) else { return };
         let text = self.draft_of(surface_id, id).to_owned();
-        let focused = self.focused_text_field.as_ref().filter(|field| field.surface_id == surface_id && field.id == id);
+        let focused = self.focus.text_field.as_ref().filter(|field| field.surface_id == surface_id && field.id == id);
         let (scroll, top) = field_rows::with_rows(&text, view.face, view.width, &self.shaping, |rows| {
             let caret = focused.map(|field| field_rows::row_of(rows, field.selection.1, field.upstream));
             let scroll = field_rows::fitted(view.scrolled, caret, rows.len(), view.face.line_height, view.height);
@@ -145,8 +145,7 @@ impl App {
 
     /// [`App::fit_field`] for the focused field.
     pub(in crate::wayland) fn fit_focused_field(&mut self) {
-        if let Some((surface_id, id)) =
-            self.focused_text_field.as_ref().map(|field| (field.surface_id.clone(), field.id))
+        if let Some((surface_id, id)) = self.focus.text_field.as_ref().map(|field| (field.surface_id.clone(), field.id))
         {
             self.fit_field(&surface_id, id);
         }
@@ -155,7 +154,7 @@ impl App {
     /// After a pass, [`App::fit_field`] for a focused multiline field whose width, face or font
     /// generation re-wrapped its rows.
     pub(in crate::wayland) fn fit_focused_field_if_rewrapped(&mut self) {
-        let Some(field) = self.focused_text_field.as_ref() else { return };
+        let Some(field) = self.focus.text_field.as_ref() else { return };
         let Some((view, _)) = self.field_view(&field.surface_id, field.id) else { return };
         if self.client.scene().field_wrapped(field.id) != Some((view.width, view.face, self.shaping.font_generation()))
         {
@@ -307,7 +306,7 @@ mod tests {
         );
         let field = |app: &App| app.client.scene().surface("p").unwrap().children[0].clone();
         let id = field(&app).id;
-        app.focused_text_field = Some(FocusedTextField { surface_id: "p".into(), id, ..draft(0, "a\nb\nc\nd\ne") });
+        app.focus.text_field = Some(FocusedTextField { surface_id: "p".into(), id, ..draft(0, "a\nb\nc\nd\ne") });
         app.fit_focused_field();
         assert_eq!(field(&app).scrolled, 40.0, "caret row 4 ends the one-row box");
         assert_eq!(app.client.scene().field_top(id), Some((8, 0.0)), "anchored at `e`");

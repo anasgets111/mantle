@@ -164,13 +164,13 @@ impl App {
         (ctrl, shift): (bool, bool),
         deliver: impl FnOnce(&mut Self) -> T,
     ) -> Result<T, String> {
-        if self.focused_secure_submit.is_some() {
+        if self.focus.secure.is_some() {
             return Err("a `secure_submit` field holds the keyboard".to_string());
         }
-        let focus = self.keyboard_focus.replace(surface_id.to_string());
+        let focus = self.focus.keyboard.replace(surface_id.to_string());
         let held = std::mem::replace(&mut self.held, Held { ctrl, shift, ..Held::default() });
         let result = self.keeping_foreign_focus(surface_id, deliver);
-        self.keyboard_focus = focus;
+        self.focus.keyboard = focus;
         // The scope moved back, and `focus_visible` follows it.
         self.sync_focused();
         self.held = held;
@@ -197,7 +197,7 @@ impl App {
         check_injected_text(text)?;
         self.with_injected_keyboard(surface_id, (false, false), |app| {
             app.prune_text_field_focus();
-            if !app.focused_text_field.as_ref().is_some_and(|field| app.text_field_takes_keys(field)) {
+            if !app.focus.text_field.as_ref().is_some_and(|field| app.text_field_takes_keys(field)) {
                 let mut fields = Vec::new();
                 app.client.scene().surface(surface_id).into_iter().for_each(|tree| shown_fields(tree, &mut fields));
                 // `focused_field` refuses only a disabled field or one without a handler.
@@ -348,12 +348,12 @@ mod tests {
     fn a_resolve_drops_a_hidden_field_and_the_turn_end_searches_only_under_the_keyboard() {
         use crate::wayland::main_loop::{settle_focus_after_resolve, settle_focus_after_turn};
         let (mut app, _dir, _queue, _mock) = bar_with_field(false);
-        assert!(app.focused_control.is_some());
+        assert!(app.focus.control.is_some());
         app.client.lua().load("open:set(false)").exec().unwrap();
         assert!(app.client.re_resolve_if_dirty());
-        assert!(app.focused_control.is_some(), "a resolve alone moves no focus");
+        assert!(app.focus.control.is_some(), "a resolve alone moves no focus");
         settle_focus_after_resolve(&mut app);
-        assert!(app.focused_control.is_none());
+        assert!(app.focus.control.is_none());
         assert!(settle_focus_after_turn(&mut app), "the keyboard is here and no secure field holds it");
 
         let (mut app, _dir) = launcher(r#""on_demand""#);

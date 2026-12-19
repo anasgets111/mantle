@@ -600,6 +600,6 @@ mod tests {
         assert!(requests.contains(&(bar_layer, 4, 2)), "`bar`, kept for its zone, is sent `on_demand`");
         assert_ne!(wl_ids(&app)[0], old);
         assert_eq!(app.surfaces[0].map_state, MapState::AwaitingConfigure);
-        assert_eq!(app.focused_control.as_ref().map(|c| c.surface_id.as_str()), Some("flip@TEST"));
+        assert_eq!(app.focus.control.as_ref().map(|c| c.surface_id.as_str()), Some("flip@TEST"));
     }
 }

@@ -214,7 +214,7 @@ impl App {
     }
 
     pub(in crate::wayland::input) fn invalidate_text_input_focus(&mut self) {
-        let still_focused = self.focused_text_field.as_ref().is_some_and(|field| {
+        let still_focused = self.focus.text_field.as_ref().is_some_and(|field| {
             self.text_field_takes_keys(field)
                 && self.text_input.enabled.as_ref() == Some(&(field.surface_id.clone(), field.id))
         });
@@ -229,7 +229,7 @@ impl App {
     pub(in crate::wayland) fn sync_text_input(&mut self) {
         let Some(input) = self.text_input.input.clone() else { return };
         // ponytail: IME needs direct surface focus; support parent-focused popups after tracking configured offsets.
-        let desired = self.focused_text_field.as_ref().filter(|field| {
+        let desired = self.focus.text_field.as_ref().filter(|field| {
             self.text_field_takes_keys(field) && self.text_input.entered.as_deref() == Some(field.surface_id.as_str())
         });
         let desired_id = desired.map(|field| (field.surface_id.clone(), field.id));
@@ -248,7 +248,8 @@ impl App {
             return;
         }
         let Some(field) = self
-            .focused_text_field
+            .focus
+            .text_field
             .as_ref()
             .filter(|field| desired_id.as_ref() == Some(&(field.surface_id.clone(), field.id)))
         else {
@@ -321,7 +322,8 @@ impl Dispatch<TextInputProxy, ()> for App {
             Event::Done { serial } => {
                 let had_preedit = state.text_input.preedit.is_some();
                 let focused = state
-                    .focused_text_field
+                    .focus
+                    .text_field
                     .as_ref()
                     .filter(|field| state.text_field_takes_keys(field))
                     .map(|field| (field.surface_id.clone(), field.id));

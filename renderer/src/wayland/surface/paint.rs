@@ -309,7 +309,7 @@ impl App {
         let t_build = timing.then(Instant::now);
         let list = {
             // The focused field first, so it beats its own parked entry.
-            let parked = self.parked_drafts.iter().filter(|((surface, _), _)| *surface == surface_id).map(
+            let parked = self.focus.parked_drafts.iter().filter(|((surface, _), _)| *surface == surface_id).map(
                 |((_, id), (text, _))| layout::paint::FieldFocus::Plain { id: *id, text, caret: None, caret_on: false },
             );
             let focus: Vec<_> = self.field_focus_for(&surface_id).into_iter().chain(parked).collect();

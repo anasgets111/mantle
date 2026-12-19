@@ -228,7 +228,7 @@ impl App {
         };
         if !self.keyboard_focus_scope().contains(&surface_id)
             || !self.surface_is_live(&surface_id)
-            || self.focused_secure_submit.is_some()
+            || self.focus.secure.is_some()
         {
             return;
         }
@@ -275,7 +275,7 @@ impl App {
     }
 
     fn holder(&self, need_selection: bool) -> Option<String> {
-        let field = self.focused_text_field.as_ref();
+        let field = self.focus.text_field.as_ref();
         let takes_keys = field.is_some_and(|field| self.text_field_takes_keys(field));
         focus_holder(field, takes_keys, need_selection, |field| self.field_focus_name(field))
     }
@@ -318,8 +318,8 @@ impl App {
     /// Seeds the draft of each field created since the last turn with its `initial_text`, through
     /// the same path as `set_text`. A field whose surface is not live yet waits; a gone one is dropped.
     pub(in crate::wayland) fn apply_seeds(&mut self) {
-        self.pending_seeds.extend(self.client.take_seeds());
-        for (id, text) in std::mem::take(&mut self.pending_seeds) {
+        self.focus.pending_seeds.extend(self.client.take_seeds());
+        for (id, text) in std::mem::take(&mut self.focus.pending_seeds) {
             let surface = self
                 .client
                 .scene()
@@ -328,7 +328,7 @@ impl App {
                 .map(|(surface_id, _)| surface_id.to_string());
             match surface {
                 Some(surface_id) if self.surface_is_live(&surface_id) => self.set_draft(&surface_id, id, &text),
-                Some(_) => self.pending_seeds.push((id, text)),
+                Some(_) => self.focus.pending_seeds.push((id, text)),
                 None => {}
             }
         }
@@ -345,7 +345,7 @@ impl App {
 
     pub(super) fn set_draft(&mut self, surface_id: &str, id: layout::scene::NodeId, text: &str) {
         let text = fit_to_limit(text, self.field_max_length(surface_id, id), 0);
-        if store_draft(&mut self.parked_drafts, self.focused_text_field.as_mut(), surface_id, id, text) {
+        if store_draft(&mut self.focus.parked_drafts, self.focus.text_field.as_mut(), surface_id, id, text) {
             self.cancel_text_input_composition();
             self.text_input.note_other_change();
             self.field_edits = self.field_edits.wrapping_add(1);
@@ -362,9 +362,7 @@ impl App {
     /// ponytail: an empty draft arms none, since it shows its placeholder and no caret (ADR-0135);
     /// the rare field with no placeholder keeps a steady caret until the first key.
     pub(in crate::wayland) fn next_caret_deadline(&self) -> Option<std::time::Instant> {
-        self.focused_text_field
-            .as_ref()
-            .filter(|field| !field.buffer.is_empty() && self.text_field_takes_keys(field))?;
+        self.focus.text_field.as_ref().filter(|field| !field.buffer.is_empty() && self.text_field_takes_keys(field))?;
         let elapsed = std::time::Instant::now().saturating_duration_since(self.caret_epoch);
         caret_phase(self.caret_blink, elapsed).1.map(|flip| self.caret_epoch + flip)
     }
@@ -376,41 +374,41 @@ impl App {
             return;
         }
         self.caret_painted_on = on;
-        if let Some(id) = self.focused_text_field.as_ref().map(|field| field.surface_id.clone())
+        if let Some(id) = self.focus.text_field.as_ref().map(|field| field.surface_id.clone())
             && !self.field_input_surfaces.contains(&id)
         {
             self.field_input_surfaces.push(id);
         }
     }
 
-    /// Every write to `focused_text_field`, funnelled the way [`App::focus_secure_submit`] is --
+    /// Every write to `focus.text_field`, funnelled the way [`App::focus_secure_submit`] is --
     /// for repainting rather than for scrubbing. There is no secret here to zeroize; what the two
     /// share is that the field they leave must stop drawing a caret and the field they arrive at
     /// must start.
     pub(in crate::wayland::input) fn focus_text_field(&mut self, mut next: Option<FocusedTextField>) {
-        if self.focused_text_field.is_none() && next.is_none() {
+        if self.focus.text_field.is_none() && next.is_none() {
             return;
         }
         // A field whose node is gone has nowhere to show its draft, so it is not parked.
         let scene = self.client.scene();
-        let alive = self
-            .focused_text_field
-            .as_ref()
-            .filter(|old| scene.surface(&old.surface_id).is_some_and(|tree| layout::hit::contains_node(tree, old.id)));
-        swap_drafts(&mut self.parked_drafts, alive, next.as_mut());
+        let alive =
+            self.focus.text_field.as_ref().filter(|old| {
+                scene.surface(&old.surface_id).is_some_and(|tree| layout::hit::contains_node(tree, old.id))
+            });
+        swap_drafts(&mut self.focus.parked_drafts, alive, next.as_mut());
         self.mark_focused_text_field_changed();
         if let Some(ref next_field) = next {
             self.mark_field_input_changed(&next_field.surface_id);
         }
-        let moved = self.focused_text_field.as_ref().zip(next.as_ref()).is_some_and(|(old, next)| {
+        let moved = self.focus.text_field.as_ref().zip(next.as_ref()).is_some_and(|(old, next)| {
             old.surface_id == next.surface_id && old.id == next.id && old.selection != next.selection
         });
-        self.focused_text_field = next;
+        self.focus.text_field = next;
         self.invalidate_text_input_focus();
         if moved {
             self.text_input.note_other_change();
         }
-        if let Some(field) = self.focused_text_field.as_mut().filter(|field| !field.typing) {
+        if let Some(field) = self.focus.text_field.as_mut().filter(|field| !field.typing) {
             field.history.clear();
         }
         self.fit_focused_field();
@@ -419,7 +417,7 @@ impl App {
     /// After a pass, a focused field that became disabled or whose node left a live surface gives
     /// up focus; a surface merely not live keeps its draft (see [`App::prune_text_field_focus`]).
     pub(in crate::wayland) fn drop_unusable_text_field_focus(&mut self) {
-        let Some(field) = self.focused_text_field.as_ref() else { return };
+        let Some(field) = self.focus.text_field.as_ref() else { return };
         if self.surface_is_live(&field.surface_id)
             && field_unusable(self.client.scene().surface(&field.surface_id), field.id)
         {
@@ -435,24 +433,25 @@ impl App {
     /// enough, and a `leave` clears it anyway.
     pub(in crate::wayland::input) fn prune_text_field_focus(&mut self) {
         let scene = self.client.scene();
-        let mut parked = std::mem::take(&mut self.parked_drafts);
+        let mut parked = std::mem::take(&mut self.focus.parked_drafts);
         let alive = |surface_id: &str, id| {
             self.surface_is_live(surface_id)
                 && scene.surface(surface_id).is_some_and(|tree| layout::hit::contains_node(tree, id))
         };
-        let focused_alive = self.focused_text_field.as_ref().map(|field| alive(&field.surface_id, field.id));
+        let focused_alive = self.focus.text_field.as_ref().map(|field| alive(&field.surface_id, field.id));
         // A cancelled field in a popup that closed leaves the scope, so `arm_autofocus` cannot end its hold.
-        let cancelled_gone = self.cancelled_field.as_ref().is_some_and(|(surface_id, id)| !alive(surface_id, *id));
+        let cancelled_gone =
+            self.focus.cancelled_field.as_ref().is_some_and(|(surface_id, id)| !alive(surface_id, *id));
         forget_gone_drafts(&mut parked, alive);
-        self.parked_drafts = parked;
-        self.cancelled_field.take_if(|_| cancelled_gone);
+        self.focus.parked_drafts = parked;
+        self.focus.cancelled_field.take_if(|_| cancelled_gone);
         // Liveness of the surface and of the node, not of the keyboard (ADR-0108): a field whose
         // surface lost the keyboard keeps its draft and simply takes no keys until it is back
         // ([`App::text_field_takes_keys`]). [`App::drop_unusable_text_field_focus`] already drops
         // a focused field removed from a live surface; this also clears parked drafts whose node or
         // surface is gone, or a focused field whose surface went unlive or whose node turned masked.
         let plain = |field: &mut FocusedTextField| refresh_callbacks(field, scene.surface(&field.surface_id));
-        if focused_alive != Some(false) && self.focused_text_field.as_mut().is_none_or(plain) {
+        if focused_alive != Some(false) && self.focus.text_field.as_mut().is_none_or(plain) {
             return;
         }
         debug!(2; "the focused textfield is gone; dropping what was typed");
@@ -466,7 +465,7 @@ impl App {
         plain_field_takes_keys(
             field.typing,
             self.keyboard_focus_scope().contains(&field.surface_id),
-            self.focused_secure_submit.is_some(),
+            self.focus.secure.is_some(),
         )
     }
 
@@ -484,7 +483,7 @@ impl App {
         }
         let mut composing = false;
         if matches!(action, KeyAction::Clear) {
-            composing = self.focused_text_field.as_ref().is_some_and(|field| {
+            composing = self.focus.text_field.as_ref().is_some_and(|field| {
                 self.text_field_takes_keys(field) && self.text_input.composing(&field.surface_id, field.id).is_some()
             });
             self.cancel_text_input_composition();
@@ -493,7 +492,7 @@ impl App {
     }
 
     pub(in crate::wayland::input) fn apply_ime_edit(&mut self, delete: (u32, u32), commit: Option<&str>) {
-        let Some(field) = self.focused_text_field.as_ref().filter(|field| self.text_field_takes_keys(field)) else {
+        let Some(field) = self.focus.text_field.as_ref().filter(|field| self.text_field_takes_keys(field)) else {
             return;
         };
         let multiline = self.field_multiline(&field.surface_id, field.id).is_some();
@@ -504,7 +503,7 @@ impl App {
         let Some((range, text)) = ime_change(&field.buffer, field.selection, delete, commit.as_deref()) else { return };
         if let Some(text) = text {
             self.apply_plain_action_inner(KeyAction::Append(text), Some(range), false);
-        } else if let Some(field) = self.focused_text_field.as_mut() {
+        } else if let Some(field) = self.focus.text_field.as_mut() {
             let edit = field.delete_surrounding(range);
             self.finish_plain_edit(edit, false);
         }
@@ -516,13 +515,13 @@ impl App {
         ime_range: Option<(usize, usize)>,
         from_key: bool,
     ) -> bool {
-        if !self.focused_text_field.as_ref().is_some_and(|field| self.text_field_takes_keys(field)) {
+        if !self.focus.text_field.as_ref().is_some_and(|field| self.text_field_takes_keys(field)) {
             return false;
         }
         // Read before the borrow below: shift turns a caret motion into a selection.
         let shift = self.held.shift;
         let action = self.resolve_row_motion(action);
-        let Some(field) = self.focused_text_field.as_ref() else {
+        let Some(field) = self.focus.text_field.as_ref() else {
             return false;
         };
         let mut cut = false;
@@ -543,7 +542,7 @@ impl App {
         if cut && ime_range.is_some() {
             self.text_input.note_other_change();
         }
-        let Some(field) = self.focused_text_field.as_mut() else {
+        let Some(field) = self.focus.text_field.as_mut() else {
             return false;
         };
         let edit = field.edit(action, shift, ime_range, from_key);
@@ -566,7 +565,7 @@ impl App {
             return;
         }
         // Clone before callbacks can write a signal and re-resolve the scene.
-        let Some(field) = self.focused_text_field.as_mut() else { return };
+        let Some(field) = self.focus.text_field.as_mut() else { return };
         if !refresh_callbacks(field, self.client.scene().surface(&field.surface_id)) {
             self.focus_text_field(None);
             return;
@@ -585,7 +584,7 @@ impl App {
         }
         if edit.submitted {
             // Empty before the callback can open a popup or re-resolve the scene.
-            if let Some(field) = self.focused_text_field.as_mut() {
+            if let Some(field) = self.focus.text_field.as_mut() {
                 field.buffer.clear();
                 field.selection = (0, 0);
             }
@@ -593,7 +592,7 @@ impl App {
         if edit.cancelled {
             self.focus_text_field(None);
             self.set_control_focus(None);
-            self.cancelled_field = Some((surface_id.clone(), field_id));
+            self.focus.cancelled_field = Some((surface_id.clone(), field_id));
         }
         // `focus_text_field(None)` above already repainted a cancelled field's surface.
         self.mark_focused_text_field_changed();

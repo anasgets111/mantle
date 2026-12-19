@@ -20,6 +20,38 @@ pub(in crate::wayland) enum ControlKind {
     Button,
 }
 
+/// Which surface, field or control holds the keyboard, and the drafts and arming state that go
+/// with it.
+#[derive(Default)]
+pub(in crate::wayland) struct Focus {
+    /// Focused surface instance id (ADR-0050); `input::keyboard::focus_is_still_armed` requires a
+    /// `secure_submit` field's declaring surface to match it.
+    pub(in crate::wayland) keyboard: Option<String>,
+    /// Focused `secure_submit` field and declaring surface, set by a textfield press or sole-field
+    /// keyboard focus (ADR-0050 decision 4). `None` means no frame; writes go through
+    /// [`App::focus_secure_submit`].
+    pub(in crate::wayland) secure: Option<SecureFocus>,
+    /// Focused plain `textfield` and its draft, the unmasked half (ADR-0092). Only a
+    /// press selects it; sole-field `enter` fallback cannot serve multiple reply boxes.
+    ///
+    /// Mutually exclusive with `secure`; the innermost textfield is one kind.
+    pub(in crate::wayland) text_field: Option<FocusedTextField>,
+    /// Text and selection of plain fields that lost focus to another field, until their node goes (ADR-0108).
+    pub(in crate::wayland) parked_drafts: HashMap<(String, layout::scene::NodeId), (String, (usize, usize))>,
+    /// `initial_text` seeds of fields whose surface has no `wl_surface` yet; applied once it has one.
+    pub(in crate::wayland) pending_seeds: Vec<(layout::scene::NodeId, String)>,
+    pub(in crate::wayland) control: Option<FocusedControl>,
+    /// The `autofocus` control last seen, so one the user left is not re-armed until the keyboard re-enters.
+    pub(in crate::wayland) armed_control: Option<(String, layout::scene::NodeId)>,
+    /// The plain field Escape last cancelled, which `autofocus` skips until the keyboard re-enters or it hides.
+    pub(in crate::wayland) cancelled_field: Option<(String, layout::scene::NodeId)>,
+    /// The surface `keyboard_interactivity` armed while no surface here held the keyboard; its focus
+    /// waits for `enter` (#130).
+    pub(in crate::wayland) awaiting_keyboard: Option<String>,
+    /// Whether `control` was last moved by Tab or an AT action, which alone draw the outline.
+    pub(in crate::wayland) visible: bool,
+}
+
 #[derive(Clone)]
 struct Control {
     focus: FocusedControl,
@@ -271,10 +303,10 @@ impl App {
         // ADR-0102 decision 2: a field Escape cancelled stays left until the panel next gets the keys
         // (#146). Another candidate in its scope, or none (it hid), ends the hold, so a reshown field arms.
         let candidate = control.as_ref().map(|control| (control.surface_id.clone(), control.id));
-        if candidate.is_some() && candidate == self.cancelled_field {
+        if candidate.is_some() && candidate == self.focus.cancelled_field {
             return;
         }
-        self.cancelled_field.take_if(|(cancelled, _)| scope.contains(cancelled));
+        self.focus.cancelled_field.take_if(|(cancelled, _)| scope.contains(cancelled));
         let Some(control) = control else { return };
         // A closed launcher can retain its tree and focus id without a `leave`; require its live
         // `wl_surface` or every turn would arm then prune the same field.
@@ -292,8 +324,8 @@ impl App {
         }
         if control.kind != ControlKind::Plain {
             // Once per appearance or keyboard enter: a control the user left must not pull focus back.
-            let nothing_focused = self.focused_control.is_none();
-            if should_arm_control(&mut self.armed_control, &control, nothing_focused) {
+            let nothing_focused = self.focus.control.is_none();
+            if should_arm_control(&mut self.focus.armed_control, &control, nothing_focused) {
                 self.focus_control(Some(control));
             }
             return;
@@ -302,12 +334,12 @@ impl App {
         let seed = super::plain::initial_text_of(self.client.scene().surface(&surface_id), id, self.client.lua());
         debug!("{surface_id}'s `autofocus` textfield takes the keyboard");
         // Autofocus starts from the seed, so a parked draft must not come back.
-        self.parked_drafts.remove(&(surface_id.clone(), id));
+        self.focus.parked_drafts.remove(&(surface_id.clone(), id));
         self.focus_control(Some(control));
         self.set_draft(&surface_id, id, &seed);
-        let opened = self.focused_text_field.as_ref().and_then(|field| field.on_change.clone());
+        let opened = self.focus.text_field.as_ref().and_then(|field| field.on_change.clone());
         if let Some(on_change) = opened {
-            let text = self.focused_text_field.as_ref().map(|field| field.buffer.clone()).unwrap_or_default();
+            let text = self.focus.text_field.as_ref().map(|field| field.buffer.clone()).unwrap_or_default();
             call_logged(&on_change, text, format_args!("{surface_id}: on_change"));
         }
     }
@@ -316,11 +348,11 @@ impl App {
     /// field is typing or a press just stopped that same field. A different field is new; masked
     /// focus wins as on `enter`.
     pub(in crate::wayland) fn arm_autofocus_if_unfocused(&mut self, scope: &[String]) {
-        if self.focused_secure_submit.is_some() || self.keyboard_focus.is_none() {
+        if self.focus.secure.is_some() || self.focus.keyboard.is_none() {
             return;
         }
         self.prune_text_field_focus();
-        if let Some(field) = self.focused_text_field.as_ref() {
+        if let Some(field) = self.focus.text_field.as_ref() {
             if field.typing {
                 return;
             }
@@ -341,19 +373,18 @@ impl App {
     /// still typing there (#120).
     pub(in crate::wayland) fn arm_autofocus_on_interactivity(&mut self, surface_id: &str) {
         let scope = self.scope_of(surface_id);
-        self.cancelled_field.take_if(|(cancelled, _)| scope.contains(cancelled));
-        let typing = self.focused_text_field.as_ref().is_some_and(|f| f.typing && scope.contains(&f.surface_id));
-        if should_arm_autofocus(self.focused_secure_submit.is_some(), typing, self.focused_control.as_ref()) {
+        self.focus.cancelled_field.take_if(|(cancelled, _)| scope.contains(cancelled));
+        let typing = self.focus.text_field.as_ref().is_some_and(|f| f.typing && scope.contains(&f.surface_id));
+        if should_arm_autofocus(self.focus.secure.is_some(), typing, self.focus.control.as_ref()) {
             self.arm_autofocus(&scope);
         }
-        if self.keyboard_focus.is_none() && self.focused_control.as_ref().is_some_and(|c| scope.contains(&c.surface_id))
-        {
-            self.awaiting_keyboard = Some(surface_id.to_string());
+        if self.focus.keyboard.is_none() && self.focus.control.as_ref().is_some_and(|c| scope.contains(&c.surface_id)) {
+            self.focus.awaiting_keyboard = Some(surface_id.to_string());
         }
     }
 
     pub(in crate::wayland) fn restore_typing_control_on_enter(&mut self, scope: &[String]) -> bool {
-        let held = self.focused_text_field.as_ref();
+        let held = self.focus.text_field.as_ref();
         let live = held.is_some_and(|field| self.surface_is_live(&field.surface_id));
         let root = held.and_then(|field| self.client.scene().surface(&field.surface_id));
         let Some(control) = retained_typing_control(held, scope, live, root) else { return false };
@@ -363,11 +394,11 @@ impl App {
 
     pub(in crate::wayland) fn outline_control(&self, surface_id: &str) -> Option<layout::scene::NodeId> {
         let in_scope = self.keyboard_focus_scope().iter().any(|scoped| scoped == surface_id);
-        outline(self.focused_control.as_ref(), self.focus_visible, surface_id, in_scope)
+        outline(self.focus.control.as_ref(), self.focus.visible, surface_id, in_scope)
     }
 
     pub(in crate::wayland::input) fn secure_field_takes_keys(&self) -> bool {
-        secure_focus_accepts_keys(self.focused_control.as_ref(), self.focused_secure_submit.as_deref())
+        secure_focus_accepts_keys(self.focus.control.as_ref(), self.focus.secure.as_deref())
     }
     /// Focus `control`: a masked field through its secure target, anything else as a control.
     fn take_control(&mut self, Control { focus, masked }: Control) {
@@ -399,28 +430,24 @@ impl App {
         surface_id: &str,
         inject: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        let saved = (
-            self.focused_control.clone(),
-            self.focused_text_field.clone(),
-            self.focused_secure_submit.as_deref().cloned(),
-        );
-        let visible = self.focus_visible;
+        let saved = (self.focus.control.clone(), self.focus.text_field.clone(), self.focus.secure.as_deref().cloned());
+        let visible = self.focus.visible;
         let result = inject(self);
         let taken = |saved: Option<&str>, now: Option<&str>| focus_taken(saved, now, surface_id);
-        if taken(saved.0.as_ref().map(|c| &*c.surface_id), self.focused_control.as_ref().map(|c| &*c.surface_id))
-            && saved.0 != self.focused_control
+        if taken(saved.0.as_ref().map(|c| &*c.surface_id), self.focus.control.as_ref().map(|c| &*c.surface_id))
+            && saved.0 != self.focus.control
         {
             self.set_control_focus(saved.0);
             self.set_focus_visible(visible);
         }
         let text_state = |f: &FocusedTextField| (f.surface_id.clone(), f.id, f.selection, f.typing, f.buffer.len());
-        if taken(saved.1.as_ref().map(|f| &*f.surface_id), self.focused_text_field.as_ref().map(|f| &*f.surface_id))
-            && saved.1.as_ref().map(text_state) != self.focused_text_field.as_ref().map(text_state)
+        if taken(saved.1.as_ref().map(|f| &*f.surface_id), self.focus.text_field.as_ref().map(|f| &*f.surface_id))
+            && saved.1.as_ref().map(text_state) != self.focus.text_field.as_ref().map(text_state)
         {
             self.focus_text_field(saved.1);
         }
-        if taken(saved.2.as_ref().map(|f| &*f.surface_id), self.focused_secure_submit.as_ref().map(|f| &*f.surface_id))
-            && saved.2.as_ref() != self.focused_secure_submit.as_deref()
+        if taken(saved.2.as_ref().map(|f| &*f.surface_id), self.focus.secure.as_ref().map(|f| &*f.surface_id))
+            && saved.2.as_ref() != self.focus.secure.as_deref()
         {
             self.focus_secure_submit(saved.2);
         }
@@ -428,14 +455,14 @@ impl App {
     }
 
     pub(in crate::wayland) fn prune_control_focus(&mut self) {
-        let Some(focused) = self.focused_control.as_ref() else { return };
+        let Some(focused) = self.focus.control.as_ref() else { return };
         // An autofocus armed by `keyboard_interactivity` keeps its own scope until `enter` (#130).
         // ponytail: only `enter`, `keyboard_interactivity` returning to "none" or the panel's destroy
         // ends the hold, so on a panel the flip does not remap (#132), clicking
         // into another app leaves `focused()` true. Upgrade: end it on a click outside the shell, which
         // no event reports to a client that never held the keyboard (`workspaces.active_client` stays
         // put when the click lands on the app focused before the panel opened).
-        let scope = match (&self.keyboard_focus, &self.awaiting_keyboard) {
+        let scope = match (&self.focus.keyboard, &self.focus.awaiting_keyboard) {
             (None, Some(armed)) => self.scope_of(armed),
             _ => self.keyboard_focus_scope(),
         };
@@ -445,27 +472,27 @@ impl App {
     }
 
     pub(in crate::wayland) fn set_control_focus(&mut self, next: Option<FocusedControl>) {
-        if self.focused_control == next {
+        if self.focus.control == next {
             return;
         }
-        if let Some(old) = self.focused_control.as_ref().map(|old| old.surface_id.clone()) {
+        if let Some(old) = self.focus.control.as_ref().map(|old| old.surface_id.clone()) {
             self.mark_field_input_changed(&old);
         }
         if let Some(new) = next.as_ref().map(|new| new.surface_id.clone()) {
             self.mark_field_input_changed(&new);
         }
-        self.focused_control = next;
-        self.focus_visible = false;
+        self.focus.control = next;
+        self.focus.visible = false;
         self.sync_focused();
     }
 
     /// Repaints only on a flip.
     pub(in crate::wayland) fn set_focus_visible(&mut self, visible: bool) {
-        if self.focus_visible == visible {
+        if self.focus.visible == visible {
             return;
         }
-        self.focus_visible = visible;
-        if let Some(surface_id) = self.focused_control.as_ref().map(|focus| focus.surface_id.clone()) {
+        self.focus.visible = visible;
+        if let Some(surface_id) = self.focus.control.as_ref().map(|focus| focus.surface_id.clone()) {
             self.mark_field_input_changed(&surface_id);
         }
         self.sync_focused();
@@ -479,7 +506,7 @@ impl App {
         }
         for surface in &self.surfaces {
             let Some(tree) = self.client.scene().surface(&surface.surface_id) else { continue };
-            let focus = self.focused_control.as_ref().filter(|focus| focus.surface_id == surface.surface_id);
+            let focus = self.focus.control.as_ref().filter(|focus| focus.surface_id == surface.surface_id);
             let outlined = self.outline_control(&surface.surface_id);
             let writes = [
                 layout::hover::focused_writes(tree, focus.map(|focus| focus.id), |node| {
@@ -498,13 +525,13 @@ impl App {
     }
 
     pub(in crate::wayland) fn focus_control(&mut self, next: Option<FocusedControl>) {
-        // A plain field that stopped typing (a press elsewhere) is still `focused_control`; re-focusing resumes it.
+        // A plain field that stopped typing (a press elsewhere) is still `focus.control`; re-focusing resumes it.
         let resuming = next.as_ref().is_some_and(|next| next.kind == ControlKind::Plain)
-            && !self.focused_text_field.as_ref().is_some_and(|field| field.typing);
-        if self.focused_control == next && !resuming {
+            && !self.focus.text_field.as_ref().is_some_and(|field| field.typing);
+        if self.focus.control == next && !resuming {
             return;
         }
-        if let Some(field) = self.focused_text_field.as_mut() {
+        if let Some(field) = self.focus.text_field.as_mut() {
             field.typing = false;
             field.history.clear();
         }
@@ -522,7 +549,7 @@ impl App {
                 self.focus_text_field(Some(plain::requested_focus(
                     next.surface_id.clone(),
                     target,
-                    self.focused_text_field.as_ref(),
+                    self.focus.text_field.as_ref(),
                 )));
             }
         }
@@ -574,11 +601,12 @@ impl App {
         if matches!(event.keysym, Keysym::Tab | Keysym::KP_Tab | Keysym::ISO_Left_Tab) {
             let list = self.scoped_controls(&self.keyboard_focus_scope());
             let current = self
-                .focused_control
+                .focus
+                .control
                 .as_ref()
                 .and_then(|focus| list.iter().position(|control| &control.focus == focus))
                 .or_else(|| {
-                    self.focused_secure_submit.as_ref().and_then(|field| {
+                    self.focus.secure.as_ref().and_then(|field| {
                         list.iter().position(|control| {
                             control.focus.surface_id == field.surface_id
                                 && control.focus.id == field.id
@@ -601,7 +629,7 @@ impl App {
         if self.held.ctrl {
             return false;
         }
-        let Some(focused) = self.focused_control.clone() else { return false };
+        let Some(focused) = self.focus.control.clone() else { return false };
         let eligible = focused.kind == ControlKind::Button && self.keyboard_focus_scope().contains(&focused.surface_id);
         if !eligible {
             return false;
@@ -814,7 +842,7 @@ mod tests {
             r#"return panel {{ id = "prompt", layer = "top", output = "active", width = 200, height = 80,
                 child = column {{ children = {{ {field}, {field} }} }} }}"#
         ));
-        app.keyboard_focus = Some("prompt".to_string());
+        app.focus.keyboard = Some("prompt".to_string());
         app.client.polkit_request_id = Some("1".to_string());
         let list = app.scoped_controls(&app.keyboard_focus_scope());
         let [first, last] = &list[..] else { panic!("two fields") };
@@ -825,7 +853,7 @@ mod tests {
             target: last.masked.unwrap(),
         }));
         assert!(app.apply_tab_key(&super::super::tests::key(Keysym::Tab, Some("\t"))));
-        let focus = app.focused_secure_submit.as_deref().unwrap();
+        let focus = app.focus.secure.as_deref().unwrap();
         assert_eq!((focus.id, focus.target.name.as_deref()), (first_id, Some("1")));
     }
 

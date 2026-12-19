@@ -14,7 +14,7 @@ mod plain;
 mod rows;
 mod secure;
 pub(in crate::wayland::input) use edit::{EditHistory, Span, Unit, extend_by_unit, unit_range};
-pub(in crate::wayland) use focus::{ControlKind, FocusedControl, secure_target_at};
+pub(in crate::wayland) use focus::{ControlKind, Focus, FocusedControl, secure_target_at};
 pub(crate) use on_key::HeldPress;
 pub(super) use on_key::take_press;
 pub(in crate::wayland) use secure::SecureFocus;
@@ -77,7 +77,7 @@ fn field_target(path: &[&layout::ResolvedNode], disabled_too: bool) -> Option<Fi
 
 /// Focused plain `textfield`, its Lua callbacks, and readable draft (ADR-0092).
 /// The `String` outlives keyboard focus while the node exists (ADR-0108); `typing` records whether
-/// a press selected it, while `keyboard_focus` controls current keys and caret drawing.
+/// a press selected it, while `focus.keyboard` controls current keys and caret drawing.
 #[derive(Debug, Clone)]
 pub(in crate::wayland) struct FocusedTextField {
     pub(in crate::wayland) surface_id: String,
@@ -264,8 +264,8 @@ impl KeyboardHandler for App {
     ) {
         // Ignore already-held `raw`/`keysyms`. An enter may name a surface destroyed after the
         // compositor sent it (`visible` flip or output change); `None` is not an error.
-        self.keyboard_focus = self.surface_id_for(surface).map(str::to_string);
-        self.awaiting_keyboard = None;
+        self.focus.keyboard = self.surface_id_for(surface).map(str::to_string);
+        self.focus.awaiting_keyboard = None;
         self.prune_control_focus();
         self.sync_focused();
         // Redraw the caret of a field whose keyboard returned (ADR-0108; see `leave`).
@@ -274,8 +274,8 @@ impl KeyboardHandler for App {
         // (see [`App::keyboard_focus_scope`]).
         let scope = self.keyboard_focus_scope();
         // A scope with exactly one `secure_submit` becomes typable without a click.
-        let next = self.field_the_scope_declares(&scope, self.focused_secure_submit.as_deref());
-        match (&self.keyboard_focus, &next) {
+        let next = self.field_the_scope_declares(&scope, self.focus.secure.as_deref());
+        match (&self.focus.keyboard, &next) {
             (None, _) => debug!(2; "keyboard focus entered an untracked surface; not tracking it"),
             (Some(id), Some(field)) => debug!(
                 2; "keyboard focus entered {id} and takes {}'s `secure_submit` field ({})",
@@ -293,8 +293,8 @@ impl KeyboardHandler for App {
         // ADR-0112: absent masked focus or an already-typing plain field, scope `autofocus` takes
         // keys; focus-follows-mouse may enter repeatedly, so a typing field keeps its draft.
         let typing_restored = !secure_armed && self.restore_typing_control_on_enter(&scope);
-        (self.armed_control, self.cancelled_field) = (None, None);
-        if focus::should_arm_autofocus(secure_armed, typing_restored, self.focused_control.as_ref()) {
+        (self.focus.armed_control, self.focus.cancelled_field) = (None, None);
+        if focus::should_arm_autofocus(secure_armed, typing_restored, self.focus.control.as_ref()) {
             self.arm_autofocus(&scope);
         }
     }
@@ -308,13 +308,13 @@ impl KeyboardHandler for App {
         _serial: u32,
     ) {
         // Clear unconditionally: protocol orders old-surface leave before new-surface enter.
-        let left = self.keyboard_focus.take().unwrap_or_else(|| "an untracked surface".to_string());
+        let left = self.focus.keyboard.take().unwrap_or_else(|| "an untracked surface".to_string());
         self.invalidate_text_input_focus();
         self.set_control_focus(None);
         // ADR-0050 decision 4: elsewhere means no submit will arrive; clear secure focus and the
         // armed press like pointer Leave.
         self.focus_secure_submit(None);
-        if let Some(field) = self.focused_text_field.as_mut() {
+        if let Some(field) = self.focus.text_field.as_mut() {
             field.history.clear();
         }
         // Keep the plain draft (ADR-0108): OnDemand/focus-follows-mouse temporarily removes the
@@ -341,7 +341,7 @@ impl KeyboardHandler for App {
             self.prune_text_field_focus();
             // Only a field that takes the chord keeps it; with none focused it bubbles to `on_key`.
             let field_takes = self.secure_field_takes_keys()
-                || self.focused_text_field.as_ref().is_some_and(|field| self.text_field_takes_keys(field));
+                || self.focus.text_field.as_ref().is_some_and(|field| self.text_field_takes_keys(field));
             if field_takes && let Some(action) = clipboard_chord(&event, self.secure_field_takes_keys()) {
                 self.run_field_action(action, Some(serial));
                 return;
@@ -448,7 +448,7 @@ impl App {
     /// "shown under this surface" has one definition. Ids rather than trees: the per-keystroke
     /// caller ([`App::prune_secure_focus`]) needs only the ids.
     pub(in crate::wayland) fn keyboard_focus_scope(&self) -> Vec<String> {
-        self.keyboard_focus.as_deref().map(|focused| self.scope_of(focused)).unwrap_or_default()
+        self.focus.keyboard.as_deref().map(|focused| self.scope_of(focused)).unwrap_or_default()
     }
 
     /// `focused` and every popup shown under it: the scope a keystroke would reach if it held the keyboard.
@@ -471,7 +471,7 @@ impl App {
     /// action }` routing here; paint receives only its filled count, and the text only while the
     /// field is `masked = false`.
     pub(in crate::wayland) fn field_focus_for(&self, surface_id: &str) -> Option<layout::paint::FieldFocus<'_>> {
-        if let Some(focused) = self.focused_secure_submit.as_ref().filter(|f| f.surface_id == surface_id) {
+        if let Some(focused) = self.focus.secure.as_ref().filter(|f| f.surface_id == surface_id) {
             return Some(layout::paint::FieldFocus::Masked {
                 id: focused.id,
                 target: &focused.target,
@@ -479,7 +479,7 @@ impl App {
                 revealed: focused.revealed.then(|| std::str::from_utf8(focused.buffer.expose_secret()).ok()).flatten(),
             });
         }
-        let focused = self.focused_text_field.as_ref().filter(|f| f.surface_id == surface_id)?;
+        let focused = self.focus.text_field.as_ref().filter(|f| f.surface_id == surface_id)?;
         if self.text_field_takes_keys(focused)
             && let Some(preedit) = self.text_input.composing(surface_id, focused.id)
         {
@@ -533,11 +533,11 @@ impl App {
     /// Apply one key to either field kind (ADR-0092), pruning both focuses once before dispatch. A key
     /// no plain field takes bubbles through `on_key`; an armed secure field never lets Lua hear one.
     pub(super) fn apply_key(&mut self, event: &KeyEvent, repeat: bool, serial: Option<u32>) {
-        let had_secure = self.focused_secure_submit.is_some();
+        let had_secure = self.focus.secure.is_some();
         self.prune_secure_focus();
         // A repeat pressed while a secure field was armed must not land in whatever sits behind it
         // when pruning drops the field mid-hold (`focus_secure_submit` also stops further repeats).
-        if repeat && had_secure && self.focused_secure_submit.is_none() {
+        if repeat && had_secure && self.focus.secure.is_none() {
             return;
         }
         self.prune_text_field_focus();
@@ -546,7 +546,7 @@ impl App {
             return;
         }
         let handler = (event.keysym == Keysym::Escape).then(|| self.surface_escape_handler(repeat)).flatten();
-        if self.focused_secure_submit.is_none() {
+        if self.focus.secure.is_none() {
             let taken = self.apply_plain_key(event, repeat);
             if !taken && self.deliver_on_key(event, repeat) {
                 return;
@@ -569,11 +569,11 @@ impl App {
 
     /// The `on_escape` this Escape press fires, resolved before the fields clear or drop focus.
     fn surface_escape_handler(&self, repeat: bool) -> Option<(String, Function)> {
-        let plain = self.focused_text_field.as_ref().filter(|field| self.text_field_takes_keys(field)).map(|field| {
+        let plain = self.focus.text_field.as_ref().filter(|field| self.text_field_takes_keys(field)).map(|field| {
             let composing = self.text_input.composing(&field.surface_id, field.id).is_some();
             focus::plain_escape(field.escape, !field.buffer.is_empty(), composing, field.on_cancel.is_some())
         });
-        let secure = self.focused_secure_submit.as_ref().map(|field| {
+        let secure = self.focus.secure.as_ref().map(|field| {
             let cancels = self
                 .client
                 .scene()

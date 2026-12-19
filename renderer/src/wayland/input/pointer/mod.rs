@@ -142,8 +142,8 @@ impl App {
                     hit.caret,
                     self.held.shift,
                     (button == BTN_LEFT).then(|| (std::time::Instant::now(), position)),
-                    self.focused_secure_submit.as_deref(),
-                    self.focused_text_field.as_ref(),
+                    self.focus.secure.as_deref(),
+                    self.focus.text_field.as_ref(),
                 );
                 // Reassign through the zeroizing transition seam.
                 self.focus_secure_submit(masked);
@@ -209,7 +209,7 @@ impl App {
                 self.input_serial = (!injected).then(|| ArmedSerial { serial, instance_id: instance_id.clone() });
                 self.pointer_input_count += 1;
                 // The pointer is up, so motion stops growing a selection (ADR-0236).
-                if let Some(field) = self.focused_text_field.as_mut() {
+                if let Some(field) = self.focus.text_field.as_mut() {
                     field.selecting = false;
                 }
                 // Release does not change focus; drag-off must not un-focus a textfield. End
@@ -327,11 +327,11 @@ impl App {
     /// rather than reading a caret out of some other field the pointer crossed.
     fn drag_selection(&mut self, index: usize, instance_id: &str, position: (f64, f64)) {
         let selecting =
-            self.focused_text_field.as_ref().is_some_and(|field| field.selecting && field.surface_id == instance_id);
+            self.focus.text_field.as_ref().is_some_and(|field| field.selecting && field.surface_id == instance_id);
         let Some((caret, upstream)) = selecting.then(|| self.hit_under(index, position).caret).flatten() else {
             return;
         };
-        if let Some(field) = self.focused_text_field.as_mut()
+        if let Some(field) = self.focus.text_field.as_mut()
             && let span = field.span.live(&field.buffer, field.selection)
             && let selection = extend_by_unit(&field.buffer, span, caret)
             && let upstream = (upstream && selection.1 == caret)

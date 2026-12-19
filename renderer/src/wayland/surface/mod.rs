@@ -610,16 +610,16 @@ impl App {
             crate::lua::toplevel::publish(self.client.lua(), &self.surfaces[index].surface_id, Default::default());
         }
         // No `leave` follows a client-side destroy; stale focus would scrub and re-arm every frame.
-        if self.keyboard_focus.as_deref() == Some(self.surfaces[index].surface_id.as_str()) {
-            self.keyboard_focus = None;
+        if self.focus.keyboard.as_deref() == Some(self.surfaces[index].surface_id.as_str()) {
+            self.focus.keyboard = None;
             self.keyboard_lost();
             self.set_control_focus(None);
             self.focus_secure_submit(None);
         }
-        if self.focused_control.as_ref().is_some_and(|focus| focus.surface_id == self.surfaces[index].surface_id) {
+        if self.focus.control.as_ref().is_some_and(|focus| focus.surface_id == self.surfaces[index].surface_id) {
             self.set_control_focus(None);
         }
-        self.awaiting_keyboard.take_if(|armed| *armed == self.surfaces[index].surface_id);
+        self.focus.awaiting_keyboard.take_if(|armed| *armed == self.surfaces[index].surface_id);
         // More than tint: `on_hover(false)` is how a config releases what hovering took.
         self.pointer_left_destroyed_surface(index);
         self.drag_surface_destroyed(&self.surfaces[index].surface_id.clone());

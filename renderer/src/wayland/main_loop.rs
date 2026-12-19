@@ -500,7 +500,7 @@ pub(super) fn settle_focus_after_resolve(app: &mut App) {
 pub(super) fn settle_focus_after_turn(app: &mut App) -> bool {
     app.drop_secure_focus_if_its_surface_is_gone();
     // Sample after the cleanup above: clearing secure focus can enable a search.
-    let searched = app.keyboard_focus.is_some() && app.focused_secure_submit.is_none();
+    let searched = app.focus.keyboard.is_some() && app.focus.secure.is_none();
     // One walk serves both: nothing between them moves focus or popups.
     if searched {
         let scope = app.keyboard_focus_scope();

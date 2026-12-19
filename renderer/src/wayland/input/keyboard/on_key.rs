@@ -84,10 +84,10 @@ impl App {
     /// Where a key arriving now bubbles from: the focused control, else the focused surface's root
     /// alone; `None` when Lua hears no such key or nothing holds the keyboard.
     pub(super) fn key_route(&self, event: &KeyEvent) -> Option<KeyRoute> {
-        if !lua_hears(self.focused_secure_submit.is_some(), event.keysym) {
+        if !lua_hears(self.focus.secure.is_some(), event.keysym) {
             return None;
         }
-        match (&self.focused_control, &self.keyboard_focus) {
+        match (&self.focus.control, &self.focus.keyboard) {
             (Some(control), _) => Some((control.surface_id.clone(), Some(control.id))),
             (None, Some(id)) => Some((id.clone(), None)),
             (None, None) => None,

@@ -179,12 +179,13 @@ impl App {
         let activated = self.accessibility.activation.swap(false, Ordering::AcqRel);
         let scope = self.keyboard_focus_scope();
         let focus_surface = self
-            .focused_control
+            .focus
+            .control
             .as_ref()
             .map(|focus| focus.surface_id.as_str())
-            .or_else(|| self.focused_secure_submit.as_ref().map(|field| field.surface_id.as_str()))
+            .or_else(|| self.focus.secure.as_ref().map(|field| field.surface_id.as_str()))
             .filter(|id| scope.iter().any(|surface| surface == id))
-            .or(self.keyboard_focus.as_deref());
+            .or(self.focus.keyboard.as_deref());
         let live: Vec<_> = self
             .surfaces
             .iter()
@@ -197,12 +198,14 @@ impl App {
                 let root = self.client.scene().surface(id)?;
                 let focused = focus_surface == Some(id.as_str());
                 let focus = if focused {
-                    self.focused_control
+                    self.focus
+                        .control
                         .as_ref()
                         .filter(|control| &control.surface_id == id)
                         .map(|control| control.id)
                         .or_else(|| {
-                            self.focused_secure_submit
+                            self.focus
+                                .secure
                                 .as_ref()
                                 .filter(|field| &field.surface_id == id)
                                 .filter(|field| {
@@ -219,7 +222,8 @@ impl App {
                     return None;
                 }
                 let plain = self
-                    .focused_text_field
+                    .focus
+                    .text_field
                     .as_ref()
                     .filter(|field| &field.surface_id == id)
                     .map(|field| (field.id, field.buffer.as_str()));

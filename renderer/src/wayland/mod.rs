@@ -78,8 +78,7 @@ mod trim;
 mod turn;
 mod xdg_shell;
 
-use input::keyboard::FocusedControl;
-use input::{ArmedClick, ArmedSerial, ClickedNode, FocusedTextField, LastClick};
+use input::{ArmedClick, ArmedSerial, ClickedNode, LastClick};
 use surface::{TrackedSurface, log_bind_failure};
 
 pub use main_loop::run;
@@ -189,9 +188,7 @@ pub struct App {
     /// Advertised keyboard, kept alive and single-seat. Used only for `enter`/`leave`, the only
     /// client-visible result of `keyboard_interactivity`.
     keyboard: Option<wl_keyboard::WlKeyboard>,
-    /// Focused surface instance id (ADR-0050); `input::keyboard::focus_is_still_armed` requires a
-    /// `secure_submit` field's declaring surface to match it.
-    keyboard_focus: Option<String>,
+    focus: input::keyboard::Focus,
     /// Press waiting for release (ADR-0050 decision 2, [`ArmedClick`]).
     armed: Option<ArmedClick>,
     /// The `on_double_click` node a press armed, waiting for its release.
@@ -215,31 +212,8 @@ pub struct App {
     /// only has to tell two requests apart, and wrapping is harmless because nothing here waits on
     /// a specific token.
     reposition_token: u32,
-    /// Focused `secure_submit` field and declaring surface, set by a textfield press or sole-field
-    /// keyboard focus (ADR-0050 decision 4). `None` means no frame; writes go through
-    /// [`App::focus_secure_submit`].
-    focused_secure_submit: Option<input::keyboard::SecureFocus>,
-    /// Focused plain `textfield` and its draft, the unmasked half (ADR-0092). Only a
-    /// press selects it; sole-field `enter` fallback cannot serve multiple reply boxes.
-    ///
-    /// Mutually exclusive with `focused_secure_submit`; the innermost textfield is one kind.
-    focused_text_field: Option<FocusedTextField>,
-    /// Text and selection of plain fields that lost focus to another field, until their node goes (ADR-0108).
-    parked_drafts: HashMap<(String, layout::scene::NodeId), (String, (usize, usize))>,
-    /// `initial_text` seeds of fields whose surface has no `wl_surface` yet; applied once it has one.
-    pending_seeds: Vec<(layout::scene::NodeId, String)>,
-    focused_control: Option<FocusedControl>,
-    /// The `autofocus` control last seen, so one the user left is not re-armed until the keyboard re-enters.
-    armed_control: Option<(String, layout::scene::NodeId)>,
-    /// The plain field Escape last cancelled, which `autofocus` skips until the keyboard re-enters or it hides.
-    cancelled_field: Option<(String, layout::scene::NodeId)>,
-    /// The surface `keyboard_interactivity` armed while no surface here held the keyboard; its focus
-    /// waits for `enter` (#130).
-    awaiting_keyboard: Option<String>,
     /// Bumped on every output event: an `"active"` panel refused since its build waits for the next.
     output_epoch: u64,
-    /// Whether `focused_control` was last moved by Tab or an AT action, which alone draw the outline.
-    focus_visible: bool,
     accessibility: accessibility::Accessibility,
     /// Modifiers on the seat's keyboard: Shift turns a caret motion or a press into a selection, Ctrl is read
     /// for Ctrl+A (ADR-0236), Alt and Super go to `on_key` alone.
@@ -349,7 +323,7 @@ impl App {
             pointer_at: None,
             finger_scroll: None,
             keyboard: None,
-            keyboard_focus: None,
+            focus: Default::default(),
             armed: None,
             armed_double: None,
             last_click: None,
@@ -358,16 +332,7 @@ impl App {
             key_serial: None,
             pointer_input_count: 0,
             reposition_token: 0,
-            focused_secure_submit: None,
-            focused_text_field: None,
-            parked_drafts: HashMap::new(),
-            pending_seeds: Vec::new(),
-            focused_control: None,
-            armed_control: None,
-            cancelled_field: None,
-            awaiting_keyboard: None,
             output_epoch: 0,
-            focus_visible: false,
             accessibility: accessibility::Accessibility::new(waker),
             held: Held::default(),
             repeat_info: None,

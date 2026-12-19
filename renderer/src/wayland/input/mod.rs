@@ -77,7 +77,7 @@ impl SeatHandler for App {
 
     /// ponytail: `App` holds one pointer and one keyboard, not a map per seat, so `new_capability`
     /// is first-seat-wins. Ceiling: one seat. Upgrade by keying `pointer`, `keyboard` and
-    /// `keyboard_focus` on the `wl_seat`.
+    /// `focus.keyboard` on the `wl_seat`.
     ///
     /// Removal is not on that ceiling: it answers only for the seat that owns the object, because
     /// nothing gives input back. A second seat losing a capability, or departing and reaching here
@@ -104,14 +104,14 @@ impl SeatHandler for App {
             Capability::Keyboard if self.keyboard_seat().as_ref() == Some(&seat) => {
                 // No keyboard means no leave; clear stale focus and its half-typed secret
                 // (ADR-0050 decision 4).
-                self.keyboard_focus = None;
+                self.focus.keyboard = None;
                 self.keyboard_lost();
                 self.set_control_focus(None);
                 self.focus_secure_submit(None);
                 // No leave comes for a drag over the shell; a drop being read still lands.
                 self.drop_data_device();
                 self.text_input.detach();
-                if let Some(field) = self.focused_text_field.as_mut() {
+                if let Some(field) = self.focus.text_field.as_mut() {
                     field.history.clear();
                 }
                 if let Some(keyboard) = self.keyboard.take() {
@@ -168,14 +168,14 @@ impl App {
 
     pub(in crate::wayland) fn mark_focused_text_field_changed(&mut self) {
         self.field_edits = self.field_edits.wrapping_add(1);
-        if let Some(id) = self.focused_text_field.as_ref().map(|f| f.surface_id.clone()) {
+        if let Some(id) = self.focus.text_field.as_ref().map(|f| f.surface_id.clone()) {
             self.mark_field_input_changed(&id);
         }
     }
 
     pub(in crate::wayland) fn mark_focused_secure_submit_changed(&mut self) {
         self.field_edits = self.field_edits.wrapping_add(1);
-        if let Some(id) = self.focused_secure_submit.as_ref().map(|f| f.surface_id.clone()) {
+        if let Some(id) = self.focus.secure.as_ref().map(|f| f.surface_id.clone()) {
             self.mark_field_input_changed(&id);
         }
     }

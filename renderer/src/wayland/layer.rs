@@ -458,7 +458,7 @@ impl App {
                     })
             };
         if update.keyboard_interactivity == Some(node::KeyboardInteractivity::None) {
-            self.awaiting_keyboard.take_if(|armed| *armed == self.surfaces[index].surface_id);
+            self.focus.awaiting_keyboard.take_if(|armed| *armed == self.surfaces[index].surface_id);
         }
 
         if let Some(margin) = update.margin {

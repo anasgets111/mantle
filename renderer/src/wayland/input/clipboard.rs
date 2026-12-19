@@ -159,10 +159,10 @@ fn claim_writer(active: &AtomicUsize) -> bool {
 impl App {
     /// Whether the selection reached the clipboard.
     pub(super) fn copy_selection(&mut self, serial: u32) -> bool {
-        if self.focused_secure_submit.is_some() {
+        if self.focus.secure.is_some() {
             return false;
         }
-        let Some(field) = self.focused_text_field.as_ref().filter(|field| self.text_field_takes_keys(field)) else {
+        let Some(field) = self.focus.text_field.as_ref().filter(|field| self.text_field_takes_keys(field)) else {
             return false;
         };
         let Some(text) = selected_text(field) else { return false };
@@ -188,10 +188,9 @@ impl App {
         if self.transfer.paste.is_some() {
             return;
         }
-        let target = if let Some(field) = self.focused_secure_submit.as_ref().filter(|_| self.secure_field_takes_keys())
-        {
+        let target = if let Some(field) = self.focus.secure.as_ref().filter(|_| self.secure_field_takes_keys()) {
             PasteTarget::Masked((**field).clone())
-        } else if let Some(field) = self.focused_text_field.as_ref().filter(|field| self.text_field_takes_keys(field)) {
+        } else if let Some(field) = self.focus.text_field.as_ref().filter(|field| self.text_field_takes_keys(field)) {
             PasteTarget::Plain { surface_id: field.surface_id.clone(), id: field.id }
         } else {
             return;
@@ -244,7 +243,7 @@ impl App {
             .as_ref()
             .and_then(|device| device.data().selection_offer())
             .is_some_and(|offer| offer.inner() == &paste.offer);
-        let (secure, plain) = (self.focused_secure_submit.as_deref(), self.focused_text_field.as_ref());
+        let (secure, plain) = (self.focus.secure.as_deref(), self.focus.text_field.as_ref());
         if !offer_current || !paste_lands(&paste.target, (paste.edits, self.field_edits), secure, plain) {
             return;
         }
@@ -259,7 +258,7 @@ impl App {
                 self.mark_focused_secure_submit_changed();
             }
             PasteTarget::Plain { .. }
-                if self.focused_text_field.as_ref().is_some_and(|field| self.text_field_takes_keys(field)) =>
+                if self.focus.text_field.as_ref().is_some_and(|field| self.text_field_takes_keys(field)) =>
             {
                 self.apply_plain_action_inner(super::keyboard::KeyAction::Append(text), None, false);
             }
@@ -410,10 +409,10 @@ mod tests {
 
     fn arm_on(app: &mut App, surface_id: &str) -> FocusedField {
         app.focus_secure_submit(None);
-        app.keyboard_focus = Some(surface_id.to_string());
+        app.focus.keyboard = Some(surface_id.to_string());
         let scope = app.keyboard_focus_scope();
         app.arm_secure_focus_if_the_scope_now_declares_one(&scope);
-        (**app.focused_secure_submit.as_ref().unwrap()).clone()
+        (**app.focus.secure.as_ref().unwrap()).clone()
     }
 
     /// `text` read from the current selection for `target`, as `start_paste` leaves it.
@@ -425,7 +424,7 @@ mod tests {
     }
 
     fn secure_len(app: &App) -> usize {
-        app.focused_secure_submit.as_ref().unwrap().typed().grapheme_count()
+        app.focus.secure.as_ref().unwrap().typed().grapheme_count()
     }
 
     #[test]
@@ -437,7 +436,7 @@ mod tests {
         pending(&mut app, PasteTarget::Masked(lock.clone()), "pw");
         app.finish_paste();
         assert!(app.transfer.paste.is_none());
-        assert!(app.focused_secure_submit.as_ref().unwrap().typed().expose_secret() == b"pw", "the paste landed whole");
+        assert!(app.focus.secure.as_ref().unwrap().typed().expose_secret() == b"pw", "the paste landed whole");
 
         pending(&mut app, PasteTarget::Masked(polkit), "x");
         app.finish_paste();
@@ -462,12 +461,12 @@ mod tests {
     #[test]
     fn a_copy_serves_reads_until_cancelled_and_a_paste_starts_a_read() {
         let (mut app, _dir, mut queue, mock) = paste_app();
-        app.keyboard_focus = Some("search".to_string());
+        app.focus.keyboard = Some("search".to_string());
         let scope = app.keyboard_focus_scope();
         app.arm_autofocus_if_unfocused(&scope);
-        app.focused_text_field.as_mut().unwrap().buffer = "hi".into();
+        app.focus.text_field.as_mut().unwrap().buffer = "hi".into();
         assert!(!app.copy_selection(1), "nothing selected");
-        app.focused_text_field.as_mut().unwrap().selection = (0, 2);
+        app.focus.text_field.as_mut().unwrap().selection = (0, 2);
         assert!(app.copy_selection(1));
         let source = app.transfer.sources[0].source.inner().clone();
 
@@ -490,21 +489,21 @@ mod tests {
     #[test]
     fn a_paste_reaches_a_plain_field_only_while_its_surface_holds_the_keyboard() {
         let (mut app, _dir, _queue, _mock) = paste_app();
-        app.keyboard_focus = Some("search".to_string());
+        app.focus.keyboard = Some("search".to_string());
         let scope = app.keyboard_focus_scope();
         app.arm_autofocus_if_unfocused(&scope);
-        let field = app.focused_text_field.as_ref().unwrap();
+        let field = app.focus.text_field.as_ref().unwrap();
         let target = PasteTarget::Plain { surface_id: field.surface_id.clone(), id: field.id };
 
         pending(&mut app, target.clone(), "hi");
         app.finish_paste();
-        assert_eq!(app.focused_text_field.as_ref().unwrap().buffer, "hi");
+        assert_eq!(app.focus.text_field.as_ref().unwrap().buffer, "hi");
 
         // The field keeps its draft off the keyboard (ADR-0108), and takes no paste there.
-        app.keyboard_focus = Some("lock".to_string());
+        app.focus.keyboard = Some("lock".to_string());
         pending(&mut app, target, "!");
         app.finish_paste();
         assert!(app.transfer.paste.is_none());
-        assert_eq!(app.focused_text_field.as_ref().unwrap().buffer, "hi");
+        assert_eq!(app.focus.text_field.as_ref().unwrap().buffer, "hi");
     }
 }
