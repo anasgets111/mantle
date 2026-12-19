@@ -813,4 +813,31 @@ pub(crate) mod tests {
         guard.release(&supervisor.authoritative.child);
         supervisor.reap().await;
     }
+
+    /// Only `lock`/`authenticate` reaches the lock's PAM conversation; a submit addressed anywhere
+    /// else leaves it untouched.
+    #[tokio::test]
+    async fn only_lock_authenticate_answers_the_lock() {
+        let bus = private_bus().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, _started, _open) = booted(&bus, dir.path()).await;
+        let mut frames = up(&mut supervisor);
+        held(&mut supervisor, &mut frames);
+        let submit = |capability, action: &str| shared::SecureSubmit {
+            generation_id: 0,
+            capability,
+            action: action.to_string(),
+            name: None,
+            secret: b"pw".to_vec(),
+        };
+        for (capability, action) in
+            [(Capability::Polkit, "authenticate"), (Capability::Network, "connect"), (Capability::Lock, "cancel")]
+        {
+            supervisor.route_secure_submit(submit(capability, action)).await;
+            assert!(!supervisor.lock.snapshot().authenticating, "{capability}/{action} reached the lock");
+        }
+        supervisor.route_secure_submit(submit(Capability::Lock, "authenticate")).await;
+        assert!(supervisor.lock.snapshot().authenticating);
+        supervisor.reap().await;
+    }
 }
