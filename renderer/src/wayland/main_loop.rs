@@ -252,12 +252,7 @@ pub fn run(
         app.apply_field_actions();
         app.sync_selection();
         if re_resolved {
-            app.prune_secure_focus_after_resolve();
-            app.drop_unusable_text_field_focus();
-            app.fit_focused_field_if_rewrapped();
-            app.prune_control_focus();
-            // A newly bound `focused` slot starts right.
-            app.sync_focused();
+            settle_focus_after_resolve(&mut app);
         }
         app.sync_text_input();
         app.sync_accessibility(re_resolved);
@@ -339,22 +334,10 @@ pub fn run(
         // real-input window.
         app.input_serial = None;
         app.key_serial = None;
-        // Once per active turn, scrub a secure field whose surface was torn down before a later
-        // keystroke notices. `App::apply_secure_key` remains the load-bearing check.
         if active {
             let focus_started = profile.is_some().then(thread_cpu_time).flatten();
-            app.drop_secure_focus_if_its_surface_is_gone();
-            // Sample after the cleanup above: clearing secure focus can enable a search. Failing
-            // these guards excludes the turn from `searched`, not from `focus_turns` or its CPU.
-            let searched = app.keyboard_focus.is_some() && app.focused_secure_submit.is_none();
-            // Also arm fields that appeared under already-arrived keyboard focus. One walk serves
-            // both: nothing between them moves focus or popups.
-            if searched {
-                let scope = app.keyboard_focus_scope();
-                app.arm_secure_focus_if_the_scope_now_declares_one(&scope);
-                app.arm_autofocus_if_unfocused(&scope);
-            }
-            app.sync_text_input();
+            // A turn that does not search still counts in `focus_turns` and its CPU.
+            let searched = settle_focus_after_turn(&mut app);
             if let Some(started) = focus_started
                 && let Some(ended) = thread_cpu_time()
                 && let Some(profile) = profile.as_mut()
@@ -490,8 +473,6 @@ pub fn run(
     Err("stopped on an EGL/GPU failure, the only thing that sets `app.exit`".into())
 }
 
-/// Whether the scene's `nodes` fell a quarter below the most it held since it last shed, which
-/// is a closed list or a reload's leftovers, not a clock tick; the mark restarts at `nodes`.
 /// This turn's pass, or a lock acquisition's from the drain, and the instances it re-resolved
 /// (`None`: all). After a lock's, all: the two passes may have narrowed to different instances.
 pub(super) fn resolve_turn(app: &mut App) -> (bool, Option<Vec<String>>) {
@@ -500,6 +481,38 @@ pub(super) fn resolve_turn(app: &mut App) -> (bool, Option<Vec<String>>) {
     (passed, if passed { app.client.take_last_resolved().filter(|_| !for_lock) } else { None })
 }
 
+/// Focus upkeep after a re-resolve or tick, which may have hidden, moved or removed a focused node.
+/// Runs after `resolve_turn`, the tick and `apply_field_actions`, and before `sync_text_input`,
+/// which reports the focus this leaves.
+pub(super) fn settle_focus_after_resolve(app: &mut App) {
+    app.prune_secure_focus_after_resolve();
+    app.drop_unusable_text_field_focus();
+    app.fit_focused_field_if_rewrapped();
+    app.prune_control_focus();
+    // After every prune, so a newly bound or just-cleared `focused` slot reads right.
+    app.sync_focused();
+}
+
+/// Once per active turn, after the repaint: scrubs a secure field whose surface was torn down before
+/// a later keystroke notices (`App::apply_secure_key` remains the load-bearing check), then arms
+/// fields that appeared under keyboard focus that already arrived. Returns whether it searched for
+/// them, for the idle profile.
+pub(super) fn settle_focus_after_turn(app: &mut App) -> bool {
+    app.drop_secure_focus_if_its_surface_is_gone();
+    // Sample after the cleanup above: clearing secure focus can enable a search.
+    let searched = app.keyboard_focus.is_some() && app.focused_secure_submit.is_none();
+    // One walk serves both: nothing between them moves focus or popups.
+    if searched {
+        let scope = app.keyboard_focus_scope();
+        app.arm_secure_focus_if_the_scope_now_declares_one(&scope);
+        app.arm_autofocus_if_unfocused(&scope);
+    }
+    app.sync_text_input();
+    searched
+}
+
+/// Whether the scene's `nodes` fell a quarter below the most it held since it last shed, which
+/// is a closed list or a reload's leftovers, not a clock tick; the mark restarts at `nodes`.
 fn shed_nodes(high_water: &mut usize, nodes: usize) -> bool {
     let shed = nodes < *high_water - *high_water / 4;
     *high_water = if shed { nodes } else { (*high_water).max(nodes) };

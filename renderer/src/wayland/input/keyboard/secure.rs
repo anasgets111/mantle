@@ -555,6 +555,24 @@ mod tests {
         assert!(app.focused_secure_submit.is_some());
     }
 
+    /// The turn's end samples whether to search after it drops a dead surface's secure field, so
+    /// the same turn searches.
+    #[test]
+    fn the_turn_end_searches_once_a_dead_surfaces_secure_field_is_dropped() {
+        use crate::wayland::main_loop::settle_focus_after_turn;
+        let (mut app, _dir) =
+            prompt_app(r#"textfield { secure_submit = { capability = "lock", action = "authenticate" } }"#);
+        arm(&mut app);
+        assert!(!settle_focus_after_turn(&mut app), "a live secure field holds the keys");
+        assert!(app.focused_secure_submit.is_some());
+        // Torn down under a keyboard that stays on another surface, so no `leave` clears the field.
+        app.keyboard_focus = Some("bar".into());
+        app.drop_role_object(0);
+        assert!(app.focused_secure_submit.is_some());
+        assert!(settle_focus_after_turn(&mut app));
+        assert!(app.focused_secure_submit.is_none());
+    }
+
     fn press(app: &mut App, keysym: Keysym, utf8: &str) {
         app.apply_key(&key(keysym, Some(utf8)), false, Some(1));
     }

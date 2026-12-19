@@ -297,9 +297,9 @@ mod tests {
     fn turn(app: &mut App, code: &str) {
         app.client.lua().load(code).exec().unwrap();
         assert!(app.client.re_resolve_if_dirty());
-        app.drop_unusable_text_field_focus();
-        app.prune_control_focus();
+        crate::wayland::main_loop::settle_focus_after_resolve(app);
         app.apply_resolved_surface_state();
+        crate::wayland::main_loop::settle_focus_after_turn(app);
     }
 
     fn is_focused(app: &App, name: &str) -> bool {
@@ -342,6 +342,24 @@ mod tests {
         (app, dir, queue, mock)
     }
 
+    /// The main loop's two focus phases, run by hand: a resolve that hides the focused field drops it
+    /// before the turn's end, which searches only while the keyboard is here.
+    #[test]
+    fn a_resolve_drops_a_hidden_field_and_the_turn_end_searches_only_under_the_keyboard() {
+        use crate::wayland::main_loop::{settle_focus_after_resolve, settle_focus_after_turn};
+        let (mut app, _dir, _queue, _mock) = bar_with_field(false);
+        assert!(app.focused_control.is_some());
+        app.client.lua().load("open:set(false)").exec().unwrap();
+        assert!(app.client.re_resolve_if_dirty());
+        assert!(app.focused_control.is_some(), "a resolve alone moves no focus");
+        settle_focus_after_resolve(&mut app);
+        assert!(app.focused_control.is_none());
+        assert!(settle_focus_after_turn(&mut app), "the keyboard is here and no secure field holds it");
+
+        let (mut app, _dir) = launcher(r#""on_demand""#);
+        assert!(!settle_focus_after_turn(&mut app), "no search without the keyboard");
+    }
+
     /// ADR-0102 decision 2: Escape with `on_cancel` leaves the field, and an `on_demand` panel's upkeep
     /// must not hand it the keys back before the next `enter` (#146).
     #[test]
@@ -350,7 +368,6 @@ mod tests {
         let escape = parse_combo("Escape").unwrap().0;
         assert_eq!(app.inject_key("bar@TEST", &escape, (false, false)), Ok(()));
         turn(&mut app, "");
-        app.arm_autofocus_if_unfocused(&app.keyboard_focus_scope());
         assert_eq!(app.lua_log(), ["a:"], "no second `on_change` from a re-arm");
         assert!(!is_focused(&app, "a"));
         enter(&mut app, &mut queue, &mock, "bar@TEST");
@@ -366,7 +383,6 @@ mod tests {
             assert_eq!(app.inject_key(holder, &escape, (false, false)), Ok(()));
             for code in ["open:set(false)", "open:set(true)"] {
                 turn(&mut app, code);
-                app.arm_autofocus_if_unfocused(&app.keyboard_focus_scope());
             }
             assert_eq!(app.lua_log(), ["a:", "a:"], "{holder}");
         }
