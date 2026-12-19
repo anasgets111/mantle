@@ -48,7 +48,8 @@ instead of on every amend. Never the full `just check`. The commit message ends 
 After committing, it runs `just mutants <crate>` and kills each missed mutant with a test or names
 why it can't. Its report pastes each new test's failure on `main`: a test with no red run is a
 claim. A refactor with no behavior change skips mutants: the compiler and the existing tests cover
-moved code.
+moved code. Run mutants once, on the branch's final commit: not after a small review amend, and not
+for docs- or test-only commits. A missed mutant in code the branch didn't change belongs to `main`.
 
 ## Accepting
 
