@@ -1,0 +1,4 @@
+# Full-core builds froze the machine during agent runs; 8 jobs leaves the desktop responsive.
+# CARGO_BUILD_JOBS overrides it for one command.
+[build]
+jobs = 8

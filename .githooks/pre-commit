@@ -34,6 +34,12 @@ if grep -qE '\.lua$|(^|/)\.luarc\.json$|^\.editorconfig$|^tools/luafmt\.py$' <<<
 fi
 $rust || $docs || $lua || exit 0
 
+# A killed `cargo mutants --in-place` run leaves its mutation in the source, tagged.
+if $rust && git grep --cached -nF '~ changed by cargo''-mutants ~' -- '*.rs'; then
+    echo "pre-commit: a cargo-mutants mutation is staged (above); restore the original line by hand" >&2
+    exit 1
+fi
+
 if ! command -v cargo >/dev/null || ! command -v just >/dev/null; then
     echo "pre-commit: cargo or just missing, skipping the checks" >&2
     exit 0

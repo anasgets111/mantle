@@ -74,7 +74,7 @@ demo-check:
 
 # Everything a change has to pass before it is done, on what would be committed.
 check:
-    {{locked}} just staged-only just fmt-check test lint rustdoc lua types
+    {{locked}} just staged-only just unmutated fmt-check test lint rustdoc lua types
 
 # Runs `command` on the staged tree. With both staged and unstaged edits, the unstaged ones are saved
 # as a patch, reverted, and re-applied on exit. A patch left by a killed run blocks the next.
@@ -201,6 +201,47 @@ shots:
 [doc('rustfmt as a gate. `just fmt` fixes it.')]
 fmt-check:
     cargo fmt --all -- --check
+
+# A killed `cargo mutants --in-place` run leaves its mutation in the source, tagged with this marker.
+[private]
+unmutated:
+    #!/usr/bin/env bash
+    if git grep -nF '~ changed by cargo''-mutants ~' -- '*.rs'; then
+        echo "a cargo-mutants mutation is still in the source above; restore the original line by hand" >&2
+        exit 1
+    fi
+
+# cargo-mutants over this branch's diff from main, in one crate. In place, to reuse the warm
+# target: a copy rebuilds the crate from scratch. A killed run can leave a mutation behind, which
+# `unmutated` catches here and in `just check`.
+[doc('Mutation-test the diff from main in one crate; reports when the run proved nothing.')]
+mutants crate:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    diff=$(mktemp)
+    trap 'rm -f "$diff"' EXIT
+    # Serial work commits on main itself: there, its changes are the ones not yet pushed.
+    base=main
+    [ "$(git branch --show-current)" = main ] && base=origin/main
+    git diff "$base"... >"$diff"
+    [ -s "$diff" ] || { echo "mutants: no changes against $base; nothing to test" >&2; exit 0; }
+    export TIMEOUT=${TIMEOUT:-3600}
+    rm -f mutants.out/outcomes.json
+    {{locked}} cargo mutants --in-place --in-diff "$diff" -p {{crate}}
+    status=$?
+    just unmutated || exit 1
+    out=mutants.out/outcomes.json
+    [ "$status" = 4 ] && echo "mutants: the tests fail on the unmutated tree; fix that first" >&2
+    if [ -f "$out" ]; then
+        total=$(jq '[.outcomes[] | select(.scenario != "Baseline")] | length' "$out")
+        unviable=$(jq '[.outcomes[] | select(.summary == "Unviable")] | length' "$out")
+        if [ "$total" = 0 ]; then
+            echo "mutants: no mutants in the diff (comments, tests or types only); nothing to report" >&2
+        elif [ "$unviable" = "$total" ]; then
+            echo "mutants: all $total mutants were unviable, so this run proved nothing; name a test that covers the change instead" >&2
+        fi
+    fi
+    exit "$status"
 
 # Both languages, unlike the gates, because nobody wants two commands to fix a diff.
 fmt:
