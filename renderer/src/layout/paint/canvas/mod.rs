@@ -1479,9 +1479,9 @@ pub(crate) mod tests {
 
     /// ADR-0427: a box painting a gradient femtovg rebuilds each flush draws directly on its first
     /// paint and from a kept raster of its clip once it repeats. The raster matches the direct draw
-    /// within two colour steps, whether made on a full paint or a partial one; a hit matches the
-    /// miss exactly; a box its parent cuts keeps a raster of the cut alone; a two-stop gradient and
-    /// a rotated box keep nothing.
+    /// within two colour steps except at a few stripe-edge pixels, whether made on a full paint or a
+    /// partial one; a hit matches the miss exactly; a box its parent cuts keeps a raster of the cut
+    /// alone; a two-stop gradient and a rotated box keep nothing.
     #[test]
     fn a_multi_stop_gradient_box_draws_from_a_kept_raster_of_its_clip() {
         let Some((_instance, mut painter)) = test_painter(120, 100) else { return };
@@ -1536,13 +1536,21 @@ pub(crate) mod tests {
         paint(&mut painter, &list, PhysicalRect { x0: 0, y0: 0, x1: 30, y1: 100 });
         assert!(paint(&mut painter, &list, whole) == missed, "a raster made on a partial paint");
 
-        let off = direct.pixels().zip(missed.pixels()).fold(0, |off, (a, b)| {
-            let channels = [(a.r, b.r), (a.g, b.g), (a.b, b.b), (a.a, b.a)];
-            channels.iter().fold(off, |off, &(a, b)| off.max(a.abs_diff(b)))
-        });
+        let off: Vec<u8> = direct
+            .pixels()
+            .zip(missed.pixels())
+            .map(|(a, b)| a.r.abs_diff(b.r).max(a.g.abs_diff(b.g)).max(a.b.abs_diff(b.b)).max(a.a.abs_diff(b.a)))
+            .collect();
         // The dither follows the target's pixels, and a translucent layer rounds once more in the
-        // raster: 73 of these 12,000 pixels are two steps off, 1,618 one.
-        assert!(off <= 2, "kept raster off the direct draw by {off}");
+        // raster: two steps at most. Where a stripe ends, the driver samples the gradient a little
+        // differently in the raster: NVIDIA stays within two, Mesa (iris and llvmpipe) puts 24 of
+        // these 12,000 pixels up to 5 off. A raster drawn one pixel off puts 480 past 2, worst 170.
+        let far = off.iter().filter(|&&off| off > 2).count();
+        let worst = off.iter().copied().max().unwrap_or(0);
+        assert!(
+            far <= off.len() / 100 && worst <= 16,
+            "kept raster off the direct draw: {far} pixels past 2, worst {worst}"
+        );
 
         let rotated = format!(
             r##"{STRIPES}
