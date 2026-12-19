@@ -1458,6 +1458,9 @@ pub(crate) mod tests {
             canvas.clear_rect(0, 0, size.0 as u32, size.1 as u32, Color::rgbf(1.0, 0.0, 0.0));
             canvas.restore();
         }
+        // `restore` keeps the render target: without this the clears below hit the last stale
+        // target and the pbuffer keeps whatever memory the driver handed it.
+        painter.canvas_mut().set_render_target(RenderTarget::Screen);
         flush(painter.canvas_mut());
         painter.recycle_scratch("test", stale);
         let src = r##"return panel { id = "bar", width = 100, height = 100, padding = 30, child = rect { width = 40,
