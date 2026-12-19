@@ -463,13 +463,16 @@ fn evaluate(config_dir: &Path) -> Result<(LoadOutput, Vec<SurfaceSpec>, Namespac
 
 #[cfg(test)]
 mod tests {
-    /// A config split across `require`d files, so `mantle check` resolves modules as a real boot does.
+    /// A config split across `require`d files that reaches `mantle` and the registry globals, so
+    /// `mantle check` resolves modules and globals as a real boot does.
     #[test]
     fn a_config_that_evaluates_reports_each_surface_it_declares() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("modules")).unwrap();
         std::fs::write(dir.path().join("modules/bar.lua"), "return panel { id = \"bar\", layer = \"top\" }\n").unwrap();
-        std::fs::write(dir.path().join("shell.lua"), "local bar = require(\"modules.bar\")\nreturn { bar }\n").unwrap();
+        let shell = "assert(mantle and process.run and file.read and palette.hct(\"#FF0000\"))\n\
+                     local bar = require(\"modules.bar\")\nreturn { bar }\n";
+        std::fs::write(dir.path().join("shell.lua"), shell).unwrap();
         let report = super::run(dir.path()).expect("the config must evaluate");
         assert!(report.contains("ok, 1 surface(s)"), "{report}");
         assert!(report.contains("panel   bar"), "the bar must be in the report:\n{report}");
