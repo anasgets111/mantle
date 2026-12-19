@@ -7,7 +7,7 @@ use super::*;
 mod clipboard;
 mod inject;
 pub(in crate::wayland) mod keyboard;
-pub(super) use clipboard::{ClipboardSource, PendingPaste};
+pub(super) use clipboard::Transfer;
 mod pointer;
 mod text_input;
 pub(super) use text_input::TextInput;
@@ -64,8 +64,8 @@ impl SeatHandler for App {
                     debug!("keyboard capability acquired");
                     self.keyboard = Some(keyboard);
                     self.text_input.attach(qh, &seat);
-                    self.data_device =
-                        self.data_device_manager.as_ref().map(|manager| manager.get_data_device(qh, &seat));
+                    self.transfer.device =
+                        self.transfer.manager.as_ref().map(|manager| manager.get_data_device(qh, &seat));
                 }
                 // Nonfatal, but `enter`/`leave` stop tracking focus and stale textfield focus may
                 // outlive the user.

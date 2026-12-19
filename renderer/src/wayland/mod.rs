@@ -9,7 +9,6 @@ use mlua::{Function, Lua, Value};
 use shared::{LockOutcome, LockReport, RendererFrame, SecureSubmit, Zeroize, error, warn};
 use smithay_client_toolkit::background_effect::{BackgroundEffectHandler, BackgroundEffectState};
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, FrameCallbackData, Region};
-use smithay_client_toolkit::data_device_manager::{DataDeviceManagerState, data_device::DataDevice};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
 use smithay_client_toolkit::seat::keyboard::{
@@ -100,13 +99,7 @@ pub struct App {
     compositor_state: CompositorState,
     scale_globals: Option<scale::ScaleGlobals>,
     seat_state: SeatState,
-    data_device_manager: Option<DataDeviceManagerState>,
-    data_device: Option<DataDevice>,
-    clipboard_sources: Vec<input::ClipboardSource>,
-    clipboard_writers: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    paste: Option<input::PendingPaste>,
-    drag_over: Option<input::DragOver>,
-    pending_drop: Option<input::PendingDrop>,
+    transfer: input::Transfer,
     field_revision: u64,
     /// The focused field's edits, caret moves, mask and focus changes: what cancels a pending paste.
     field_edits: u64,
@@ -318,7 +311,7 @@ impl App {
             background_effect: BackgroundEffectState::new(globals, qh),
             output_state: OutputState::new(globals, qh),
             seat_state: SeatState::new(globals, qh),
-            data_device_manager: DataDeviceManagerState::bind(globals, qh).ok(),
+            transfer: input::Transfer::bind(globals, qh),
             text_input: input::TextInput::bind(globals, qh),
             // Cannot fail: its `GlobalProxy` reports a missing lock global only when a lock is
             // requested (ADR-0052 decision 4).
@@ -328,12 +321,6 @@ impl App {
             compositor_state,
             layer_shell,
             shm,
-            data_device: None,
-            clipboard_sources: Vec::new(),
-            clipboard_writers: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-            paste: None,
-            drag_over: None,
-            pending_drop: None,
             field_revision: 0,
             field_edits: 0,
             waker: waker.clone(),

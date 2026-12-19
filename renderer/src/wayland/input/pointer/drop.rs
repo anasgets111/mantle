@@ -92,19 +92,19 @@ impl App {
     /// Enter (with `surface`) or motion: every `drop_hover` on the hit path turns on, and the offer is
     /// accepted as a copy exactly while an `on_drop` node is under it.
     pub(in crate::wayland::input) fn drag_moved(&mut self, surface: Option<&WlSurface>, position: (f64, f64)) {
-        let Some(offer) = self.data_device.as_ref().and_then(|device| device.data().drag_offer()) else { return };
+        let Some(offer) = self.transfer.device.as_ref().and_then(|device| device.data().drag_offer()) else { return };
         if let Some(surface) = surface {
             let mime = offer.with_mime_types(|types| MIMES.into_iter().find(|mime| types.iter().any(|t| t == mime)));
             let index =
                 self.index_of_surface(surface).filter(|&i| !matches!(self.surfaces[i].role, TrackedRole::Lock { .. }));
-            self.drag_over = mime.zip(index).map(|(mime, i)| DragOver {
+            self.transfer.drag_over = mime.zip(index).map(|(mime, i)| DragOver {
                 surface_id: self.surfaces[i].surface_id.clone(),
                 mime,
                 position,
                 target: None,
             });
         }
-        let Some(over) = self.drag_over.as_mut() else { return };
+        let Some(over) = self.transfer.drag_over.as_mut() else { return };
         over.position = position;
         let tree = self.client.scene().surface(&over.surface_id);
         let point = layout::hit::LogicalPoint::from_position(position);
@@ -124,14 +124,14 @@ impl App {
     /// A pass moved nodes under a still drag: hit-test again where it rests, so `drop_hover`, the
     /// accept and the drop target follow a reload or a slid row the way `hover` does.
     pub(in crate::wayland) fn refresh_drag_after_layout(&mut self) {
-        if let Some(position) = self.drag_over.as_ref().map(|over| over.position) {
+        if let Some(position) = self.transfer.drag_over.as_ref().map(|over| over.position) {
             self.drag_moved(None, position);
         }
     }
 
     /// A torn-down role gets no leave.
     pub(in crate::wayland) fn drag_surface_destroyed(&mut self, surface_id: &str) {
-        if self.drag_over.as_ref().is_some_and(|over| over.surface_id == surface_id) {
+        if self.transfer.drag_over.as_ref().is_some_and(|over| over.surface_id == surface_id) {
             self.drag_left();
         }
     }
@@ -139,7 +139,7 @@ impl App {
     /// Losing the keyboard capability takes the data device, and no leave follows: an undropped
     /// offer goes with it.
     pub(in crate::wayland) fn drop_data_device(&mut self) {
-        let offer = self.data_device.take().and_then(|device| device.data().drag_offer());
+        let offer = self.transfer.device.take().and_then(|device| device.data().drag_offer());
         if let Some(offer) = offer.filter(|offer| !offer.dropped) {
             offer.destroy();
         }
@@ -148,7 +148,7 @@ impl App {
 
     /// Leave, a drop, or the data device going away: every `drop_hover` turns off.
     pub(in crate::wayland) fn drag_left(&mut self) {
-        self.drag_over = None;
+        self.transfer.drag_over = None;
         crate::lua::signal::write_drop_hover(self.client.lua(), &[]);
     }
 
@@ -156,9 +156,9 @@ impl App {
     /// not the action: Hyprland sends `action(move)` only before enter, which SCTK drops, and never
     /// answers `set_actions(copy)`; wlroots and smithay drop only an offer accepted with an action.
     pub(in crate::wayland::input) fn drag_dropped(&mut self) {
-        let over = self.drag_over.take();
+        let over = self.transfer.drag_over.take();
         self.drag_left();
-        let Some(offer) = self.data_device.as_ref().and_then(|device| device.data().drag_offer()) else { return };
+        let Some(offer) = self.transfer.device.as_ref().and_then(|device| device.data().drag_offer()) else { return };
         let Some(DragOver { surface_id, mime, target: Some(target), .. }) = over else {
             offer.destroy();
             return;
@@ -175,7 +175,9 @@ impl App {
             let _ = tx.send(super::super::clipboard::read_bounded(pipe).map(|bytes| bytes.expose_secret().to_vec()));
             waker.wake();
         });
-        if let Some(earlier) = self.pending_drop.replace(PendingDrop { offer, surface_id, target, mime, result }) {
+        if let Some(earlier) =
+            self.transfer.pending_drop.replace(PendingDrop { offer, surface_id, target, mime, result })
+        {
             earlier.offer.destroy();
         }
     }
@@ -183,13 +185,13 @@ impl App {
     /// Lands a read drop: `finish` tells the source it was taken, then `on_drop` runs if its node is
     /// still there. A failed or refused read only destroys the offer.
     pub(in crate::wayland) fn finish_drop(&mut self) {
-        let Some(pending) = &self.pending_drop else { return };
+        let Some(pending) = &self.transfer.pending_drop else { return };
         let read = match pending.result.try_recv() {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => None,
             Ok(read) => read,
         };
-        let Some(pending) = self.pending_drop.take() else { return };
+        let Some(pending) = self.transfer.pending_drop.take() else { return };
         let tree = self.client.scene().surface(&pending.surface_id);
         let node = tree.and_then(|tree| layout::hit::path_to_node(tree, pending.target.id));
         let handler = node.and_then(|path| on_drop(path.last()?));
@@ -289,12 +291,12 @@ mod tests {
         fn new() -> Self {
             let (mut app, _dir, queue, mock) = App::test_app_with_wire(DROP_CONFIG);
             let seat = app.seat_state.seats().next().unwrap();
-            app.data_device = app.data_device_manager.as_ref().map(|m| m.get_data_device(&queue.handle(), &seat));
+            app.transfer.device = app.transfer.manager.as_ref().map(|m| m.get_data_device(&queue.handle(), &seat));
             Self { app, _dir, queue, mock }
         }
 
         fn device(&self) -> u32 {
-            self.app.data_device.as_ref().unwrap().inner().id().protocol_id()
+            self.app.transfer.device.as_ref().unwrap().inner().id().protocol_id()
         }
 
         fn send(&mut self, object: u32, opcode: u16, args: &[u32]) {
@@ -338,7 +340,7 @@ mod tests {
         fn land(&mut self, read: Option<&[u8]>) {
             let (tx, result) = std::sync::mpsc::channel();
             tx.send(read.map(<[u8]>::to_vec)).unwrap();
-            self.app.pending_drop.as_mut().unwrap().result = result;
+            self.app.transfer.pending_drop.as_mut().unwrap().result = result;
             self.app.finish_drop();
             self.queue.roundtrip(&mut self.app).unwrap();
         }
@@ -415,6 +417,26 @@ mod tests {
         assert_eq!(wire.hovered(), (false, false));
     }
 
+    /// No leave follows a torn-down surface or a lost data device, so each ends the hover itself.
+    #[test]
+    fn a_drag_ends_when_its_surface_or_the_data_device_goes() {
+        let mut wire = Wire::new();
+        wire.enter(0xff00_0000, &[URI_LIST], 50.0);
+        wire.app.drag_surface_destroyed("other");
+        assert_eq!(wire.hovered(), (true, false), "another surface's teardown leaves the drag");
+        let bar = wire.app.surfaces[0].surface_id.clone();
+        wire.app.drag_surface_destroyed(&bar);
+        assert_eq!(wire.hovered(), (false, false));
+
+        let offer = 0xff00_0001;
+        wire.enter(offer, &[URI_LIST], 50.0);
+        wire.app.drop_data_device();
+        wire.queue.roundtrip(&mut wire.app).unwrap();
+        assert!(wire.app.transfer.device.is_none());
+        assert_eq!(wire.requests(offer, DESTROY).len(), 1, "the undropped offer goes with the device");
+        assert_eq!(wire.hovered(), (false, false));
+    }
+
     #[test]
     fn a_drop_on_an_on_drop_node_is_read_then_finished_and_one_elsewhere_is_refused() {
         let mut wire = Wire::new();
@@ -424,7 +446,7 @@ mod tests {
         wire.drop();
         assert!(wire.requests(refused, RECEIVE).is_empty());
         assert_eq!(wire.requests(refused, DESTROY).len(), 1);
-        assert!(wire.app.pending_drop.is_none());
+        assert!(wire.app.transfer.pending_drop.is_none());
 
         // Hyprland's only action is `move`, before enter: the target alone decides.
         let offer = 0xff00_0001;

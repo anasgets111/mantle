@@ -6,10 +6,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use shared::{Zeroize, Zeroizing};
-use smithay_client_toolkit::data_device_manager::data_device::DataDeviceHandler;
+use smithay_client_toolkit::data_device_manager::data_device::{DataDevice, DataDeviceHandler};
 use smithay_client_toolkit::data_device_manager::data_offer::{DataOfferHandler, DragOffer};
 use smithay_client_toolkit::data_device_manager::data_source::{CopyPasteSource, DataSourceHandler};
-use smithay_client_toolkit::data_device_manager::{ReadPipe, WritePipe};
+use smithay_client_toolkit::data_device_manager::{DataDeviceManagerState, ReadPipe, WritePipe};
 use wayland_client::protocol::wl_data_device::WlDataDevice;
 use wayland_client::protocol::wl_data_device_manager::DndAction;
 use wayland_client::protocol::wl_data_source::WlDataSource;
@@ -22,6 +22,32 @@ const FALLBACK_MIME: &str = "text/plain";
 const MAX_TEXT_BYTES: usize = 64 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_WRITERS: usize = 4;
+
+/// The seat's `wl_data_device` and every transfer through it: copies this client offers, the paste
+/// being read, and a drag hovering or dropped on a shell surface.
+pub(in crate::wayland) struct Transfer {
+    pub(super) manager: Option<DataDeviceManagerState>,
+    pub(super) device: Option<DataDevice>,
+    sources: Vec<ClipboardSource>,
+    writers: Arc<AtomicUsize>,
+    pub(super) paste: Option<PendingPaste>,
+    pub(super) drag_over: Option<super::DragOver>,
+    pub(super) pending_drop: Option<super::PendingDrop>,
+}
+
+impl Transfer {
+    pub(in crate::wayland) fn bind(globals: &GlobalList, qh: &QueueHandle<App>) -> Self {
+        Self {
+            manager: DataDeviceManagerState::bind(globals, qh).ok(),
+            device: None,
+            sources: Vec::new(),
+            writers: Arc::new(AtomicUsize::new(0)),
+            paste: None,
+            drag_over: None,
+            pending_drop: None,
+        }
+    }
+}
 
 pub(in crate::wayland) struct ClipboardSource {
     source: CopyPasteSource,
@@ -140,10 +166,10 @@ impl App {
             return false;
         };
         let Some(text) = selected_text(field) else { return false };
-        let (Some(manager), Some(device)) = (&self.data_device_manager, &self.data_device) else { return false };
+        let (Some(manager), Some(device)) = (&self.transfer.manager, &self.transfer.device) else { return false };
         let source = manager.create_copy_paste_source(&self.queue_handle, [MIME, FALLBACK_MIME]);
         source.set_selection(device, serial);
-        self.clipboard_sources.push(ClipboardSource { source, text });
+        self.transfer.sources.push(ClipboardSource { source, text });
         true
     }
 
@@ -159,7 +185,7 @@ impl App {
     }
 
     pub(super) fn start_paste(&mut self) {
-        if self.paste.is_some() {
+        if self.transfer.paste.is_some() {
             return;
         }
         let target = if let Some(field) = self.focused_secure_submit.as_ref().filter(|_| self.secure_field_takes_keys())
@@ -170,7 +196,7 @@ impl App {
         } else {
             return;
         };
-        let Some(device) = &self.data_device else { return };
+        let Some(device) = &self.transfer.device else { return };
         let Some(offer) = device.data().selection_offer() else { return };
         let mime = offer.with_mime_types(|types| {
             [MIME, FALLBACK_MIME]
@@ -199,20 +225,22 @@ impl App {
         {
             return;
         }
-        self.paste = Some(PendingPaste { target, edits: self.field_edits, offer: offer.inner().clone(), result: rx });
+        self.transfer.paste =
+            Some(PendingPaste { target, edits: self.field_edits, offer: offer.inner().clone(), result: rx });
     }
 
     pub(in crate::wayland) fn finish_paste(&mut self) {
-        if self.paste.is_none() {
+        if self.transfer.paste.is_none() {
             return;
         }
         self.prune_secure_focus();
         self.prune_text_field_focus();
-        let Some(paste) = &self.paste else { return };
+        let Some(paste) = &self.transfer.paste else { return };
         let Ok(result) = paste.result.try_recv() else { return };
-        let Some(paste) = self.paste.take() else { return };
+        let Some(paste) = self.transfer.paste.take() else { return };
         let offer_current = self
-            .data_device
+            .transfer
+            .device
             .as_ref()
             .and_then(|device| device.data().selection_offer())
             .is_some_and(|offer| offer.inner() == &paste.offer);
@@ -274,13 +302,13 @@ impl DataSourceHandler for App {
         if mime != MIME && mime != FALLBACK_MIME {
             return;
         }
-        let Some(copy) = self.clipboard_sources.iter().find(|copy| copy.source.inner() == source) else { return };
-        if !claim_writer(&self.clipboard_writers) {
+        let Some(copy) = self.transfer.sources.iter().find(|copy| copy.source.inner() == source) else { return };
+        if !claim_writer(&self.transfer.writers) {
             return;
         }
         let text = Arc::clone(&copy.text);
         // A failed spawn drops the closure, and the permit with it.
-        let permit = std::mem::DropGuard::new(Arc::clone(&self.clipboard_writers), |active| {
+        let permit = std::mem::DropGuard::new(Arc::clone(&self.transfer.writers), |active| {
             active.fetch_sub(1, Ordering::AcqRel);
         });
         let _ = std::thread::Builder::new().name("mantle-copy".into()).spawn(move || {
@@ -289,7 +317,7 @@ impl DataSourceHandler for App {
         });
     }
     fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
-        self.clipboard_sources.retain(|copy| copy.source.inner() != source);
+        self.transfer.sources.retain(|copy| copy.source.inner() != source);
     }
     fn dnd_dropped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
     fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
@@ -365,18 +393,18 @@ mod tests {
     fn paste_app() -> (App, tempfile::TempDir, EventQueue<App>, MockWayland) {
         let (mut app, dir, mut queue, mock) = App::test_app_with_wire(PASTE_CONFIG);
         let seat = app.seat_state.seats().next().unwrap();
-        app.data_device = app.data_device_manager.as_ref().map(|m| m.get_data_device(&queue.handle(), &seat));
+        app.transfer.device = app.transfer.manager.as_ref().map(|m| m.get_data_device(&queue.handle(), &seat));
         offer_selection(&mut app, &mut queue, &mock, 0xff00_0000);
         (app, dir, queue, mock)
     }
 
     /// The compositor announcing a new selection as offer `id`, from the server's id range.
     fn offer_selection(app: &mut App, queue: &mut EventQueue<App>, mock: &MockWayland, id: u32) {
-        let device = app.data_device.as_ref().unwrap().inner().id().protocol_id();
+        let device = app.transfer.device.as_ref().unwrap().inner().id().protocol_id();
         mock.send(device, 0, &id.to_ne_bytes()); // wl_data_device.data_offer
         mock.send(device, 5, &id.to_ne_bytes()); // wl_data_device.selection
         queue.roundtrip(app).unwrap();
-        let current = app.data_device.as_ref().unwrap().data().selection_offer();
+        let current = app.transfer.device.as_ref().unwrap().data().selection_offer();
         assert_eq!(current.map(|offer| offer.inner().id().protocol_id()), Some(id));
     }
 
@@ -390,10 +418,10 @@ mod tests {
 
     /// `text` read from the current selection for `target`, as `start_paste` leaves it.
     fn pending(app: &mut App, target: PasteTarget, text: &str) {
-        let offer = app.data_device.as_ref().unwrap().data().selection_offer().unwrap().inner().clone();
+        let offer = app.transfer.device.as_ref().unwrap().data().selection_offer().unwrap().inner().clone();
         let (tx, result) = std::sync::mpsc::channel();
         tx.send(Some(Zeroizing::new(text.as_bytes().to_vec()))).unwrap();
-        app.paste = Some(PendingPaste { target, edits: app.field_edits, offer, result });
+        app.transfer.paste = Some(PendingPaste { target, edits: app.field_edits, offer, result });
     }
 
     fn secure_len(app: &App) -> usize {
@@ -408,7 +436,7 @@ mod tests {
 
         pending(&mut app, PasteTarget::Masked(lock.clone()), "pw");
         app.finish_paste();
-        assert!(app.paste.is_none());
+        assert!(app.transfer.paste.is_none());
         assert!(app.focused_secure_submit.as_ref().unwrap().typed().expose_secret() == b"pw", "the paste landed whole");
 
         pending(&mut app, PasteTarget::Masked(polkit), "x");
@@ -418,7 +446,7 @@ mod tests {
         pending(&mut app, PasteTarget::Masked(lock.clone()), "x");
         offer_selection(&mut app, &mut queue, &mock, 0xff00_0001);
         app.finish_paste();
-        assert!(app.paste.is_none());
+        assert!(app.transfer.paste.is_none());
         assert_eq!(secure_len(&app), 2, "a selection replaced since the read is not what was pasted");
 
         // A focused button holds the keys against a paste as against typing.
@@ -427,6 +455,36 @@ mod tests {
         pending(&mut app, PasteTarget::Masked(lock), "x");
         app.finish_paste();
         assert_eq!(secure_len(&app), 2, "a paste must not reach a field a focused button holds the keys from");
+    }
+
+    /// A copy is offered as a source the compositor reads until it cancels it, and Ctrl+V starts a
+    /// read of the current selection.
+    #[test]
+    fn a_copy_serves_reads_until_cancelled_and_a_paste_starts_a_read() {
+        let (mut app, _dir, mut queue, mock) = paste_app();
+        app.keyboard_focus = Some("search".to_string());
+        let scope = app.keyboard_focus_scope();
+        app.arm_autofocus_if_unfocused(&scope);
+        app.focused_text_field.as_mut().unwrap().buffer = "hi".into();
+        assert!(!app.copy_selection(1), "nothing selected");
+        app.focused_text_field.as_mut().unwrap().selection = (0, 2);
+        assert!(app.copy_selection(1));
+        let source = app.transfer.sources[0].source.inner().clone();
+
+        let (conn, qh) = (app.conn.clone(), queue.handle());
+        let (read, write) = nix::unistd::pipe().unwrap();
+        DataSourceHandler::send_request(&mut app, &conn, &qh, &source, MIME.into(), WritePipe::from(write));
+        assert_eq!(read_bounded(ReadPipe::from(read)).unwrap().expose_secret(), b"hi");
+        DataSourceHandler::cancelled(&mut app, &conn, &qh, &source);
+        assert!(app.transfer.sources.is_empty());
+
+        // wl_data_offer.offer("text/plain"): a length with the NUL, then the bytes padded to 4.
+        mock.send(0xff00_0000, 0, &[&11u32.to_ne_bytes()[..], b"text/plain\0\0"].concat());
+        queue.roundtrip(&mut app).unwrap();
+        app.start_paste();
+        assert!(app.transfer.paste.is_some());
+        app.keyboard_lost();
+        assert!(app.transfer.paste.is_none(), "the paste's target lost focus with the keyboard");
     }
 
     #[test]
@@ -446,7 +504,7 @@ mod tests {
         app.keyboard_focus = Some("lock".to_string());
         pending(&mut app, target, "!");
         app.finish_paste();
-        assert!(app.paste.is_none());
+        assert!(app.transfer.paste.is_none());
         assert_eq!(app.focused_text_field.as_ref().unwrap().buffer, "hi");
     }
 }

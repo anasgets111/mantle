@@ -420,7 +420,7 @@ impl App {
     /// press into a selection the user never made (ADR-0236). The release that would stop a repeat
     /// or reach `on_key_release` does not arrive either. A paste's target lost focus with it.
     pub(in crate::wayland) fn keyboard_lost(&mut self) {
-        self.paste = None;
+        self.transfer.paste = None;
         self.held = Held::default();
         self.repeating = None;
         self.pressed_keys.clear();
