@@ -912,7 +912,7 @@ mod tests {
         let field = FocusedField {
             surface_id: "lock@TEST".into(),
             id: secure.id,
-            target: node::SecureSubmitTarget { capability: "lock".into(), action: "authenticate".into(), name: None },
+            target: node::SecureSubmitTarget { action: shared::SecureAction::LockAuthenticate, name: None },
         };
         let mut root = hit_node(&lua, "panel", (0.0, 0.0, 100.0, 30.0), false);
         root.children = vec![secure, second, button];

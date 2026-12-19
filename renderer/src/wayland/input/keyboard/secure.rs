@@ -1,7 +1,7 @@
 //! `secure_submit` fields: which one is armed, the keystrokes that fill its `SecureBuffer`, and
 //! the `SecureSubmit` frame they become without a Lua value holding plaintext (ADR-0005/0027).
 
-use shared::{debug, error, warn};
+use shared::{debug, error};
 
 use super::*;
 use crate::layout::secure_submit::sole_secure_submit_in_scope;
@@ -30,17 +30,12 @@ fn submit_frame_for(
 ) -> Option<RendererFrame> {
     // Empty joins an open network (ADR-0029); anywhere else it is no password, and to lock or
     // polkit it would spend a PAM attempt and the `pam_unix` failure delay.
-    if buffer.is_empty() && (&*target.capability, &*target.action) != ("network", "connect") {
-        debug!(2; "secure submit to {}/{} dropped: the field is empty", target.capability, target.action);
+    if buffer.is_empty() && target.action != shared::SecureAction::NetworkConnect {
+        debug!(2; "secure submit to {} dropped: the field is empty", target.action);
         buffer.zeroize();
         return None;
     }
-    let Some(capability) = shared::Capability::from_name(&target.capability) else {
-        warn!("secure submit to {}/{} dropped: no such capability", target.capability, target.action);
-        buffer.zeroize();
-        return None;
-    };
-    Some(secure_submit_frame(generation_id, capability, &target.action, target.name.as_deref(), buffer))
+    Some(secure_submit_frame(generation_id, target.action, target.name.as_deref(), buffer))
 }
 
 /// The focused `secure_submit` field and the keystrokes typed into it (ADR-0005/0009/0027). The
@@ -125,15 +120,13 @@ fn focus_is_still_armed(field: &FocusedField, scope: &[String], its_surface_is_l
 /// write in `crate::socket::pump`. Kept free for unit-testing without a live `wl_surface`.
 fn secure_submit_frame(
     generation_id: u32,
-    capability: shared::Capability,
-    action: &str,
+    target: shared::SecureAction,
     name: Option<&str>,
     buffer: &mut shared::SecureBuffer,
 ) -> RendererFrame {
     let frame = RendererFrame::SecureSubmit(SecureSubmit {
         generation_id,
-        capability,
-        action: action.to_string(),
+        target,
         name: name.map(str::to_owned),
         secret: buffer.expose_secret().to_vec(),
     });
@@ -149,7 +142,7 @@ impl App {
         // ponytail: input between a polkit id change and the frame that shows the new request is
         // bound to the new request. Upgrade: hold polkit input until the prompt presents it.
         if let Some(field) = &mut next
-            && field.target.capability == "polkit"
+            && field.target.action == shared::SecureAction::PolkitAuthenticate
         {
             field.target.name.clone_from(&self.client.polkit_request_id);
         }
@@ -217,8 +210,8 @@ impl App {
             return;
         }
         debug!(
-            "{}'s `secure_submit` field ({}/{}) became typable under the keyboard focus already held",
-            field.surface_id, field.target.capability, field.target.action
+            "{}'s `secure_submit` field ({}) became typable under the keyboard focus already held",
+            field.surface_id, field.target.action
         );
         self.focus_secure_submit(Some(field));
     }
@@ -247,7 +240,9 @@ impl App {
                 .and_then(|tree| super::focus::secure_target_at(tree, field.id));
             if !declared.is_some_and(|target| field.matches_target(target)) {
                 self.focus_secure_submit(None);
-            } else if field.target.capability == "polkit" && field.target.name != self.client.polkit_request_id {
+            } else if field.target.action == shared::SecureAction::PolkitAuthenticate
+                && field.target.name != self.client.polkit_request_id
+            {
                 self.focus_secure_submit(Some(field.clone()));
             }
         }
@@ -348,12 +343,9 @@ impl App {
         let target = focus.field.target.clone();
         let Some(frame) = submit_frame_for(self.generation_id, &target, &mut focus.buffer) else {
             if nothing_typed {
-                debug!(2; "secure_submit to {}/{} dropped: nothing had been typed", target.capability, target.action)
+                debug!(2; "secure_submit to {} dropped: nothing had been typed", target.action)
             } else {
-                error!(
-                    "secure_submit to {}/{} dropped for no recorded reason; this is a bug",
-                    target.capability, target.action
-                )
+                error!("secure_submit to {} dropped for no recorded reason; this is a bug", target.action)
             }
             return;
         };
@@ -372,7 +364,7 @@ mod tests {
     fn named_secret_frame_has_only_a_public_name_beside_the_secret_bytes() {
         let mut buffer = shared::SecureBuffer::new();
         buffer.push_str("private");
-        let frame = secure_submit_frame(5, shared::Capability::Secrets, "store", Some("mail"), &mut buffer);
+        let frame = secure_submit_frame(5, shared::SecureAction::SecretsStore, Some("mail"), &mut buffer);
         assert!(buffer.is_empty());
         let RendererFrame::SecureSubmit(submit) = frame else { unreachable!() };
         assert_eq!(submit.name.as_deref(), Some("mail"));
@@ -601,8 +593,8 @@ mod tests {
 
         let Ok(RendererFrame::SecureSubmit(submit)) = rx.try_recv() else { panic!("Enter queued no SecureSubmit") };
         assert_eq!(
-            (submit.generation_id, submit.capability, submit.action.as_str(), submit.name.as_deref()),
-            (9, shared::Capability::Polkit, "authenticate", Some("1"))
+            (submit.generation_id, submit.target, submit.name.as_deref()),
+            (9, shared::SecureAction::PolkitAuthenticate, Some("1"))
         );
         assert!(submit.secret == b"pw", "the frame must carry exactly what was typed, less the erased key");
         assert!(app.focused_secure_submit.as_ref().is_some_and(|f| f.buffer.is_empty()), "armed and scrubbed");

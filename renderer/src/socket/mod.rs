@@ -262,8 +262,7 @@ mod tests {
         // plaintext frame copy immediately after write.
         let written = pumped_to_the_wire(RendererFrame::SecureSubmit(SecureSubmit {
             generation_id: 4,
-            capability: shared::Capability::Polkit,
-            action: "authenticate".to_string(),
+            target: shared::SecureAction::PolkitAuthenticate,
             name: None,
             secret: b"hunter2".to_vec(),
         }))
@@ -273,8 +272,7 @@ mod tests {
             written,
             RendererFrame::SecureSubmit(SecureSubmit {
                 generation_id: 4,
-                capability: shared::Capability::Polkit,
-                action: "authenticate".to_string(),
+                target: shared::SecureAction::PolkitAuthenticate,
                 name: None,
                 secret: b"hunter2".to_vec(),
             })

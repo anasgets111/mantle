@@ -1116,7 +1116,7 @@ mod tests {
     // textfield masking
 
     fn lock_target() -> node::SecureSubmitTarget {
-        node::SecureSubmitTarget { capability: "lock".to_string(), action: "authenticate".to_string(), name: None }
+        node::SecureSubmitTarget { action: shared::SecureAction::LockAuthenticate, name: None }
     }
 
     /// One surface holding a password field.
@@ -1348,8 +1348,7 @@ mod tests {
         // Focus is a `{ capability, action }` pair, so a field addressed somewhere else must not
         // fill just because some other field is focused on the same surface. This is the same
         // routing rule `input::keyboard::retarget_secure_submit` enforces for the bytes themselves.
-        let elsewhere =
-            node::SecureSubmitTarget { capability: "network".to_string(), action: "connect".to_string(), name: None };
+        let elsewhere = node::SecureSubmitTarget { action: shared::SecureAction::NetworkConnect, name: None };
         for (what, focus) in [
             (
                 "a plain focus",
@@ -1377,11 +1376,8 @@ mod tests {
             child = textfield { width = "fill", height = 28,
                 secure_submit = { capability = "polkit", action = "authenticate" } } }"##;
         let tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
-        let target = node::SecureSubmitTarget {
-            capability: "polkit".to_string(),
-            action: "authenticate".to_string(),
-            name: Some("1".to_string()),
-        };
+        let target =
+            node::SecureSubmitTarget { action: shared::SecureAction::PolkitAuthenticate, name: Some("1".to_string()) };
         let focus = FieldFocus::Masked { id: tree.children[0].id, target: &target, filled: 3, revealed: None };
         assert_eq!(drawn_text(&build(&tree, 1.0, Some(&focus))), vec!["•••".to_string()]);
     }

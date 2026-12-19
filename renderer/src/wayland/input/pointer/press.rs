@@ -200,11 +200,7 @@ mod tests {
 
     /// One `secure_submit` destination, as the parsers hand it back.
     fn secure_target() -> node::SecureSubmitTarget {
-        node::SecureSubmitTarget {
-            capability: "session_lock".to_string(),
-            action: "authenticate".to_string(),
-            name: None,
-        }
+        node::SecureSubmitTarget { action: shared::SecureAction::LockAuthenticate, name: None }
     }
 
     #[test]

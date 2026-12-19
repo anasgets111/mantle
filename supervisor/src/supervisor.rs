@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use shared::{Capability, SupervisorFrame, debug, error, info, notice, warn};
+use shared::{Capability, SecureAction, SupervisorFrame, debug, error, info, notice, warn};
 
 use crate::capabilities::lock::session::{Debt, LockPhase, RelockReason};
 use crate::capabilities::lock::{self, LockController};
@@ -192,43 +192,46 @@ impl Supervisor {
         }
     }
 
-    /// Routes one `secure_submit` by capability and action. Every arm that does not hand `secret`
-    /// on drops it, which scrubs it; arms are ordered, the last is the catch-all.
+    /// Routes one `secure_submit` by target. Every arm that does not hand `secret` on drops it,
+    /// which scrubs it.
     pub(crate) async fn route_secure_submit(&mut self, mut submit: shared::SecureSubmit) {
         // `mem::take` moves the plaintext out of the `ZeroizeOnDrop` frame into a scrubbing owner.
         let secret = shared::Zeroizing::new(std::mem::take(&mut submit.secret));
         let generation_id = submit.generation_id;
-        match (submit.capability, submit.action.as_str(), submit.name.take()) {
+        let target = submit.target;
+        // The Renderer refuses a named target without a valid name (`renderer/src/layout/node/spec.rs`),
+        // so `None` here is a Renderer bug. The name and the secret's length stay out of the log.
+        let named = |name: Option<String>| {
+            let name = name.filter(|name| shared::valid_secret_name(name));
+            if name.is_none() {
+                warn!("generation {generation_id}'s secure_submit to {target} carried no valid name; dropping");
+            }
+            name
+        };
+        // No catch-all: a new `SecureAction` fails to compile here until it is routed.
+        match target {
             // ADR-0028, ADR-0114.
-            (Capability::Polkit, "authenticate", name) => {
-                self.begin_polkit_authentication(name.as_deref(), secret, generation_id);
+            SecureAction::PolkitAuthenticate => {
+                self.begin_polkit_authentication(submit.name.as_deref(), secret, generation_id);
             }
             // ADR-0029: empty secret means open network; non-empty is the WPA-PSK password.
-            (Capability::Network, "connect", None) => self.capabilities.connect_prompted(generation_id, secret),
-            (Capability::Network, "vpn_secret", name) => {
-                if let Some(target) = name {
+            SecureAction::NetworkConnect => self.capabilities.connect_prompted(generation_id, secret),
+            SecureAction::NetworkVpnSecret => {
+                if let Some(target) = named(submit.name.take()) {
                     self.capabilities.submit_vpn_secret(target, secret);
                 }
             }
-            (Capability::Bluetooth, "pair", name) => {
-                if let Some(target) = name {
+            SecureAction::BluetoothPair => {
+                if let Some(target) = named(submit.name.take()) {
                     self.capabilities.submit_pairing(target, secret);
                 }
             }
-            (Capability::Lock, "authenticate", None) => self.begin_lock_authentication(secret, generation_id),
-            (Capability::Secrets, "store", name) => {
-                if let Some(name) = name.filter(|name| shared::valid_secret_name(name)) {
+            SecureAction::LockAuthenticate => self.begin_lock_authentication(secret, generation_id),
+            SecureAction::SecretsStore => {
+                if let Some(name) = named(submit.name.take()) {
                     self.capabilities.start(Capability::Secrets).await;
                     self.capabilities.store_secret(name, secret);
                 }
-            }
-            // Other capability/actions (ADR-0015's textfield/IPC half) are not implemented. The
-            // length stays out of the log: it is the one thing about a misaddressed password worth
-            // an attacker's time.
-            (capability, action, _) => {
-                debug!(
-                    "generation {generation_id}'s secure_submit received: capability={capability:?} action={action:?}"
-                );
             }
         }
     }
@@ -823,20 +826,12 @@ pub(crate) mod tests {
         let (mut supervisor, _started, _open) = booted(&bus, dir.path()).await;
         let mut frames = up(&mut supervisor);
         held(&mut supervisor, &mut frames);
-        let submit = |capability, action: &str| shared::SecureSubmit {
-            generation_id: 0,
-            capability,
-            action: action.to_string(),
-            name: None,
-            secret: b"pw".to_vec(),
-        };
-        for (capability, action) in
-            [(Capability::Polkit, "authenticate"), (Capability::Network, "connect"), (Capability::Lock, "cancel")]
-        {
-            supervisor.route_secure_submit(submit(capability, action)).await;
-            assert!(!supervisor.lock.snapshot().authenticating, "{capability}/{action} reached the lock");
+        let submit = |target| shared::SecureSubmit { generation_id: 0, target, name: None, secret: b"pw".to_vec() };
+        for target in [SecureAction::PolkitAuthenticate, SecureAction::NetworkConnect] {
+            supervisor.route_secure_submit(submit(target)).await;
+            assert!(!supervisor.lock.snapshot().authenticating, "{target} reached the lock");
         }
-        supervisor.route_secure_submit(submit(Capability::Lock, "authenticate")).await;
+        supervisor.route_secure_submit(submit(SecureAction::LockAuthenticate)).await;
         assert!(supervisor.lock.snapshot().authenticating);
         supervisor.reap().await;
     }

@@ -591,8 +591,7 @@ pub(crate) mod tests {
         // A masked field never answers: its caret would say where the secret is (ADR-0064).
         let Some(PaintStyle::TextField { target, .. }) = field.paint.as_mut() else { unreachable!() };
         *target = Some(crate::layout::node::SecureSubmitTarget {
-            capability: "session_lock".to_string(),
-            action: "authenticate".to_string(),
+            action: shared::SecureAction::LockAuthenticate,
             name: None,
         });
         assert_eq!(caret_at(&[&field], LogicalPoint { x: 12.0, y: 5.0 }, text, 0, &shaping), None);

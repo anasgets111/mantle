@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::capability::Capability;
+use crate::secure_action::SecureAction;
 use crate::secure_buffer;
 
 /// Guarded envelope for a Lua write action.
@@ -68,7 +69,7 @@ impl ConnectionHandshake {
 /// fails until the bump is made and its recorded shape updated with it.
 /// `ConnectionHandshake`'s `generation_id` and `protocol` never change shape: they are how a
 /// mismatch is read at all.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 /// Control clients (`mantle set`, `mantle toggle`) use this `generation_id` in
 /// [`ConnectionHandshake`] (ADR-0112). It is not a generation: the Supervisor registers no
@@ -280,8 +281,7 @@ pub struct ProcessExited {
 pub struct SecureSubmit {
     pub generation_id: u32,
     #[zeroize(skip)]
-    pub capability: Capability,
-    pub action: String,
+    pub target: SecureAction,
     /// Public lookup key or request ID. Secret Service attributes are not encrypted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -301,8 +301,7 @@ impl std::fmt::Debug for SecureSubmit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SecureSubmit")
             .field("generation_id", &self.generation_id)
-            .field("capability", &self.capability)
-            .field("action", &self.action)
+            .field("target", &self.target)
             .field("name", &self.name.as_ref().map(|_| "<redacted>"))
             .field("secret", &format_args!("<{} bytes redacted>", self.secret.len()))
             .finish()
@@ -527,7 +526,7 @@ mod tests {
     /// when the frame types' diff shows no wire change; a needless bump makes a running `mantle`
     /// exit 76 on upgrade. Upgrade path for the schemars case: pin it to an exact version.
     #[cfg(feature = "schema")]
-    const WIRE_SHAPE: (u32, u64) = (3, 0xc14b_717c_c8cf_2e1e);
+    const WIRE_SHAPE: (u32, u64) = (4, 0x7bb5_d652_d51a_61d6);
 
     /// `value` as JSON with sorted keys and no doc-comment descriptions, so a reworded comment, or
     /// a `serde_json` that keeps insertion order, leaves the shape alone.
@@ -600,8 +599,7 @@ mod tests {
     fn submit() -> SecureSubmit {
         SecureSubmit {
             generation_id: 4,
-            capability: Capability::Polkit,
-            action: "authenticate".to_string(),
+            target: SecureAction::PolkitAuthenticate,
             name: None,
             secret: b"hunter2".to_vec(),
         }
@@ -623,7 +621,7 @@ mod tests {
 
         assert!(rendered.contains("<7 bytes redacted>"), "the length is the only thing worth logging: {rendered}");
         assert!(!rendered.contains("104"), "a byte of the plaintext reached the formatter: {rendered}");
-        assert!(rendered.contains("Polkit"), "everything that is not the secret still prints: {rendered}");
+        assert!(rendered.contains("PolkitAuthenticate"), "everything that is not the secret still prints: {rendered}");
     }
 
     #[test]
@@ -645,7 +643,7 @@ mod tests {
             RendererFrame::SecureSubmit(submit()),
             serde_json::json!({
                 "kind": "SecureSubmit",
-                "data": { "generation_id": 4, "capability": "polkit", "action": "authenticate", "secret": [104, 117, 110, 116, 101, 114, 50] }
+                "data": { "generation_id": 4, "target": "polkit_authenticate", "secret": [104, 117, 110, 116, 101, 114, 50] }
             }),
         );
     }

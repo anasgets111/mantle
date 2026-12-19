@@ -6,14 +6,11 @@ use crate::layout::instance::SurfaceInstance;
 use crate::layout::node::{self, SecureSubmitTarget};
 use crate::layout::{ResolvedNode, Scene};
 
-/// The only pair reaching PAM and ending a session lock. `supervisor/src/main.rs` routes
-/// `("lock", "authenticate")` to PAM and only its success emits `SetSessionLock { locked: false }`.
-const UNLOCK_TARGET: (&str, &str) = ("lock", "authenticate");
-
-/// Whether this destination ends a session lock. `wayland::lock::lock_command` uses the same
-/// predicate when admitting a lock screen.
+/// Whether this destination ends a session lock: `supervisor/src/supervisor.rs` routes
+/// `LockAuthenticate` to PAM, and only its success emits `SetSessionLock { locked: false }`.
+/// `wayland::lock::lock_command` uses the same predicate when admitting a lock screen.
 fn unlocks_the_session(target: &SecureSubmitTarget) -> bool {
-    (target.capability.as_str(), target.action.as_str()) == UNLOCK_TARGET
+    target.action == shared::SecureAction::LockAuthenticate
 }
 
 /// Every declared destination in document order, whether or not a key could reach it. It walks the
@@ -138,16 +135,13 @@ pub(crate) fn lock_stays_authenticatable(
 mod tests {
     use super::*;
 
-    fn target(capability: &str, action: &str) -> SecureSubmitTarget {
-        SecureSubmitTarget { capability: capability.to_string(), action: action.to_string(), name: None }
-    }
-
     #[test]
     fn only_the_lock_authenticate_pair_can_unlock_the_session() {
-        // supervisor/src/main.rs routes `("lock", "authenticate")` to the PAM worker and nothing
+        // supervisor/src/supervisor.rs routes `LockAuthenticate` to the PAM worker and nothing
         // else to it, so a lock screen whose field submits anywhere else can never unlock.
-        assert!(unlocks_the_session(&target("lock", "authenticate")));
-        assert!(!unlocks_the_session(&target("polkit", "authenticate")));
-        assert!(!unlocks_the_session(&target("lock", "cancel")));
+        for action in shared::SecureAction::ALL {
+            let unlocks = unlocks_the_session(&SecureSubmitTarget { action, name: None });
+            assert_eq!(unlocks, action == shared::SecureAction::LockAuthenticate, "{action}");
+        }
     }
 }

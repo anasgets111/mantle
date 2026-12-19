@@ -197,8 +197,7 @@ impl Prop for Children {
 /// `secure_key_action` for why a password must bypass the input-method bridge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecureSubmitTarget {
-    pub capability: String,
-    pub action: String,
+    pub action: shared::SecureAction,
     pub name: Option<String>,
 }
 
@@ -206,9 +205,8 @@ impl SecureSubmitTarget {
     /// Whether a field focused for `self` is still the one `declared` in the scene. Focus stamps
     /// polkit's request id into `name` (`App::focus_secure_submit`); a polkit declaration has none.
     pub fn matches_declared(&self, declared: &Self) -> bool {
-        self.capability == declared.capability
-            && self.action == declared.action
-            && (declared.capability == "polkit" || self.name == declared.name)
+        self.action == declared.action
+            && (declared.action == shared::SecureAction::PolkitAuthenticate || self.name == declared.name)
     }
 }
 
@@ -249,8 +247,8 @@ impl Prop for SecureSubmitTarget {
             Ok(s)
         };
         let (capability, action) = (field("capability")?, field("action")?);
-        if !SECURE_SUBMIT_TARGETS.contains(&(capability.as_str(), action.as_str())) {
-            let known: Vec<String> = SECURE_SUBMIT_TARGETS.iter().map(|(c, a)| format!("{c}/{a}")).collect();
+        let Some(action) = shared::SecureAction::from_pair(&capability, &action) else {
+            let known: Vec<String> = shared::SecureAction::ALL.iter().map(ToString::to_string).collect();
             let hint = crate::lua::hint::hint(
                 &format!("{capability}/{action}"),
                 &known.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -259,20 +257,18 @@ impl Prop for SecureSubmitTarget {
                 "secure_submit",
                 format!("`capability`/`action` receives no password, got string \"{capability}/{action}\"; {hint}"),
             ));
-        }
+        };
         let name: Option<String> = table.get("name").map_err(|e| invalid("secure_submit", e.to_string()))?;
-        let needs_name = if capability == "secrets" {
-            Some("`secrets`/`store` needs a `name` without control characters, at most 128 bytes")
-        } else if capability == "bluetooth" {
-            Some(
+        use shared::SecureAction as A;
+        let needs_name = match action {
+            A::SecretsStore => Some("`secrets`/`store` needs a `name` without control characters, at most 128 bytes"),
+            A::BluetoothPair => Some(
                 "`bluetooth`/`pair` needs a request id and MAC in `name`, without control characters, at most 128 bytes",
-            )
-        } else if action == "vpn_secret" {
-            Some(
+            ),
+            A::NetworkVpnSecret => Some(
                 "`network`/`vpn_secret` needs a request id and key in `name`, without control characters, at most 128 bytes",
-            )
-        } else {
-            None
+            ),
+            A::LockAuthenticate | A::NetworkConnect | A::PolkitAuthenticate => None,
         };
         if let Some(message) = needs_name {
             if !name.as_deref().is_some_and(shared::valid_secret_name) {
@@ -284,20 +280,9 @@ impl Prop for SecureSubmitTarget {
                 "`name` is only valid for `secrets`/`store`, `bluetooth`/`pair` or `network`/`vpn_secret`",
             ));
         }
-        Ok(Some(SecureSubmitTarget { capability, action, name }))
+        Ok(Some(SecureSubmitTarget { action, name }))
     }
 }
-
-/// The pairs `supervisor/src/main.rs` routes a secret to; its fallback arm drops any other one, so
-/// a password typed into a field aimed elsewhere would vanish.
-const SECURE_SUBMIT_TARGETS: [(&str, &str); 6] = [
-    ("lock", "authenticate"),
-    ("network", "connect"),
-    ("network", "vpn_secret"),
-    ("polkit", "authenticate"),
-    ("secrets", "store"),
-    ("bluetooth", "pair"),
-];
 
 #[cfg(test)]
 mod tests {

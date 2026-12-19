@@ -18,7 +18,7 @@ const NO_LOCK_DECLARED: &str = "this config declares no `lock` surface, so locki
      in short of a VT switch; the lock was refused (ADR-0052 decision 3)";
 /// ADR-0052 decision 3's other refusal. `lock { id = "x" }` is legal because `child` is optional,
 /// so a tracked node can still resolve to a black screen. Check for exactly one
-/// `layout::secure_submit` `UNLOCK_TARGET`, the only source of an unlock `SecureSubmit`; distinct
+/// `SecureAction::LockAuthenticate`, the only source of an unlock `SecureSubmit`; distinct
 /// from [`NO_LOCK_DECLARED`], which means no `lock` node at all.
 const LOCK_CANNOT_AUTHENTICATE: &str = "this config's `lock` surface does not hold exactly one `textfield` with `secure_submit = { capability = \"lock\", action = \"authenticate\" }` \
      and nothing else, so the compositor handing it keyboard focus would arm no field, nothing on it could ever authenticate, and the only way back in \

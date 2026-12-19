@@ -278,8 +278,8 @@ impl KeyboardHandler for App {
         match (&self.keyboard_focus, &next) {
             (None, _) => debug!(2; "keyboard focus entered an untracked surface; not tracking it"),
             (Some(id), Some(field)) => debug!(
-                2; "keyboard focus entered {id} and takes {}'s `secure_submit` field ({}/{})",
-                field.surface_id, field.target.capability, field.target.action
+                2; "keyboard focus entered {id} and takes {}'s `secure_submit` field ({})",
+                field.surface_id, field.target.action
             ),
             // Report the searched popup scope so "no field" distinguishes out-of-reach from hidden.
             (Some(id), None) => debug!(
@@ -615,7 +615,8 @@ pub(in crate::wayland) mod tests {
 
     /// One `secure_submit` destination, as the parsers hand it back.
     pub(super) fn target(capability: &str, action: &str) -> node::SecureSubmitTarget {
-        node::SecureSubmitTarget { capability: capability.to_string(), action: action.to_string(), name: None }
+        let action = shared::SecureAction::from_pair(capability, action).expect("a routed test target");
+        node::SecureSubmitTarget { action, name: None }
     }
 
     /// A focused field as [`App::focus_secure_submit`] stores one: a destination *and* the instance

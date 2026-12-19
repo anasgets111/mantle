@@ -8,6 +8,7 @@ mod malloc;
 mod paths;
 #[cfg(feature = "schema")]
 pub mod schema;
+mod secure_action;
 mod secure_buffer;
 pub mod state;
 pub use atomic::write_atomic;
@@ -25,6 +26,7 @@ pub use paths::{
     expand_tilde, folder_key, instance_dir, profile_interval, runtime_root, session_locked_flag_path, shell_lua_path,
     xdg_data_dirs, xdg_dir,
 };
+pub use secure_action::SecureAction;
 pub use secure_buffer::SecureBuffer;
 pub use state::conversation::PamNoticeKind;
 pub use zeroize::{Zeroize, Zeroizing};

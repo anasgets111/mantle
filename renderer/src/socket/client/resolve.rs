@@ -391,7 +391,7 @@ fn start_secure_submit_capabilities(scene: &Scene, instances: &[SurfaceInstance]
     for instance in instances {
         let Some(tree) = scene.surface(&instance.instance_id) else { continue };
         for target in crate::layout::secure_submit::secure_submit_targets(tree) {
-            commands.start_capability(&target.capability);
+            commands.start_capability(target.action.capability().as_str());
         }
         can_lock |= tree.kind == "lock" && crate::layout::secure_submit::tree_can_authenticate(tree);
     }
