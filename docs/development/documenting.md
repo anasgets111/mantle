@@ -92,9 +92,9 @@ and note it in `fixtures/shots/NOTICE`.
 | `<name>.png differs by up to N per channel` | The render moved. Compare `<name>.new.png` beside it. Intended: `just shots`. Not: fix the regression |
 | `is missing or a different size` | A new shot, or its size changed: `just shots`, then look at the image |
 | `no lua,shot block draws this image` | A shot was removed or renumbered: `just shots` deletes it |
-| An APNG passes on one GPU and differs by 100+ on another | A moving edge lands on exactly half a pixel in some frame, and drivers round that differently. Pick frame times that miss it, such as `0..210/30` over `0..200/20` |
+| An APNG passes on one GPU and differs by 100+ on another, or only on the second, llvmpipe pass of `just test` | A moving edge lands on exactly half a pixel in some frame, and drivers round that differently. Pick frame times that miss it, such as `0..210/30` over `0..200/20`, and check them with `just test` |
 
-A render within 2 per channel of the committed image passes and is not rewritten, so another GPU
+A render within 3 per channel of the committed image passes and is not rewritten, so another GPU
 driver never shows up in git. EGL is required: without it the test fails.
 
 ## Capability pages

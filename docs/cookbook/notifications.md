@@ -5,7 +5,7 @@ summary, the formatted body and the sender's action buttons; clicking it runs th
 the × dismisses it, and hovering the stack pauses every countdown.
 
 <!-- shot-alt: A new Download finished card with two action buttons fades in at the top of the corner stack while the older Wallpaper saved card slides down below it. -->
-<!-- shot: frames=0@800,30,60,90,120,150,180,210@1500 -->
+<!-- shot: frames=0@800,33,63,93,123,153,183,213@1500 -->
 ```lua,shot
 local MAX_CARDS = 4
 local stack_hover = hover("notification_stack")

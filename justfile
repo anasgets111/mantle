@@ -101,13 +101,12 @@ hooks:
     git config core.hooksPath .githooks
     @echo "core.hooksPath -> .githooks"
 
-# The renderer's tests run again on Mesa's software renderer, so the NVIDIA machine tries Mesa's
-# rounding too: a pixel bound measured on one driver has failed on the other. Docs shots are left
-# out; each machine's hook already compares them with the committed images.
+# The renderer's tests and docs shots run again on Mesa's software renderer, so the NVIDIA machine
+# tries Mesa's rounding too: a pixel bound measured on one driver has failed on the other.
 test:
     {{locked}} cargo test --workspace
     __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json LIBGL_ALWAYS_SOFTWARE=1 MANTLE_REQUIRE_GL=1 \
-        {{locked}} cargo test --workspace --quiet --bin mantle-renderer -- --skip every_lua_block_in_the_docs
+        {{locked}} cargo test --workspace --quiet --bin mantle-renderer
 
 lint:
     {{locked}} cargo clippy --workspace --all-targets -- -D warnings
