@@ -140,25 +140,11 @@ impl RendererClient {
             Loader::new(dirty.clone(), &config_dir).map_err(|err| format!("failed to start the Lua loader: {err}"))?;
         // Capability commands and `process` all use this write path.
         let commands = CommandSender::new(generation_id, outbound_tx);
-        let process_registry = ProcessRegistry::new(commands.clone());
-        lua::process::register(loader.lua(), process_registry.clone())
-            .map_err(|err| format!("failed to register the process global: {err}"))?;
-        let palette_registry = PaletteRegistry::new(Some(waker.clone()));
-        lua::palette::register(loader.lua(), palette_registry.clone())
-            .map_err(|err| format!("failed to register the palette global: {err}"))?;
-        let file_registry = FileRegistry::new(Some(waker));
-        lua::file::register(loader.lua(), file_registry.clone())
-            .map_err(|err| format!("failed to register the file global: {err}"))?;
-        let client = Self::new(
-            loader,
-            shell_lua_path,
-            shaping,
-            commands,
-            process_registry,
-            OffThread { palette: palette_registry, file: file_registry },
-            dirty,
-        )
-        .map_err(|err| format!("failed to build the `mantle` namespace: {err}"))?;
+        let registries = loader
+            .register_registries(&commands, lua::RegistryMode::Live(waker))
+            .map_err(|err| format!("failed to register the process, palette and file globals: {err}"))?;
+        let client = Self::new(loader, shell_lua_path, shaping, commands, registries, dirty)
+            .map_err(|err| format!("failed to build the `mantle` namespace: {err}"))?;
         Ok(client)
     }
 
@@ -169,10 +155,11 @@ impl RendererClient {
         shell_lua_path: PathBuf,
         shaping: ShapingHandle,
         commands: CommandSender,
-        process_registry: ProcessRegistry,
-        off_thread: OffThread,
+        registries: lua::Registries,
         dirty: DirtyFlag,
     ) -> mlua::Result<Self> {
+        let lua::Registries { process: process_registry, palette, file } = registries;
+        let off_thread = OffThread { palette, file };
         // Take it from `commands`, avoiding a drifting clone.
         let namespace = lua::namespace::build(&loader, &dirty, &commands, &shell_lua_path)?;
         Ok(Self {
@@ -594,19 +581,13 @@ pub(crate) mod tests {
         let dirty = DirtyFlag::new();
         let loader = Loader::new(dirty.clone(), shell_lua_path.parent().unwrap()).unwrap();
         let commands = CommandSender::new(0, outbound_tx);
-        let process_registry = ProcessRegistry::new(commands.clone());
-        lua::process::register(loader.lua(), process_registry.clone()).unwrap();
-        let palette_registry = PaletteRegistry::new(None);
-        lua::palette::register(loader.lua(), palette_registry.clone()).unwrap();
-        let file_registry = FileRegistry::checking();
-        lua::file::register(loader.lua(), file_registry.clone()).unwrap();
+        let registries = loader.register_registries(&commands, lua::RegistryMode::Check).unwrap();
         let client = RendererClient::new(
             loader,
             shell_lua_path.to_path_buf(),
             ShapingHandle::spawn(),
             commands,
-            process_registry,
-            OffThread { palette: palette_registry, file: file_registry },
+            registries,
             dirty,
         )
         .unwrap();

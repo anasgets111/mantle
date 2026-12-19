@@ -190,6 +190,21 @@ pub struct LoadOutput {
     pub surfaces: Vec<VirtualNode>,
 }
 
+/// How [`Loader::register_registries`] finishes off-thread calls.
+pub enum RegistryMode {
+    /// A running generation: finished calls wake the Wayland loop.
+    Live(crate::wake::Waker),
+    /// `mantle check`: nothing polls, and `file` never writes the user's files.
+    Check,
+}
+
+/// The registries behind `process`, `palette` and `file`, for the client to poll and cancel.
+pub struct Registries {
+    pub process: process::ProcessRegistry,
+    pub palette: palette::PaletteRegistry,
+    pub file: file::FileRegistry,
+}
+
 impl Loader {
     /// Threads the generation's one scene-dirty flag (ADR-0044 decision 2) into `state(name,
     /// initial)`, so `:set()` and capability pushes dirty the same scene. `require` searches only
@@ -252,6 +267,28 @@ impl Loader {
     /// `signal::Signal::get_value`.
     pub fn lua(&self) -> &Lua {
         &self.lua
+    }
+
+    /// Registers the globals whose calls post to a per-generation registry: `process`, `palette`
+    /// and `file`. A start and `mantle check` both call this, so a global added here exists in both.
+    pub fn register_registries(
+        &self,
+        commands: &capability::CommandSender,
+        mode: RegistryMode,
+    ) -> mlua::Result<Registries> {
+        let (waker, file) = match mode {
+            RegistryMode::Live(waker) => (Some(waker.clone()), file::FileRegistry::new(Some(waker))),
+            RegistryMode::Check => (None, file::FileRegistry::checking()),
+        };
+        let registries = Registries {
+            process: process::ProcessRegistry::new(commands.clone()),
+            palette: palette::PaletteRegistry::new(waker),
+            file,
+        };
+        process::register(&self.lua, registries.process.clone())?;
+        palette::register(&self.lua, registries.palette.clone())?;
+        file::register(&self.lua, registries.file.clone())?;
+        Ok(registries)
     }
 
     /// Gives the loader the `mantle.idle` registry from `lua::namespace::build`, so
@@ -719,9 +756,7 @@ return { panel { id = "a", layer = "top" }, missing, panel { id = "c", layer = "
         let loader = Loader::new(dirty.clone(), dir.path()).unwrap();
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let commands = capability::CommandSender::new(0, tx);
-        process::register(loader.lua(), process::ProcessRegistry::new(commands.clone())).unwrap();
-        palette::register(loader.lua(), palette::PaletteRegistry::new(None)).unwrap();
-        file::register(loader.lua(), file::FileRegistry::checking()).unwrap();
+        loader.register_registries(&commands, RegistryMode::Check).unwrap();
         namespace::build(&loader, &dirty, &commands, &dir.path().join("shell.lua")).unwrap();
         (dir, loader)
     }

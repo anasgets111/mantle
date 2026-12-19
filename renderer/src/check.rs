@@ -15,10 +15,7 @@ use crate::layout::paint::shadow_reach;
 use crate::layout::scene::{LogicalSize, Scene};
 use crate::lua::LoadOutput;
 use crate::lua::capability::CommandSender;
-use crate::lua::file::FileRegistry;
 use crate::lua::namespace::{self, Namespace};
-use crate::lua::palette::PaletteRegistry;
-use crate::lua::process::ProcessRegistry;
 use crate::lua::signal::DirtyFlag;
 use crate::lua::{Loader, surfaces::evaluate_and_specs};
 use crate::text::shaping::ShapingHandle;
@@ -456,10 +453,7 @@ fn evaluate(config_dir: &Path) -> Result<(LoadOutput, Vec<SurfaceSpec>, Namespac
     let (outbound_tx, outbound_rx) = tokio::sync::mpsc::unbounded_channel::<shared::RendererFrame>();
     loader.lua().set_app_data(outbound_rx);
     let commands = CommandSender::new(0, outbound_tx);
-    crate::lua::process::register(loader.lua(), ProcessRegistry::new(commands.clone()))
-        .map_err(|err| err.to_string())?;
-    crate::lua::palette::register(loader.lua(), PaletteRegistry::new(None)).map_err(|err| err.to_string())?;
-    crate::lua::file::register(loader.lua(), FileRegistry::checking()).map_err(|err| err.to_string())?;
+    loader.register_registries(&commands, crate::lua::RegistryMode::Check).map_err(|err| err.to_string())?;
     let namespace = namespace::build(&loader, &dirty, &commands, &shell_lua).map_err(|err| err.to_string())?;
 
     let (output, specs) =
