@@ -7,10 +7,14 @@ Any agent may coordinate others. The coordinator owns the result: it reviews, la
 
 - **Brief.** A delegate starts cold and cannot ask. Give it the files, the decisions already made,
   what must not change, the exact checks, an insertion ceiling, and permission to push back with
-  evidence.
-- **Isolation.** One task per git worktree, on its own branch `wt/<name>` cut from `main`.
-  A delegate commits only there, one commit per change (`--amend` for follow-ups), and never
-  stashes: the stash is shared across worktrees. Research runs read-only.
+  evidence. Scope is the whole issue: the brief has a line `Cuts: none`, or quotes the user
+  approving each part left out. A research delegate's "defer this" is a question for the user, not
+  a cut.
+- **Isolation.** Each parallel delegate gets its own git worktree on a branch `wt/<name>` cut from
+  `main`; serial work stays in the main checkout. Claude Code's worktree hook names the branch;
+  rename any other (`git branch -m wt/<name>`) first. A delegate commits only there, one commit
+  per change (`--amend` for follow-ups), and never stashes: the stash is shared across worktrees.
+  Research runs read-only, with no worktree.
 - **Shared outputs.** Delegates run `just stubs` and commit the regenerated files with their change.
   On a rebase conflict in a generated file, take either side, then `just stubs`; resolve
   changelog conflicts by hand.
@@ -23,8 +27,8 @@ Any agent may coordinate others. The coordinator owns the result: it reviews, la
 - **Lock.** A commit is a full build: commits and builds take one machine-wide lock, so only one
   runs at a time. The hook and the justfile's build recipes take it when
   `git config mantle.buildWrapper` names the lock command (shared by every worktree). Run bare
-  cargo commands through it too (`TIMEOUT=1800 "$(git config mantle.buildWrapper)" cargo …`), with
-  `CARGO_BUILD_JOBS=8`: full-core builds have frozen the machine.
+  cargo commands through it too (`TIMEOUT=1800 "$(git config mantle.buildWrapper)" cargo …`).
+  `.cargo/config.toml` caps builds at 8 jobs: full-core builds have frozen the machine.
 - **Wait.** Record each delegate's process id and arm a notification that fires on exit, so nothing
   finished sits unread. Every blocking command carries a `timeout`, and tests run in the
   foreground. No `pgrep -f`, `pkill -f` or output-marker wait loops: they match their own command
@@ -34,19 +38,21 @@ Any agent may coordinate others. The coordinator owns the result: it reviews, la
 
 ## Delegate checks
 
-A delegate iterates on the tests it touched (`cargo test -p <crate> <filter>`), runs the rows the
-hook skips ([Checks](checks.md)), `just fmt`, `cargo clippy -p <crate> --all-targets` and
-`just stubs` when a generated file's source changed, then commits with `--no-verify`: the hook's
-full suite runs once per landing instead of on every amend. Never the full `just check`.
+A delegate iterates on the tests it touched (`cargo test -p <crate> <filter>`; `renderer` and
+`supervisor` are bin-only, so no `--lib`), runs the rows the hook skips ([Checks](checks.md)),
+`just fmt`, `cargo clippy -p <crate> --all-targets` and `just stubs` when a generated file's
+source changed, then commits with `--no-verify`: the hook's full suite runs once per landing
+instead of on every amend. Never the full `just check`. The commit message ends `Fixes #N`, or
+`Refs #N` when the issue stays open.
 
-After committing, it runs `cargo mutants --in-place --in-diff <(git diff main...) -p <crate>`
-under the lock, and kills each missed mutant with a test or names why it can't.
+After committing, it runs `just mutants <crate>` and kills each missed mutant with a test or names
+why it can't. Its report pastes each new test's failure on `main`: a test with no red run is a
+claim.
 
 ## Accepting
 
 - **Distrust.** A delegate's report is a claim. Check its decisions item by item against the diff,
-  then have three fresh read-only agents with no stake audit it, one lens each: decisions and
-  bugs; size and duplication; tests, lifecycle, security and docs. Slop shows as a diff over its
+  then review `wt/<name>` with the `mantle-review` skill. Slop shows as a diff over its
   ceiling, helpers that duplicate existing code, a feature quietly narrowed, or tests that assert
   nothing new. Grep for an existing equivalent of every new function, type and fixture. Audit the
   commit (`git show wt/<name>`), so new files are included.

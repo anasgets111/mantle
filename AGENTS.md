@@ -43,7 +43,6 @@ cited only as the why behind behavior the code confirms.
 ## Checks
 
 - Before checking or committing a change, read `docs/development/checks.md` and run every row that matches.
-- Delegate branches commit without the hook; they follow `docs/development/delegating.md`.
 
 ## Ponytail mode
 
@@ -102,15 +101,12 @@ Never hand-edit generated output (`lua-meta/`, `docs/capabilities/`, property ta
 
 Before assigning, accepting or landing delegated work, read `docs/development/delegating.md`.
 
-- One task per git worktree on its own `wt/<name>` branch. Delegates never stash: the stash is
-  shared across worktrees. Research runs read-only.
-- Each worktree gets its own Cargo target dir on real disk. Never delete `target/debug` while
-  something builds in it.
-- Run every commit and build, bare cargo included, through `git config mantle.buildWrapper` (one
-  machine-wide lock) with `CARGO_BUILD_JOBS=8`: full-core builds have frozen the machine.
+- Run every commit and build, bare cargo included, through `git config mantle.buildWrapper`, one
+  machine-wide lock. `.cargo/config.toml` caps builds at 8 jobs.
 - Wait on a pid with a `timeout`, never a `pgrep -f`, `pkill -f` or output-marker loop.
-- Delegate commits skip the hook, so even a single branch lands only after `just check` passes on
-  the landing tip.
+- For Claude Code, `tools/agent-hooks.sh` (wired in `.claude/settings.json`) refuses bare cargo,
+  `pgrep -f`, `git stash` and in-place mutants, and blocks ending a turn while a build it started
+  runs; other agents follow these by hand.
 
 ## Live desktop
 
@@ -118,10 +114,8 @@ The running shell is the user's desktop, and the user is often using it.
 
 - Ask the user before forcing anything on the live session: a swap, a restart, input, a recording,
   test windows. Before any of them, read `docs/development/live.md`.
-- Never start or restart the shell straight from an agent shell; it dies with the agent's scope.
-- Test windows never take focus.
-- Take an unlock password through the host's secret prompt, never chat; type harmless text first to confirm focus; relock and turn the display
-  off when done. Never test suspend remotely.
+- Never restart the agent app or start the shell straight from an agent shell: each has killed the
+  agent itself.
 
 ## Skills
 

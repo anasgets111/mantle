@@ -6,7 +6,7 @@
 ## Feedback loops, cheapest first
 1. A failing `cargo test -p <crate> <filter>` at the seam.
 2. `mantle check -c <dir>`: evaluates a config with no display.
-3. The live session: `just swap` (or `just profile=release swap` for full LTO), then `mantle log -f`. Ask the user before any live swap.
+3. The live session: `just swap` (or `just profile=release swap` for full LTO), then `mantle log -f`. Ask the user before any live swap, and restart per [Live desktop](live.md#restart).
 4. Probes: `MANTLE_DUMP_LAYOUT=<surface@output>` for geometry, `WAYLAND_DEBUG=1` for protocol traffic, `busctl`/`dbus-monitor` for backends, `mantle call <action>` for Lua state.
 
 ## Probes and fixes

@@ -10,6 +10,6 @@ Build the slice against the user docs in `docs/` (start at `docs/introduction.md
 - Framework first. Platform connections, validation, secrets, lifetimes, input and rendering stay in Rust; composition, appearance and policy stay in Lua. No Rust code depends on a particular config.
 - Smallest diff. Delete what the change makes redundant.
 - Test at agreed seams: read [../tdd/SKILL.md](../tdd/SKILL.md).
-- `cargo check` while working, focused `cargo test`, then the checks in `docs/development/checks.md` for the changed paths. As a delegate, run only the rows the commit hook skips; never `just check`.
+- `cargo check` while working, focused `cargo test`, then the checks in `docs/development/checks.md` for the changed paths. As a delegate, follow `docs/development/delegating.md` (Delegate checks).
 - Crossing a Wayland or capability seam: verify on the live session (feedback loop 3 in `docs/development/diagnosing.md`).
 - Review with [../mantle-review/SKILL.md](../mantle-review/SKILL.md). Commit only when asked.

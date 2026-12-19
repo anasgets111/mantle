@@ -11,7 +11,7 @@ Run the rows that match the change; combine rows across categories. Always run `
 | Book prose, links, navigation, theme | `just book` |
 | Lua examples, screenshot fixtures, images in `docs/` | `just book` and `cargo test -p renderer every_lua_block_in_the_docs` |
 | `demo/director` edits | `just lua demo-check` |
-| Lua configs | `just lua types` (needs `lua-language-server`). Types covers only the starter, `demo/director` and stubs; check other runnable configs with `mantle -c DIR check` |
+| Lua configs | `just lua types` (needs `lua-language-server`). Types covers only the starter, `demo/director` and stubs; check other runnable configs with `mantle check -c DIR` |
 | Rust, Cargo files, compiled fixtures, embedded files | The commit hook; `just check` only when not committing |
 | Generated files or their sources | `just stubs`, then the checks for the changed sources and outputs |
 | Build tools, hooks, packaging, CI | Validate the changed script, recipe or workflow; run the affected checks |
@@ -35,7 +35,7 @@ The commit is the gate: the hook (`just hooks`) runs, on the staged tree, the st
 fmt-check, test, lint and rustdoc for Rust paths, the docs-example test for docs, and `lua types`
 for Lua. Don't run those before committing; on failure, fix and recommit.
 
-The hook skips `just book`, `demo-check` and `mantle -c DIR check`: run those by hand. Report
+The hook skips `just book`, `demo-check` and `mantle check -c DIR`: run those by hand. Report
 failed or unavailable checks.
 
 Delegate checks follow [Delegating](delegating.md).
