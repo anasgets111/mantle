@@ -8,6 +8,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 ## Unreleased
 
 - Fixed: a `list` whose `key` returns a duplicate or a non-string no longer stops every node on its surface from updating. At startup or in a live update, that list drops `key`, so its items match by position, and sets `mantle.rescue` until the key is fixed. `mantle check` and reloads still refuse it.
+- Fixed: an `images` entry of a `shader`, `effect.shader` or `transition.shader` decodes on a worker instead of in the frame that first draws it, so switching to a large file no longer freezes every surface (an 8K JPEG stalled the shell for 250 to 300 ms). Until it lands the sampler keeps its previous file, or reads transparent black with `name_size` of `vec2(1.0)` when it has none.
 
 ## 0.17.1 - 2026-12-17
 

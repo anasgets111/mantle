@@ -236,7 +236,7 @@ pub fn run(
         // Not folded into `re_resolved`: only a pass can change a tree, so only a pass rules out the
         // narrowed repaint and makes every surface's protocol state worth re-deriving.
         let (passed, targeted_instances) = resolve_turn(&mut app);
-        if passed && app.image_cache.has_node_clocks() {
+        if passed && (app.image_cache.has_node_clocks() || app.image_cache.holds_samplers()) {
             app.image_cache.forget_idle_node_clocks(app.client.scene());
         }
         phases.mark_resolve();
@@ -268,7 +268,7 @@ pub fn run(
             // The cue to repaint, and nothing more: what each node is now showing is settled by
             // the paint that follows, which is the only thing holding the exact cache keys
             // (ADR-0183).
-            app.mark_surfaces_stale_where(|list| list.draws_any_of(&landed));
+            app.mark_surfaces_landed(&landed);
         }
         // A capture frame lands from a `Dispatch` callback during `dispatch_pending` above, with
         // no GL context to upload it (ADR-0039); this is its repaint cue, the same role `landed`

@@ -637,15 +637,15 @@ fn raster(
     painter.canvas_mut().restore();
 }
 
-/// A shader's `images` entries and their textures, loaded inline like an icon: a sampler with no
-/// pixels is a frame of the wrong look.
+/// A shader's `images` entries and their textures, decoded on a worker: inline, an 8K file stalled
+/// every surface for 300 ms (#208). See [`ImageCache::sampler`] for one still decoding.
 fn sampler_images<'a>(
     canvas: &mut Canvas<OpenGl>,
     cache: &mut ImageCache,
     files: &'a [super::SamplerFile],
 ) -> Vec<(&'a str, Option<ImageId>)> {
-    let mut load = |path: &str| cache.image(canvas, &ImageRequest::sampler(std::path::Path::new(path)), Load::Inline);
-    files.iter().map(|(name, path, _)| (name.as_str(), load(path))).collect()
+    let mut load = |name, path: &str, owner| cache.sampler(canvas, owner, name, std::path::Path::new(path));
+    files.iter().map(|(name, path, _, owner)| (name.as_str(), load(name, path, *owner))).collect()
 }
 
 /// File-draw parameters shared by icon and image commands. The request's `tint` is `None` for an
@@ -1972,7 +1972,12 @@ pub(crate) mod tests {
         let wide = tests::png(dir.path(), "wide.png", (2060, 100), &vec![255; 2060 * 100 * 4]);
         let Some((_instance, mut painter)) = test_painter(16, 16) else { return };
         let mut cache = ImageCache::inline();
-        let files = [("tex".into(), wide.to_string_lossy().into_owned(), image::FileVersion::read(&wide))];
+        let files = [(
+            "tex".into(),
+            wide.to_string_lossy().into_owned(),
+            image::FileVersion::read(&wide),
+            (NodeId::test(1), crate::layout::paint::ShaderRole::Node),
+        )];
         let bound = sampler_images(painter.canvas_mut(), &mut cache, &files);
         let id = bound[0].1.expect("wide PNG uploads through sampler_images");
         assert_eq!(painter.canvas_mut().image_size(id).ok(), Some((2048, 99)));

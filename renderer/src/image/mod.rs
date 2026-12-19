@@ -9,8 +9,8 @@
 //! Failures are cached as `Failed`, unreadable files included; a *missing* file retries when its
 //! key changes on appearance.
 //!
-//! Workers decode `async` images, SVG images, and the rest of a GIF after its inline first frame
-//! (ADR-0122, ADR-0387, ADR-0422). [`ImageCache::poll`] finds pixels and
+//! Workers decode `async` images, SVG images, shader `images` entries, and the rest of a GIF after
+//! its inline first frame (ADR-0122, ADR-0387, ADR-0422, ADR-0430). [`ImageCache::poll`] finds pixels and
 //! [`ImageCache::upload_landed`] uploads them at the next paint's start (ADR-0039).
 //! Pool decodes use [`thumbnails`]: read a current thumbnail instead of the file, and leave one
 //! after a full decode for later opens and other cache users.
@@ -33,6 +33,7 @@ mod icon_cache;
 mod icon_index;
 pub mod icons;
 pub mod quantize;
+mod sampler;
 mod svg;
 mod texture;
 pub mod thumbnails;
@@ -104,7 +105,7 @@ const MAX_INFLIGHT_DECODES: usize = 64;
 /// width, which is past anything this shell has to show.
 const MAX_DECODE_EDGE: u32 = 8_192;
 
-/// 16 MiB a sampler image, 128 MiB for a node's eight: they are decoded inline and pinned past the texture budget.
+/// 16 MiB a sampler image, 128 MiB for a node's eight: they are pinned past the texture budget.
 /// [`ImageRequest::sampler`] fits a shader's `images` entry inside this on its longer edge, whole and uncropped.
 const MAX_SAMPLER_EDGE: u32 = 2_048;
 
@@ -242,7 +243,7 @@ impl From<CaptureFit> for Fit {
 }
 
 /// Whether a draw waits for pixels (ADR-0122). `Inline` is the default for icons, masks and raster
-/// `image`s, never an `image`'s SVG (ADR-0387): decode in the first frame so its presentation is complete (ADR-0003). `Background` queues the
+/// `image`s, never an `image`'s SVG (ADR-0387) or a shader's `images` entry (ADR-0430): decode in the first frame so its presentation is complete (ADR-0003). `Background` queues the
 /// decode and draws nothing until it lands, avoiding a second of frozen shell for forty tiles.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Load {
@@ -440,6 +441,13 @@ pub struct ImageCache {
     /// reached from the other side. `poll` already means "these files changed, invalidate the
     /// lists that draw them", which is exactly the cue a cancelled decode owes.
     cancelled: Vec<PathBuf>,
+    /// Draws answered while their slot's decode was still to land, over the cache's life. A layer
+    /// whose paint moved it holds pixels that change under its unchanged command, so it is not kept.
+    waits: u64,
+    /// Each shader sampler's last bound slot ([`ImageCache::sampler`]).
+    held: sampler::Holds,
+    /// See [`ImageCache::take_refused`].
+    refused: Vec<PathBuf>,
 }
 
 impl ImageCache {
@@ -483,6 +491,9 @@ impl ImageCache {
             replay_pixels: Vec::new(),
             deferred: None,
             cancelled: Vec::new(),
+            waits: 0,
+            held: Default::default(),
+            refused: Vec::new(),
             tick: 0,
             texture_budget: STARTING_TEXTURE_BUDGET,
             pool: Pool::spawn(waker, max_workers),
@@ -605,6 +616,12 @@ impl ImageCache {
         self.versions.fd()
     }
 
+    /// Draws answered while a decode was still to land, over the cache's life: compared before and
+    /// after a layer's paint to tell whether to keep it.
+    pub(crate) fn waits(&self) -> u64 {
+        self.waits
+    }
+
     /// When this paint owes another, clearing the field. The painting surface calls it straight
     /// after its own `execute` and carries the answer into its `stale`, which is what gets that
     /// surface painted again (ADR-0185, ADR-0233).
@@ -663,6 +680,9 @@ impl ImageCache {
         self.tick += 1;
         if let Some(cached) = self.entries.get_mut(&key) {
             cached.last_hit = self.tick;
+            if matches!(cached.slot, Slot::Pending) {
+                self.waits += 1;
+            }
             if cached.gif_completion == Some(GifCompletion::Deferred)
                 && self.queue_image(&key, request)
                 && let Some(entry) = self.entries.get_mut(&key)
@@ -686,6 +706,7 @@ impl ImageCache {
             }
         }
         if load == Load::Background {
+            self.waits += 1;
             if self.queue_image(&key, request) {
                 self.insert(key, Slot::Pending);
             }

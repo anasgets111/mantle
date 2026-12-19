@@ -215,6 +215,8 @@ pub(super) fn draw_layer(
         None => {
             let sharp = *blur < MIN_SIGMA && tone.is_identity();
             let cacheable = !any_draw_matches(commands, |draw| volatile(draw) || reads_under(draw));
+            // A sampler still decoding draws blank or its last file under an unchanged command (ADR-0430).
+            let waits = walk.images.waits();
             // Whole: the blur and the shadow read past the repaint's edge. Without a target the
             // subtree falls back into the parent, faded there (#117).
             // ponytail: GL-stage draws (a `shader` node, an image mid-cross, a backdrop shader) skip
@@ -317,7 +319,7 @@ pub(super) fn draw_layer(
                 Some(blurred) => {
                     // Only keep the source once the filter ran (and flushed `content` onto the GPU);
                     // otherwise return dead sources immediately unless a sharp shadow still reads it.
-                    if cache_this && filtered {
+                    if cache_this && filtered && walk.images.waits() == waits {
                         walk.scratch.retain(|(id, _)| *id != content);
                         if let Some(old) = painter.keep_source(walk.surface, source_clip, commands, content) {
                             walk.scratch.push(old);
@@ -339,7 +341,7 @@ pub(super) fn draw_layer(
                 }
             };
             // A glass reads what is under the layer's box, which this command does not name.
-            if filtered && cacheable {
+            if filtered && cacheable && walk.images.waits() == waits {
                 walk.scratch.retain(|(id, _)| !casts.contains(id) && *id != content);
                 let content_clamped = blurred.is_some() || painter.canvas_mut().image_size(content).ok() == Some(size);
                 let casts_clamped = shadows.iter().zip(&casts).all(|(shadow, &id)| {
@@ -1638,5 +1640,64 @@ mod tests {
         assert!(near(paint(&mut painter, &list(0)), (0, 0, 0)), "a new param repaints it");
         std::fs::write(&path, "uniform float k; void main() { fragColor = vec4(0.0, 0.0, 1.0 - k, 1.0); }").unwrap();
         assert!(near(paint(&mut painter, &list(0)), (0, 0, 255)), "so does a saved file");
+    }
+
+    /// ADR-0430. A layer whose shader samples a file still decoding draws it blank and is not
+    /// kept, so the repaint its landing owes shows the picture rather than the kept blank: an
+    /// `effect.shader`'s own sampler, a `shader` node under a gradient mask, and one under a blur,
+    /// whose unfiltered source is kept only for a tween with every sampler landed.
+    #[test]
+    fn a_layer_is_kept_only_once_its_samplers_have_landed() {
+        fn find(commands: &[DrawCmd], layer: bool) -> Option<&DrawCmd> {
+            commands.iter().find_map(|cmd| match (&cmd.draw, layer) {
+                (Draw::Layer { .. }, true) | (Draw::Clipped { .. }, false) => Some(cmd),
+                (draw, _) => draw.nested().and_then(|nested| find(nested, layer)),
+            })
+        }
+        let Some((instance, mut painter)) = test_painter(64, 96) else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let (frag, png) = (dir.path().join("effect.frag"), dir.path().join("blue.png"));
+        std::fs::write(&frag, "void main() { fragColor = vec4(texture(tex, v_uv).rgb, 1.0); }").unwrap();
+        ::image::RgbaImage::from_pixel(4, 4, ::image::Rgba([0, 0, 255, 255])).save(&png).unwrap();
+        let source = format!(r#"source = "{}", images = {{ tex = "{}" }}"#, frag.display(), png.display());
+        let list = |body: String| {
+            let src = format!(
+                r##"return panel {{ id = "bar", width = 64, height = 96, padding = 16,
+                    child = rect {{ width = 32, height = 32, {body} }} }}"##
+            );
+            build(&resolved_surface(&Lua::new(), &src, LogicalSize { width: 64.0, height: 96.0 }), 1.0, None)
+        };
+        let node = format!("children = {{ shader {{ width = 32, height = 32, {source} }} }}");
+        let blurred = |blur| list(format!("effect = {{ blur = {blur} }}, {node}"));
+        let (gl, mut stage) = (test_gl(&instance), image_shader::ShaderStage::default());
+        let captures = &mut CaptureCache::default();
+        let whole = PhysicalRect { x0: 0, y0: 0, x1: 64, y1: 96 };
+        let mut paint = |painter: &mut TextPainter, images: &mut ImageCache, list: &DisplayList| {
+            let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
+            let _ = execute("a", painter, images, captures, list, 1.0, (64.0, 96.0), &[whole], shaders);
+            pixel_at(painter.canvas_mut(), 32, 32)
+        };
+        let mask = r##"mask = { gradient = "linear", stops = { { 0, "#FFFFFFFF" }, { 1, "#FFFFFF80" } } }"##;
+        for (list, layer) in [
+            (list(format!("effect = {{ shader = {{ {source} }} }}")), true),
+            (list(format!("{mask}, {node}")), false),
+            (blurred(2), true),
+        ] {
+            let kept = find(&list.commands, layer).unwrap();
+            let images = &mut ImageCache::new();
+            assert!(near(paint(&mut painter, images, &list), (0, 0, 0)), "blank while it decodes: {kept:?}");
+            assert!(painter.layer("a", kept).is_none(), "and not kept: {kept:?}");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !list.draws_any_of(&images.poll()) {
+                assert!(std::time::Instant::now() < deadline, "the sampler never landed");
+                std::thread::yield_now();
+            }
+            assert!(paint(&mut painter, images, &list).2 > 100, "the landing's repaint shows it: {kept:?}");
+            assert!(painter.layer("a", kept).is_some(), "kept once landed: {kept:?}");
+        }
+        assert_eq!(painter.census().2, 1, "the blur's layer, and no source while nothing tweens");
+        // The blur tweens with its sampler decoding again: neither layer nor source is kept.
+        paint(&mut painter, &mut ImageCache::new(), &blurred(3));
+        assert_eq!(painter.census().2, 0);
     }
 }

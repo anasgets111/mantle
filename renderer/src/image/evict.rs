@@ -32,7 +32,8 @@ impl ImageCache {
     }
 
     /// Marks what is asked for from here as this paint's, which the capacity bound never evicts.
-    fn begin_paint(&mut self) {
+    /// A surface's teardown calls it too, so `trim` treats what that surface last asked for as unasked.
+    pub fn begin_paint(&mut self) {
         self.paint_start = self.tick;
     }
 
@@ -43,7 +44,8 @@ impl ImageCache {
     /// after paint. Compute it lazily because list walks matter only when evicting. Icons are not
     /// pinned: lists carry theme names, not paths; an icon costs a few KB and one inline reraster.
     /// Node textures no list draws are freed here too, whatever the budget. Pending decodes no
-    /// list names are cancelled the same way, whatever the budget.
+    /// list names are cancelled the same way, whatever the budget. What a shader sampler holds while
+    /// its new file decodes is pinned until that lands (ADR-0430).
     ///
     /// ponytail: so while any node texture exists, every paint walks every painted list. Upgrade:
     /// skip the walk when the lists and the node set are unchanged since the last one.
@@ -91,6 +93,7 @@ impl ImageCache {
             .map(|(key, _)| key.clone())
             .collect::<Vec<_>>();
         stale.iter().for_each(|key| self.evict(key));
+        let held = self.held_while_pending(&asked);
         self.release_undrawn_node_textures(&pinned);
         if self.replay_pixels.capacity() != 0
             && !pinned.iter().any(|(_, key)| {
@@ -102,7 +105,7 @@ impl ImageCache {
         if !over {
             return;
         }
-        let pinned = pinned.into_iter().map(|(_, key)| key).collect::<Vec<_>>();
+        let pinned = pinned.into_iter().map(|(_, key)| key).chain(held).collect::<Vec<_>>();
         let candidates = self.entries.iter().filter_map(|(key, entry)| match entry.slot {
             Slot::Ready { bytes, .. } => Some((key.clone(), bytes, entry.last_hit)),
             Slot::Pending | Slot::Failed => None,
@@ -156,11 +159,12 @@ impl ImageCache {
             //
             // Never one this paint asked for: with more images visible than the cap, evicting them
             // re-decodes every one on each repaint. The map exceeds the cap until they go unused;
-            // `trim` still bounds the bytes.
+            // `trim` still bounds the bytes. Nor one a shader sampler holds: its surface may not
+            // have painted for many inserts (ADR-0430).
             let Some(coldest) = self
                 .entries
                 .iter()
-                .filter(|(_, entry)| entry.last_hit <= self.paint_start)
+                .filter(|(key, entry)| entry.last_hit <= self.paint_start && !self.holds(key))
                 .min_by_key(|(_, entry)| entry.last_hit)
                 .map(|(key, _)| key.clone())
             else {
@@ -330,6 +334,118 @@ mod tests {
         let gone = ImageRequest { path: &missing, ..small };
         assert!(cache.image(painter.canvas_mut(), &gone, Load::Inline).is_none());
         assert_eq!(cache.loaded(&gone), Some(Loaded::Failed));
+    }
+
+    /// ADR-0430. A sampler decodes on a worker: the asking draw gets nothing, as does a draw of a
+    /// shader that never bound one under that name. A switch keeps binding what it showed, pinned
+    /// until the new file lands, then idle; a switch to a broken file samples blank. A node removed
+    /// mid-decode lets both go.
+    #[test]
+    fn a_switched_sampler_holds_its_last_texture_until_the_new_file_lands() {
+        use crate::layout::paint::{ShaderRole, init_headless_egl, text_painter};
+        use crate::layout::scene::NodeId;
+        use crate::text::shaping::ShapingHandle;
+
+        let Some(instance) = init_headless_egl(64, 64) else { return };
+        let shaping = ShapingHandle::spawn();
+        let Some(mut painter) = text_painter(&instance, &shaping, 64, 64) else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let [a, b, c, bad] = ["a.png", "b.png", "c.png", "bad.png"].map(|name| dir.path().join(name));
+        for (path, edge) in [(&a, 2), (&b, 3), (&c, 4)] {
+            ::image::RgbaImage::from_pixel(edge, edge, ::image::Rgba([0, 0, 255, 255])).save(path).unwrap();
+        }
+        std::fs::write(&bad, b"not a png").unwrap();
+        let mut cache = ImageCache::new();
+        if cache.pool.workers == 0 {
+            return;
+        }
+        cache.set_texture_budget(0);
+        let node = (NodeId::test(1), ShaderRole::Node);
+        let land = |cache: &mut ImageCache, canvas: &mut Canvas<OpenGl>, path: &Path| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !cache.poll().iter().any(|landed| landed == path) {
+                assert!(Instant::now() < deadline, "{path:?} never landed");
+                std::thread::yield_now();
+            }
+            cache.upload_landed(canvas);
+            cache.sampler(canvas, node, "tex", path)
+        };
+        assert!(cache.sampler(painter.canvas_mut(), node, "tex", &a).is_none(), "nothing to hold on first draw");
+        assert!(cache.sampler(painter.canvas_mut(), node, "tex", &a).is_none(), "nor on the next");
+        assert_eq!(cache.waits(), 2, "each draw met the pending decode");
+        let shown_a = land(&mut cache, painter.canvas_mut(), &a).expect("bound once landed");
+        assert_eq!(cache.waits(), 2, "a decoded file binds without waiting");
+        let [key_a, key_b, key_c] = [&a, &b, &c].map(|path| cache.key_for(&ImageRequest::sampler(path)));
+
+        // A full map of entries newer than a: b's pending slot evicts the coldest one not asked
+        // this paint, which must not be the a the switch is about to hold.
+        for n in 0.. {
+            if cache.entries.len() >= CACHE_CAPACITY {
+                break;
+            }
+            cache.insert(key(format!("/filler/{n}.png"), 0, FileVersion::default()), Slot::Failed);
+        }
+        cache.begin_paint();
+        assert_eq!(cache.sampler(painter.canvas_mut(), node, "tex", &b), Some(shown_a), "the switch holds a");
+        let effect = (NodeId::test(1), ShaderRole::Effect);
+        assert!(cache.sampler(painter.canvas_mut(), effect, "tex", &b).is_none(), "its effect.shader holds its own");
+        cache.trim(|| vec![ImageRequest::sampler(&b)]);
+        assert!(cache.entries.contains_key(&key_a), "pinned while b decodes, though no list names it");
+        let shown_b = land(&mut cache, painter.canvas_mut(), &b).expect("bound once landed");
+        assert_eq!(painter.canvas_mut().image_size(shown_b).ok(), Some((3, 3)));
+        cache.trim(|| vec![ImageRequest::sampler(&b)]);
+        assert!(!cache.entries.contains_key(&key_a), "idle once b landed");
+
+        assert_eq!(cache.sampler(painter.canvas_mut(), node, "tex", &bad), Some(shown_b));
+        assert!(land(&mut cache, painter.canvas_mut(), &bad).is_none(), "a broken file samples blank, not b");
+
+        assert!(cache.sampler(painter.canvas_mut(), node, "tex", &b).is_some(), "b is still decoded");
+        assert!(cache.sampler(painter.canvas_mut(), node, "tex", &c).is_some());
+        cache.begin_paint();
+        cache.trim(Vec::new);
+        assert!(cache.held.is_empty(), "the removed node's samplers are forgotten");
+        assert!(!cache.entries.contains_key(&key_b) && !cache.entries.contains_key(&key_c), "and both slots go");
+        assert!(!cache.pool.wanted.lock().unwrap().contains(&key_c), "c's decode is cancelled");
+    }
+
+    /// ADR-0430. A sampler a full pipeline turns away records no slot, so it is reported for its
+    /// surface's next paint to draw again, and that draw queues it.
+    #[test]
+    fn a_refused_sampler_is_reported_until_a_draw_queues_it() {
+        use crate::layout::paint::{ShaderRole, init_headless_egl, text_painter};
+        use crate::layout::scene::NodeId;
+        use crate::text::shaping::ShapingHandle;
+
+        let Some(instance) = init_headless_egl(64, 64) else { return };
+        let shaping = ShapingHandle::spawn();
+        let Some(mut painter) = text_painter(&instance, &shaping, 64, 64) else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let wall = dir.path().join("wall.png");
+        std::fs::write(&wall, PIL_2X2_RGBA_PNG).unwrap();
+        let mut cache = ImageCache::new();
+        if cache.pool.workers == 0 {
+            return;
+        }
+        let fillers: Vec<_> = (0..super::super::MAX_INFLIGHT_DECODES as u32)
+            .map(|n| key(format!("/busy/{n}.png"), 0, FileVersion::default()))
+            .collect();
+        fillers.iter().for_each(|filler| assert!(cache.admit(filler)));
+        let node = (NodeId::test(1), ShaderRole::Node);
+        for _ in 0..2 {
+            assert!(cache.sampler(painter.canvas_mut(), node, "tex", &wall).is_none());
+        }
+        assert!(cache.take_deferred().is_some());
+        assert_eq!(cache.take_refused(), std::slice::from_ref(&wall), "once, however often it was turned away");
+        fillers.iter().for_each(|filler| cache.unwant(filler));
+        assert!(cache.sampler(painter.canvas_mut(), node, "tex", &wall).is_none(), "queued now");
+        assert!(cache.take_refused().is_empty());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !cache.poll().contains(&wall) {
+            assert!(Instant::now() < deadline, "the sampler never landed");
+            std::thread::yield_now();
+        }
+        cache.upload_landed(painter.canvas_mut());
+        assert!(cache.sampler(painter.canvas_mut(), node, "tex", &wall).is_some());
     }
 
     /// ADR-0183. The capacity bound never sees the pin list, so it evicts by what has been asked

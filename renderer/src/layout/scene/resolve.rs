@@ -559,7 +559,7 @@ mod tests {
         assert_ne!(deep(&bar).paint, target_paint_before);
         let paint_after = crate::layout::paint::build(bar.scene.surface("bar@TEST").unwrap(), 1.0, None);
         assert_ne!(paint_before, paint_after);
-        assert!(!paint_after.damage_since(&paint_before, true).is_empty());
+        assert!(!paint_after.damage_since(&paint_before, true, &[]).is_empty());
         // A second skip with a freshly deserialized equal declaration proves `same_raw`,
         // `ReadTracker`, and `stamp` stayed live.
         let root_memo = bar.scene.surface("bar@TEST").unwrap().resolve_memo.as_ref().unwrap().clone();

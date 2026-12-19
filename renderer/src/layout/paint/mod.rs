@@ -194,8 +194,22 @@ fn reads_under(draw: &Draw) -> bool {
     }
 }
 
-/// A shader's `images` entry: sampler name, path and the file's version, so an edit changes the list.
-pub type SamplerFile = (String, String, crate::image::FileVersion);
+/// A shader's `images` entry: sampler name, path, the file's version, so an edit changes the list,
+/// and the shader it belongs to, whose sampler holds its last texture while a new file decodes
+/// (ADR-0430).
+pub type SamplerFile = (String, String, crate::image::FileVersion, SamplerOwner);
+
+/// A node and which of its shaders, so a `shader` node and its `effect.shader` never hold each
+/// other's texture under one sampler name.
+pub type SamplerOwner = (NodeId, ShaderRole);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ShaderRole {
+    Node,
+    Effect,
+    Backdrop,
+    Transition,
+}
 
 /// A layer's `effect.shader` (ADR-0336). `version` is the file's, so an edit changes the list and
 /// the stage recompiles (ADR-0253); `radius` is the node's outline, which `mantle_sdf` measures.
@@ -320,7 +334,7 @@ impl DisplayList {
                 || mask_file(draw).is_some_and(|mask| files.iter().any(|file| file.as_os_str() == mask))
                 || sampler_images(draw)
                     .iter()
-                    .any(|(_, path, _)| files.iter().any(|file| file.as_os_str() == path.as_str()))
+                    .any(|(_, path, ..)| files.iter().any(|file| file == std::path::Path::new(path.as_str())))
         })
     }
 
@@ -402,7 +416,7 @@ impl DisplayList {
     pub(crate) fn image_requests<'a>(&'a self, out: &mut Vec<image::ImageRequest<'a>>) {
         fn walk<'a>(commands: &'a [DrawCmd], out: &mut Vec<image::ImageRequest<'a>>) {
             for command in commands {
-                for (_, path, _) in sampler_images(&command.draw) {
+                for (_, path, ..) in sampler_images(&command.draw) {
                     out.push(image::ImageRequest::sampler(std::path::Path::new(path)));
                 }
                 match &command.draw {
@@ -441,7 +455,15 @@ impl DisplayList {
     /// adds the bounds of every command drawing one. A rounded clip whose own fields match
     /// composites pixel for pixel, so both look inside it (ADR-0258). One rect per changed
     /// command, and one for a run whose length changed.
-    pub fn damage_since(&self, previous: &DisplayList, textures: bool) -> Vec<PhysicalRect> {
+    /// `landed` adds the shader draws sampling one of those files, the decodes that landed since the
+    /// surface last painted (ADR-0430), apart from `textures` so a GIF frame elsewhere does not rerun
+    /// every shader.
+    pub fn damage_since(
+        &self,
+        previous: &DisplayList,
+        textures: bool,
+        landed: &[std::path::PathBuf],
+    ) -> Vec<PhysicalRect> {
         fn merged(rects: impl Iterator<Item = PhysicalRect>) -> Option<PhysicalRect> {
             rects.filter(|rect| !rect.is_empty()).reduce(PhysicalRect::union)
         }
@@ -464,11 +486,13 @@ impl DisplayList {
                 }
             }
         }
-        fn textured(commands: &[DrawCmd], out: &mut Vec<PhysicalRect>) {
+        fn textured(commands: &[DrawCmd], out: &mut Vec<PhysicalRect>, draws: impl Fn(&Draw) -> bool + Copy) {
             for command in commands {
                 match &command.draw {
-                    Draw::Clipped { commands, .. } if mask_file(&command.draw).is_none() => textured(commands, out),
-                    _ if any_draw_matches(std::slice::from_ref(command), volatile) => out.push(command_bounds(command)),
+                    Draw::Clipped { commands, .. } if mask_file(&command.draw).is_none() => {
+                        textured(commands, out, draws)
+                    }
+                    _ if any_draw_matches(std::slice::from_ref(command), draws) => out.push(command_bounds(command)),
                     _ => {}
                 }
             }
@@ -476,7 +500,15 @@ impl DisplayList {
         let mut damage = Vec::new();
         changed(&previous.commands, &self.commands, &mut damage);
         if textures {
-            textured(&self.commands, &mut damage);
+            textured(&self.commands, &mut damage, volatile);
+        }
+        if !landed.is_empty() {
+            let samples = |draw: &Draw| {
+                sampler_images(draw)
+                    .iter()
+                    .any(|(_, path, ..)| landed.iter().any(|file| file == std::path::Path::new(path.as_str())))
+            };
+            textured(&self.commands, &mut damage, samples);
         }
         damage.retain(|r| !r.is_empty());
         self.expand_backdrops(&mut damage);
@@ -681,6 +713,12 @@ mod tests {
         let mut requests = Vec::new();
         list.image_requests(&mut requests);
         assert_eq!(requests, [image::ImageRequest::sampler(std::path::Path::new("/tmp/tex.png"))]);
+        // Its landing repaints it under an unchanged list, and only its landing (ADR-0430).
+        let landed = |file: &str| list.damage_since(&list, true, &[std::path::PathBuf::from(file)]);
+        assert_eq!(landed("/tmp/tex.png"), [PhysicalRect { x0: -2, y0: -2, x1: 66, y1: 18 }]);
+        assert!(landed("/tmp/other.png").is_empty(), "nor an owed paint for another file");
+        // The cache keys by `Path`, so another spelling of the file shares the decode that landed.
+        assert_eq!(landed("/tmp//tex.png"), [PhysicalRect { x0: -2, y0: -2, x1: 66, y1: 18 }]);
     }
 
     /// `child` in a 96x48 panel, built at scale 1.
@@ -704,19 +742,25 @@ mod tests {
         };
         let before = DisplayList { commands: vec![cmd(0.0), cmd(100.0), cmd(500.0)] };
         let after = DisplayList { commands: vec![cmd(0.0), cmd(140.0), cmd(500.0)] };
-        assert_eq!(after.damage_since(&before, true), [PhysicalRect { x0: 98, y0: 8, x1: 162, y1: 32 }]);
-        assert!(before.damage_since(&before, true).is_empty());
+        assert_eq!(after.damage_since(&before, true, &[]), [PhysicalRect { x0: 98, y0: 8, x1: 162, y1: 32 }]);
+        assert!(before.damage_since(&before, true, &[]).is_empty());
         let transformed = |matrix| DisplayList {
             commands: vec![DrawCmd { draw: Draw::Transformed { matrix, commands: vec![cmd(100.0)] }, ..cmd(100.0) }],
         };
         assert_eq!(
-            transformed([2.0, 0.0, 0.0, 2.0, 0.0, 0.0])
-                .damage_since(&transformed([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]), true),
+            transformed([2.0, 0.0, 0.0, 2.0, 0.0, 0.0]).damage_since(
+                &transformed([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
+                true,
+                &[]
+            ),
             [PhysicalRect { x0: 98, y0: 8, x1: 244, y1: 64 }]
         );
         assert_eq!(
-            transformed([1.0, 0.0, 0.0, 1.0, 0.0, 0.0])
-                .damage_since(&transformed([1.0, 0.0, 0.0, 1.0, 20.0, 0.0]), true),
+            transformed([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]).damage_since(
+                &transformed([1.0, 0.0, 0.0, 1.0, 20.0, 0.0]),
+                true,
+                &[]
+            ),
             [PhysicalRect { x0: 98, y0: 8, x1: 142, y1: 32 }],
             "a move repaints both painted positions"
         );
@@ -762,7 +806,7 @@ mod tests {
             ))
         };
         for (spacing, reached) in [(4, true), (30, false)] {
-            let damage = surface(spacing, "#ff0000").damage_since(&surface(spacing, "#00ff00"), true);
+            let damage = surface(spacing, "#ff0000").damage_since(&surface(spacing, "#00ff00"), true, &[]);
             let frosted = 50 + spacing + 40;
             assert_eq!(damage.iter().any(|r| r.x1 >= frosted), reached, "spacing {spacing}: {damage:?}");
         }
@@ -827,7 +871,7 @@ mod tests {
                 r##"rect {{ width = 40, height = 20, background = "#ffffff", shadows = {{ {{ offset = {{ y = {y} }} }} }} }}"##
             ))
         };
-        let damage = at(30).damage_since(&at(10), true);
+        let damage = at(30).damage_since(&at(10), true, &[]);
         assert!(
             damage.iter().any(|r| r.y0 <= 50 && r.y1 >= 90 && r.x0 <= 40 && r.x1 >= 80),
             "the old shadow at 50..70 and the new one at 70..90: {damage:?}"

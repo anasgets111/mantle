@@ -20,7 +20,8 @@ use crate::text::snap::{LogicalRect, PhysicalRect, snap_to_physical};
 mod pixels;
 
 use super::{
-    DisplayList, Draw, DrawCmd, LayerShader, UNCLIPPED, command_bounds, grow, grow_y, shadow_reach, shadow_rect,
+    DisplayList, Draw, DrawCmd, LayerShader, SamplerOwner, ShaderRole, UNCLIPPED, command_bounds, grow, grow_y,
+    shadow_reach, shadow_rect,
 };
 use pixels::{
     affine_in_pixels, blended, fade, fade_border, fade_fill, in_buffer_pixels, layer_bounds, physical_blur,
@@ -256,8 +257,10 @@ fn build_node(
         && opacity > 0.0
         && (!clip.is_empty() || padded_read)
     {
-        let shader =
-            effect.backdrop_shader.as_deref().map(|shader| layer_shader(shader.clone(), radius.clone(), scale));
+        let shader = effect
+            .backdrop_shader
+            .as_deref()
+            .map(|shader| layer_shader(shader.clone(), radius.clone(), scale, (node.id, ShaderRole::Backdrop)));
         if effect.desktop {
             super::DESKTOP_READS.store(true, std::sync::atomic::Ordering::Relaxed);
         }
@@ -440,7 +443,8 @@ fn build_node(
         let bounds = commands.iter().map(command_bounds).filter(|r| !r.is_empty()).fold(own, PhysicalRect::union);
         let target = snap_to_physical(surface, 1.0);
         let mut layered = shadowless.unwrap_or_else(|| effect.clone());
-        let shader = layered.shader.take().map(|shader| layer_shader(*shader, radius, scale));
+        let shader =
+            layered.shader.take().map(|shader| layer_shader(*shader, radius, scale, (node.id, ShaderRole::Effect)));
         let alpha = if shader.is_some() { opacity } else { 1.0 };
         let draw = Draw::Layer { effect: Box::new(layered), shader, silhouette: false, alpha, commands };
         out.push(cmd(parent_clip.intersect(bounds).intersect(target), draw));
@@ -545,11 +549,13 @@ fn draw_for(node: &ResolvedNode, rect: LogicalRect, scale: f32, opacity: f32, fo
                     load: *load,
                     retained: cover,
                     shader: dissolve.and_then(|dissolve| {
-                        dissolve
-                            .spec
-                            .shader
-                            .clone()
-                            .map(|path| (path, dissolve.spec.params.clone(), sampler_files(&dissolve.spec.images)))
+                        dissolve.spec.shader.clone().map(|path| {
+                            (
+                                path,
+                                dissolve.spec.params.clone(),
+                                sampler_files(&dissolve.spec.images, (node_id, ShaderRole::Transition)),
+                            )
+                        })
                     }),
                     dissolve: match dissolve {
                         Some(dissolve) => Some(dissolve.progress),
@@ -682,7 +688,7 @@ fn draw_for(node: &ResolvedNode, rect: LogicalRect, scale: f32, opacity: f32, fo
             version: crate::image::FileVersion::read(source.as_ref()),
             progress: *progress,
             params: params.clone(),
-            images: sampler_files(images),
+            images: sampler_files(images, (node_id, ShaderRole::Node)),
             alpha: opacity,
             scale,
         }),
@@ -700,21 +706,21 @@ fn shader_padding(shader: Option<&node::EffectShader>) -> f32 {
 }
 
 /// `shader` as a draw carries it: the file's version, so an edit repaints, and the outline.
-fn layer_shader(shader: node::EffectShader, radius: Radii, scale: f32) -> LayerShader {
+fn layer_shader(shader: node::EffectShader, radius: Radii, scale: f32, owner: SamplerOwner) -> LayerShader {
     LayerShader {
         version: crate::image::FileVersion::read(&shader.source),
         source: shader.source,
         params: shader.params,
-        images: sampler_files(&shader.images),
+        images: sampler_files(&shader.images, owner),
         progress: shader.progress,
         radius,
         scale,
     }
 }
 
-fn sampler_files(images: &[node::ShaderImage]) -> Vec<super::SamplerFile> {
+fn sampler_files(images: &[node::ShaderImage], owner: SamplerOwner) -> Vec<super::SamplerFile> {
     let version = |path: &String| crate::image::FileVersion::read(path.as_ref());
-    images.iter().map(|(name, path)| (name.clone(), path.clone(), version(path))).collect()
+    images.iter().map(|(name, path)| (name.clone(), path.clone(), version(path), owner)).collect()
 }
 
 #[cfg(test)]
@@ -776,7 +782,7 @@ mod tests {
                 assert!(!layer.clip.is_empty(), "blurred content remains in the moved surface: {src}");
             } else {
                 assert!(commands.iter().any(|cmd| matches!(cmd.draw, Draw::Box { .. })), "the box paints at x=80..90");
-                assert!(list.damage_since(&before, true).iter().any(|rect| rect.x0 <= 80 && rect.x1 >= 90));
+                assert!(list.damage_since(&before, true, &[]).iter().any(|rect| rect.x0 <= 80 && rect.x1 >= 90));
             }
         }
     }
@@ -1081,7 +1087,7 @@ mod tests {
         let culled = build(&resolved_surface(&Lua::new(), row, LogicalSize { width: 100.0, height: 60.0 }), 1.0, None);
         let text = culled.commands.iter().find(|c| matches!(c.draw, Draw::Text { .. })).expect("the ink in the column");
         assert_eq!((text.clip.x0, text.clip.x1, text.rect.x), (40, 60, 60.0));
-        let damage = changed("Hy").damage_since(&list, true);
+        let damage = changed("Hy").damage_since(&list, true, &[]);
         assert!(damage.iter().any(|r| r.y1 >= 40 && r.y0 <= 0), "damage covers the ink: {damage:?}");
         let boxed =
             build(&resolved_surface(&Lua::new(), &src("box"), LogicalSize { width: 100.0, height: 60.0 }), 1.0, None);
@@ -1651,7 +1657,7 @@ mod tests {
             "list { width = 40, height = 20, items = { 1 }, each = function() return CHILD end }",
         ] {
             assert_eq!(at(&list(parent, "#ffffff").commands, 64.0), Some(spill), "{parent}");
-            let damage = list(parent, "#000000").damage_since(&list(parent, "#ffffff"), true);
+            let damage = list(parent, "#000000").damage_since(&list(parent, "#ffffff"), true, &[]);
             assert!(damage.iter().any(|d| d.intersect(spill) == spill), "{parent}: {damage:?}");
         }
         for parent in [

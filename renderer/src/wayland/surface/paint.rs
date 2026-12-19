@@ -321,16 +321,7 @@ impl App {
         // surface (ADR-0063 amendment).
         let owed = self.surfaces[index].owes_a_paint();
         let surface_rect = PhysicalRect { x0: 0, y0: 0, x1: width as i32, y1: height as i32 };
-        let damage = match &self.surfaces[index].last_painted {
-            Some((size, painted)) if *size == paint_key => Some(
-                list.damage_since(painted, owed)
-                    .into_iter()
-                    .map(|rect| rect.intersect(surface_rect))
-                    .collect::<Vec<_>>(),
-            ),
-            _ => None,
-        };
-        let damage = damage.map(layout::paint::coalesce);
+        let damage = self.surfaces[index].damage(&list, paint_key, owed, surface_rect).map(layout::paint::coalesce);
         if let Some(t_build) = t_build {
             self.repaint_split.build += t_build.elapsed();
         }
@@ -499,6 +490,9 @@ impl App {
         // Straight after this surface's `execute` and before any other paint runs, which is what
         // scopes a cache-wide flag to the surface that earned it (ADR-0185).
         let deferred = self.image_cache.take_deferred();
+        // A refused sampler draws again only if that owed paint damages it.
+        let refused = self.image_cache.take_refused();
+        self.surfaces[index].note_landed(&refused);
         Some(Drawn { egl_surface, paint_key, list, damage, owed, deferred, animating })
     }
 
@@ -595,6 +589,16 @@ impl App {
             }
             pinned
         });
+    }
+
+    /// Marks stale every surface whose last-painted list draws one of the `landed` files, noting
+    /// them for its damage.
+    pub(in crate::wayland) fn mark_surfaces_landed(&mut self, landed: &[std::path::PathBuf]) {
+        for surface in &mut self.surfaces {
+            if surface.last_painted.as_ref().is_some_and(|(_, list)| list.draws_any_of(landed)) {
+                surface.mark_landed(landed);
+            }
+        }
     }
 
     /// Marks stale every surface whose last-painted list matches `stale_because`. A decoded image

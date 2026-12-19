@@ -303,6 +303,9 @@ pub(super) struct TrackedSurface {
     /// kept landing in that window, evicting a whole picker's thumbnails, which then re-decoded,
     /// landed, and unpinned everything again.
     pub(super) stale: Option<std::time::Instant>,
+    /// Files whose decode landed since this surface last painted, which the paint damages the
+    /// shader draws sampling them for (ADR-0430).
+    pub(super) landed: Vec<std::path::PathBuf>,
     /// A frame callback requested and not answered yet. A repaint waits for it rather than drawing
     /// a second frame into the same refresh, which the compositor would never show.
     pub(super) frame_pending: bool,
@@ -337,6 +340,7 @@ impl TrackedSurface {
             damage_history: Vec::new(),
             dirty: true,
             stale: None,
+            landed: Vec::new(),
             frame_pending: false,
             hold_until: None,
             paint_deferred: false,
@@ -371,6 +375,35 @@ impl TrackedSurface {
     pub(super) fn mark_stale(&mut self) {
         self.dirty = true;
         self.stale = Some(std::time::Instant::now());
+    }
+
+    /// [`TrackedSurface::mark_stale`] for `files` landing, kept for the paint's damage.
+    pub(super) fn mark_landed(&mut self, files: &[std::path::PathBuf]) {
+        self.mark_stale();
+        self.note_landed(files);
+    }
+
+    /// Keeps `files` for the next paint's damage, once each: landed, or refused and owed a retry.
+    pub(super) fn note_landed(&mut self, files: &[std::path::PathBuf]) {
+        for file in files {
+            if !self.landed.contains(file) {
+                self.landed.push(file.clone());
+            }
+        }
+    }
+
+    /// What `list` repaints against the list last painted at `paint_key`, inside `surface_rect`;
+    /// `None` for all of it. Takes the files noted since the last paint.
+    pub(super) fn damage(
+        &mut self,
+        list: &layout::paint::DisplayList,
+        paint_key: PaintKey,
+        owed: bool,
+        surface_rect: crate::text::snap::PhysicalRect,
+    ) -> Option<Vec<crate::text::snap::PhysicalRect>> {
+        let landed = std::mem::take(&mut self.landed);
+        let (_, painted) = self.last_painted.as_ref().filter(|(size, _)| *size == paint_key)?;
+        Some(list.damage_since(painted, owed, &landed).into_iter().map(|rect| rect.intersect(surface_rect)).collect())
     }
 
     /// [`App::drop_role_object`]'s per-entry half.
@@ -606,6 +639,9 @@ impl App {
         self.drop_child_popups(index);
         self.release_bound(index);
         self.surfaces[index].forget_role_object();
+        // No paint may follow to cancel the decodes only this surface asked for.
+        self.image_cache.begin_paint();
+        self.trim_images();
         if matches!(self.surfaces[index].role, TrackedRole::Window { .. }) {
             crate::lua::toplevel::publish(self.client.lua(), &self.surfaces[index].surface_id, Default::default());
         }
@@ -720,6 +756,74 @@ mod tests {
         assert!(tracked.last_painted.is_none(), "a kept list pins its images in `ImageCache::trim`");
         assert!(tracked.last_blur_region.is_empty());
         assert!(tracked.last_input_region.is_none());
+    }
+
+    /// ADR-0430. No paint follows a teardown, so it cancels the decodes only that surface asked for.
+    #[test]
+    fn a_dropped_role_object_cancels_the_decodes_it_alone_asked_for() {
+        let (mut app, _dir, _queue, _mock) = App::test_app_with_wire(
+            r#"return panel { id = "bar", layer = "top", width = 10, height = 10, child = rect {} }"#,
+        );
+        let wall = std::path::Path::new("/wall.png");
+        app.image_cache.pend_sampler_for_test(wall);
+        app.drop_role_object(0);
+        assert!(!app.image_cache.has_sampler_slot_for_test(wall));
+    }
+
+    /// ADR-0430. A landing is noted only on the surfaces whose last list draws the file.
+    #[test]
+    fn a_landing_is_noted_on_the_surfaces_drawing_it() {
+        let (mut app, _dir, _queue, _mock) = App::test_app_with_wire(
+            r#"return panel { id = "bar", layer = "top", width = 10, height = 10, child = rect {} }"#,
+        );
+        let list = shader_list();
+        let key = PaintKey { physical: (8, 8), scale_120: 120, logical: (8, 8), fonts: 0 };
+        app.surfaces[0].last_painted = Some((key, list));
+        let [wall, other] = ["/wall.png", "/other.png"].map(std::path::PathBuf::from);
+        app.mark_surfaces_landed(std::slice::from_ref(&other));
+        assert!(app.surfaces[0].landed.is_empty());
+        app.mark_surfaces_landed(std::slice::from_ref(&wall));
+        assert_eq!(app.surfaces[0].landed, [wall]);
+    }
+
+    /// ADR-0430. A landing owes a paint and is kept, once per file, for that paint's damage, which
+    /// covers the shader sampling it and takes it.
+    #[test]
+    fn a_landing_is_kept_for_the_next_paints_damage() {
+        let mut tracked = TrackedSurface::new(
+            TrackedRole::Window { window: None, spec: window("settings"), geometry: (0, 0), refusal_logged: false },
+            "settings".to_string(),
+        );
+        let [a, b] = ["/a.png", "/wall.png"].map(std::path::PathBuf::from);
+        tracked.mark_landed(std::slice::from_ref(&a));
+        tracked.mark_landed(&[a.clone(), b.clone()]);
+        assert!(tracked.stale.is_some());
+        assert_eq!(tracked.landed, [a, b]);
+        let (list, key) = (shader_list(), PaintKey { physical: (8, 8), scale_120: 120, logical: (8, 8), fonts: 0 });
+        let whole = crate::text::snap::PhysicalRect { x0: 0, y0: 0, x1: 8, y1: 8 };
+        assert_eq!(tracked.damage(&list, key, false, whole), None, "nothing painted: all of it");
+        tracked.last_painted = Some((key, list.clone()));
+        tracked.note_landed(&[std::path::PathBuf::from("/wall.png")]);
+        assert_eq!(tracked.damage(&list, key, false, whole), Some(vec![whole]));
+        assert_eq!(tracked.damage(&list, key, false, whole), Some(vec![]), "taken");
+    }
+
+    /// A list of one 8 px `shader` node sampling `/wall.png`.
+    fn shader_list() -> layout::paint::DisplayList {
+        use crate::layout::paint::{Draw, DrawCmd, ShaderRole};
+        let owner = (crate::layout::scene::NodeId::test(1), ShaderRole::Node);
+        let draw = Draw::Shader {
+            source: "/fx.frag".into(),
+            version: Default::default(),
+            progress: 0.0,
+            params: Vec::new(),
+            images: vec![("tex".into(), "/wall.png".into(), Default::default(), owner)],
+            alpha: 1.0,
+            scale: 1.0,
+        };
+        let rect = crate::text::snap::LogicalRect { x: 0.0, y: 0.0, width: 8.0, height: 8.0 };
+        let clip = crate::text::snap::PhysicalRect { x0: 0, y0: 0, x1: 8, y1: 8 };
+        layout::paint::DisplayList { commands: vec![DrawCmd { rect, clip, draw }] }
     }
 
     /// A push while a frame callback is pending defers its repaint to that callback, which then

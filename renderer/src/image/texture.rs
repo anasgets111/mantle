@@ -363,13 +363,15 @@ impl ImageCache {
 
     /// Drops the playback of nodes `scene` no longer draws an animation in, after a pass. A node
     /// that holds a clock for its file keeps it with no slot left (scrolled out, mid-resize, paused:
-    /// the playback outlives its slot), until a slot of that file lands as a still or fails.
+    /// the playback outlives its slot), until a slot of that file lands as a still or fails. Shader
+    /// samplers of nodes in no tree go too.
     pub fn forget_idle_node_clocks(&mut self, scene: &crate::layout::scene::Scene) {
         let held: std::collections::HashSet<&Path> =
             self.clocks.values().flatten().map(|own| own.path.as_path()).collect();
         let live = scene
             .animated_image_nodes(|path| self.is_animated(path) || held.contains(path) && !self.plays_nothing(path));
         self.forget_node_clocks(|node| live.contains(&node));
+        self.forget_removed_samplers(scene.surfaces().map(|(_, tree)| tree));
     }
 
     /// Whether a slot `image` nodes asked to play of `path` came back a still, or failed: the file
@@ -392,6 +394,11 @@ impl ImageCache {
     /// Whether any node keeps its own playback, which [`ImageCache::forget_node_clocks`] prunes.
     pub fn has_node_clocks(&self) -> bool {
         !self.clocks.is_empty()
+    }
+
+    /// Whether a shader sampler holds a slot, which a pass prunes like a clock.
+    pub fn holds_samplers(&self) -> bool {
+        !self.held.is_empty()
     }
 }
 

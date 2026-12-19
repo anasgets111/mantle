@@ -1593,7 +1593,7 @@ pub(super) mod tests {
         assert_eq!(root.children[0].mask_child().unwrap().id, id);
         let new = paint::build(root, 1.0, None);
         assert_ne!(old, new);
-        assert!(!new.damage_since(&old, false).is_empty());
+        assert!(!new.damage_since(&old, false, &[]).is_empty());
         lua.load("selected:set({ node = 'other' })").exec().unwrap();
         pass(&mut scene).unwrap();
         assert!(contains_node(scene.surface("bar@TEST").unwrap(), id));

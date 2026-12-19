@@ -58,6 +58,7 @@ pub(super) fn draw_clipped(
             let glass = mask.is_none() && any_draw_matches(commands, reads_under);
             let seed = if glass { read_target(painter, walk, clip) } else { None };
             let under = seed.as_ref().map(|read| read.paint(read.copy, 1.0));
+            let waits = walk.images.waits();
             let Some(image) = offscreen(
                 painter,
                 walk,
@@ -77,6 +78,7 @@ pub(super) fn draw_clipped(
             if gradient_mask
                 && frame.region.contains(clip)
                 && !any_draw_matches(commands, |draw| volatile(draw) || reads_under(draw))
+                && walk.images.waits() == waits
             {
                 walk.scratch.retain(|(id, _)| *id != image);
                 let clamped = painter.canvas_mut().image_size(image).ok() == Some(used);

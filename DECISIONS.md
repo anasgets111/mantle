@@ -9078,6 +9078,7 @@ Replaced by rasterizing an `image` node's SVG on the decode workers whatever `as
 icons stay inline for a complete first frame (ADR-0122). Deferred: a killable helper process.
 Correction: every `icon` stays inline, an absolute path included, and so do file masks and shader
 samplers.
+Amendment, ADR-0430: shader samplers decode on the workers.
 
 ## 0388. SVG filters are limited to QtSvg's primitives
 
@@ -9722,3 +9723,18 @@ Both helpers exit 1 with no updates; an error writes stderr, so exit 1 with stde
 exit 0 when every line is `[ignored]`, so stdout decides: lines ending `[ignored]` drop, and yay's
 trailing age tag (`[61d18h]`) is skipped. Verified on yay 13.1; paru from its source only.
 Rejected: `--nodevel` for paru (yay has no such flag, and `-Syu` builds devel packages anyway).
+
+## 0430. Shader `images` entries decode on the workers and hold their last texture until they land
+
+ADR-0387 kept shader samplers inline for a complete first frame. An inline decode runs on the
+thread that runs config Lua and paints every surface, and an 8K JPEG held it 243 to 305 ms (#208),
+so a wallpaper shader froze the shell on every switch. Samplers now queue on the decode pool. A
+pending one binds what that sampler last bound, keyed by node, shader role and name, pinned by
+`trim` until the new file lands; with none it binds the blank a missing file gets. A failed file
+binds blank rather than hide the failure behind the old picture. A landing damages only the shader
+draws sampling that file, noted per surface, and a layer whose paint met a pending decode is not
+kept (`ImageCache::waits`). A request a full pipeline refuses is noted the same way, so the owed
+repaint draws it again. Holds go with their node after a pass, the capacity bound skips them, and a
+closed surface's decodes are cancelled at teardown. Cost: a first draw is blank for the length of its decode. Rejected:
+blank on every switch, which trades the stall for a flash; an `async` option, which leaves the
+default freezing.

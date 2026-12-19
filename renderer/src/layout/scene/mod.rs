@@ -768,6 +768,19 @@ pub(super) mod tests {
         assert!(!cache.has_node_clocks(), "a still frees it");
     }
 
+    /// ADR-0430. A pass drops the sampler holds of nodes in no tree, and keeps the rest.
+    #[test]
+    fn a_pass_forgets_the_sampler_holds_of_removed_nodes() {
+        let (scene, ..) = applied(r#"return panel { id = "bar", child = rect { width = 4, height = 4 } }"#);
+        let live = scene.surfaces().next().expect("one surface").1.children[0].id;
+        for (node, kept) in [(live, true), (NodeId::test(u64::MAX), false)] {
+            let mut cache = crate::image::ImageCache::inline();
+            cache.hold_for_test(node);
+            cache.forget_idle_node_clocks(&scene);
+            assert_eq!(cache.holds_samplers(), kept, "{node:?}");
+        }
+    }
+
     /// ADR-0180, ADR-0183. A drawn source moves a retaining image onto it, and reaches only images
     /// that asked to retain: everything else keeps drawing what a pass resolved.
     #[test]
@@ -982,7 +995,7 @@ pub(super) mod tests {
         assert_eq!((rect.width, rect.height), (64.0, 32.0));
         let after = crate::layout::paint::build(root, 1.0, None);
         assert_ne!(before, after);
-        assert!(!after.damage_since(&before, true).is_empty());
+        assert!(!after.damage_since(&before, true, &[]).is_empty());
         apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
         assert_eq!(after, crate::layout::paint::build(scene.surface("bar@TEST").unwrap(), 1.0, None));
         lua.load("local c = state('commands', {}) local t = c:get() t[2].points = {30, 30} c:set(t)").exec().unwrap();
