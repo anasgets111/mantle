@@ -603,7 +603,7 @@ props! {
         items: Items = absent(Prose("empty"));
         /// Builds a node for every built item: all of them, or near the viewport in a keyed list with `scroll`.
         each(item: Value) -> VirtualNode = absent(Required);
-        /// Unique UTF-8 key per item; replaces the node's `id`. Duplicates are refused. Without it items match by position.
+        /// Unique UTF-8 key per item; replaces the node's `id`. Without it items match by position, as they do when startup or a live update finds a duplicate or non-string key.
         key(item: Value) -> String;
         /// Build at most this many items; above 10000 acts as 10000, `0` builds none.
         limit: Bound<Limit>;

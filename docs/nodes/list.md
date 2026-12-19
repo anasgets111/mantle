@@ -50,7 +50,7 @@ Keyed workspace buttons from a capability: [workspaces cookbook](../cookbook/wor
 | :--- | :--- | :--- | :--- |
 | `items` | `any[]\|Bound` | Empty | Array; bind a signal to rebuild on change. Missing or `nil` (a capability before its first push) is an empty list; a `nil` hole ends it. More than 10000 items without `limit` is an error |
 | `each` | `fun(item: any): Node` | Required | Builds a node for every built item: all of them, or near the viewport in a keyed list with `scroll` |
-| `key` | `fun(item: any): string` | None | Unique UTF-8 key per item; replaces the node's `id`. Duplicates are refused. Without it items match by position |
+| `key` | `fun(item: any): string` | None | Unique UTF-8 key per item; replaces the node's `id`. Without it items match by position, as they do when startup or a live update finds a duplicate or non-string key |
 | `limit` | `integer\|Bound` | None | Build at most this many items; above 10000 acts as 10000, `0` builds none |
 | `direction` | `"vertical"\|"horizontal"\|Bound` | `"vertical"` | Lays out as a `column` or a `row` |
 | `spacing` | `number\|Bound` | `0` | Px between visible items along `direction`; negative values overlap them |
@@ -144,8 +144,8 @@ local items = list {
 | A `list` rebuilds though nothing it shows changed | Its `each` or `key` is a new function each time the builder around it runs, as inside a function `child` that reads a signal. Define them once, outside the builder |
 | A relative time ("3 min ago") in an item stops updating | `each` read the clock with `os.time()`. Bind the text to a `map` of `mantle.clock` instead ([what a node reads again](../guide/signals.md#what-a-node-reads-again)) |
 | A `list` of more than 10000 elements is refused | Set `limit`, or page the `items` |
-| `duplicate key` error | `key` must return a different string for every element |
-| `key` returning a number is refused | Return a string: `tostring(item.id)` |
+| `duplicate key` error, or keyed items match by position | `key` must return a different string for every element |
+| `key` returning a number is refused, or keyed items match by position | Return a string: `tostring(item.id)` |
 | Items lose their state when one is added at the top | Without `key` they match by position. Add `key` |
 | `background` on a `list` is refused | A list is not a box. Wrap it |
 

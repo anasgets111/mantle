@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 
 ## Unreleased
 
+- Fixed: a `list` whose `key` returns a duplicate or a non-string no longer stops every node on its surface from updating. At startup or in a live update, that list drops `key`, so its items match by position, and sets `mantle.rescue` until the key is fixed. `mantle check` and reloads still refuse it.
+
 ## 0.17.1 - 2026-12-17
 
 - Fixed: `mantle.updates` checks on Arch work with a repo that requires signed databases (`SigLevel = Required`). Before, every check failed with `missing required signature`, and the package list stayed stale.

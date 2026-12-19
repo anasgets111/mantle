@@ -48,7 +48,7 @@ fn build_subtree(node: &ResolvedNode, stamp: Option<u64>, boxed: bool, no_leaver
                     if *wrap == node::Wrap::Word || *elide != node::Elide::None
             )
             && !matches!(&node.paint, Some(node::PaintStyle::Image { retain: true, transition: Some(_), .. }))
-            && node.list_memo.as_deref().is_none_or(|l| l.window.is_none())
+            && node.list_memo.as_deref().is_none_or(|l| l.window.is_none() && !l.keyless)
             && node.children.iter().all(|c| c.subtree.is_some())
     })?;
     let memo = node.resolve_memo.as_deref().filter(|m| !m.dropped)?;

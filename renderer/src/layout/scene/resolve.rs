@@ -141,9 +141,16 @@ pub(super) fn resolve(
 /// The values a pass dropped, each named down to its node as the walk returns. Present only
 /// while a startup or dirty pass runs: a reload and `mantle check` refuse a bad value instead.
 #[derive(Default)]
-pub(super) struct DroppedValues(Vec<LayoutError>);
+pub(crate) struct DroppedValues(Vec<LayoutError>);
 
 impl DroppedValues {
+    /// Moves `errors` into the dropped values of a pass that drops rather than refuses; whether it did.
+    pub(crate) fn drop_all(lua: &Lua, errors: &mut Vec<LayoutError>) -> bool {
+        let Some(mut dropped) = lua.app_data_mut::<Self>().filter(|_| !errors.is_empty()) else { return false };
+        dropped.0.append(errors);
+        true
+    }
+
     pub(super) fn count(lua: &Lua) -> usize {
         lua.app_data_ref::<Self>().map_or(0, |dropped| dropped.0.len())
     }

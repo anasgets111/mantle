@@ -6,6 +6,7 @@ use std::rc::Rc;
 use mlua::{Lua, Value, WeakLua};
 use rustc_hash::FxHashMap;
 
+use crate::layout::scene::DroppedValues;
 use crate::lua::location::Site;
 use crate::lua::nodes::VirtualNode;
 use crate::lua::signal::{self, CellId, ComputedFrame};
@@ -83,6 +84,7 @@ pub fn list_children(
         viewport: old.map_or(0.0, |old| old.viewport),
         cross: old.map_or(f32::NAN, |old| old.cross),
         spacing: old.map_or(0.0, |old| old.spacing),
+        keyless: false,
     };
     let Some(source) = signal_at(properties, "items") else {
         return Ok((parse_list_children(properties, lua, &mut build, view, old)?, build));
@@ -135,6 +137,8 @@ pub struct ListMemo {
     pub placed: bool,
     /// Whether a new cross length moved the room since a pass last placed it (#150).
     pub resized: bool,
+    /// Its `key` was dropped, so it builds again each pass to report it.
+    pub keyless: bool,
     /// The mean known length, carried across builds: an unbuilt item's estimate.
     typical: f32,
     /// The catalog items built, when not all of them.
@@ -200,7 +204,8 @@ impl ListMemo {
     /// those reads are noted as this pass's, so the instance stays a reader of what the skipped
     /// build read; each kept item notes its own through [`ItemMemo::pass`].
     pub fn still_holds(&self, properties: &PropMap, lua: &Lua) -> Result<bool, LayoutError> {
-        let same_inputs = self.lua == lua.weak()
+        let same_inputs = !self.keyless
+            && self.lua == lua.weak()
             && self.inputs.iter().zip(&list_inputs(properties)).all(|(a, b)| same_lua_value(a, b))
             && list::limit.read(properties).is_ok_and(|limit| limit == self.limit);
         if !same_inputs {
@@ -482,8 +487,9 @@ fn build_item(each: &mlua::Function, element: &Value) -> Result<VirtualNode, Lay
 /// A `list`'s children (ADR-0045 decision 3) are generated once per resolved
 /// `items` item; it arrives already resolved, so a `Signal` there was read exactly once before
 /// `each` runs. Without `key`, reconciliation is positional. With it, `key(element)`
-/// is called on the source value, not the built node, and overwrites that node's `id`; duplicate
-/// keys fail here before `pair_children_by_id_then_position` sees them.
+/// is called on the source value, not the built node, and overwrites that node's `id`; a bad key
+/// fails here before `pair_children_by_id_then_position` sees it, or, in a pass that drops bad
+/// values, drops `key` for the whole list (#205).
 ///
 /// Each `each` call reads in its own frame, into `build`'s item; each `key` call into `build`'s
 /// own cells, since a key is the item's identity rather than its content.
@@ -509,6 +515,7 @@ fn parse_list_children(
     // A broken item does not stop the rest; every item repeating one `each` mistake is one
     // entry after `LayoutError::many`.
     let mut failed = Vec::new();
+    let mut bad_keys = Vec::new();
     for (position, element) in source.sequence_values::<Value>().enumerate() {
         if limit.is_some_and(|lim| position == lim) {
             break;
@@ -517,19 +524,26 @@ fn parse_list_children(
             return Err(invalid("items", format!("more than {MAX_ARRAY_ELEMENTS} items in one list")));
         }
         let element = element.map_err(|e| invalid("items", e.to_string()))?;
-        let key = match &key_fn {
+        let key = match key_fn.as_ref().map(|f| item_key(f, &element, position, &mut index, &mut build.cells, lua)) {
             None => None,
-            Some(key_fn) => match item_key(key_fn, &element, position, &mut index, &mut build.cells, lua) {
-                Ok(key) => Some(key),
-                Err(err) => {
-                    failed.push(err);
-                    continue;
-                }
-            },
+            Some(Ok(Ok(key))) => Some(key),
+            Some(Ok(Err(bad))) => {
+                bad_keys.push(bad);
+                None
+            }
+            Some(Err(raised)) => {
+                failed.push(raised);
+                None
+            }
         };
         all.push((element, key));
     }
-    let built = if key_fn.is_some() && properties.contains_key("scroll") && failed.is_empty() {
+    if DroppedValues::drop_all(lua, &mut bad_keys) {
+        build.keyless = true;
+        all.iter_mut().for_each(|(_, key)| *key = None);
+    }
+    failed.append(&mut bad_keys);
+    let built = if key_fn.is_some() && !build.keyless && properties.contains_key("scroll") && failed.is_empty() {
         build.sizes = vec![f32::NAN; all.len()];
         build.boxed = vec![0; all.len()];
         // A new `each` or VM builds other rows: their old lengths would mislead (`typical` stays).
@@ -554,7 +568,12 @@ fn parse_list_children(
     let mut children = Vec::with_capacity(built.len());
     for (element, key) in built {
         match ItemMemo::keyed(lua, &each, element, key) {
-            Ok((node, memo)) => {
+            Ok((mut node, memo)) => {
+                // Without its key a list matches by position, so `each`'s own `id` goes too. A
+                // keyless memo never holds, so `ItemMemo::rebuild` never builds its items.
+                if build.keyless {
+                    Rc::make_mut(&mut node.properties).remove("id");
+                }
                 children.push(node);
                 build.items.push(memo);
             }
@@ -567,7 +586,8 @@ fn parse_list_children(
     Ok(children)
 }
 
-/// `key(element)` for the item at `position`, refused unless a UTF-8 string no other item returned.
+/// `key(element)` for the item at `position`. The inner error, a value other than a UTF-8 string
+/// no other item returned, a live pass drops; the outer one, `key` raising, fails as a getter does.
 fn item_key(
     key_fn: &mlua::Function,
     element: &Value,
@@ -575,22 +595,23 @@ fn item_key(
     index: &mut FxHashMap<String, usize>,
     cells: &mut Vec<CellId>,
     lua: &Lua,
-) -> Result<mlua::LuaString, LayoutError> {
+) -> Result<Result<mlua::LuaString, LayoutError>, LayoutError> {
     let frame = ComputedFrame::enter(lua);
     let key_value = key_fn.call::<Value>(element);
     extend_unique(cells, &frame.finish());
     let key_value = key_value.map_err(|e| invalid("key", crate::lua::describe(&e)))?;
     let Value::String(key_str) = key_value else {
-        return Err(expected("key", "key(item) to return a string", &key_value));
+        return Ok(Err(expected("key", "key(item) to return a string", &key_value)));
     };
-    let key_text = key_str.to_str().map(|s| (*s).to_owned()).map_err(|_| {
-        invalid("key", "must be valid UTF-8 -- a key is compared for equality, so it cannot be converted lossily")
-    })?;
+    let Ok(key_text) = key_str.to_str().map(|s| (*s).to_owned()) else {
+        let why = "must be valid UTF-8 -- a key is compared for equality, so it cannot be converted lossily";
+        return Ok(Err(invalid("key", why)));
+    };
     if index.insert(key_text, position).is_some() {
         let key = key_str.to_string_lossy();
-        return Err(invalid("key", format!("duplicate key `{key}` among list items")));
+        return Ok(Err(invalid("key", format!("duplicate key `{key}` among list items"))));
     }
-    Ok(key_str)
+    Ok(Ok(key_str))
 }
 
 #[cfg(test)]

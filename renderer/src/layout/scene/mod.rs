@@ -47,7 +47,8 @@ use crate::text::snap::LogicalRect;
 use children::build_child_for_output;
 use geometry::{GeometryWrite, publish_geometry, rollback_geometry};
 use pass::{prepare, solve_instance};
-use resolve::{DroppedValues, ResolveMemo, resolve};
+pub(crate) use resolve::DroppedValues;
+use resolve::{ResolveMemo, resolve};
 pub(crate) use solver::{MainAxis, main_axis_of};
 use solver::{forget_solver_nodes, new_solver_tree};
 
@@ -1184,6 +1185,64 @@ pub(super) mod tests {
         let mut target = params_at(&scene, 5);
         target.sort_by(|a, b| a.0.cmp(&b.0));
         assert_eq!(target, [("x".to_string(), vec![10.0]), ("y".to_string(), vec![20.0])]);
+    }
+
+    /// #205: a bad `key` drops for matching by position, as a bad value drops for its default, so
+    /// a sibling keeps updating. Plain and scrolling lists both.
+    #[test]
+    fn a_bad_list_key_matches_by_position_and_stays_reported_until_it_is_fixed() {
+        for scroll in ["", "scroll = state('off', 0),"] {
+            let mut scene = Scene::new();
+            let shaping = ShapingHandle::spawn();
+            let lua = scene_lua();
+            let surfaces = surfaces_from(
+                &lua,
+                &format!(
+                    r#"items = state("items", {{ "a", "b" }}) n = state("n", 1)
+                    return {{ panel {{ id = "bar", child = column {{ children = {{
+                        list {{ items = items, key = function(k) assert(k ~= "boom") return k end, {scroll} height = 20,
+                            each = function(k) return rect {{ id = tostring(k), width = 30, height = 20 }} end }},
+                        rect {{ height = 20, width = n:map(function(v) return 40 * v end) }},
+                    }} }} }} }}"#
+                ),
+            );
+            let instances: Vec<_> = surfaces.iter().map(|surface| instance_at(surface, full())).collect();
+            let apply = |scene: &mut Scene| scene.apply_locked(&surfaces, &instances, &shaping, &lua, false, false);
+            let column = |scene: &Scene| scene.surface("bar@TEST").unwrap().children[0].clone();
+            assert!(apply(&mut scene).unwrap().is_none());
+
+            for (items, error) in [(r#"{ "a", "a" }"#, "duplicate key `a`"), ("{ 1, 2, 3 }", "got integer 1")] {
+                lua.load(format!("items:set({items}) n:set(n:get() + 1)")).exec().unwrap();
+                let report = apply(&mut scene).unwrap().expect("the bad key is reported").to_string();
+                assert!(report.contains(error) && report.contains("list[1]: invalid value for `key`"), "{report}");
+                let shown = column(&scene);
+                let width = 40.0 * lua.load("return n:get()").eval::<f32>().unwrap();
+                assert_eq!(shown.children[1].rect.width, width, "the sibling updates: {scroll}");
+                assert_eq!(shown.children[0].children.len(), items.matches(',').count() + 1, "built by position");
+                let ids =
+                    shown.children[0].children.iter().map(|c| node::fields::common::id.read(&c.properties).unwrap());
+                assert!(ids.flatten().next().is_none(), "no item keeps a key or `each`'s `id`");
+
+                // A pass where only the sibling changes still reports the key.
+                lua.load("n:set(n:get() + 1)").exec().unwrap();
+                let again = apply(&mut scene).unwrap().expect("still reported").to_string();
+                assert_eq!(again, report);
+
+                // A reload and `mantle check` refuse it, naming it as the live pass does.
+                let strict = scene.apply_locked(&surfaces, &instances, &shaping, &lua, false, true).unwrap_err();
+                assert_eq!(strict.to_string(), report);
+            }
+            lua.load(r#"items:set({ "x" })"#).exec().unwrap();
+            assert!(apply(&mut scene).unwrap().is_none(), "fixed, nothing to report");
+
+            // `key` raising is a failure, as a getter raising is: the surface keeps its last tree.
+            lua.load(r#"items:set({ "boom" }) n:set(9)"#).exec().unwrap();
+            assert!(apply(&mut scene).is_err());
+            lua.load(r#"items:set({ "x" })"#).exec().unwrap();
+            assert!(apply(&mut scene).unwrap().is_none());
+            let id = node::fields::common::id.read(&column(&scene).children[0].children[0].properties).unwrap();
+            assert_eq!(id.as_deref(), Some("x"), "keyed again");
+        }
     }
 
     /// A bad `secure_submit` fails its surface instead of leaving a plain field; the second reads
