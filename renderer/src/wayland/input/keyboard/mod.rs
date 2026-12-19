@@ -17,7 +17,7 @@ pub(in crate::wayland::input) use edit::{EditHistory, Span, Unit, extend_by_unit
 pub(in crate::wayland) use focus::{ControlKind, Focus, FocusedControl, secure_target_at};
 pub(crate) use on_key::HeldPress;
 pub(super) use on_key::take_press;
-pub(in crate::wayland) use secure::SecureFocus;
+pub(in crate::wayland) use secure::SecureSlot;
 
 /// Innermost pressed `textfield` (ADR-0092): masked fields address a capability and never Lua
 /// (ADR-0005); plain fields send edits to Lua.

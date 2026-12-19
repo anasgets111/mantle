@@ -57,7 +57,7 @@ fn targets(tree: &ResolvedNode, descend: impl Fn(&ResolvedNode) -> bool) -> Vec<
 }
 
 /// The sole destination in the keyboard-focus scope, if exactly one is declared, with its surface
-/// id. Focus moved here from pointer-only `focused_secure_submit` so a lock field is typable as
+/// id. Focus moved here from pointer-only secure focus so a lock field is typable as
 /// soon as the compositor grants keyboard focus. Two destinations have no non-arbitrary password
 /// owner (`submit_frame_for`, ADR-0050 decision 4), so zero or many leave focus for a press.
 /// Scope it over the focused surface and its shown popups: niri gives a grabbing popup the keyboard

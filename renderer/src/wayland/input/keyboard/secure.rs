@@ -54,6 +54,24 @@ impl std::ops::Deref for SecureFocus {
     }
 }
 
+/// [`Focus::secure`]: read anywhere through `Deref`. Nothing outside this file can assign the
+/// inner `Option` or reach it mutably, and with no `Default` neither `mem::take` nor
+/// `Focus::default()` exists. Replacing the whole slot through `&mut` (`mem::swap`, `mem::replace`
+/// with [`SecureSlot::EMPTY`] inside `keyboard`, `app.focus = Focus::new()`) still compiles and moves
+/// or drops a live buffer without [`App::focus_secure_submit`]'s upkeep; nothing does that.
+pub(in crate::wayland) struct SecureSlot(Option<SecureFocus>);
+
+impl SecureSlot {
+    pub(super) const EMPTY: Self = Self(None);
+}
+
+impl std::ops::Deref for SecureSlot {
+    type Target = Option<SecureFocus>;
+    fn deref(&self) -> &Option<SecureFocus> {
+        &self.0
+    }
+}
+
 /// Sole writer of `focus.secure`, for `leave`, capability removal and pointer retarget. A
 /// field change replaces the focus and so scrubs, even between nodes sharing a destination;
 /// re-arming the same node keeps it (ADR-0050 decision 4).
@@ -135,9 +153,8 @@ fn secure_submit_frame(
 }
 
 impl App {
-    /// Every write to `focus.secure` in this file, funnelled so [`retarget_secure_submit`]
-    /// enforces the buffer's lifetime; assigning the field directly anywhere else reopens the leak
-    /// that function closes.
+    /// Every replacement of `focus.secure`, funnelled so [`retarget_secure_submit`] enforces the
+    /// buffer's lifetime; [`SecureSlot`] keeps other files from assigning it.
     pub(in crate::wayland) fn focus_secure_submit(&mut self, mut next: Option<FocusedField>) {
         // ponytail: input between a polkit id change and the frame that shows the new request is
         // bound to the new request. Upgrade: hold polkit input until the prompt presents it.
@@ -158,7 +175,7 @@ impl App {
         if let Some(ref next_field) = next {
             self.mark_field_input_changed(&next_field.surface_id);
         }
-        retarget_secure_submit(&mut self.focus.secure, next);
+        retarget_secure_submit(&mut self.focus.secure.0, next);
         self.follow_secure_mask();
         self.invalidate_text_input_focus();
     }
@@ -173,7 +190,7 @@ impl App {
             .scene()
             .surface(&field.surface_id)
             .is_none_or(|tree| super::focus::secure_field_masked(tree, field.id));
-        if let Some(focus) = self.focus.secure.as_mut()
+        if let Some(focus) = self.focus.secure.0.as_mut()
             && follow_mask(focus, masked)
         {
             self.mark_focused_secure_submit_changed();
@@ -267,7 +284,7 @@ impl App {
     /// Appends typed or pasted text, cut to the focused field's `max_length`.
     pub(in crate::wayland::input) fn push_secure_text(&mut self, text: &str) {
         let max = self.focus.secure.as_ref().and_then(|f| self.field_max_length(&f.surface_id, f.id));
-        if let Some(focus) = self.focus.secure.as_mut() {
+        if let Some(focus) = self.focus.secure.0.as_mut() {
             push_limited(&mut focus.buffer, text, max);
         }
     }
@@ -304,7 +321,7 @@ impl App {
             // `pop_grapheme` zeroizes dropped bytes, not just the length. Only the backwards one:
             // every other reach needs a caret, and a secret holds none (ADR-0064).
             KeyAction::Erase(Motion::Left) => {
-                if let Some(focus) = self.focus.secure.as_mut() {
+                if let Some(focus) = self.focus.secure.0.as_mut() {
                     focus.buffer.pop_grapheme();
                 }
             }
@@ -333,7 +350,7 @@ impl App {
     /// both the destination-missing and empty-buffer paths (ADR-0050 decision 4).
     pub(in crate::wayland::input) fn finish_secure_submit(&mut self) {
         // The log must separate "the password went nowhere" from "you submitted an empty field".
-        let Some(focus) = self.focus.secure.as_mut() else {
+        let Some(focus) = self.focus.secure.0.as_mut() else {
             debug!(
                 2; "secure_submit dropped: no focused textfield named a capability and action to address it to, so nothing was sent"
             );

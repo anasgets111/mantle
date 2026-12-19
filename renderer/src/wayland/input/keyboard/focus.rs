@@ -21,16 +21,15 @@ pub(in crate::wayland) enum ControlKind {
 }
 
 /// Which surface, field or control holds the keyboard, and the drafts and arming state that go
-/// with it.
-#[derive(Default)]
+/// with it. The main loop's `settle_focus_after_resolve` and `settle_focus_after_turn` keep it current.
 pub(in crate::wayland) struct Focus {
     /// Focused surface instance id (ADR-0050); `input::keyboard::focus_is_still_armed` requires a
     /// `secure_submit` field's declaring surface to match it.
     pub(in crate::wayland) keyboard: Option<String>,
     /// Focused `secure_submit` field and declaring surface, set by a textfield press or sole-field
     /// keyboard focus (ADR-0050 decision 4). `None` means no frame; writes go through
-    /// [`App::focus_secure_submit`].
-    pub(in crate::wayland) secure: Option<SecureFocus>,
+    /// [`App::focus_secure_submit`], which [`SecureSlot`] enforces.
+    pub(in crate::wayland) secure: SecureSlot,
     /// Focused plain `textfield` and its draft, the unmasked half (ADR-0092). Only a
     /// press selects it; sole-field `enter` fallback cannot serve multiple reply boxes.
     ///
@@ -50,6 +49,23 @@ pub(in crate::wayland) struct Focus {
     pub(in crate::wayland) awaiting_keyboard: Option<String>,
     /// Whether `control` was last moved by Tab or an AT action, which alone draw the outline.
     pub(in crate::wayland) visible: bool,
+}
+
+impl Focus {
+    pub(in crate::wayland) fn new() -> Self {
+        Self {
+            keyboard: None,
+            secure: SecureSlot::EMPTY,
+            text_field: None,
+            parked_drafts: HashMap::new(),
+            pending_seeds: Vec::new(),
+            control: None,
+            armed_control: None,
+            cancelled_field: None,
+            awaiting_keyboard: None,
+            visible: false,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -961,7 +977,7 @@ mod tests {
         assert!(secure_focus_accepts_keys(None, Some(&field)), "sole secure field auto-arms");
         let mut buffer = shared::SecureBuffer::new();
         buffer.push_str("secret");
-        let mut held = Some(SecureFocus { field: field.clone(), buffer, revealed: false });
+        let mut held = Some(super::secure::SecureFocus { field: field.clone(), buffer, revealed: false });
         super::secure::retarget_secure_submit(&mut held, Some(field));
         assert_eq!(held.as_ref().unwrap().buffer.expose_secret(), b"secret", "button focus keeps the pending submit");
         super::secure::retarget_secure_submit(&mut held, Some(second_field));

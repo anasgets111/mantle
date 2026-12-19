@@ -323,7 +323,7 @@ impl App {
             pointer_at: None,
             finger_scroll: None,
             keyboard: None,
-            focus: Default::default(),
+            focus: input::keyboard::Focus::new(),
             armed: None,
             armed_double: None,
             last_click: None,
