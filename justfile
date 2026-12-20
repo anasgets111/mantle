@@ -124,9 +124,14 @@ docs:
 # The book as CI publishes it, then every link and anchor in it. `tools/book_links.py` already
 # failed the build on a missing file outside `docs/`; lychee covers pages and anchors inside it.
 # `print.html` repeats every page, and `404.html` resolves against the site root.
-book:
+book: archmap
     mdbook build docs
     lychee --offline --include-fragments --no-progress --exclude-path target/book/print.html --exclude-path target/book/404.html target/book
+
+# The interactive architecture map, `docs/development/architecture.html`, read from the code and
+# `tools/archmap.toml`. Generated, never committed; fails on a file no box owns or a stale flow anchor.
+archmap:
+    python3 tools/archmap.py
 
 # `lua` proves a file parses; this proves `share/starter` agrees with `lua-meta`, through the
 # engine the author's editor uses (ADR-0081). `lua-meta` is checked alone too, because a library's

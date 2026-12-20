@@ -101,6 +101,7 @@
 - [Glossary](glossary.md)
 - [Changelog](changelog.md)
 - [Roadmap](roadmap.md)
+- [Architecture map](development/architecture.md)
 - [Documenting](development/documenting.md)
 - [The demo](development/demo.md)
 - [Checks](development/checks.md)

@@ -11,3 +11,5 @@
 /docs/images/**/*.new.png
 **/__pycache__/
 mutants.out*/
+# Written by `just archmap` from the code on every book build.
+/docs/development/architecture.html

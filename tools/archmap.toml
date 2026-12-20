@@ -1,0 +1,538 @@
+# Hand-written half of the architecture map (`tools/archmap.py`, `just archmap`). Lines, edges, cycles
+# and the wire come from the code. A box owns every production file under its paths, longest prefix
+# first; a file no box owns fails the build. Flow anchors are `file::fn` and must still resolve.
+
+# Two-way box pairs allowed before the Checks tab fails. Lower it when a refactor removes one.
+max_mutual_pairs = 61
+
+[layout]
+# Each row lists columns; each column stacks groups top to bottom.
+rows = [
+  [["sup_runtime", "sup_auth", "sup_compositor"], ["ren_runtime", "ren_lua", "ren_wayland"]],
+  [["sup_caps"], ["ren_scene", "ren_paint"]],
+  [["shared"]],
+]
+
+[[group]]
+id = "sup_runtime"
+title = "Supervisor runtime"
+process = "supervisor"
+color = "#d6336c"
+
+[[group]]
+id = "sup_auth"
+title = "Auth"
+process = "supervisor"
+color = "#c2255c"
+
+[[group]]
+id = "sup_compositor"
+title = "Compositor"
+process = "supervisor"
+color = "#a61e4d"
+
+[[group]]
+id = "sup_caps"
+title = "Capabilities"
+process = "supervisor"
+color = "#e8590c"
+
+[[group]]
+id = "ren_runtime"
+title = "Renderer runtime"
+process = "renderer"
+color = "#1c7ed6"
+
+[[group]]
+id = "ren_lua"
+title = "Lua"
+process = "renderer"
+color = "#7048e8"
+
+[[group]]
+id = "ren_wayland"
+title = "Wayland"
+process = "renderer"
+color = "#1098ad"
+
+[[group]]
+id = "ren_scene"
+title = "Scene and layout"
+process = "renderer"
+color = "#2f9e44"
+
+[[group]]
+id = "ren_paint"
+title = "Paint, text and images"
+process = "renderer"
+color = "#66a80f"
+
+[[group]]
+id = "shared"
+title = "Shared crate: the wire and its payloads"
+process = "shared"
+color = "#495057"
+
+# Supervisor runtime
+
+[[box]]
+name = "Event loop"
+group = "sup_runtime"
+note = "The select! loop, frame routing and the Supervisor state"
+paths = ["supervisor/src/main.rs", "supervisor/src/supervisor.rs", "supervisor/src/snapshot.rs",
+  "supervisor/src/action.rs", "supervisor/src/termination.rs", "supervisor/src/debounce.rs",
+  "supervisor/src/log.rs"]
+
+[[box]]
+name = "Generations"
+group = "sup_runtime"
+note = "Spawns and respawns the Renderer; the instance directory"
+paths = ["supervisor/src/generation.rs", "supervisor/src/instance.rs"]
+
+[[box]]
+name = "Config watcher"
+group = "sup_runtime"
+paths = ["supervisor/src/watcher.rs"]
+
+[[box]]
+name = "Socket server"
+group = "sup_runtime"
+paths = ["supervisor/src/socket"]
+
+[[box]]
+name = "CLI"
+group = "sup_runtime"
+note = "Argument parsing, mantle setup/check, and the client for a running instance"
+paths = ["supervisor/src/cli.rs", "supervisor/src/control_client.rs", "supervisor/src/setup.rs"]
+
+[[box]]
+name = "Process groups"
+group = "sup_runtime"
+paths = ["supervisor/src/process"]
+
+[[box]]
+name = "Memory profile"
+group = "sup_runtime"
+paths = ["supervisor/src/memory.rs", "supervisor/src/memory"]
+
+# Auth
+
+[[box]]
+name = "Lock"
+group = "sup_auth"
+paths = ["supervisor/src/capabilities/lock"]
+
+[[box]]
+name = "Polkit"
+group = "sup_auth"
+paths = ["supervisor/src/polkit.rs", "supervisor/src/capabilities/polkit.rs"]
+
+[[box]]
+name = "PAM"
+group = "sup_auth"
+paths = ["supervisor/src/pam_worker.rs", "supervisor/src/capabilities/conversation.rs"]
+
+[[box]]
+name = "Secrets"
+group = "sup_auth"
+paths = ["supervisor/src/capabilities/secrets.rs"]
+
+# Compositor
+
+[[box]]
+name = "Compositor IPC"
+group = "sup_compositor"
+note = "Hyprland, niri, sway and mango readers and writers"
+paths = ["supervisor/src/compositor"]
+
+# Capabilities
+
+[[box]]
+name = "Capability core"
+group = "sup_caps"
+note = "Lazy start, dispatch, one channel per capability, worker tasks"
+paths = ["supervisor/src/capabilities"]
+
+[[box]]
+name = "Network"
+group = "sup_caps"
+paths = ["supervisor/src/capabilities/network"]
+
+[[box]]
+name = "Audio"
+group = "sup_caps"
+paths = ["supervisor/src/capabilities/audio"]
+
+[[box]]
+name = "Tray"
+group = "sup_caps"
+paths = ["supervisor/src/capabilities/tray"]
+
+[[box]]
+name = "MPRIS"
+group = "sup_caps"
+paths = ["supervisor/src/capabilities/mpris"]
+
+[[box]]
+name = "Notifications"
+group = "sup_caps"
+paths = ["supervisor/src/capabilities/notifications"]
+
+[[box]]
+name = "Idle"
+group = "sup_caps"
+paths = ["supervisor/src/capabilities/idle"]
+
+[[box]]
+name = "Bluetooth"
+group = "sup_caps"
+paths = ["supervisor/src/capabilities/bluetooth"]
+
+[[box]]
+name = "Updates"
+group = "sup_caps"
+paths = ["supervisor/src/capabilities/updates"]
+
+[[box]]
+name = "Applications"
+group = "sup_caps"
+paths = ["supervisor/src/capabilities/applications"]
+
+[[box]]
+name = "Sysinfo"
+group = "sup_caps"
+paths = ["supervisor/src/capabilities/sysinfo"]
+
+[[box]]
+name = "Windows, workspaces"
+group = "sup_caps"
+paths = ["supervisor/src/capabilities/windows", "supervisor/src/capabilities/workspaces",
+  "supervisor/src/capabilities/keyboard"]
+note = "Plus keyboard: the capabilities the compositor reader feeds"
+
+[[box]]
+name = "Small capabilities"
+group = "sup_caps"
+note = "battery, power, brightness, clock, radio, privacy, storage, folders, appearance, android_connect, processes"
+paths = ["supervisor/src/capabilities/battery", "supervisor/src/capabilities/power",
+  "supervisor/src/capabilities/brightness", "supervisor/src/capabilities/clock",
+  "supervisor/src/capabilities/radio", "supervisor/src/capabilities/privacy",
+  "supervisor/src/capabilities/storage", "supervisor/src/capabilities/folders",
+  "supervisor/src/capabilities/appearance.rs", "supervisor/src/capabilities/android_connect",
+  "supervisor/src/capabilities/processes"]
+
+# Renderer runtime
+
+[[box]]
+name = "Main loop"
+group = "ren_runtime"
+note = "poll, the per-turn steps, wakeups"
+paths = ["renderer/src/main.rs", "renderer/src/wake.rs", "renderer/src/wayland/main_loop.rs",
+  "renderer/src/wayland/turn.rs", "renderer/src/wayland/trim.rs"]
+
+[[box]]
+name = "App"
+group = "ren_runtime"
+note = "wayland::App: the main thread's state"
+paths = ["renderer/src/wayland/mod.rs"]
+
+[[box]]
+name = "Generation client"
+group = "ren_runtime"
+note = "RendererClient: VM, scene, reload, rescue"
+paths = ["renderer/src/socket/client"]
+
+[[box]]
+name = "Socket I/O"
+group = "ren_runtime"
+paths = ["renderer/src/socket/mod.rs"]
+
+[[box]]
+name = "Check mode"
+group = "ren_runtime"
+paths = ["renderer/src/check.rs", "renderer/src/check"]
+
+# Lua
+
+[[box]]
+name = "Signals"
+group = "ren_lua"
+paths = ["renderer/src/lua/signal"]
+
+[[box]]
+name = "Capability handles"
+group = "ren_lua"
+note = "mantle.<capability>, actions and off-thread calls"
+paths = ["renderer/src/lua/capability.rs", "renderer/src/lua/action.rs", "renderer/src/lua/calls.rs"]
+
+[[box]]
+name = "Node specs"
+note = "Lua-side node and surface specs"
+group = "ren_lua"
+paths = ["renderer/src/lua/nodes", "renderer/src/lua/nodes.rs", "renderer/src/lua/surfaces.rs"]
+
+[[box]]
+name = "VM and globals"
+group = "ren_lua"
+note = "Loader, namespace, process, file, palette, timers, store, luacats"
+paths = ["renderer/src/lua"]
+
+# Wayland
+
+[[box]]
+name = "Input"
+group = "ren_wayland"
+paths = ["renderer/src/wayland/input"]
+
+[[box]]
+name = "Surfaces"
+group = "ren_wayland"
+note = "layer shell, xdg_shell, session lock, outputs"
+paths = ["renderer/src/wayland/surface", "renderer/src/wayland/layer.rs", "renderer/src/wayland/xdg_shell",
+  "renderer/src/wayland/lock.rs", "renderer/src/wayland/output.rs", "renderer/src/wayland/scale.rs"]
+
+[[box]]
+name = "Capture"
+group = "ren_wayland"
+paths = ["renderer/src/wayland/capture", "renderer/src/wayland/dmabuf.rs"]
+
+[[box]]
+name = "EGL and profiles"
+group = "ren_wayland"
+note = "EGL setup, accessibility, idle and memory profiles"
+paths = ["renderer/src/wayland"]
+
+# Scene and layout
+
+[[box]]
+name = "Nodes"
+group = "ren_scene"
+paths = ["renderer/src/layout/node"]
+
+[[box]]
+name = "Scene"
+group = "ren_scene"
+note = "Reconcile, taffy solve, animation tick, rollback"
+paths = ["renderer/src/layout/scene"]
+
+[[box]]
+name = "Hit testing"
+group = "ren_scene"
+paths = ["renderer/src/layout/hit.rs", "renderer/src/layout/hover.rs", "renderer/src/layout/region.rs"]
+
+[[box]]
+name = "Instances and fields"
+note = "Surface instances, field rows, secure-submit targets"
+group = "ren_scene"
+paths = ["renderer/src/layout"]
+
+# Paint, text and images
+
+[[box]]
+name = "Paint"
+group = "ren_paint"
+note = "Display list, damage, femtovg canvas"
+paths = ["renderer/src/layout/paint"]
+
+[[box]]
+name = "Image shaders"
+group = "ren_paint"
+paths = ["renderer/src/layout/image_shader"]
+
+[[box]]
+name = "Images"
+group = "ren_paint"
+paths = ["renderer/src/image"]
+
+[[box]]
+name = "Text"
+group = "ren_paint"
+paths = ["renderer/src/text"]
+
+# Shared
+
+[[box]]
+name = "Frames"
+group = "shared"
+note = "SupervisorFrame, RendererFrame, framing, secure payloads"
+paths = ["shared/src/frame.rs", "shared/src/framing.rs", "shared/src/secure_action.rs",
+  "shared/src/secure_buffer.rs"]
+
+[[box]]
+name = "Capability state"
+group = "shared"
+paths = ["shared/src/state", "shared/src/capability.rs"]
+
+[[box]]
+name = "Actions"
+group = "shared"
+paths = ["shared/src/action"]
+
+[[box]]
+name = "Paths and env"
+group = "shared"
+paths = ["shared/src/paths.rs"]
+
+[[box]]
+name = "Log"
+group = "shared"
+paths = ["shared/src/log.rs"]
+
+[[box]]
+name = "Crate root"
+group = "shared"
+note = "lib.rs with the log macros and re-exports, schema, atomic writes, malloc"
+paths = ["shared/src"]
+
+# Flows: ordered walks through the map. Each step lights its box.
+
+[[flow]]
+title = "Startup"
+
+[[flow.step]]
+title = "Supervisor starts"
+anchor = "supervisor/src/main.rs::main"
+
+[[flow.step]]
+title = "Spawn generation 0"
+anchor = "supervisor/src/generation.rs::spawn"
+note = "process-group leader; generation id in the environment"
+
+[[flow.step]]
+title = "Renderer starts"
+anchor = "renderer/src/main.rs::main"
+
+[[flow.step]]
+title = "Handshake"
+anchor = "supervisor/src/socket/mod.rs::await_claim"
+note = "SO_PEERCRED pid must match the spawned generation"
+
+[[flow.step]]
+title = "Build the Lua side"
+anchor = "renderer/src/socket/client/mod.rs::start"
+
+[[flow.step]]
+title = "Hydrate"
+anchor = "supervisor/src/supervisor.rs::hydrate"
+note = "replay every snapshot to the new generation"
+
+[[flow.step]]
+title = "Evaluate shell.lua"
+anchor = "renderer/src/socket/client/mod.rs::run_startup_evaluation"
+
+[[flow]]
+title = "One Renderer turn"
+
+[[flow.step]]
+title = "Wake and poll"
+anchor = "renderer/src/wayland/main_loop.rs::run"
+note = "Wayland fd, eventfd waker, image inotify"
+
+[[flow.step]]
+title = "Handle frames"
+anchor = "renderer/src/socket/client/frame.rs::handle_frame"
+
+[[flow.step]]
+title = "Resolve"
+anchor = "renderer/src/socket/client/resolve.rs::pass_if_dirty"
+
+[[flow.step]]
+title = "Lay out"
+anchor = "renderer/src/layout/scene/mod.rs::apply_admitting"
+note = "reconcile, taffy solve, finish; rollback on failure"
+
+[[flow.step]]
+title = "Build the display list"
+anchor = "renderer/src/layout/paint/build.rs::build_with_control"
+
+[[flow.step]]
+title = "Draw"
+anchor = "renderer/src/layout/paint/canvas/mod.rs::execute"
+
+[[flow.step]]
+title = "Commit"
+anchor = "renderer/src/wayland/surface/paint.rs::paint_surface"
+
+[[flow]]
+title = "Capability push"
+
+[[flow.step]]
+title = "Newest value wins"
+anchor = "supervisor/src/capabilities/signals.rs::recv_latest"
+
+[[flow.step]]
+title = "Push"
+anchor = "supervisor/src/capabilities/lifecycle.rs::push"
+
+[[flow.step]]
+title = "Serialize, dedupe, send"
+anchor = "supervisor/src/snapshot.rs::push_snapshot"
+
+[[flow.step]]
+title = "Renderer applies it"
+anchor = "renderer/src/socket/client/frame.rs::apply_state_snapshot"
+
+[[flow.step]]
+title = "Lua sees it"
+anchor = "renderer/src/lua/capability.rs::hydrate"
+note = "then on_change handlers run"
+
+[[flow]]
+title = "Action from Lua"
+
+[[flow.step]]
+title = "Queue the command"
+anchor = "renderer/src/lua/capability.rs::send"
+
+[[flow.step]]
+title = "Write to the socket"
+anchor = "renderer/src/socket/mod.rs::pump"
+
+[[flow.step]]
+title = "Route"
+anchor = "supervisor/src/supervisor.rs::dispatch_capability_command"
+
+[[flow.step]]
+title = "Dispatch"
+anchor = "supervisor/src/capabilities/lifecycle.rs::dispatch"
+
+[[flow]]
+title = "Config reload"
+
+[[flow.step]]
+title = "Watch the tree"
+anchor = "supervisor/src/watcher.rs::spawn_watcher"
+note = "inotify on the config tree, debounced; unchanged saves skipped"
+
+[[flow.step]]
+title = "Ask for a re-evaluation"
+anchor = "supervisor/src/supervisor.rs::begin_reload"
+
+[[flow.step]]
+title = "Evaluate"
+anchor = "renderer/src/socket/client/mod.rs::reevaluate"
+
+[[flow.step]]
+title = "Apply or roll back"
+anchor = "renderer/src/socket/client/resolve.rs::handle_apply_pending"
+
+[[flow]]
+title = "Unlock"
+
+[[flow.step]]
+title = "Secure field submits"
+anchor = "renderer/src/wayland/input/keyboard/secure.rs::secure_submit_frame"
+note = "the password goes straight into a frame, never a Lua string"
+
+[[flow.step]]
+title = "Route the secret"
+anchor = "supervisor/src/supervisor.rs::route_secure_submit"
+
+[[flow.step]]
+title = "Start PAM"
+anchor = "supervisor/src/capabilities/lock/session.rs::begin_lock_authentication"
+
+[[flow.step]]
+title = "PAM conversation in a worker process"
+anchor = "supervisor/src/pam_worker.rs::start_lock_conversation"
+note = "re-execs the binary as the PAM worker; the outcome comes back as a lock report"

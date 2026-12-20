@@ -20,7 +20,7 @@ cited only as the why behind behavior the code confirms.
 | `demo/director/` | Demo shell that records the README video |
 | `share/starter/` | Minimal `shell.lua`, embedded in the engine; used by `just run` and `just types` |
 | `packaging/` | Package definitions, PAM stack, pacman polkit rule |
-| `tools/` | Lua formatter, mdBook preprocessor, `heavy-shell/` benchmark config |
+| `tools/` | Lua formatter, mdBook preprocessor, architecture map (`archmap.*`), `heavy-shell/` benchmark config |
 | `.githooks/` | `pre-commit`, installed by `just hooks` |
 | `.github/workflows/` | `docs.yml` publishes the book; `release.yml` builds packages |
 | `docs/` | mdBook source. Writing rules and fence tags: `docs/development/documenting.md` |
