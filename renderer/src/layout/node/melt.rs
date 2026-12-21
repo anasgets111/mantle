@@ -10,8 +10,8 @@ use kurbo::{Affine, BezPath, Line, ParamCurveNearest, Point, Rect, Shape as _, V
 use super::shape::{Coord, SDF_LOOPS, SDF_POINTS, closed, place, winding};
 use super::vector_path::COORD_MAX;
 use super::{LayoutError, invalid};
+use crate::geometry::LogicalRect;
 use crate::lua::luacats::lua_shape;
-use crate::text::snap::LogicalRect;
 
 lua_shape! {
     /// A rounded box the melt joins, each edge a `ShapePoint`; `radius` is held to half the shorter side, so `999` makes a circle or pill.

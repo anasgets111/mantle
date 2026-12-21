@@ -7,9 +7,9 @@ use smithay_client_toolkit::compositor::SurfaceData;
 use smithay_client_toolkit::shell::WaylandSurface;
 
 use super::*;
+use crate::geometry::PhysicalRect;
 use crate::image::capture::PendingFrame;
 use crate::layout::paint::DisplayList;
-use crate::text::snap::PhysicalRect;
 
 /// Frames per second a desktop source may capture at most. Each is a compositor readback, and
 /// niri completes one on any redraw of the output, reporting the whole region damaged.

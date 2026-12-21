@@ -1,5 +1,5 @@
+use crate::geometry::LogicalRect;
 use crate::layout::node::{LayoutError, PropMap, fields};
-use crate::text::snap::LogicalRect;
 
 /// `scale`, `rotate`, `translate` and `origin` (ADR-0149): a paint-only affine on the
 /// node and its subtree, applied after layout about `origin` (fractions of the node's own box).

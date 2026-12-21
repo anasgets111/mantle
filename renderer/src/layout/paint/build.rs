@@ -12,10 +12,10 @@ use crate::layout::node::{
     Radii, Rgba, Ring, Segment, StyleRun,
 };
 
+use crate::geometry::{LogicalRect, PhysicalRect, snap_to_physical};
 use crate::image::Fit;
 use crate::layout::scene::{NodeId, ResolvedNode};
 use crate::text::shaping::{FIT_SLACK, ShapingHandle};
-use crate::text::snap::{LogicalRect, PhysicalRect, snap_to_physical};
 
 mod pixels;
 
@@ -1442,7 +1442,7 @@ mod tests {
             panic!("the dots are drawn: {list:?}")
         };
         assert_eq!((face.font_size, face.letter_spacing, *caret), (20.0, 3.0, None));
-        let point = crate::layout::hit::LogicalPoint { x: 5.0, y: 5.0 };
+        let point = crate::geometry::LogicalPoint { x: 5.0, y: 5.0 };
         let shaping = crate::text::shaping::ShapingHandle::spawn();
         assert_eq!(crate::layout::hit::caret_at(&[&tree, &tree.children[0]], point, "", 0, &shaping), None);
     }

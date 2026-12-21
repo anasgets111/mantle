@@ -7,10 +7,10 @@ use femtovg::{Canvas, Color, Paint, Path, Solidity};
 use kurbo::Point;
 
 use super::vector_path::femtovg_path;
+use crate::geometry::{LogicalRect, snap_border_band};
 use crate::layout::node::corner::Squircle;
 use crate::layout::node::shape::{boolean, inset, inset_loops};
 use crate::layout::node::{BorderColor, BorderPaint, EdgeInsets, Fill, Gradient, GradientShape, Radii, Rgba};
-use crate::text::snap::{LogicalRect, snap_border_band};
 use kurbo::{BezPath, PathEl, Shape as _};
 use linesweeper::BinaryOp;
 

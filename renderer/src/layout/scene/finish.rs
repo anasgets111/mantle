@@ -8,10 +8,10 @@ use super::fit::fit_text_to_box;
 use super::scroll::{ease_request, outruns_window, scroll_children, viewport};
 use super::solver::{MainAxis, Measure, main_axis_of, taffy_failed};
 use super::{LogicalSize, PreparedChild, PreparedNode, ResolvedNode, SubtreeMemo};
+use crate::geometry::LogicalRect;
 use crate::layout::node::{self, LayoutError};
 use crate::lua::signal::CellId;
 use crate::text::shaping::ShapingHandle;
-use crate::text::snap::LogicalRect;
 
 /// Read-back for a skipped subtree (#155): pulls every solved rect back from taffy.
 fn finish_kept(tree: &taffy::TaffyTree<Measure>, node: &mut ResolvedNode) -> Result<bool, LayoutError> {

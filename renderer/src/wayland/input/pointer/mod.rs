@@ -116,7 +116,7 @@ impl App {
                 // The press still reaches its target, as the compositor's own outside click does,
                 // unless it lands in a dismissed popup's anchor on its parent: that is the opener,
                 // and a click there toggling the popup would reopen it at once.
-                let point = layout::hit::LogicalPoint { x: position.0 as f32, y: position.1 as f32 };
+                let point = crate::geometry::LogicalPoint { x: position.0 as f32, y: position.1 as f32 };
                 let dismissed = self.dismiss_grabs_outside(index, format_args!("a press on {instance_id}"));
                 if dismissed.iter().any(|(parent, anchor)| *parent == instance_id && anchor.contains(point)) {
                     self.armed = None;
@@ -297,7 +297,7 @@ impl App {
                 self.pointer_at = Some((instance_id, position));
                 // One lookup and one hit path serve both; `Scene::surface` lends its tree.
                 let tree = self.client.scene().surface(&self.surfaces[index].surface_id);
-                let point = layout::hit::LogicalPoint::from_position(position);
+                let point = crate::geometry::LogicalPoint::from_position(position);
                 let path = tree.map(|tree| layout::hit::hit_path(tree, point)).unwrap_or_default();
                 sync_hover(&mut self.surfaces[index], self.client.lua(), tree, &path, true);
                 // Chosen while the tree is still borrowed, shown once that borrow has ended.
@@ -355,7 +355,7 @@ impl App {
             return;
         };
         let velocity = drag.motion.velocity(time.map(|time| (time, position)));
-        let point = layout::hit::LogicalPoint::from_position(position);
+        let point = crate::geometry::LogicalPoint::from_position(position);
         let (rect, local) = drag_local(self.client.scene().surface(instance_id), &mut drag.target, point);
         let handler = drag.target.handler.clone();
         if phase == DragPhase::End {
@@ -401,7 +401,7 @@ impl App {
             return;
         };
         let tree = self.client.scene().surface(surface_id);
-        let point = layout::hit::LogicalPoint::from_position(*position);
+        let point = crate::geometry::LogicalPoint::from_position(*position);
         let path = tree.map(|tree| layout::hit::hit_path(tree, point)).unwrap_or_default();
         sync_hover(&mut self.surfaces[index], self.client.lua(), tree, &path, false);
         self.sync_pointer(index);
@@ -449,7 +449,7 @@ impl App {
         instance_id: &str,
         rect: LogicalRect,
         button: &str,
-        local: layout::hit::LogicalPoint,
+        local: crate::geometry::LogicalPoint,
         on_click: &Function,
         keyboard: bool,
     ) {
@@ -509,8 +509,8 @@ fn sync_hover(
 mod tests {
     use super::*;
 
-    pub(super) fn pt(x: f32, y: f32) -> layout::hit::LogicalPoint {
-        layout::hit::LogicalPoint { x, y }
+    pub(super) fn pt(x: f32, y: f32) -> crate::geometry::LogicalPoint {
+        crate::geometry::LogicalPoint { x, y }
     }
 
     #[test]

@@ -9,10 +9,10 @@ use femtovg::{Canvas, ImageFlags, ImageId, ImageSource, Transform2D};
 use shared::warn;
 use wayland_client::protocol::wl_output::Transform;
 
+use crate::geometry::LogicalRect;
 use crate::image::{Fit, fitted_rect};
 use crate::layout::node::CaptureTarget;
 use crate::layout::scene::NodeId;
-use crate::text::snap::LogicalRect;
 
 /// One damaged rectangle in physical buffer pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

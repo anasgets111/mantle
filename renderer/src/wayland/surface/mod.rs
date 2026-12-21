@@ -4,7 +4,7 @@
 use shared::{debug, error, warn};
 
 use super::*;
-use crate::text::snap::PhysicalRect;
+use crate::geometry::PhysicalRect;
 use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1;
 
 mod paint;
@@ -208,7 +208,7 @@ pub(super) enum PopupRefusal {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Placement {
     pub(super) size: (f32, f32),
-    pub(super) anchor_rect: crate::text::snap::LogicalRect,
+    pub(super) anchor_rect: crate::geometry::LogicalRect,
     pub(super) anchor: node::PopupAnchor,
     pub(super) gravity: node::PopupAnchor,
     pub(super) constraint_adjustment: node::ConstraintAdjustment,
@@ -232,7 +232,7 @@ impl Placement {
     /// The anchor rect measured from a parent window's geometry origin, which xdg-shell uses, rather than its buffer's.
     pub(super) fn within_geometry_of(self, (x, y): (f32, f32)) -> Self {
         Self {
-            anchor_rect: crate::text::snap::LogicalRect {
+            anchor_rect: crate::geometry::LogicalRect {
                 x: self.anchor_rect.x - x,
                 y: self.anchor_rect.y - y,
                 ..self.anchor_rect
@@ -256,7 +256,7 @@ impl Placement {
 /// is right for an anchor rect, which names a point, and wrong for an extent, which names room.
 ///
 /// A `Content` axis the tree reports as zero stays zero, for [`App::show_popup`] to decline on.
-pub(super) fn popup_requested_size(spec: &PopupSpec, root: crate::text::snap::LogicalRect) -> (f32, f32) {
+pub(super) fn popup_requested_size(spec: &PopupSpec, root: crate::geometry::LogicalRect) -> (f32, f32) {
     let axis = |mode: node::SizeMode, measured: f32| match mode {
         node::SizeMode::Pixels(px) => px,
         _ => measured.max(0.0).ceil(),
@@ -320,9 +320,9 @@ pub(super) struct TrackedSurface {
     /// destroys it with its `wl_surface`: `set_blur_region` on an inert one kills the client.
     pub(super) blur_effect: Option<ExtBackgroundEffectSurfaceV1>,
     /// The blur region last sent, so an unchanged one is not resent.
-    pub(super) last_blur_region: Vec<crate::text::snap::PhysicalRect>,
+    pub(super) last_blur_region: Vec<crate::geometry::PhysicalRect>,
     /// The input region last sent, `None` before this `wl_surface` was sent one (ADR-0261).
-    pub(super) last_input_region: Option<Vec<crate::text::snap::PhysicalRect>>,
+    pub(super) last_input_region: Option<Vec<crate::geometry::PhysicalRect>>,
     /// Hover signals currently hovered or awaiting a pointer-leave crossing on this surface, paired
     /// with the declaring node's latest `on_hover` so removed/replaced nodes still clear.
     pub(super) last_hover: Vec<(crate::lua::signal::Signal, Option<Function>)>,
@@ -399,8 +399,8 @@ impl TrackedSurface {
         list: &layout::paint::DisplayList,
         paint_key: PaintKey,
         owed: bool,
-        surface_rect: crate::text::snap::PhysicalRect,
-    ) -> Option<Vec<crate::text::snap::PhysicalRect>> {
+        surface_rect: crate::geometry::PhysicalRect,
+    ) -> Option<Vec<crate::geometry::PhysicalRect>> {
         let landed = std::mem::take(&mut self.landed);
         let (_, painted) = self.last_painted.as_ref().filter(|(size, _)| *size == paint_key)?;
         Some(list.damage_since(painted, owed, &landed).into_iter().map(|rect| rect.intersect(surface_rect)).collect())
@@ -743,7 +743,7 @@ mod tests {
             PaintKey { physical: (640, 480), scale_120: 120, logical: (640, 480), fonts: 0 },
             layout::paint::DisplayList::default(),
         ));
-        tracked.last_blur_region.push(crate::text::snap::PhysicalRect { x0: 0, y0: 0, x1: 4, y1: 4 });
+        tracked.last_blur_region.push(crate::geometry::PhysicalRect { x0: 0, y0: 0, x1: 4, y1: 4 });
         tracked.last_input_region = Some(Vec::new());
 
         tracked.forget_role_object();
@@ -800,7 +800,7 @@ mod tests {
         assert!(tracked.stale.is_some());
         assert_eq!(tracked.landed, [a, b]);
         let (list, key) = (shader_list(), PaintKey { physical: (8, 8), scale_120: 120, logical: (8, 8), fonts: 0 });
-        let whole = crate::text::snap::PhysicalRect { x0: 0, y0: 0, x1: 8, y1: 8 };
+        let whole = crate::geometry::PhysicalRect { x0: 0, y0: 0, x1: 8, y1: 8 };
         assert_eq!(tracked.damage(&list, key, false, whole), None, "nothing painted: all of it");
         tracked.last_painted = Some((key, list.clone()));
         tracked.note_landed(&[std::path::PathBuf::from("/wall.png")]);
@@ -821,8 +821,8 @@ mod tests {
             alpha: 1.0,
             scale: 1.0,
         };
-        let rect = crate::text::snap::LogicalRect { x: 0.0, y: 0.0, width: 8.0, height: 8.0 };
-        let clip = crate::text::snap::PhysicalRect { x0: 0, y0: 0, x1: 8, y1: 8 };
+        let rect = crate::geometry::LogicalRect { x: 0.0, y: 0.0, width: 8.0, height: 8.0 };
+        let clip = crate::geometry::PhysicalRect { x0: 0, y0: 0, x1: 8, y1: 8 };
         layout::paint::DisplayList { commands: vec![DrawCmd { rect, clip, draw }] }
     }
 

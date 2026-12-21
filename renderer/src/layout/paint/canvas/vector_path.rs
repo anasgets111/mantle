@@ -1,7 +1,7 @@
 //! Vector leaves use the same fills, canvas state and subtree effects as box paint.
 use super::shape::fill_paint;
+use crate::geometry::LogicalRect;
 use crate::layout::node::{StrokeCap, StrokeDash, StrokeJoin, TrimAxis, VectorPath};
-use crate::text::snap::LogicalRect;
 
 use femtovg::{Canvas, LineCap, LineJoin, Paint, Path, Solidity, Verb, renderer::OpenGl};
 use kurbo::common::solve_cubic;

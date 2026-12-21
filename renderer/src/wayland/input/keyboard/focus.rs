@@ -167,8 +167,8 @@ fn dispatch_activation(
     true
 }
 
-fn centre(rect: LogicalRect) -> layout::hit::LogicalPoint {
-    layout::hit::LogicalPoint { x: rect.width / 2.0, y: rect.height / 2.0 }
+fn centre(rect: LogicalRect) -> crate::geometry::LogicalPoint {
+    crate::geometry::LogicalPoint { x: rect.width / 2.0, y: rect.height / 2.0 }
 }
 
 fn find(node: &layout::ResolvedNode, id: layout::scene::NodeId) -> Option<(&layout::ResolvedNode, LogicalRect)> {
@@ -931,7 +931,7 @@ mod tests {
                     &on_click,
                     rect,
                     "left",
-                    layout::hit::LogicalPoint { x: 15.0, y: 10.0 },
+                    crate::geometry::LogicalPoint { x: 15.0, y: 10.0 },
                     [false; 4],
                 )
                 .unwrap();

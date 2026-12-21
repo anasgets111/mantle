@@ -5,7 +5,7 @@
 
 use mlua::Value;
 
-use crate::text::snap::LogicalRect;
+use crate::geometry::LogicalRect;
 
 use super::prop::{Keyword, keywords};
 use super::*;

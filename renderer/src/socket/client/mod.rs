@@ -719,12 +719,12 @@ pub(crate) mod tests {
         node: &crate::layout::ResolvedNode,
         x: f32,
         y: f32,
-        out: &mut Vec<layout::hit::LogicalPoint>,
+        out: &mut Vec<crate::geometry::LogicalPoint>,
     ) {
         let (x, y) = (x + node.rect.x, y + node.rect.y);
         // A zero-size node has no centre anything can point at.
         if node.properties.contains_key("hover") && node.rect.width > 0.0 && node.rect.height > 0.0 {
-            out.push(layout::hit::LogicalPoint { x: x + node.rect.width / 2.0, y: y + node.rect.height / 2.0 });
+            out.push(crate::geometry::LogicalPoint { x: x + node.rect.width / 2.0, y: y + node.rect.height / 2.0 });
         }
         for child in &node.children {
             hover_region_centres(child, x, y, out);

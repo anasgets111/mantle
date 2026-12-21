@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use mlua::Value;
 
+use crate::geometry::LogicalRect;
 use crate::text::shaping::{FontRun, Variations};
-use crate::text::snap::LogicalRect;
 
 use super::prop::{keywords, within_range};
 use super::*;

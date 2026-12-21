@@ -8,8 +8,8 @@ use mlua::Function;
 use super::hit;
 use super::node::fields::common;
 use super::scene::{NodeId, ResolvedNode};
+use crate::geometry::LogicalRect;
 use crate::lua::signal::Signal;
-use crate::text::snap::LogicalRect;
 
 /// One node's answer: its hover signal, whether the pointer is on it, and where it is.
 ///
@@ -80,7 +80,7 @@ pub fn reconcile_hover_writes(
 
 /// [`hover_writes`] at `point`, `None` off the surface.
 #[cfg(test)]
-pub fn hover_writes_at(tree: &ResolvedNode, point: Option<hit::LogicalPoint>) -> Vec<HoverWrite> {
+pub fn hover_writes_at(tree: &ResolvedNode, point: Option<crate::geometry::LogicalPoint>) -> Vec<HoverWrite> {
     hover_writes(tree, &point.map(|point| hit::hit_path(tree, point)).unwrap_or_default())
 }
 
@@ -140,13 +140,13 @@ pub fn focused_writes(
 pub fn pointer_writes(
     tree: &ResolvedNode,
     path: &[&ResolvedNode],
-    point: Option<hit::LogicalPoint>,
-) -> Vec<(Signal, Option<hit::LogicalPoint>)> {
+    point: Option<crate::geometry::LogicalPoint>,
+) -> Vec<(Signal, Option<crate::geometry::LogicalPoint>)> {
     fn collect(
         node: &ResolvedNode,
         path: &[&ResolvedNode],
-        point: Option<hit::LogicalPoint>,
-        writes: &mut Vec<(Signal, Option<hit::LogicalPoint>)>,
+        point: Option<crate::geometry::LogicalPoint>,
+        writes: &mut Vec<(Signal, Option<crate::geometry::LogicalPoint>)>,
     ) {
         if let Some(signal) = common::pointer.read(&node.properties).ok().flatten() {
             let depth = path.iter().position(|on_path| std::ptr::eq(*on_path, node));
@@ -164,8 +164,8 @@ pub fn pointer_writes(
 
 #[cfg(test)]
 mod tests {
-    use super::hit::LogicalPoint;
     use super::*;
+    use crate::geometry::LogicalPoint;
     use crate::layout::node::PropMap;
     use crate::lua::signal::DirtyFlag;
     use mlua::Lua;

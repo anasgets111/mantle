@@ -25,7 +25,7 @@ use crate::text::shaping::{
     FontFace, Glyph, ShapedLine, ShapingHandle, caret_thickness, caret_x, cluster_span, clusters,
 };
 
-use super::snap::{LogicalRect, PhysicalRect, snap_to_physical};
+use crate::geometry::{LogicalRect, PhysicalRect, snap_to_physical};
 
 /// Distinct offscreen sizes [`TextPainter`] keeps between paints (ADR-0217).
 const SCRATCH_SIZES: usize = 16;

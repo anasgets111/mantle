@@ -12,8 +12,9 @@
 use Absent::{Bool, Choice, Lua, Number, Prose, Required, Unset};
 
 use super::events::{DragPhase, Dropped, Escape, KeyPress, KeyRelease, MouseButton, SubmitKey};
+use crate::geometry::LogicalPoint;
+use crate::geometry::LogicalRect;
 use crate::image::{CaptureFit, Fit};
-use crate::layout::hit::LogicalPoint;
 use crate::layout::node::prop::{
     Bound, Callback, Color, Field, FileText, Flag, Focus, Handle, Id, Name, Num, OneOf, Path, Pixels, Prop, Refused,
     Resets, Span, Structural, Text,
@@ -28,7 +29,6 @@ use crate::layout::node::{
 };
 use crate::lua::VirtualNode;
 use crate::lua::luacats::{LuaType, Modifiers, Spelling, fun, spelling};
-use crate::text::snap::LogicalRect;
 use mlua::Value;
 
 /// What an absent key means.

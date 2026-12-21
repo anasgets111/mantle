@@ -5,12 +5,12 @@ use std::time::Duration;
 
 use mlua::{AnyUserData, IntoLua, Lua, Table, Value, Variadic};
 
+use crate::geometry::LogicalRect;
 use crate::layout::node::preview_for_error;
 use crate::lua::json::to_json;
 use crate::lua::location::Site;
 use crate::lua::luacats::{As, Generic, LuaType, SignalOf, lua_fn};
 use crate::lua::marshal::{Num, a_type, list_entries, out_of_range, rect_table};
-use crate::text::snap::LogicalRect;
 
 use super::budget::install_hook;
 use super::equality::literal_was_edited;
@@ -522,7 +522,7 @@ pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
         /// from its top-left corner while the pointer is over the node or its children, `nil` otherwise. The
         /// engine writes it on pointer motion, and only while something reads it. One name, one signal, across reloads. Read-only.
         /// [docs](https://anasgets111.github.io/mantle/guide/input.html#pointer-position)
-        fn pointer(lua, name: String) -> SignalOf<Option<crate::layout::hit::LogicalPoint>> {
+        fn pointer(lua, name: String) -> SignalOf<Option<crate::geometry::LogicalPoint>> {
             let mut registry = crate::lua::app_data_or_default::<SlotRegistry>(lua);
             let signal = registry.0[SlotKind::Pointer as usize].entry(name).or_insert_with(|| Signal::new_pointer(pointer_dirty.clone()));
             Ok(SignalOf::new(signal.clone()))

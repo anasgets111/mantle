@@ -252,11 +252,11 @@ mod tests {
         text.movement = Some(Box::new(MoveTween::test((-30.0, 0.0))));
         let mut root = hit_node(&lua, "panel", (0.0, 0.0, 160.0, 32.0), false);
         root.children.push(text);
-        let painted = layout::hit::LogicalPoint { x: 15.0, y: 10.0 };
+        let painted = crate::geometry::LogicalPoint { x: 15.0, y: 10.0 };
         let path = layout::hit::hit_path(&root, painted);
         assert_eq!(clickable(&path, painted, &shaping).and_then(|hit| hit.link), Some("https://a/".to_string()));
         assert_eq!(layout::hit::cursor_under(&path, painted, &shaping), cursor_icon::CursorIcon::Pointer);
-        let old = layout::hit::LogicalPoint { x: 45.0, y: 10.0 };
+        let old = crate::geometry::LogicalPoint { x: 45.0, y: 10.0 };
         let path = layout::hit::hit_path(&root, old);
         assert!(clickable(&path, old, &shaping).is_none());
         assert_eq!(layout::hit::cursor_under(&path, old, &shaping), cursor_icon::CursorIcon::Default);

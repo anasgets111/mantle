@@ -105,7 +105,7 @@ impl App {
     /// A press stops a glide under the pointer.
     pub(in crate::wayland::input) fn stop_glide_under(&mut self, index: usize, position: (f64, f64)) {
         let Some(tree) = self.client.scene().surface(&self.surfaces[index].surface_id) else { return };
-        let path = layout::hit::hit_path(tree, layout::hit::LogicalPoint::from_position(position));
+        let path = layout::hit::hit_path(tree, crate::geometry::LogicalPoint::from_position(position));
         if let Some((_, signal, _)) = scroll_holder(&path) {
             self.client.stop_scroll(&signal);
         }
@@ -130,7 +130,7 @@ impl App {
     ) -> Option<(crate::lua::signal::Signal, f32)> {
         let surface_id = self.surfaces[index].surface_id.clone();
         let tree = self.client.scene().surface(&surface_id)?;
-        let point = layout::hit::LogicalPoint::from_position(position);
+        let point = crate::geometry::LogicalPoint::from_position(position);
         let path = layout::hit::hit_path(tree, point);
         // Deepest scrollable under the pointer wins.
         let scrollable = scroll_holder(&path);

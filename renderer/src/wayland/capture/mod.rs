@@ -24,11 +24,11 @@ use wayland_protocols_wlr::screencopy::v1::client::{zwlr_screencopy_frame_v1, zw
 
 use shared::warn;
 
+use crate::geometry::LogicalRect;
 use crate::image::capture::{CaptureCache, DamageRect, crop_fraction};
 use crate::layout::node::CaptureTarget;
 use crate::layout::paint::CaptureNode;
 use crate::layout::scene::NodeId;
-use crate::text::snap::LogicalRect;
 
 use super::App;
 use super::dmabuf::{DmabufShape, DmabufSwapchain, FormatModifier};

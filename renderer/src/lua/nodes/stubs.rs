@@ -8,6 +8,7 @@
 
 use shared::DOCS_URL;
 
+use crate::geometry::LogicalRect;
 use crate::layout::node::Shape;
 use crate::layout::node::melt::PartInput;
 use crate::layout::node::prop::Keyword;
@@ -19,7 +20,6 @@ use crate::layout::node::{
     PopupAnchor, Ring, SelectionKeys, ShaderKeys, ShadowLayer, SpringConstants, TextRun, TransitionInput,
 };
 use crate::lua::luacats::LuaType;
-use crate::text::snap::LogicalRect;
 
 /// The input shapes [`NODES_HEADER`] names as `{Name}`, each supplied by its parser's type.
 const NODE_SHAPES: [fn(&str) -> String; 27] = [

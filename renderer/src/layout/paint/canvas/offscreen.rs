@@ -3,10 +3,10 @@
 use femtovg::renderer::OpenGl;
 use femtovg::{Canvas, Color, CompositeOperation, ImageId, Paint, Path, RenderTarget};
 
+use crate::geometry::{LogicalRect, PhysicalRect};
 use crate::image::{ImageRequest, Load};
 use crate::layout::node::{self, MaskSource};
 use crate::text::atlas::TextPainter;
-use crate::text::snap::{LogicalRect, PhysicalRect};
 
 use super::super::{Draw, DrawCmd, UNCLIPPED, any_draw_matches, reads_under, volatile};
 use super::dashed_border::{Cut, cut};
@@ -422,12 +422,12 @@ mod tests {
     use super::super::tests::{paint_points, paint_with_selection, pixel_at, surface_96x64, test_gl, test_painter};
     use super::super::{Shaders, execute, paint_tree};
     use super::{Draw, DrawCmd};
+    use crate::geometry::PhysicalRect;
     use crate::image::ImageCache;
     use crate::image::capture::CaptureCache;
     use crate::layout::image_shader;
     use crate::layout::paint::tests::resolved_surface;
     use crate::layout::scene::LogicalSize;
-    use crate::text::snap::PhysicalRect;
 
     #[test]
     fn a_fractional_rounded_clip_uses_the_physical_corner() {

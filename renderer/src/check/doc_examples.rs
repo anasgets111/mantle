@@ -4,9 +4,10 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::geometry::LogicalPoint;
+use crate::geometry::PhysicalRect;
 use crate::image::ImageCache;
 use crate::image::capture::CaptureCache;
-use crate::layout::hit::LogicalPoint;
 use crate::layout::hover::hover_writes_at;
 use crate::layout::image_shader::ShaderStage;
 use crate::layout::instance::SurfaceInstance;
@@ -15,7 +16,6 @@ use crate::layout::paint::{Shaders, build, execute, init_headless_egl, test_gl, 
 use crate::layout::scene::{LogicalSize, ResolvedNode, Scene};
 use crate::text::atlas::TextPainter;
 use crate::text::shaping::ShapingHandle;
-use crate::text::snap::PhysicalRect;
 use crate::wayland::apply_hover_write;
 
 /// Narrow enough that a full-width bar and its [`MARGIN`]s fit the book's 750 px column unscaled.

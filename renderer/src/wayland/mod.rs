@@ -42,6 +42,7 @@ use wayland_protocols::xdg::shell::client::{xdg_positioner, xdg_surface};
 
 use capture::CaptureRegistry;
 
+use crate::geometry::LogicalRect;
 use crate::image::ImageCache;
 use crate::image::capture::CaptureCache;
 use crate::layout;
@@ -55,7 +56,6 @@ use crate::layout::node::{
 use crate::socket::RendererClient;
 use crate::text::atlas::TextPainter;
 use crate::text::shaping::ShapingHandle;
-use crate::text::snap::LogicalRect;
 
 mod accessibility;
 mod capture;

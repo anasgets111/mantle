@@ -308,7 +308,7 @@ mod tests {
         SurfaceSpec::Popup(crate::layout::node::PopupSpec {
             id: id.to_string(),
             parent: parent.to_string(),
-            anchor_rect: crate::text::snap::LogicalRect { x: 0.0, y: 0.0, width: 86.0, height: 24.0 },
+            anchor_rect: crate::geometry::LogicalRect { x: 0.0, y: 0.0, width: 86.0, height: 24.0 },
             width: crate::layout::node::SizeMode::Pixels(200.0),
             height: crate::layout::node::SizeMode::Pixels(120.0),
             anchor: crate::layout::node::PopupAnchor::BottomLeft,

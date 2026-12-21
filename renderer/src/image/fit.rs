@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::decode::is_vector;
 use super::{Fit, MAX_DECODE_EDGE};
-use crate::text::snap::LogicalRect;
+use crate::geometry::LogicalRect;
 
 /// The box a source is *stored* under, which is not always the box it is drawn into: a vector
 /// texture uses its longest edge, so 24x30 shares the 30x30 slot (ADR-0122).

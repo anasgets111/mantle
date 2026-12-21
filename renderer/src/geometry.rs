@@ -1,4 +1,4 @@
-//! Subpixel-to-physical-pixel snapping math.
+//! Logical and physical rects and points, and the subpixel-to-physical-pixel snapping math.
 //!
 //! Floor the top-left corner and ceil the bottom-right, so the physical box always fully
 //! contains the logical one.
@@ -76,8 +76,23 @@ impl LogicalRect {
     }
 
     /// Whether `point` is inside; the left and top edges are, the right and bottom are not.
-    pub fn contains(self, point: crate::layout::hit::LogicalPoint) -> bool {
+    pub fn contains(self, point: LogicalPoint) -> bool {
         point.x >= self.x && point.x < self.x + self.width && point.y >= self.y && point.y < self.y + self.height
+    }
+}
+
+/// A point in one surface's logical coordinates -- the space `wl_pointer`'s `position` already
+/// arrives in, and the space [`hit_path`](crate::layout::hit::hit_path) accumulates each node's parent-relative rect into.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LogicalPoint {
+    pub x: f32,
+    pub y: f32,
+}
+
+impl LogicalPoint {
+    /// A `wl_pointer` position, which arrives as `f64`.
+    pub fn from_position((x, y): (f64, f64)) -> Self {
+        Self { x: x as f32, y: y as f32 }
     }
 }
 

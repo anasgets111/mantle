@@ -1,8 +1,8 @@
 //! Where a resolved surface takes input and where it asks for blur (ADR-0109, ADR-0195).
 
+use crate::geometry::{LogicalRect, PhysicalRect, snap_to_physical};
 use crate::layout::node::{self, PaintStyle};
 use crate::layout::scene::ResolvedNode;
-use crate::text::snap::{LogicalRect, PhysicalRect, snap_to_physical};
 
 /// The starting clip: a root intersects itself on the first step, so this only has to not be the limit.
 const EVERYTHING: LogicalRect = LogicalRect { x: -1e9, y: -1e9, width: 2e9, height: 2e9 };
@@ -766,12 +766,12 @@ mod tests {
 
         assert_eq!(
             layout::blur_regions(tree),
-            [crate::text::snap::PhysicalRect { x0: 200, y0: 260, x1: 820, y1: 520 }],
+            [crate::geometry::PhysicalRect { x0: 200, y0: 260, x1: 820, y1: 520 }],
             "the card that asked, at its surface-local position"
         );
         assert_eq!(
             layout::overlay_input_regions(tree),
-            [crate::text::snap::PhysicalRect { x0: 0, y0: 0, x1: 1920, y1: 1080 }],
+            [crate::geometry::PhysicalRect { x0: 0, y0: 0, x1: 1920, y1: 1080 }],
             "while the catcher takes every click, the card's among them, which is the difference between the two walks"
         );
     }
@@ -785,12 +785,12 @@ mod tests {
         for (layer, expected, case) in [
             (
                 "background",
-                crate::text::snap::PhysicalRect { x0: 0, y0: 0, x1: 120, y1: 40 },
+                crate::geometry::PhysicalRect { x0: 0, y0: 0, x1: 120, y1: 40 },
                 "the handler's box alone; the painted ground claims nothing",
             ),
             (
                 "top",
-                crate::text::snap::PhysicalRect { x0: 0, y0: 0, x1: 1920, y1: 1080 },
+                crate::geometry::PhysicalRect { x0: 0, y0: 0, x1: 1920, y1: 1080 },
                 "the painted ground claims the surface and the walk stops there",
             ),
         ] {

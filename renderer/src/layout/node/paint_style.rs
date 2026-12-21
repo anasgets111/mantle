@@ -6,9 +6,9 @@
 
 use std::sync::Arc;
 
+use crate::geometry::LogicalRect;
 use crate::image::{Fit, Load};
 use crate::text::shaping::{FontRun, ShapeRequest, ShapingStyle, Variations};
-use crate::text::snap::LogicalRect;
 
 use super::*;
 use fields::{capture, icon, image, paint, path, shader, text, text_flow, textfield, typeface};

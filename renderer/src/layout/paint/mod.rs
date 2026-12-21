@@ -34,10 +34,10 @@ pub(crate) fn compose_preedit(
     (content, from..from + preedit.len(), caret)
 }
 
+use crate::geometry::{COORD_LIMIT, LogicalRect, PhysicalRect, snap_to_physical};
 use crate::image::{self, Fit, Load};
 use crate::layout::node::{self, BorderPaint, CaretStyle, EdgeInsets, Fill, Radii, Rgba, StyleRun, TextAlign};
 use crate::layout::scene::NodeId;
-use crate::text::snap::{COORD_LIMIT, LogicalRect, PhysicalRect, snap_to_physical};
 
 /// Typed draw data. A kind with no [`PaintStyle`](node::PaintStyle) contributes no [`DrawCmd`]. No Lua values are
 /// kept: mlua table identity would make a signal-resolved table unequal every pass.

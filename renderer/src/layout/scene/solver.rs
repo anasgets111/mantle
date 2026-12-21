@@ -7,7 +7,7 @@ use taffy::TraversePartialTree;
 use taffy::prelude::{length, line, span, zero};
 
 /// A solver tree, one per surface instance, kept across passes and ticks so a node that did not
-/// change keeps taffy's layout cache (ADR-0294). Geometry stays fractional until `text::snap`
+/// change keeps taffy's layout cache (ADR-0294). Geometry stays fractional until `geometry`
 /// applies the surface scale at paint; taffy otherwise rounds layouts to whole numbers.
 pub(super) fn new_solver_tree() -> taffy::TaffyTree<Measure> {
     let mut tree = taffy::TaffyTree::new();

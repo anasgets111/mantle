@@ -2,7 +2,7 @@
 //! and `String`. `mlua` maps shape but does not reject NaN, unsafe integers, or oversized
 //! strings.
 
-use crate::text::snap::LogicalRect;
+use crate::geometry::LogicalRect;
 
 /// `2^53 - 1`, the largest exact integer in Lua's IEEE-754-double `number`, even when its integer
 /// subtype holds it.

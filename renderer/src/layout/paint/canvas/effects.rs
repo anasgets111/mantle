@@ -5,10 +5,10 @@ use femtovg::renderer::OpenGl;
 use femtovg::{Canvas, Color, CompositeOperation, ImageId, Paint, Path, RenderTarget, Solidity};
 use glow::HasContext;
 
+use crate::geometry::{LogicalRect, PhysicalRect};
 use crate::layout::image_shader;
 use crate::layout::node::{self, EdgeInsets, Radii, Rgba};
 use crate::text::atlas::TextPainter;
-use crate::text::snap::{LogicalRect, PhysicalRect};
 
 use super::super::{
     LayerShader, UNCLIPPED, any_draw_matches, command_bounds, grow, reads_under, shadow_rect, transformed, volatile,

@@ -14,8 +14,8 @@ use super::melt::{Melt, PartInput};
 use super::prop::Prop;
 use super::vector_path::{COORD_MAX, PathCommand, PathData, PathOp, Segment, Tweened, push};
 use super::{LayoutError, Property, input, invalid, preview_for_error, style::parse_percent};
+use crate::geometry::LogicalRect;
 use crate::lua::luacats::{LuaType, lua_shape, spelled};
-use crate::text::snap::LogicalRect;
 
 lua_shape! {
     /// A point `px` from an edge or the centre of the box, or from `"NN%"` of its width or height.

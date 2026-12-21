@@ -859,7 +859,7 @@ impl ImageCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::snap::LogicalRect;
+    use crate::geometry::LogicalRect;
 
     fn box_rect() -> LogicalRect {
         LogicalRect { x: 10.0, y: 20.0, width: 100.0, height: 50.0 }

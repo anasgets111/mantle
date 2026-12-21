@@ -1558,8 +1558,9 @@ pub(super) mod tests {
 
     #[test]
     fn node_mask_reconciles_reacts_and_refuses_missing_targets_transactionally() {
+        use crate::geometry::LogicalPoint;
         use crate::layout::{
-            hit::{LogicalPoint, contains_node, hit_path},
+            hit::{contains_node, hit_path},
             paint,
         };
         let mut scene = Scene::new();

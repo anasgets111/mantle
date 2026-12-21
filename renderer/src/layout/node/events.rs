@@ -91,8 +91,8 @@ pub(crate) struct Dropped {
     pub(crate) files: Vec<String>,
     pub(crate) uris: Vec<String>,
     pub(crate) text: Option<String>,
-    pub(crate) rect: crate::text::snap::LogicalRect,
-    pub(crate) pointer: crate::layout::hit::LogicalPoint,
+    pub(crate) rect: crate::geometry::LogicalRect,
+    pub(crate) pointer: crate::geometry::LogicalPoint,
 }
 
 spelled!(Dropped => "Drop");

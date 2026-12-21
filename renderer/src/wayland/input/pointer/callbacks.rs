@@ -3,7 +3,7 @@
 use super::*;
 
 /// The node-local `{ x, y }` table `on_drag` and `on_click` pass.
-pub(super) fn local_pointer_table(lua: &Lua, local: layout::hit::LogicalPoint) -> mlua::Result<mlua::Table> {
+pub(super) fn local_pointer_table(lua: &Lua, local: crate::geometry::LogicalPoint) -> mlua::Result<mlua::Table> {
     let pointer = lua.create_table()?;
     pointer.set("x", local.x)?;
     pointer.set("y", local.y)?;
@@ -19,7 +19,7 @@ pub(in crate::wayland::input) fn call_on_click(
     on_click: &Function,
     rect: LogicalRect,
     button: &str,
-    local: layout::hit::LogicalPoint,
+    local: crate::geometry::LogicalPoint,
     modifiers: [bool; 4],
 ) -> Result<(), (&'static str, mlua::Error)> {
     let argument = rect_table(lua, rect).map_err(|e| ("could not build on_click's rect argument", e))?;
@@ -52,7 +52,7 @@ pub(super) fn call_on_drag(
     lua: &Lua,
     on_drag: &Function,
     rect: LogicalRect,
-    local: layout::hit::LogicalPoint,
+    local: crate::geometry::LogicalPoint,
     phase: DragPhase,
     modifiers: [bool; 4],
     (vx, vy): (f64, f64),
@@ -60,7 +60,7 @@ pub(super) fn call_on_drag(
     let rect_argument = rect_table(lua, rect).map_err(|e| ("could not build on_drag's rect argument", e))?;
     let pointer = local_pointer_table(lua, local).map_err(|e| ("could not build on_drag's pointer argument", e))?;
     let modifiers = modifiers_table(lua, modifiers).map_err(|e| ("could not build on_drag's modifiers argument", e))?;
-    let velocity = local_pointer_table(lua, layout::hit::LogicalPoint { x: vx as f32, y: vy as f32 })
+    let velocity = local_pointer_table(lua, crate::geometry::LogicalPoint { x: vx as f32, y: vy as f32 })
         .map_err(|e| ("could not build on_drag's velocity argument", e))?;
     on_drag
         .call::<()>((rect_argument, pointer, phase.name(), modifiers, velocity))

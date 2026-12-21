@@ -8,7 +8,7 @@ use crate::lua::signal::{any_pointer_registered, is_read};
 /// Writes each signal its position, `nil` off the node; an unread one gets no table and no dirty mark.
 pub(crate) fn apply_pointer_writes(
     lua: &Lua,
-    writes: Vec<(crate::lua::signal::Signal, Option<layout::hit::LogicalPoint>)>,
+    writes: Vec<(crate::lua::signal::Signal, Option<crate::geometry::LogicalPoint>)>,
 ) {
     for (signal, local) in writes {
         let (Some(handle), Some(id)) = (signal.pointer_handle(), signal.cell_id()) else { continue };
@@ -43,7 +43,7 @@ impl App {
         let Some(tree) = self.client.scene().surface(surface_id) else { return };
         let point = (self.pointer_at.as_ref())
             .filter(|(at, _)| at == surface_id)
-            .map(|&(_, position)| layout::hit::LogicalPoint::from_position(position));
+            .map(|&(_, position)| crate::geometry::LogicalPoint::from_position(position));
         let path = point.map(|point| layout::hit::hit_path(tree, point)).unwrap_or_default();
         apply_pointer_writes(lua, layout::hover::pointer_writes(tree, &path, point));
     }
@@ -56,8 +56,8 @@ mod tests {
         DirtyFlag, DirtyScope, begin_instance_resolve, end_instance_resolve, from_userdata, register,
     };
 
-    fn at(x: f32, y: f32) -> Option<layout::hit::LogicalPoint> {
-        Some(layout::hit::LogicalPoint { x, y })
+    fn at(x: f32, y: f32) -> Option<crate::geometry::LogicalPoint> {
+        Some(crate::geometry::LogicalPoint { x, y })
     }
 
     /// `pointer("t")` with `bar` having resolved with `reads` its value or not.

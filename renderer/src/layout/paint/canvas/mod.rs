@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use femtovg::renderer::OpenGl;
 use femtovg::{Canvas, Color, ImageId, Paint, Path, RenderTarget};
 
+use crate::geometry::{LogicalRect, PhysicalRect};
 use crate::image::capture::CaptureCache;
 use crate::image::{self, Fit, ImageCache, ImageRequest, Load};
 use crate::layout::image_shader;
@@ -22,7 +23,6 @@ use crate::layout::scene::NodeId;
 #[cfg(test)]
 use crate::layout::scene::ResolvedNode;
 use crate::text::atlas::{TextDraw, TextPainter};
-use crate::text::snap::{LogicalRect, PhysicalRect};
 
 #[cfg(test)]
 use super::build;

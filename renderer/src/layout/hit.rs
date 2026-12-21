@@ -3,6 +3,7 @@
 //! Pure: unlike the rest of the pointer path, this only decides what a click means. Other
 //! pointer-path work owns live `wl_pointer` and `wl_surface` objects.
 
+use crate::geometry::{LogicalPoint, LogicalRect};
 use crate::layout::field_rows;
 use crate::layout::node::Typeface;
 use crate::layout::node::{
@@ -12,23 +13,7 @@ use crate::layout::node::{
 use crate::layout::scene::ResolvedNode;
 use crate::text::atlas::x_spans;
 use crate::text::shaping::{self, ShapeResult, ShapedLine, ShapingHandle};
-use crate::text::snap::LogicalRect;
 use cursor_icon::CursorIcon;
-
-/// A point in one surface's logical coordinates -- the space `wl_pointer`'s `position` already
-/// arrives in, and the space [`hit_path`] accumulates each node's parent-relative rect into.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LogicalPoint {
-    pub x: f32,
-    pub y: f32,
-}
-
-impl LogicalPoint {
-    /// A `wl_pointer` position, which arrives as `f64`.
-    pub fn from_position((x, y): (f64, f64)) -> Self {
-        Self { x: x as f32, y: y as f32 }
-    }
-}
 
 /// Every node containing `point`, root-first and deepest-last; empty if the point misses `root`.
 ///

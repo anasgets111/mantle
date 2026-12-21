@@ -7,7 +7,11 @@ use super::*;
 /// Innermost node with callable `on_click` or `submits_secure = true` in a hit path (ADR-0050 decision 1).
 /// Scan inward: the deepest node is often an unhandled `text` child, and a node without a handler
 /// is transparent. `layout::node::resolve_declared` refuses an `on_click` that is not a function.
-fn click_target(path: &[&layout::ResolvedNode], point: layout::hit::LogicalPoint, floor: usize) -> Option<Clickable> {
+fn click_target(
+    path: &[&layout::ResolvedNode],
+    point: crate::geometry::LogicalPoint,
+    floor: usize,
+) -> Option<Clickable> {
     (floor..path.len()).rev().find_map(|depth| {
         let node = path[depth];
         let on_click = pointer::on_click.read(&node.properties).ok().flatten();
@@ -26,10 +30,10 @@ fn click_target(path: &[&layout::ResolvedNode], point: layout::hit::LogicalPoint
 fn local_pointer(
     path: &[&layout::ResolvedNode],
     rect: LogicalRect,
-    point: layout::hit::LogicalPoint,
-) -> layout::hit::LogicalPoint {
+    point: crate::geometry::LogicalPoint,
+) -> crate::geometry::LogicalPoint {
     layout::hit::node_local(path, point)
-        .unwrap_or(layout::hit::LogicalPoint { x: point.x - rect.x, y: point.y - rect.y })
+        .unwrap_or(crate::geometry::LogicalPoint { x: point.x - rect.x, y: point.y - rect.y })
 }
 
 /// A held drag's rect and [`local_pointer`], through the node's current path, so a node that moves
@@ -38,8 +42,8 @@ fn local_pointer(
 pub(super) fn drag_local(
     root: Option<&layout::ResolvedNode>,
     drag: &mut PressTarget,
-    point: layout::hit::LogicalPoint,
-) -> (LogicalRect, layout::hit::LogicalPoint) {
+    point: crate::geometry::LogicalPoint,
+) -> (LogicalRect, crate::geometry::LogicalPoint) {
     if let Some(path) = root.and_then(|root| layout::hit::path_to_node(root, drag.id))
         && let Some(rect) = layout::hit::absolute_rect(&path)
     {
@@ -47,7 +51,7 @@ pub(super) fn drag_local(
         (drag.rect, drag.matrix) = (rect, layout::hit::path_transform(&path));
     }
     let rect = drag.rect;
-    let raw = layout::hit::LogicalPoint { x: point.x - rect.x, y: point.y - rect.y };
+    let raw = crate::geometry::LogicalPoint { x: point.x - rect.x, y: point.y - rect.y };
     (rect, layout::hit::local_in(rect, drag.matrix, point).unwrap_or(raw))
 }
 
@@ -55,7 +59,7 @@ pub(super) fn drag_local(
 /// transparent, like `on_click`'s scan, and each handler has its own target.
 pub(super) fn press_target(
     path: &[&layout::ResolvedNode],
-    point: layout::hit::LogicalPoint,
+    point: crate::geometry::LogicalPoint,
     floor: usize,
     handler: fn(&layout::ResolvedNode) -> Option<Function>,
 ) -> Option<PressTarget> {
@@ -87,7 +91,7 @@ fn on_double_click(node: &layout::ResolvedNode) -> Option<Function> {
 fn handlers_under(
     path: &[&layout::ResolvedNode],
     field: Option<&FieldTarget>,
-    point: layout::hit::LogicalPoint,
+    point: crate::geometry::LogicalPoint,
     shaping: &ShapingHandle,
 ) -> (Option<Clickable>, Option<PressTarget>, Option<PressTarget>) {
     let floor = match field {
@@ -115,7 +119,7 @@ pub(super) fn wheel_target(path: &[&layout::ResolvedNode]) -> Option<(usize, Log
 pub(super) struct PressTarget {
     pub(super) rect: LogicalRect,
     pub(super) handler: Function,
-    pub(super) at: layout::hit::LogicalPoint,
+    pub(super) at: crate::geometry::LogicalPoint,
     pub(super) id: layout::scene::NodeId,
     pub(super) matrix: layout::node::Affine,
 }
@@ -130,7 +134,7 @@ pub(super) struct Clickable {
     /// (ADR-0114); it is the only pointer path to a password, with no Lua callback.
     pub(super) submits_secure: bool,
     /// Pointer in the node's own coordinates ([`local_pointer`]).
-    pub(super) at: layout::hit::LogicalPoint,
+    pub(super) at: crate::geometry::LogicalPoint,
 }
 
 /// Links precede `on_click` (ADR-0106): a text `on_link` with an `href` under `point` wins over any
@@ -138,7 +142,7 @@ pub(super) struct Clickable {
 /// arms a click only for non-left buttons (ADR-0092 decision 7).
 pub(super) fn clickable(
     path: &[&layout::ResolvedNode],
-    point: layout::hit::LogicalPoint,
+    point: crate::geometry::LogicalPoint,
     shaping: &ShapingHandle,
 ) -> Option<Clickable> {
     let link = path.iter().enumerate().rev().find_map(|(depth, node)| {
@@ -191,7 +195,7 @@ impl App {
         let Some(tree) = self.client.scene().surface(&self.surfaces[index].surface_id) else {
             return PointerHit::default();
         };
-        let point = layout::hit::LogicalPoint::from_position(position);
+        let point = crate::geometry::LogicalPoint::from_position(position);
         let path = layout::hit::hit_path(tree, point);
         let field = focused_field(&path);
         // `None`, not `""`, for a field this does not hold: an empty draft measures to offset 0,
@@ -263,14 +267,14 @@ mod tests {
         let mut root = hit_node(&lua, "panel", (0.0, 0.0, 100.0, 32.0), false);
         root.children.push(track);
 
-        let on_thumb = layout::hit::hit_path(&root, layout::hit::LogicalPoint { x: 20.0, y: 12.0 });
-        let press_at = layout::hit::LogicalPoint { x: 20.0, y: 12.0 };
+        let on_thumb = layout::hit::hit_path(&root, crate::geometry::LogicalPoint { x: 20.0, y: 12.0 });
+        let press_at = crate::geometry::LogicalPoint { x: 20.0, y: 12.0 };
         let PressTarget { rect, .. } =
             press_target(&on_thumb, press_at, 0, on_drag).expect("the track carries the on_drag");
         assert_eq!(rect, LogicalRect { x: 10.0, y: 4.0, width: 40.0, height: 24.0 });
         let (depth, rect, _) = wheel_target(&on_thumb).expect("the thumb carries an on_wheel");
         assert_eq!((depth, rect), (2, LogicalRect { x: 15.0, y: 6.0, width: 20.0, height: 20.0 }), "innermost");
-        let beside = layout::hit::hit_path(&root, layout::hit::LogicalPoint { x: 45.0, y: 12.0 });
+        let beside = layout::hit::hit_path(&root, crate::geometry::LogicalPoint { x: 45.0, y: 12.0 });
         assert_eq!(wheel_target(&beside).map(|(depth, ..)| depth), Some(1), "the track, past the thumb");
         let bare = hit_node(&lua, "column", (0.0, 0.0, 100.0, 32.0), false);
         assert!(press_target(&[&bare], press_at, 0, on_drag).is_none() && wheel_target(&[&bare]).is_none());
@@ -294,7 +298,7 @@ mod tests {
         let mut root = hit_node(&lua, "panel", (0.0, 0.0, 100.0, 32.0), false);
         root.children.push(bar);
 
-        let at = layout::hit::LogicalPoint { x: 20.0, y: 12.0 };
+        let at = crate::geometry::LogicalPoint { x: 20.0, y: 12.0 };
         let path = layout::hit::hit_path(&root, at);
         let target =
             press_target(&path, at, 0, on_press).expect("the bar carries on_press; its icon child is transparent");
@@ -316,16 +320,16 @@ mod tests {
         let mut root = hit_node(&lua, "panel", (0.0, 0.0, 100.0, 32.0), false);
         root.children.push(column.clone());
 
-        let path = layout::hit::hit_path(&root, layout::hit::LogicalPoint { x: 20.0, y: 12.0 });
-        let Clickable { rect, .. } = click_target(&path, layout::hit::LogicalPoint { x: 20.0, y: 12.0 }, 0)
+        let path = layout::hit::hit_path(&root, crate::geometry::LogicalPoint { x: 20.0, y: 12.0 });
+        let Clickable { rect, .. } = click_target(&path, crate::geometry::LogicalPoint { x: 20.0, y: 12.0 }, 0)
             .expect("the row carries an on_click");
         assert_eq!(rect, LogicalRect { x: 10.0, y: 4.0, width: 40.0, height: 24.0 });
 
         // The same `text` leaf with its own `on_click` is now the innermost handler.
         column.children[0].children[0] = hit_node(&lua, "text", (6.0, 5.0, 28.0, 14.0), true);
         root.children[0] = column;
-        let path = layout::hit::hit_path(&root, layout::hit::LogicalPoint { x: 20.0, y: 12.0 });
-        let Clickable { rect, .. } = click_target(&path, layout::hit::LogicalPoint { x: 20.0, y: 12.0 }, 0)
+        let path = layout::hit::hit_path(&root, crate::geometry::LogicalPoint { x: 20.0, y: 12.0 });
+        let Clickable { rect, .. } = click_target(&path, crate::geometry::LogicalPoint { x: 20.0, y: 12.0 }, 0)
             .expect("the text carries an on_click");
         assert_eq!(rect, LogicalRect { x: 16.0, y: 9.0, width: 28.0, height: 14.0 });
     }
@@ -351,7 +355,7 @@ mod tests {
             matrix: layout::node::IDENTITY_AFFINE,
         };
         let point = pt(25.0, 8.0);
-        type Case = (&'static str, fn(&mut layout::ResolvedNode), layout::hit::LogicalPoint);
+        type Case = (&'static str, fn(&mut layout::ResolvedNode), crate::geometry::LogicalPoint);
         let cases: [Case; 3] = [
             ("moved since the press", |_| {}, pt(15.0, 4.0)),
             ("translated", |n| n.transform.translate = (100.0, 0.0), pt(-85.0, 4.0)),
@@ -413,7 +417,7 @@ mod tests {
         properties.insert("accessible_name", Value::String(lua.create_string("Open").unwrap()));
         let mut row = hit_node(&lua, "row", (0.0, 0.0, 40.0, 24.0), false);
         std::rc::Rc::make_mut(&mut row.properties).insert("on_click", handler(&lua));
-        let point = layout::hit::LogicalPoint { x: 1.0, y: 1.0 };
+        let point = crate::geometry::LogicalPoint { x: 1.0, y: 1.0 };
         let path = [&row, &icon];
         let click = click_target(&path, point, 0).expect("the row's on_click");
         assert_eq!(click.rect.width, 40.0, "the icon does not swallow the row's single click");

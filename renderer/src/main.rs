@@ -2,6 +2,7 @@
 extern crate shared;
 
 mod check;
+mod geometry;
 mod image;
 mod layout;
 mod lua;

@@ -45,8 +45,8 @@ use femtovg::{Canvas, ImageFlags, ImageId, ImageSource};
 use glow::HasContext;
 use shared::error;
 
+use crate::geometry::{LogicalRect, PhysicalRect};
 use crate::layout::node;
-use crate::text::snap::{LogicalRect, PhysicalRect};
 use blur::Blur;
 use contract::{FADE, VERTEX, Variant, assemble};
 use state::{State, attach, bind_quad, quad_pass, used_box};

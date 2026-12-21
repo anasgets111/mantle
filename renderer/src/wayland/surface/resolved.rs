@@ -155,7 +155,7 @@ impl App {
     /// coordinates (ADR-0301). An unchanged region is not resent: a transform tween re-derives
     /// it every frame (ADR-0261).
     /// Skip a hidden window with no `wl_surface`; its first post-show re-resolve sets the region.
-    fn apply_input_region(&mut self, index: usize, regions: Vec<crate::text::snap::PhysicalRect>) {
+    fn apply_input_region(&mut self, index: usize, regions: Vec<crate::geometry::PhysicalRect>) {
         let Some(surface) = self.surfaces[index].role.wl_surface().cloned() else {
             return;
         };
@@ -170,7 +170,7 @@ impl App {
         self.surfaces[index].last_input_region = Some(regions);
     }
 
-    fn region_of(&self, index: usize, rects: &[crate::text::snap::PhysicalRect]) -> Option<Region> {
+    fn region_of(&self, index: usize, rects: &[crate::geometry::PhysicalRect]) -> Option<Region> {
         // `CompositorState::bind` already proved the compositor exists; keep the shell up if region
         // creation nevertheless fails.
         let region = Region::new(&self.compositor_state)
@@ -193,7 +193,7 @@ impl App {
     /// A compositor with no manager, or one whose `blur` capability is absent or withdrawn, gets
     /// nothing pushed and the config sees no error: an unavailable compositor feature is not a
     /// config mistake.
-    fn apply_blur_region(&mut self, index: usize, regions: Vec<crate::text::snap::PhysicalRect>, asks_for_blur: bool) {
+    fn apply_blur_region(&mut self, index: usize, regions: Vec<crate::geometry::PhysicalRect>, asks_for_blur: bool) {
         if !self.blur_supported {
             return;
         }
@@ -212,7 +212,7 @@ impl App {
         // there a popup's hidden glass is one blurred logical pixel. Drop once it honours empty (#144).
         let popup = matches!(self.surfaces[index].role, TrackedRole::Popup { .. });
         let regions = if regions.is_empty() && self.hyprland && popup {
-            vec![crate::text::snap::PhysicalRect { x0: 0, y0: 0, x1: 1, y1: 1 }]
+            vec![crate::geometry::PhysicalRect { x0: 0, y0: 0, x1: 1, y1: 1 }]
         } else {
             regions
         };

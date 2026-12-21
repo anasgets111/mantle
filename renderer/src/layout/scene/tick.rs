@@ -848,7 +848,7 @@ mod tests {
         assert!(row.children[1].movement.is_none());
         let path = crate::layout::hit::hit_path(
             scene.surface("bar@TEST").unwrap(),
-            crate::layout::hit::LogicalPoint { x: 17.0, y: 5.0 },
+            crate::geometry::LogicalPoint { x: 17.0, y: 5.0 },
         );
         assert_eq!(path.last().map(|node| node.id), Some(row.children[0].id));
         scene.tick(
@@ -1151,7 +1151,7 @@ mod tests {
         let a = &scene.surface("bar@TEST").unwrap().children[0].children[1];
         assert!((a.opacity - 0.5).abs() < 0.01 && a.transform.translate == (0.0, 4.0), "halfway out: {a:?}");
         let root = scene.surface("bar@TEST").unwrap();
-        let path = crate::layout::hit::hit_path(root, crate::layout::hit::LogicalPoint { x: 5.0, y: 5.0 });
+        let path = crate::layout::hit::hit_path(root, crate::geometry::LogicalPoint { x: 5.0, y: 5.0 });
         assert_eq!(path.last().map(|n| n.id), Some(root.children[0].children[0].id), "the pointer lands on c, under a");
 
         scene.tick(&instances, &shaping, &lua, started + std::time::Duration::from_millis(100));
@@ -1539,7 +1539,7 @@ mod tests {
         assert_eq!((node.transform.translate, node.transform.scale), ((100.0, 0.0), (1.5, 1.5)));
         assert_eq!(
             crate::layout::overlay_input_regions(root),
-            [crate::text::snap::PhysicalRect { x0: 95, y0: -5, x1: 125, y1: 25 }]
+            [crate::geometry::PhysicalRect { x0: 95, y0: -5, x1: 125, y1: 25 }]
         );
     }
 

@@ -33,6 +33,7 @@ use std::time::{Duration, Instant};
 
 use mlua::{Lua, Value};
 
+use crate::geometry::LogicalRect;
 use crate::image::Loaded;
 use crate::layout::instance::SurfaceInstance;
 use crate::layout::node::{
@@ -43,7 +44,6 @@ use crate::layout::secure_submit::lock_stays_authenticatable;
 use crate::lua::location::Site;
 use crate::lua::nodes::VirtualNode;
 use crate::text::shaping::ShapingHandle;
-use crate::text::snap::LogicalRect;
 use children::build_child_for_output;
 use geometry::{GeometryWrite, publish_geometry, rollback_geometry};
 use pass::{prepare, solve_instance};
@@ -1643,7 +1643,7 @@ pub(super) mod tests {
         apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap();
 
         let (_, nodes, properties) = scene.census();
-        let point = crate::layout::hit::LogicalPoint { x: 120.0, y: 5.0 };
+        let point = crate::geometry::LogicalPoint { x: 120.0, y: 5.0 };
         let iterations = 20_000;
         let mut best = std::time::Duration::MAX;
         for _ in 0..5 {

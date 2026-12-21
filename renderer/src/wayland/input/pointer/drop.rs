@@ -107,7 +107,7 @@ impl App {
         let Some(over) = self.transfer.drag_over.as_mut() else { return };
         over.position = position;
         let tree = self.client.scene().surface(&over.surface_id);
-        let point = layout::hit::LogicalPoint::from_position(position);
+        let point = crate::geometry::LogicalPoint::from_position(position);
         let path = tree.map(|tree| layout::hit::hit_path(tree, point)).unwrap_or_default();
         let signals: Vec<_> =
             path.iter().filter_map(|node| common::drop_hover.read(&node.properties).ok().flatten()).collect();

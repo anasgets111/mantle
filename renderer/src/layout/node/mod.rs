@@ -90,11 +90,11 @@ pub type PropMap = rustc_hash::FxHashMap<&'static str, Value>;
 
 use mlua::{Lua, Value};
 
+use crate::geometry::LogicalRect;
 use crate::lua::location::Site;
 use crate::lua::luacats::{LuaType, spelled};
 use crate::lua::marshal;
 use crate::lua::signal;
-use crate::text::snap::LogicalRect;
 pub(crate) use events::{DragPhase, Dropped, Escape, KeyPress, KeyRelease, MouseButton, SubmitKey};
 use prop::Prop;
 pub(crate) use properties::{self as fields, Property};
@@ -177,7 +177,7 @@ impl Radii {
     }
 
     /// Whether the shape of a box at `rect` holds `(x, y)`.
-    pub fn contains(&self, rect: LogicalRect, point: crate::layout::hit::LogicalPoint) -> bool {
+    pub fn contains(&self, rect: LogicalRect, point: crate::geometry::LogicalPoint) -> bool {
         match &self.2 {
             Some(outline) => outline.contains(rect, kurbo::Point::new(f64::from(point.x), f64::from(point.y))),
             None => rect.contains(point),

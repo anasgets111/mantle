@@ -6,9 +6,9 @@ use mlua::{Lua, Value};
 use shared::debug;
 
 use super::{ResolvedNode, Scene};
+use crate::geometry::LogicalRect;
 use crate::layout::node;
 use crate::lua::signal::CellId;
-use crate::text::snap::LogicalRect;
 
 /// Prior state of one `geometry(name)` cell modified during a speculative pass, for rollback.
 pub(super) struct GeometryWrite {
