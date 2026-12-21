@@ -3,7 +3,7 @@
 # first; a file no box owns fails the build. Flow anchors are `file::fn` and must still resolve.
 
 # Two-way box pairs allowed before the Checks tab fails. Lower it when a refactor removes one.
-max_mutual_pairs = 61
+max_mutual_pairs = 35
 
 [layout]
 # Each row lists columns; each column stacks groups top to bottom.
@@ -80,8 +80,19 @@ name = "Event loop"
 group = "sup_runtime"
 note = "The select! loop, frame routing and the Supervisor state"
 paths = ["supervisor/src/main.rs", "supervisor/src/supervisor.rs", "supervisor/src/snapshot.rs",
-  "supervisor/src/action.rs", "supervisor/src/termination.rs", "supervisor/src/debounce.rs",
-  "supervisor/src/log.rs"]
+  "supervisor/src/termination.rs", "supervisor/src/log.rs"]
+
+[[box]]
+name = "Action parsing"
+group = "sup_runtime"
+note = "Decodes a Renderer action's arguments; capabilities call it"
+paths = ["supervisor/src/action.rs"]
+
+[[box]]
+name = "Debounce"
+group = "sup_runtime"
+note = "Coalesces bursts of file and bus events"
+paths = ["supervisor/src/debounce.rs"]
 
 [[box]]
 name = "Generations"
@@ -152,6 +163,15 @@ name = "Capability core"
 group = "sup_caps"
 note = "Lazy start, dispatch, one channel per capability, worker tasks"
 paths = ["supervisor/src/capabilities"]
+
+[[box]]
+name = "Capability helpers"
+group = "sup_caps"
+note = "D-Bus decoding and binding, sysfs reads, backoff, publish, latest-write slots, scales, file URLs, icon PNGs"
+paths = ["supervisor/src/capabilities/dbus.rs", "supervisor/src/capabilities/sysfs.rs",
+  "supervisor/src/capabilities/time.rs", "supervisor/src/capabilities/publish.rs",
+  "supervisor/src/capabilities/scale.rs", "supervisor/src/capabilities/file_url.rs",
+  "supervisor/src/capabilities/shm_icons.rs", "supervisor/src/capabilities/latest_writes.rs"]
 
 [[box]]
 name = "Network"
@@ -227,8 +247,14 @@ paths = ["supervisor/src/capabilities/battery", "supervisor/src/capabilities/pow
 name = "Main loop"
 group = "ren_runtime"
 note = "poll, the per-turn steps, wakeups"
-paths = ["renderer/src/main.rs", "renderer/src/wake.rs", "renderer/src/wayland/main_loop.rs",
+paths = ["renderer/src/main.rs", "renderer/src/wayland/main_loop.rs",
   "renderer/src/wayland/turn.rs", "renderer/src/wayland/trim.rs"]
+
+[[box]]
+name = "Waker"
+group = "ren_runtime"
+note = "Wakes the main thread's poll from worker threads"
+paths = ["renderer/src/wake.rs"]
 
 [[box]]
 name = "App"
@@ -343,6 +369,12 @@ paths = ["renderer/src/layout/image_shader"]
 name = "Images"
 group = "ren_paint"
 paths = ["renderer/src/image"]
+
+[[box]]
+name = "Geometry"
+group = "ren_paint"
+note = "Logical and physical rects and points, pixel snapping"
+paths = ["renderer/src/geometry.rs"]
 
 [[box]]
 name = "Text"
