@@ -6,7 +6,7 @@ use std::rc::Rc;
 use mlua::{Lua, Value, WeakLua};
 use rustc_hash::FxHashMap;
 
-use crate::layout::scene::DroppedValues;
+use super::DroppedValues;
 use crate::lua::location::Site;
 use crate::lua::nodes::VirtualNode;
 use crate::lua::signal::{self, CellId, ComputedFrame};

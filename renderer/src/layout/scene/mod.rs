@@ -36,6 +36,7 @@ use mlua::{Lua, Value};
 use crate::geometry::LogicalRect;
 use crate::image::Loaded;
 use crate::layout::instance::SurfaceInstance;
+use crate::layout::node::DroppedValues;
 use crate::layout::node::{
     self, Align, Dissolve, EdgeInsets, LayoutError, MoveSpec, MoveTween, PaintStyle, PropMap, SizeMode, Tween,
 };
@@ -47,7 +48,6 @@ use crate::text::shaping::ShapingHandle;
 use children::build_child_for_output;
 use geometry::{GeometryWrite, publish_geometry, rollback_geometry};
 use pass::{prepare, solve_instance};
-pub(crate) use resolve::DroppedValues;
 use resolve::{ResolveMemo, resolve};
 pub(crate) use solver::{MainAxis, main_axis_of};
 use solver::{forget_solver_nodes, new_solver_tree};

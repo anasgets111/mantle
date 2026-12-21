@@ -17,7 +17,7 @@ use shared::debug;
 
 use super::luacats::{As, lua_class, lua_fn};
 use super::signal::CpuBudget;
-use crate::layout::node::preview_for_error;
+use crate::lua::marshal::preview_for_error;
 use crate::lua::marshal::{Num, out_of_range};
 use crate::lua::warn_raised;
 

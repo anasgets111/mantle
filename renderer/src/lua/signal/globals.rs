@@ -6,10 +6,10 @@ use std::time::Duration;
 use mlua::{AnyUserData, IntoLua, Lua, Table, Value, Variadic};
 
 use crate::geometry::LogicalRect;
-use crate::layout::node::preview_for_error;
 use crate::lua::json::to_json;
 use crate::lua::location::Site;
 use crate::lua::luacats::{As, Generic, LuaType, SignalOf, lua_fn};
+use crate::lua::marshal::preview_for_error;
 use crate::lua::marshal::{Num, a_type, list_entries, out_of_range, rect_table};
 
 use super::budget::install_hook;
@@ -302,7 +302,7 @@ fn parse_hold(what: &str, ms: Num) -> Result<Duration, mlua::Error> {
     let millis = ms.0;
     let rounded = millis.round() as u64;
     if !(millis > 0.0 && millis <= 60_000.0) || rounded == 0 {
-        let got = crate::layout::node::preview_for_error(&ms.1);
+        let got = crate::lua::marshal::preview_for_error(&ms.1);
         return Err(mlua::Error::runtime(format!("{what}: ms {}", out_of_range(1, 60_000, got))));
     }
     Ok(Duration::from_millis(rounded))

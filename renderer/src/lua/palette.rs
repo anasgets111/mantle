@@ -11,8 +11,8 @@ use shared::warn;
 
 use crate::image::quantize::{Method, quantize_file};
 use crate::image::thumbnails;
-use crate::layout::node::preview_for_error;
 use crate::lua::call_logged;
+use crate::lua::marshal::preview_for_error;
 use crate::lua::marshal::{expected_one_of, out_of_range};
 
 const DEFAULT_DEPTH: i64 = 3;

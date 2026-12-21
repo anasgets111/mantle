@@ -94,6 +94,7 @@ use crate::geometry::LogicalRect;
 use crate::lua::location::Site;
 use crate::lua::luacats::{LuaType, spelled};
 use crate::lua::marshal;
+use crate::lua::marshal::{preview_for_error, preview_str};
 use crate::lua::signal;
 pub(crate) use events::{DragPhase, Dropped, Escape, KeyPress, KeyRelease, MouseButton, SubmitKey};
 use prop::Prop;
@@ -290,6 +291,37 @@ pub enum LayoutError {
     Several(Vec<LayoutError>),
 }
 
+/// The values a pass dropped, each named down to its node as the walk returns. Present only
+/// while a startup or dirty pass runs: a reload and `mantle check` refuse a bad value instead.
+#[derive(Default)]
+pub(crate) struct DroppedValues(Vec<LayoutError>);
+
+impl DroppedValues {
+    /// Moves `errors` into the dropped values of a pass that drops rather than refuses; whether it did.
+    pub(crate) fn drop_all(lua: &Lua, errors: &mut Vec<LayoutError>) -> bool {
+        let Some(mut dropped) = lua.app_data_mut::<Self>().filter(|_| !errors.is_empty()) else { return false };
+        dropped.0.append(errors);
+        true
+    }
+
+    pub(crate) fn count(lua: &Lua) -> usize {
+        lua.app_data_ref::<Self>().map_or(0, |dropped| dropped.0.len())
+    }
+
+    /// Names the child the values dropped since `from` sat in; whether there were any.
+    pub(crate) fn under_child(lua: &Lua, from: usize, here: impl Fn(LayoutError) -> LayoutError) -> bool {
+        let Some(mut dropped) = lua.app_data_mut::<Self>() else { return false };
+        let tail = dropped.0.split_off(from);
+        let any = !tail.is_empty();
+        dropped.0.extend(tail.into_iter().map(here));
+        any
+    }
+
+    pub(crate) fn take(lua: &Lua) -> Vec<LayoutError> {
+        lua.app_data_mut::<Self>().map(|mut dropped| std::mem::take(&mut dropped.0)).unwrap_or_default()
+    }
+}
+
 /// One node on the way down to a failure, `kind[index] (site)` in a path; no `index` for a lone `child`.
 #[derive(Debug)]
 struct Step {
@@ -458,54 +490,6 @@ pub(crate) fn optional_table<'a>(
 /// far more nodes than any real config builds. A total per-pass node budget is the upgrade, and is
 /// what the supervisor's `capabilities::tray::MAX_MENU_NODES` does for the one tree that already needed it.
 pub(crate) const MAX_ARRAY_ELEMENTS: usize = 10_000;
-
-/// Maximum rejected-value preview, separate from `marshal::MAX_STRING_BYTES`: 200 bytes bounds a
-/// `rescue` `error_log` line without limiting valid string properties.
-const MAX_ERROR_VALUE_PREVIEW_BYTES: usize = 200;
-
-/// Crate-visible because `layout::scene`'s `list` parser reports bad `items`, `each`, or `key`
-/// values through it. Formats a rejected value for [`invalid`] without first formatting an
-/// oversized string in full:
-/// `rect { radius = string.rep("x", 20 * 1024 * 1024) }` would otherwise allocate and escape 20 MB
-/// on the Wayland dispatch thread. `marshal::check_string`'s 64KB cap does not apply because the
-/// wrong-type path never reaches [`checked_string`]. Measured against this function:
-///
-/// | size | `format!("{value:?}")` | this function |
-/// |---|---|---|
-/// | 1 MB | 1.64 ms | 0.0088 ms |
-/// | 20 MB | 23.96 ms | 0.0057 ms |
-/// | 100 MB | 93.88 ms | 0.0061 ms |
-///
-/// Cost follows the cap, not input size: 23.96 ms exceeds one 60fps frame. Paint does not validate
-/// `background`/`radius` (ADR-0068), so the cap bounds the `rescue` message, not a frame.
-/// `oversized_string_property_error_still_names_type_and_shows_a_recognizable_prefix` guards this.
-pub(crate) fn preview_for_error(value: &Value) -> String {
-    match value {
-        Value::Nil => "nil".into(),
-        Value::Boolean(b) => format!("boolean {b}"),
-        Value::Integer(i) => format!("integer {i}"),
-        Value::Number(n) => marshal::number_word(n),
-        // Borrow the Lua buffer and measure before formatting: this is O(1) and copies nothing.
-        Value::String(s) if s.as_bytes().len() <= MAX_ERROR_VALUE_PREVIEW_BYTES => format!("string {s:?}"),
-        Value::String(s) => oversized(&s.as_bytes()),
-        other => other.type_name().into(),
-    }
-}
-
-/// [`preview_for_error`] for a string Rust already holds.
-pub(crate) fn preview_str(s: &str) -> String {
-    if s.len() <= MAX_ERROR_VALUE_PREVIEW_BYTES { format!("string {s:?}") } else { oversized(s.as_bytes()) }
-}
-
-/// Slice before formatting, so a 20 MB string costs O(200 bytes), not O(len). Lossy rendering is
-/// intentional: this is a log preview, and the byte boundary may split a codepoint.
-fn oversized(bytes: &[u8]) -> String {
-    let prefix = String::from_utf8_lossy(&bytes[..MAX_ERROR_VALUE_PREVIEW_BYTES]);
-    let total_len = bytes.len();
-    format!(
-        "string {prefix:?}... -- {total_len} bytes total, truncated to the first {MAX_ERROR_VALUE_PREVIEW_BYTES} here"
-    )
-}
 
 /// Applies the Lua numeric checks before parser ranges, then checks the narrowed `f32`. This covers
 /// literal and `resolve_declared`-resolved numbers, including integers outside `2^53`. A finite

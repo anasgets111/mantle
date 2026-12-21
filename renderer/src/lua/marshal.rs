@@ -3,6 +3,7 @@
 //! strings.
 
 use crate::geometry::LogicalRect;
+use mlua::Value;
 
 /// `2^53 - 1`, the largest exact integer in Lua's IEEE-754-double `number`, even when its integer
 /// subtype holds it.
@@ -22,8 +23,7 @@ pub(crate) fn expand_path(what: &str, path: &str) -> mlua::Result<String> {
 /// `path` absolute or `~/` under `$HOME`, or a Lua error naming `what`: a relative one would resolve
 /// against the working directory, which nothing sets.
 pub(crate) fn absolute_path(what: &str, path: &str) -> mlua::Result<std::path::PathBuf> {
-    shared::expand_home(path)
-        .map_err(|err| mlua::Error::runtime(format!("{what}: {err}, got {}", crate::layout::node::preview_str(path))))
+    shared::expand_home(path).map_err(|err| mlua::Error::runtime(format!("{what}: {err}, got {}", preview_str(path))))
 }
 
 /// The one wording for a value outside its closed range; `got` is spelled by [`number_word`] or `preview_for_error`.
@@ -168,4 +168,51 @@ pub(crate) fn a_type(value: &mlua::Value) -> String {
         name @ ("integer" | "error") => format!("an {name}"),
         name => format!("a {name}"),
     }
+}
+
+/// Maximum rejected-value preview, separate from [`MAX_STRING_BYTES`]: 200 bytes bounds a
+/// `rescue` `error_log` line without limiting valid string properties.
+const MAX_ERROR_VALUE_PREVIEW_BYTES: usize = 200;
+
+/// Formats a rejected Lua value for an error message without first formatting an oversized
+/// string in full:
+/// `rect { radius = string.rep("x", 20 * 1024 * 1024) }` would otherwise allocate and escape 20 MB
+/// on the Wayland dispatch thread. [`check_string`]'s 64KB cap does not apply because the
+/// wrong-type path never reaches `layout::node::checked_string`. Measured against this function:
+///
+/// | size | `format!("{value:?}")` | this function |
+/// |---|---|---|
+/// | 1 MB | 1.64 ms | 0.0088 ms |
+/// | 20 MB | 23.96 ms | 0.0057 ms |
+/// | 100 MB | 93.88 ms | 0.0061 ms |
+///
+/// Cost follows the cap, not input size: 23.96 ms exceeds one 60fps frame. Paint does not validate
+/// `background`/`radius` (ADR-0068), so the cap bounds the `rescue` message, not a frame.
+/// `oversized_string_property_error_still_names_type_and_shows_a_recognizable_prefix` guards this.
+pub(crate) fn preview_for_error(value: &Value) -> String {
+    match value {
+        Value::Nil => "nil".into(),
+        Value::Boolean(b) => format!("boolean {b}"),
+        Value::Integer(i) => format!("integer {i}"),
+        Value::Number(n) => number_word(n),
+        // Borrow the Lua buffer and measure before formatting: this is O(1) and copies nothing.
+        Value::String(s) if s.as_bytes().len() <= MAX_ERROR_VALUE_PREVIEW_BYTES => format!("string {s:?}"),
+        Value::String(s) => oversized(&s.as_bytes()),
+        other => other.type_name().into(),
+    }
+}
+
+/// [`preview_for_error`] for a string Rust already holds.
+pub(crate) fn preview_str(s: &str) -> String {
+    if s.len() <= MAX_ERROR_VALUE_PREVIEW_BYTES { format!("string {s:?}") } else { oversized(s.as_bytes()) }
+}
+
+/// Slice before formatting, so a 20 MB string costs O(200 bytes), not O(len). Lossy rendering is
+/// intentional: this is a log preview, and the byte boundary may split a codepoint.
+fn oversized(bytes: &[u8]) -> String {
+    let prefix = String::from_utf8_lossy(&bytes[..MAX_ERROR_VALUE_PREVIEW_BYTES]);
+    let total_len = bytes.len();
+    format!(
+        "string {prefix:?}... -- {total_len} bytes total, truncated to the first {MAX_ERROR_VALUE_PREVIEW_BYTES} here"
+    )
 }

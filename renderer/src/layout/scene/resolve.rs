@@ -7,7 +7,7 @@ use std::time::Instant;
 use mlua::{Lua, Value, WeakLua};
 
 use super::{LayoutStyle, ResolvedNode};
-use crate::layout::node::{self, LayoutError, PaintStyle, PropMap, Tween};
+use crate::layout::node::{self, DroppedValues, LayoutError, PaintStyle, PropMap, Tween};
 use crate::lua::signal::{self, CellId, ComputedFrame};
 
 /// What a node's properties were last resolved from: its raw declaration, the write clock taken
@@ -138,37 +138,6 @@ pub(super) fn resolve(
     Ok(Resolved { properties, style, paint, tweens, movement: movement.map(Box::new), memo })
 }
 
-/// The values a pass dropped, each named down to its node as the walk returns. Present only
-/// while a startup or dirty pass runs: a reload and `mantle check` refuse a bad value instead.
-#[derive(Default)]
-pub(crate) struct DroppedValues(Vec<LayoutError>);
-
-impl DroppedValues {
-    /// Moves `errors` into the dropped values of a pass that drops rather than refuses; whether it did.
-    pub(crate) fn drop_all(lua: &Lua, errors: &mut Vec<LayoutError>) -> bool {
-        let Some(mut dropped) = lua.app_data_mut::<Self>().filter(|_| !errors.is_empty()) else { return false };
-        dropped.0.append(errors);
-        true
-    }
-
-    pub(super) fn count(lua: &Lua) -> usize {
-        lua.app_data_ref::<Self>().map_or(0, |dropped| dropped.0.len())
-    }
-
-    /// Names the child the values dropped since `from` sat in; whether there were any.
-    pub(super) fn under_child(lua: &Lua, from: usize, here: impl Fn(LayoutError) -> LayoutError) -> bool {
-        let Some(mut dropped) = lua.app_data_mut::<Self>() else { return false };
-        let tail = dropped.0.split_off(from);
-        let any = !tail.is_empty();
-        dropped.0.extend(tail.into_iter().map(here));
-        any
-    }
-
-    pub(super) fn take(lua: &Lua) -> Vec<LayoutError> {
-        lua.app_data_mut::<Self>().map(|mut dropped| std::mem::take(&mut dropped.0)).unwrap_or_default()
-    }
-}
-
 /// A `shader`'s `params` value and the check's parse of it.
 type CheckedParams = (Value, Vec<node::ShaderParam>);
 
@@ -218,12 +187,12 @@ fn drop_refused_values(
             }
         }
     }
-    let dropped = !refused.is_empty();
+    let mut errors = Vec::new();
     for (name, err) in refused {
         properties.remove(name);
-        lua.app_data_mut::<DroppedValues>().expect("checked above").0.push(err);
+        errors.push(err);
     }
-    Ok((dropped, params))
+    Ok((DroppedValues::drop_all(lua, &mut errors), params))
 }
 
 /// Drops a `width`/`height` a layout injected for a content-sized axis (`pass::measure_content_sizes`)

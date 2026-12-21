@@ -17,7 +17,7 @@ use mlua::{IntoLua, Lua, Table, Value};
 use super::luacats::{As, LuaType, lua_fn, lua_shape, spelled};
 use super::palette::PaletteSwatch;
 use crate::layout::node::prop::Color;
-use crate::layout::node::{preview_for_error, preview_str};
+use crate::lua::marshal::{preview_for_error, preview_str};
 
 /// The crate's variants but `Cmf`, which takes a second source colour.
 const VARIANTS: [(&str, M3Variant); 9] = [

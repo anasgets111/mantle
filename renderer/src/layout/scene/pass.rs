@@ -7,7 +7,7 @@ use super::children::children_kept;
 use super::children::{pair_children_by_id_then_position, replaced_in_place, reusable_for, swap_message};
 use super::field::FieldDrafts;
 use super::finish::finish;
-use super::resolve::{DroppedValues, Resolved, resolve};
+use super::resolve::{Resolved, resolve};
 use super::solver::{
     MainAxis, Measure, ParentFlow, hold_leavers, measure_for, new_solver_node, release_solver_nodes,
     set_solver_children, solve, taffy_failed, update_solver_node,
@@ -17,6 +17,7 @@ use super::{
     LayoutStyle, LogicalSize, NodeId, PreparedChild, PreparedNode, ResolvedNode, Scene, close, ensure_node_admissible,
     open_span,
 };
+use crate::layout::node::DroppedValues;
 use crate::layout::node::{self, LayoutError, PropMap, SizeMode, fields};
 use crate::lua::nodes::VirtualNode;
 use crate::lua::signal::{self, ComputedFrame, ScrollRequest};

@@ -13,8 +13,8 @@ use std::collections::HashMap;
 
 use mlua::{AnyUserData, IntoLua, Lua, ObjectLike, Table, Value};
 
-use crate::layout::node::preview_str;
 use crate::lua::luacats::{As, LuaType, lua_fn, spelled};
+use crate::lua::marshal::preview_str;
 use crate::lua::signal::{Signal, from_userdata};
 
 /// Stores keyed by absolute file path: two calls naming one file share one table/signals. It

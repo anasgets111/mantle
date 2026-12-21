@@ -18,7 +18,7 @@ use mlua::{IntoLua, Lua, LuaSerdeExt, ObjectLike, Table, Value};
 
 use super::luacats::{As, LuaType, lua_fn, spelled};
 use super::store::{capability, index_entry_signals};
-use crate::layout::node::preview_for_error;
+use crate::lua::marshal::preview_for_error;
 
 /// Handles keyed by declared name, so two declarations of one program share a table and its
 /// signals. Survives VM re-evaluation (ADR-0044 decision 4), so a reload hands back the same one.

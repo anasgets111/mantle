@@ -363,7 +363,7 @@ fn dump_layout_if_asked(scene: &Scene) {
         let text = node
             .properties
             .get("content")
-            .map(|value| format!(" {}", crate::layout::node::preview_for_error(value)))
+            .map(|value| format!(" {}", crate::lua::marshal::preview_for_error(value)))
             .unwrap_or_default();
         out.push_str(&format!("{}{} {:?}{text}\n", "  ".repeat(depth), node.kind, node.rect));
         for child in &node.children {

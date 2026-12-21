@@ -63,7 +63,7 @@ pub fn register(lua: &Lua, config_dir: &Path) -> mlua::Result<()> {
                         .map_err(|detail| mlua::Error::runtime(format!("fonts: files must be a list of paths: {detail}")))?;
                     for (index, path) in (1..).zip(paths) {
                         let mlua::Value::String(path) = path else {
-                            let got = crate::layout::node::preview_for_error(&path);
+                            let got = crate::lua::marshal::preview_for_error(&path);
                             return Err(mlua::Error::runtime(format!("fonts: files entry {index} must be a path string, got {got}")));
                         };
                         let path = super::marshal::expand_path(&format!("fonts: files entry {index}"), &path.to_str()?)?;
@@ -72,7 +72,7 @@ pub fn register(lua: &Lua, config_dir: &Path) -> mlua::Result<()> {
                     }
                 }
                 other => {
-                    let got = crate::layout::node::preview_for_error(&other);
+                    let got = crate::lua::marshal::preview_for_error(&other);
                     return Err(mlua::Error::runtime(format!("fonts: files must be a list of paths, got {got}")));
                 }
             }
@@ -84,7 +84,7 @@ pub fn register(lua: &Lua, config_dir: &Path) -> mlua::Result<()> {
                 // `fonts { 12 }` records family `"12"`; only `resolve_chain` then reports a
                 // missing font, hiding the config error.
                 let mlua::Value::String(family) = entry else {
-                    let got = crate::layout::node::preview_for_error(&entry);
+                    let got = crate::lua::marshal::preview_for_error(&entry);
                     return Err(mlua::Error::runtime(format!("fonts: entry {index} must be a family string, got {got}")));
                 };
                 families.push(family.to_string_lossy());

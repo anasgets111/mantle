@@ -342,7 +342,7 @@ fn collect_surfaces(value: Value) -> Result<Vec<VirtualNode>, LoaderError> {
         other => {
             return Err(LoaderError::InvalidTopLevelReturn(format!(
                 "expected a table, got {}",
-                crate::layout::node::preview_for_error(&other)
+                crate::lua::marshal::preview_for_error(&other)
             )));
         }
     };
@@ -403,7 +403,7 @@ fn surface(table: &Table) -> Result<VirtualNode, LoaderError> {
 fn not_a_surface(kind: &str) -> LoaderError {
     LoaderError::InvalidTopLevelReturn(format!(
         "top-level node must be `panel`, `window`, `popup` or `lock`, got {}",
-        crate::layout::node::preview_str(kind)
+        crate::lua::marshal::preview_str(kind)
     ))
 }
 
