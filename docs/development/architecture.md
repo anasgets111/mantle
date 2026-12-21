@@ -13,9 +13,14 @@ code lines and joined by the references between them.
 
 `just book` regenerates the page with `just archmap` (`tools/archmap.py`), so it always matches the
 code it was built from. Nothing on it is hand-drawn except `tools/archmap.toml`: the groups, box
-names and flows. A box owns every production file under its paths. A reference is a path outside
-`#[cfg(test)]` modules that resolves, through `use` aliases, child modules, globs and re-exports,
-to an item another box defines; external crates are left out.
+names and flows. A box owns every production file under its paths. A reference is any use outside
+`#[cfg(test)]` modules, method calls and field reads included, that rust-analyzer resolves to an
+item another box defines; external crates and module paths are left out. Churn is the commits
+that touched a box in the last 90 days.
+
+The index comes from `rust-analyzer lsif` and takes about a minute; it is cached in
+`target/archmap/` until a Rust or Cargo file changes. Install it with
+`rustup component add rust-analyzer`.
 
 The build fails when a production file belongs to no box, when a flow anchor no longer names a
 function, or when the count of two-way box pairs rises above `max_mutual_pairs`. Add new modules

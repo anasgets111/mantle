@@ -2,15 +2,18 @@
 """Architecture map: reads the three crates and `tools/archmap.toml`, writes one self-contained page.
 
 Everything on the map comes from the code except the groups, box names and flows in the TOML.
-Boxes own files by longest path prefix. An edge is a path in production code (a file stops counting
-at its `#[cfg(test)] mod`) that resolves, through `use` aliases, child modules, globs and `pub use`
-re-exports, to an item defined in another box. External crates are left out, as are test-only
-modules. Exits 1, after writing the page, when a check fails: a production file no box owns, a group
-missing from the layout, a flow anchor that no longer names a function, or too many two-way pairs.
+Boxes own files by longest path prefix. An edge is a reference in production code (a file stops
+counting at its `#[cfg(test)] mod`) that rust-analyzer resolves to an item defined in another box;
+`rust-analyzer lsif` does the resolving, cached under `target/archmap/` by a hash of the sources.
+External crates, module paths and test-only modules are left out. Churn is the commits that touched
+a box in the last 90 days. Exits 1, after writing the page, when a check fails: a production file no
+box owns, a group missing from the layout, a flow anchor that no longer names a function, or too
+many two-way pairs.
 
 Usage: archmap.py [OUTPUT.html]   (default docs/development/architecture.html)
 """
 
+import hashlib
 import json
 import os
 import re
@@ -18,24 +21,15 @@ import subprocess
 import sys
 import tomllib
 from collections import defaultdict
-from functools import lru_cache
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CRATES = {"supervisor": "supervisor/src", "renderer": "renderer/src", "shared": "shared/src"}
 TEST_MOD = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*([;{])")
 CFG_TEST = re.compile(r"^\s*#\[cfg\(test\)\]")
-USE = re.compile(r"^\s*(pub(?:\([^)]*\))?\s+)?use\s+(.*?);", re.S | re.M)
-# A path in code: its head must not follow `::` or a word character, and types (uppercase heads)
-# are skipped because their `use` already counts.
-BODY_PATH = re.compile(r"(?<![\w:$])([a-z_]\w*)((?:::\w+)+)")
-ITEM = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:(?:unsafe|async|const|extern\s+\"C\")\s+)*"
-                  r"(?:fn|struct|enum|trait|type|const|static|union|mod)\s+(\w+)", re.M)
 MACRO = re.compile(r"macro_rules!\s*(\w+)\s*\{")
-PUB_IN = re.compile(r"pub\(in [^)]*\)")
-LINE_COMMENT = re.compile(r"//.*")
-STRING = re.compile(r'"(?:\\.|[^"\\])*"')
-CHAR = re.compile(r"'(?:\\.|[^'\\])'")
-
+MOD_DECL = re.compile(r"\bmod\s+\w+")
+TYPE_DECL = re.compile(r"\b(?:struct|enum|union)\s+(\w+)")
+CHURN_DAYS = 90
 
 def rel(path):
     return os.path.relpath(path, ROOT)
@@ -50,11 +44,6 @@ def production_text(path):
             break
         out.append(line)
     return out
-
-
-def code_text(path):
-    """Production text with comments, strings and char literals blanked."""
-    return "\n".join(LINE_COMMENT.sub("", STRING.sub('""', CHAR.sub("' '", line))) for line in production_text(path))
 
 
 def module_files():
@@ -91,198 +80,119 @@ def module_files():
     return keep
 
 
-def module_path(path):
-    """`renderer/src/layout/scene/pass.rs` -> ("renderer", ["layout", "scene", "pass"])."""
+def source_key():
+    """A hash of every Rust source and Cargo file the index reads."""
+    h = hashlib.sha256()
+    paths = [os.path.join(ROOT, "Cargo.lock")]
     for crate, src in CRATES.items():
-        prefix = os.path.join(ROOT, src) + "/"
-        if path.startswith(prefix):
-            parts = path[len(prefix) : -3].split("/")
-            if parts[-1] in ("mod", "lib", "main"):
-                parts = parts[:-1]
-            return crate, parts
-    raise ValueError(path)
+        paths.append(os.path.join(ROOT, crate, "Cargo.toml"))
+        for dirpath, dirnames, filenames in os.walk(os.path.join(ROOT, crate)):
+            dirnames.sort()
+            paths += [os.path.join(dirpath, n) for n in sorted(filenames) if n.endswith(".rs")]
+    for path in paths:
+        if os.path.isfile(path):
+            h.update(rel(path).encode())
+            h.update(open(path, "rb").read())
+    return h.hexdigest()[:16]
 
 
-@lru_cache(maxsize=None)
-def walk_modules(crate, segments):
-    """Walks `segments` (a tuple) down `crate`'s module tree; returns (file, leftover segments)."""
-    segments = list(segments)
-    src = os.path.join(ROOT, CRATES[crate])
-    base = os.path.join(src, "main.rs" if crate != "shared" else "lib.rs")
-    here = src
-    for i, seg in enumerate(segments):
-        if os.path.isfile(os.path.join(here, seg + ".rs")):
-            base = os.path.join(here, seg + ".rs")
-            here = os.path.join(here, seg)
-        elif os.path.isfile(os.path.join(here, seg, "mod.rs")):
-            here = os.path.join(here, seg)
-            base = os.path.join(here, "mod.rs")
-        else:
-            return base, tuple(segments[i:])
-    return base, ()
+def log_macros():
+    """`shared` macros whose body calls `$crate::log`: their references belong to the log module."""
+    text = open(os.path.join(ROOT, "shared/src/lib.rs"), encoding="utf-8").read()
+    names = set()
+    for m in MACRO.finditer(text):
+        depth, i = 1, m.end()
+        while depth and i < len(text):
+            depth += {"{": 1, "}": -1}.get(text[i], 0)
+            i += 1
+        if "$crate::log::" in text[m.end() : i]:
+            names.add(m.group(1))
+    return names
 
 
-def expand_use(tree):
-    """`a::{self, c::{d, e as f}}` -> [(["a"], "a"), (["a", "c", "d"], "d"), (["a", "c", "e"], "f")]."""
-    tree = re.sub(r"\s+", " ", tree).strip()
+def lsif_refs(files):
+    """[from file, to file, symbol] for each production reference that crosses files, from rust-analyzer."""
+    cache_dir = os.path.join(ROOT, "target/archmap")
+    cache = os.path.join(cache_dir, f"refs-{source_key()}.json")
+    if os.path.isfile(cache):
+        return json.load(open(cache))
+    cmd = ["rust-analyzer", "lsif", ROOT]
+    wrapper = subprocess.run(["git", "-C", ROOT, "config", "mantle.buildWrapper"], capture_output=True,
+                             text=True).stdout.strip()
+    if wrapper:
+        cmd.insert(0, wrapper)
+    print("archmap: indexing with rust-analyzer (about a minute)", file=sys.stderr)
+    try:
+        proc = subprocess.Popen(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    except FileNotFoundError:
+        sys.exit("archmap: rust-analyzer not found; install it with `rustup component add rust-analyzer`")
+    prefix = "file://" + ROOT + "/"
+    docs, start, end, doc_of, nxt, definition, items = {}, {}, {}, {}, {}, {}, defaultdict(list)
+    for line in proc.stdout:
+        o = json.loads(line)
+        label = o["label"]
+        if label == "range":
+            start[o["id"]] = (o["start"]["line"], o["start"]["character"])
+            end[o["id"]] = (o["end"]["line"], o["end"]["character"])
+        elif label == "contains":
+            for v in o["inVs"]:
+                doc_of[v] = o["outV"]
+        elif label == "next":
+            nxt[o["outV"]] = o["inV"]
+        elif label == "textDocument/definition":
+            definition[o["outV"]] = o["inV"]
+        elif label == "item" and "property" not in o:
+            items[o["outV"]] += [(o["document"], v) for v in o["inVs"]]
+        elif label == "document":
+            docs[o["id"]] = o["uri"].removeprefix(prefix)
+    if proc.wait() != 0:
+        sys.exit(f"archmap: rust-analyzer lsif exited with {proc.returncode}")
 
-    def split(s):
-        depth, cur, out = 0, "", []
-        for ch in s:
-            if ch == "," and depth == 0:
-                out.append(cur)
-                cur = ""
+    production = {rel(p) for p in files}
+    lines, cutoff = {}, {}
+    for r in production:
+        lines[r] = open(os.path.join(ROOT, r), encoding="utf-8").read().split("\n")
+        cutoff[r] = len(production_text(os.path.join(ROOT, r)))
+    logs = log_macros()
+    refs = []
+    for rng, doc in doc_of.items():
+        src = docs.get(doc)
+        if src not in production or rng not in start or start[rng][0] >= cutoff[src]:
+            continue
+        for def_doc, target in items.get(definition.get(nxt.get(rng)), ()):
+            dst = docs.get(def_doc)
+            if dst not in production or dst == src or target == rng:
                 continue
-            depth += ch == "{"
-            depth -= ch == "}"
-            cur += ch
-        if cur.strip():
-            out.append(cur)
-        return out
-
-    def walk(prefix, s):
-        s = s.strip()
-        if "{" in s:
-            head, _, rest = s.partition("{")
-            for part in split(rest[: rest.rindex("}")]):
-                yield from walk(prefix + head.replace(" ", ""), part)
-            return
-        path, _, alias = s.partition(" as ")
-        segs = [x for x in (prefix + path.replace(" ", "")).split("::") if x]
-        if segs and segs[-1] == "self":
-            segs = segs[:-1]
-        if segs:
-            yield segs, (alias.strip() or segs[-1])
-
-    return list(walk("", tree))
-
-
-class Module:
-    """One file's names: its `use` bindings, globs, re-exports and defined items."""
-
-    def __init__(self, path):
-        self.path = path
-        self.crate, self.mod = module_path(path)
-        text = PUB_IN.sub("pub", code_text(path))
-        self.imports, self.globs, self.reexports, self.pub_globs = {}, [], {}, []
-        self.use_paths = []
-        for m in USE.finditer(text):
-            public = bool(m.group(1))
-            for segs, name in expand_use(m.group(2)):
-                if segs[-1] == "*":
-                    (self.pub_globs if public else self.globs).append(segs[:-1])
-                    self.use_paths.append(segs)
-                    continue
-                self.imports[name] = segs
-                if public:
-                    self.reexports[name] = segs
-                self.use_paths.append(segs)
-        self.body = USE.sub("", text)
-        self.defined = set(ITEM.findall(self.body)) | set(MACRO.findall(self.body))
-        # A `#[macro_export]` macro whose body calls `$crate::log` belongs to the log module.
-        self.macro_home = {}
-        for m in MACRO.finditer(self.body):
-            depth, i = 1, m.end()
-            while depth and i < len(self.body):
-                depth += {"{": 1, "}": -1}.get(self.body[i], 0)
-                i += 1
-            if "$crate::log::" in self.body[m.end() : i]:
-                self.macro_home[m.group(1)] = "log"
-
-
-class Resolver:
-    def __init__(self, files):
-        self.modules = {p: Module(p) for p in files}
-        self.memo = {}
-
-    def module(self, crate, segs):
-        path, left = walk_modules(crate, tuple(segs))
-        return (self.modules.get(path), list(left))
-
-    def has_child(self, mod, name):
-        return not walk_modules(mod.crate, tuple(mod.mod + [name]))[1]
-
-    def absolute(self, mod, segs, depth=0):
-        """A path as written in `mod`, made crate-absolute: (crate, segments), or None if external."""
-        key = (mod.path, tuple(segs))
-        if key not in self.memo:
-            self.memo[key] = None  # a cycle of aliases resolves to nothing
-            self.memo[key] = self._absolute(mod, list(segs), depth)
-        return self.memo[key]
-
-    def _absolute(self, mod, segs, depth):
-        if depth > 8 or not segs:
-            return None
-        head = segs[0]
-        if head == "crate":
-            return mod.crate, segs[1:]
-        if head in ("super", "self"):
-            base = list(mod.mod)
-            rest = list(segs)
-            while rest and rest[0] in ("super", "self"):
-                if rest.pop(0) == "super" and base:
-                    base.pop()
-            return mod.crate, base + rest
-        if head == "shared" and mod.crate != "shared":
-            return "shared", segs[1:]
-        if self.has_child(mod, head):
-            return mod.crate, mod.mod + segs
-        if head in mod.imports and mod.imports[head] != segs:
-            target = self.absolute(mod, mod.imports[head], depth + 1)
-            return (target[0], target[1] + segs[1:]) if target else None
-        for glob in mod.globs + mod.pub_globs:
-            target = self.absolute(mod, glob, depth + 1)
-            if not target:
+            (line, col), (end_line, end_col) = start[target], end[target]
+            text = lines[dst][line]
+            # A whole-file range or a `mod x` line is a module path segment, not an item.
+            if line >= cutoff[dst] or end_line != line or MOD_DECL.search(text):
                 continue
-            g, left = self.module(*target)
-            if g is None or left:
-                continue
-            if self.has_child(g, head) or head in g.defined or head in g.imports:
-                return self.absolute(g, segs, depth + 1) if head in g.imports else (target[0], target[1] + segs)
-        return None
+            name = text[col:end_col]
+            if text.lstrip().startswith("#[derive("):
+                # A derived trait's method resolves to the derive; name the type it sits on.
+                name = next((m.group(1) for after in lines[dst][line + 1 :] if (m := TYPE_DECL.search(after))), name)
+            if dst == "shared/src/lib.rs" and name in logs:
+                dst = "shared/src/log.rs"
+            refs.append([src, dst, name])
+    os.makedirs(cache_dir, exist_ok=True)
+    for old in os.listdir(cache_dir):
+        if old.startswith("refs-"):
+            os.remove(os.path.join(cache_dir, old))
+    json.dump(refs, open(cache, "w"))
+    return refs
 
-    def definition(self, crate, segs, depth=0):
-        """Follows `pub use` re-exports to the file that defines `segs`: (file, item), or None."""
-        mod, left = self.module(crate, segs)
-        if mod is None or depth > 8:
-            return None
-        if not left:
-            return mod.path, (segs[-1] if segs else "")
-        item = left[0]
-        if item in mod.macro_home and (home := self.module(mod.crate, [mod.macro_home[item]])[0]):
-            return home.path, item
-        if item in mod.defined:
-            return mod.path, item
-        # A private `use` in a parent is visible to its children too (`crate::send_frame_logged`).
-        if item in mod.imports:
-            target = self.absolute(mod, mod.imports[item])
-            return self.definition(target[0], target[1] + left[1:], depth + 1) if target else None
-        for glob in mod.pub_globs + mod.globs:
-            target = self.absolute(mod, glob)
-            if target:
-                found = self.definition(target[0], target[1] + left, depth + 1)
-                if found:
-                    return found
-        return mod.path, item
 
-    def references(self, path):
-        """(defining file, item) for every path in `path`'s production code that leaves the file."""
-        mod = self.modules[path]
-        raw = [(segs, True) for segs in mod.use_paths]
-        raw.extend(([m.group(1)] + m.group(2).split("::")[1:], False) for m in BODY_PATH.finditer(mod.body))
-        out = []
-        for segs, from_use in raw:
-            glob = segs[-1] == "*"
-            target = self.absolute(mod, segs[:-1] if glob else segs)
-            if not target:
-                continue
-            # `use a::b` binding a module is only a prefix; the body paths through it are the uses.
-            if from_use and not glob and not self.module(*target)[1]:
-                continue
-            found = self.definition(*target)
-            if found and found[0] != path:
-                out.append((found[0], f"{found[1]}::* (glob)" if glob else found[1]))
-        return out
+def churn(owner):
+    """Commits per box over the last `CHURN_DAYS` days; a commit counts once per box it touched."""
+    out = subprocess.run(["git", "-C", ROOT, "log", f"--since={CHURN_DAYS} days ago", "--name-only",
+                          "--format=%x00", "--", *CRATES.values()], capture_output=True, text=True).stdout
+    counts = defaultdict(int)
+    for commit in out.split("\0"):
+        touched = {owner(os.path.join(ROOT, f)) for f in commit.split("\n") if f.endswith(".rs")}
+        for i in touched - {None}:
+            counts[i] += 1
+    return counts
 
 
 def code_lines(path):
@@ -336,19 +246,15 @@ def main():
     else:
         checks.append(("pass", f"All {len(files)} production files belong to a box"))
 
-    resolver = Resolver(files)
     edges = defaultdict(lambda: {"items": defaultdict(int), "files": set()})
-    for path in files:
-        src = owner(path)
-        if src is None:
+    for src_file, dst_file, item in lsif_refs(files):
+        src, dst = owner(os.path.join(ROOT, src_file)), owner(os.path.join(ROOT, dst_file))
+        if src is None or dst is None or src == dst:
             continue
-        for target, item in resolver.references(path):
-            dst = owner(target)
-            if dst is None or dst == src:
-                continue
-            e = edges[(src, dst)]
-            e["items"][item] += 1
-            e["files"].add(rel(path))
+        e = edges[(src, dst)]
+        e["items"][item] += 1
+        e["files"].add(src_file)
+    commits = churn(owner)
 
     # Cycles: strongly connected components over boxes.
     adj = defaultdict(set)
@@ -488,6 +394,7 @@ def main():
                 "note": b.get("note", ""),
                 "lines": sum(code_lines(p) for p in box_files[i]),
                 "files": len(box_files[i]),
+                "churn": commits[i],
                 "paths": b["paths"],
             }
             for i, b in enumerate(boxes)
@@ -498,6 +405,7 @@ def main():
                 "to": d,
                 "files": sorted(e["files"]),
                 "items": sorted(e["items"], key=lambda k: (-e["items"][k], k)),
+                "refs": sum(e["items"].values()),
                 "mutual": (d, s) in edges,
             }
             for (s, d), e in sorted(edges.items())
@@ -510,6 +418,7 @@ def main():
             "cycle_boxes": sum(len(c) for c in cycles),
             "longest": longest,
             "lines": sum(code_lines(p) for p in files),
+            "churn_days": CHURN_DAYS,
         },
         "cycles": cycles,
         "flows": flows,

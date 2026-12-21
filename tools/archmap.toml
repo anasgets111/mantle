@@ -3,7 +3,7 @@
 # first; a file no box owns fails the build. Flow anchors are `file::fn` and must still resolve.
 
 # Two-way box pairs allowed before the Checks tab fails. Lower it when a refactor removes one.
-max_mutual_pairs = 33
+max_mutual_pairs = 35
 
 [layout]
 # Each row lists columns; each column stacks groups top to bottom.

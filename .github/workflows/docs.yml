@@ -19,7 +19,11 @@ jobs:
   book:
     runs-on: ubuntu-26.04
     steps:
+      # Full history for the map's churn; rust-analyzer builds its reference index.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: rustup component add rust-analyzer
       - uses: taiki-e/install-action@v2
         with:
           tool: just,mdbook,lychee
