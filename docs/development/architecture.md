@@ -3,8 +3,12 @@
 **[Open the map](architecture.html)**: every module of the three crates, grouped, sized by
 code lines and joined by the references between them.
 
-- **Map.** Hover a box to light what it uses and what uses it, and hover a lit arrow for the
-  symbols behind it. Click a box to pin it and list both sides.
+- **Map.** Two-way pairs are the only arrows at rest; hover a box to light what it uses and what
+  uses it, and hover an arrow for the symbols behind it. Click a box to pin it and list both
+  sides in the panel, which otherwise lists the two-way pairs, thinnest first. Press `/` to find a
+  box, and switch the fill to churn to see where the code changes most.
+- **Layers.** Boxes ranked so references point down. The few that must point up close the cycles,
+  listed thinnest first.
 - **Flows.** Ordered walks through startup, one Renderer turn, a capability push, an action from
   Lua, a reload and an unlock. Each step links its function.
 - **Matrix.** Box by box, with two-way pairs in red.

@@ -7,116 +7,137 @@
 <title>Mantle architecture map</title>
 <style>
   :root {
-    --bg: #f8f9fb; --panel: #ffffff; --fg: #1d2129; --muted: #6b7280; --line: #d8dce3;
-    --edge: #8a93a3; --out: #2563eb; --in: #9333ea; --warn: #dc2626; --pass: #16a34a;
-    --code: #eef0f4; --tip: #111827; --tip-fg: #f9fafb;
-    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    --bg: #f6f7f9; --panel: #ffffff; --raised: #eef0f4; --fg: #1d2129; --muted: #5f6673; --line: #d9dde4;
+    --edge: #8a93a3; --out: #1971c2; --in: #9c36b5; --warn: #e03131; --heat: #f08c00; --pass: #2b8a3e;
+    --tip: #1d2129; --tip-fg: #f8f9fa; --ring: #1971c2;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color-scheme: light dark;
+    font-family: var(--sans);
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #14161b; --panel: #1c1f26; --fg: #e6e8ec; --muted: #9aa1ad; --line: #343945;
-      --edge: #6b7383; --out: #60a5fa; --in: #c084fc; --warn: #f87171; --pass: #4ade80;
-      --code: #262a33; --tip: #f3f4f6; --tip-fg: #111827;
+      --bg: #15171c; --panel: #1d2027; --raised: #262a33; --fg: #e7e9ee; --muted: #9ba2ae; --line: #333844;
+      --edge: #6b7383; --out: #4dabf7; --in: #da77f2; --warn: #ff6b6b; --heat: #d9480f; --pass: #51cf66;
+      --tip: #f1f3f5; --tip-fg: #15171c; --ring: #4dabf7;
     }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--fg); font-size: 14px; }
-  header { padding: 18px 20px 0; }
-  h1 { font-size: 20px; margin: 0 0 2px; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font-size: 14px; line-height: 1.45; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  a { color: inherit; }
+  header { padding: 20px 24px 12px; }
+  h1 { font-size: 20px; margin: 0 0 4px; letter-spacing: -.01em; }
   .sub { color: var(--muted); font-size: 13px; }
-  .sub a { color: inherit; }
-  .stats { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 14px 0 12px; }
-  .stat b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
-  .stat span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
-  .stat.bad b { color: var(--warn); }
-  nav { display: flex; gap: 2px; border-bottom: 1px solid var(--line); padding: 0 20px; position: sticky; top: 0;
+  .stats { margin-top: 8px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .stats b { color: var(--fg); font-weight: 600; }
+  .stats .bad b { color: var(--warn); }
+  .stats span + span::before { content: "·"; margin: 0 8px; color: var(--line); }
+  nav { display: flex; gap: 4px; border-bottom: 1px solid var(--line); padding: 0 24px; position: sticky; top: 0;
         background: var(--bg); z-index: 5; }
-  nav button { border: 0; background: none; color: var(--muted); font: inherit; padding: 9px 12px; cursor: pointer;
-               border-bottom: 2px solid transparent; }
+  nav button { border: 0; background: none; color: var(--muted); font: inherit; padding: 10px 12px; cursor: pointer;
+               border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  nav button:hover { color: var(--fg); }
   nav button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--fg); font-weight: 600; }
-  main { padding: 14px 20px 40px; }
+  main { padding: 16px 24px 48px; }
   section[hidden] { display: none; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; margin-bottom: 14px; }
-  .card h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 0 0 10px; }
-  .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; font-size: 12px; color: var(--muted);
-            margin-bottom: 10px; }
-  .legend svg { vertical-align: middle; }
-  .legend label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; color: var(--fg); }
-  .mapwrap { position: relative; overflow-x: auto; }
-  #map { display: block; width: 100%; min-width: 900px; height: auto; }
-  .flowpath { fill: none; stroke: var(--fg); stroke-width: 2; stroke-dasharray: 6 4; opacity: .8; }
-  #banner { display: none; margin: 0 0 10px; padding: 8px 12px; border-radius: 8px; background: var(--code); font-size: 13px; }
-  #banner button { margin-left: 10px; font: inherit; cursor: pointer; }
-  .grp-bg { stroke-width: 1; }
-  .grp-title { font-size: 10.5px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
-  .box { cursor: pointer; }
-  .box rect.body { fill: var(--panel); stroke: var(--line); }
-  .box text { fill: var(--fg); }
-  .box .name { font: 600 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
-  .box .lines { font-size: 10px; fill: var(--muted); }
-  .box .track { fill: var(--line); }
-  .box.dim { opacity: .18; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+  h2 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 8px; }
+  .work { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+  @media (max-width: 1100px) { .work { grid-template-columns: 1fr; } }
+  .side { position: sticky; top: 56px; max-height: calc(100vh - 72px); overflow: auto; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 12px; }
+  .search { flex: 1 1 180px; max-width: 260px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line);
+            background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; }
+  .search.miss { border-color: var(--warn); }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--muted); padding: 5px 10px; cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button:hover { color: var(--fg); }
+  .seg button[aria-pressed="true"] { background: var(--raised); color: var(--fg); font-weight: 600; }
+  .seg-label { font-size: 12px; color: var(--muted); margin-right: -6px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; font-size: 12px; color: var(--muted); margin-top: 10px; }
+  .legend svg { vertical-align: middle; margin-right: 4px; }
+  .heatkey { display: inline-block; width: 64px; height: 8px; border-radius: 4px; vertical-align: middle; margin: 0 4px;
+             background: linear-gradient(90deg, var(--panel), color-mix(in oklab, var(--heat) 55%, var(--panel))); border: 1px solid var(--line); }
+  .mapwrap { overflow-x: auto; }
+  svg.map { display: block; width: 100%; min-width: 860px; height: auto; }
+  svg text { font-family: var(--sans); }
+  .grp-title { font-size: 12px; font-weight: 650; }
+  .box { cursor: pointer; transition: opacity .12s; }
+  .box rect.body { stroke-width: 1; }
+  .box .name { font-size: 13px; font-weight: 600; fill: var(--fg); }
+  .box .meta { font-size: 11px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+  .box.dim { opacity: .2; }
   .box.focus rect.body { stroke: var(--fg); stroke-width: 2; }
-  .box.near rect.body { stroke: var(--fg); }
+  .box:focus-visible { outline: none; }
+  .box:focus-visible rect.body { stroke: var(--ring); stroke-width: 2.5; }
   .box .badge circle { fill: var(--fg); }
-  .box .badge text { fill: var(--bg); font: 700 10px system-ui; }
-  .edge { fill: none; stroke: var(--edge); stroke-width: 1; opacity: .16; pointer-events: none; }
-  .edge.mutual { stroke: var(--warn); opacity: .45; }
-  .edge.hidden { display: none; }
-  .edge.out { stroke: var(--out); opacity: .95; stroke-width: 1.6; }
-  .edge.in { stroke: var(--in); opacity: .95; stroke-width: 1.6; stroke-dasharray: 5 3; }
-  .edge.faded { opacity: .04; }
-  .hit { fill: none; stroke: transparent; stroke-width: 9; cursor: help; pointer-events: none; }
+  .box .badge text { fill: var(--bg); font-size: 10px; font-weight: 700; }
+  .edge { fill: none; pointer-events: none; transition: opacity .12s; }
+  .edge.rest-mutual { stroke: var(--warn); stroke-width: 1.2; stroke-dasharray: 4 3; opacity: .55; }
+  .edge.rest-all { stroke: var(--edge); stroke-width: 1; opacity: .18; }
+  .edge.rest-up { stroke: var(--warn); opacity: .7; }
+  .edge.off { display: none; }
+  .edge.out { display: inline; stroke: var(--out); opacity: .95; stroke-dasharray: none; }
+  .edge.in { display: inline; stroke: var(--in); opacity: .95; stroke-dasharray: 5 3; }
+  .edge.two { stroke: var(--warn); }
+  .edge.faded { opacity: .05; }
+  .hit { fill: none; stroke: transparent; stroke-width: 10; pointer-events: none; cursor: help; }
   .hit.live { pointer-events: stroke; }
-  #tip { position: fixed; z-index: 20; max-width: 380px; background: var(--tip); color: var(--tip-fg); border-radius: 8px;
+  .flowpath { fill: none; stroke: var(--fg); stroke-width: 2; stroke-dasharray: 6 4; opacity: .8; }
+  #banner { display: none; margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; background: var(--raised); font-size: 13px; }
+  #banner button, .linkbtn { font: inherit; font-size: 12.5px; cursor: pointer; background: none; border: 1px solid var(--line);
+                             border-radius: 6px; padding: 2px 8px; color: var(--fg); margin-left: 8px; }
+  #tip { position: fixed; z-index: 20; max-width: 400px; background: var(--tip); color: var(--tip-fg); border-radius: 8px;
          padding: 9px 11px; font-size: 12.5px; line-height: 1.45; pointer-events: none; display: none;
-         box-shadow: 0 6px 24px rgba(0,0,0,.25); }
-  #tip b { font-family: ui-monospace, monospace; }
+         box-shadow: 0 6px 20px rgba(0,0,0,.25); }
   #tip .files { opacity: .75; font-size: 11.5px; margin-top: 4px; }
-  #detail { min-height: 56px; }
-  #detail .empty { color: var(--muted); }
-  #detail h3 { margin: 0 0 2px; font-size: 16px; }
-  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 10px; }
-  .deps div { padding: 3px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
-  .deps .k { font-weight: 600; cursor: pointer; }
-  .deps .v { color: var(--muted); font-family: ui-monospace, monospace; font-size: 11.5px; }
-  code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
-  code { background: var(--code); padding: 1px 5px; border-radius: 4px; }
-  .grp-row { display: grid; grid-template-columns: 220px 1fr 70px; gap: 10px; align-items: center; padding: 4px 0; }
-  .grp-row .bar { height: 7px; border-radius: 4px; }
-  .grp-row .n { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
-  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 7px; }
-  .flows { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+  .panel h3 { font-size: 16px; margin: 0 0 2px; }
+  .panel .paths { font-family: var(--mono); font-size: 11.5px; color: var(--muted); margin: 6px 0 4px; word-break: break-all; }
+  .panel .note { font-size: 12.5px; margin: 6px 0 0; }
+  .panel h2 { margin-top: 16px; }
+  .panel > h2:first-child { margin-top: 0; }
+  .rows > div { padding: 6px 0; border-top: 1px solid var(--line); font-size: 12.5px; }
+  .rows .k { font-weight: 600; cursor: pointer; }
+  .rows .k:hover { color: var(--out); }
+  .rows .n { float: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .rows .v { display: block; color: var(--muted); font-family: var(--mono); font-size: 11px; margin-top: 2px; }
+  .rows .two { color: var(--warn); font-size: 11px; font-weight: 600; margin-left: 4px; }
+  .empty { color: var(--muted); font-size: 13px; }
+  code, .mono { font-family: var(--mono); font-size: 12px; }
+  code { background: var(--raised); padding: 1px 5px; border-radius: 4px; }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+  .flows { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
   .flow h3 { font-size: 14px; margin: 0 0 8px; cursor: pointer; }
-  .flow h3:hover { text-decoration: underline; }
+  .flow h3:hover { color: var(--out); }
   .flow ol { margin: 0; padding: 0; list-style: none; counter-reset: s; }
-  .flow li { counter-increment: s; position: relative; padding: 4px 0 8px 30px; cursor: pointer; border-radius: 6px; }
-  .flow li::before { content: counter(s); position: absolute; left: 0; top: 4px; width: 20px; height: 20px; border-radius: 50%;
-                     background: var(--fg); color: var(--bg); font: 700 11px/20px system-ui; text-align: center; }
-  .flow li.on { background: var(--code); }
+  .flow li { counter-increment: s; position: relative; padding: 4px 6px 8px 32px; cursor: pointer; border-radius: 6px; }
+  .flow li:hover { background: var(--raised); }
+  .flow li::before { content: counter(s); position: absolute; left: 4px; top: 5px; width: 20px; height: 20px; border-radius: 50%;
+                     background: var(--fg); color: var(--bg); font: 700 11px/20px var(--sans); text-align: center; }
+  .flow li.on { background: var(--raised); }
   .flow .t { font-weight: 600; }
-  .flow .chip { font-size: 11px; color: var(--muted); margin-left: 6px; }
+  .flow .chip { font-size: 11.5px; color: var(--muted); margin-left: 6px; }
   .flow .where { display: block; font-size: 11.5px; color: var(--muted); }
-  .flow .where a { color: inherit; }
   .flow .note { display: block; font-size: 12.5px; }
   .tablewrap { overflow: auto; max-height: 640px; }
   table.matrix { border-collapse: collapse; font-size: 11px; }
   .matrix th, .matrix td { border: 1px solid var(--line); padding: 0; }
   .matrix th { position: sticky; background: var(--panel); font-weight: 500; white-space: nowrap; z-index: 1; }
-  .matrix thead th { top: 0; height: 120px; vertical-align: bottom; }
+  .matrix thead th { top: 0; height: 130px; vertical-align: bottom; }
   .matrix thead th div { writing-mode: vertical-rl; transform: rotate(180deg); padding: 4px 2px; }
   .matrix tbody th { left: 0; text-align: left; padding: 0 6px; }
-  .matrix td { width: 22px; height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
-  .matrix td.y { background: color-mix(in srgb, var(--out) 22%, transparent); }
-  .matrix td.m { background: color-mix(in srgb, var(--warn) 30%, transparent); font-weight: 700; }
-  .matrix td.self { background: var(--code); }
-  .wire { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
-  .wire li { margin-bottom: 6px; }
-  .checks li { margin-bottom: 6px; }
+  .matrix td { width: 24px; height: 20px; text-align: center; font-variant-numeric: tabular-nums; }
+  .matrix td.y { background: color-mix(in srgb, var(--out) 20%, transparent); }
+  .matrix td.m { background: color-mix(in srgb, var(--warn) 28%, transparent); font-weight: 700; }
+  .matrix td.self { background: var(--raised); }
+  .wire { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+  .wire li, .checks li { margin-bottom: 6px; }
   .pass { color: var(--pass); font-weight: 700; }
   .fail { color: var(--warn); font-weight: 700; }
   ul.plain { margin: 0; padding-left: 18px; }
-  p.hint { color: var(--muted); font-size: 12.5px; margin: 0 0 10px; line-height: 1.5; }
+  p.hint { color: var(--muted); font-size: 13px; margin: 0 0 12px; max-width: 80ch; }
 </style>
 </head>
 <body>
@@ -127,6 +148,7 @@
 </header>
 <nav role="tablist">
   <button role="tab" data-tab="map" aria-selected="true">Map</button>
+  <button role="tab" data-tab="layers" aria-selected="false">Layers</button>
   <button role="tab" data-tab="flows" aria-selected="false">Flows</button>
   <button role="tab" data-tab="matrix" aria-selected="false">Matrix</button>
   <button role="tab" data-tab="wire" aria-selected="false">Wire</button>
@@ -134,22 +156,31 @@
 </nav>
 <main>
   <section id="tab-map">
-    <div class="card">
-      <div class="legend">
-        <span><svg width="34" height="8"><line x1="0" y1="4" x2="34" y2="4" stroke="var(--out)" stroke-width="2"/></svg> uses</span>
-        <span><svg width="34" height="8"><line x1="0" y1="4" x2="34" y2="4" stroke="var(--in)" stroke-width="2" stroke-dasharray="5 3"/></svg> used by</span>
-        <span><svg width="34" height="8"><line x1="0" y1="4" x2="34" y2="4" stroke="var(--warn)" stroke-width="2"/></svg> two-way pair</span>
-        <span><svg width="10" height="10"><circle cx="5" cy="5" r="3.5" fill="var(--warn)"/></svg> in a two-way pair</span>
-        <span><svg width="34" height="8"><rect x="0" y="1" width="34" height="6" rx="3" fill="var(--line)"/><rect x="0" y="1" width="14" height="6" rx="3" fill="var(--muted)"/></svg> code lines · files</span>
-        <label><input type="checkbox" id="allEdges" checked> All arrows</label>
-        <label><input type="checkbox" id="mutualOnly"> Two-way only</label>
+    <div class="work">
+      <div class="card">
+        <div class="toolbar">
+          <input class="search" id="search" type="search" placeholder="Find a box  ( / )" aria-label="Find a box">
+          <span class="seg-label">Arrows</span>
+          <span class="seg" id="arrows"><button data-v="mutual">Two-way</button><button data-v="all">All</button><button data-v="none">None</button></span>
+          <span class="seg-label">Fill</span>
+          <span class="seg" id="fill"><button data-v="group">Group</button><button data-v="churn">Churn</button></span>
+        </div>
+        <div id="banner"></div>
+        <div class="mapwrap"><svg class="map" id="map" xmlns="http://www.w3.org/2000/svg"></svg></div>
+        <div class="legend" id="legend"></div>
       </div>
-      <p class="hint">Hover a box to see what it uses and what uses it; hover a lit arrow for the symbols behind it. Click a box to pin it and list its dependencies below.</p>
-      <div id="banner"></div>
-      <div class="mapwrap"><svg id="map" xmlns="http://www.w3.org/2000/svg"></svg></div>
+      <aside class="card side panel" id="panel"></aside>
     </div>
-    <div class="card" id="detail"><span class="empty">Click a box to pin it.</span></div>
-    <div class="card"><h2>Groups</h2><div id="groups"></div></div>
+  </section>
+  <section id="tab-layers" hidden>
+    <div class="work">
+      <div class="card">
+        <p class="hint">Boxes ranked so that references point down, with the shared crate at the bottom. A reference that has
+          to point up closes a cycle: these are drawn in red and listed on the right, thinnest first. Hover a box for all its arrows.</p>
+        <div class="mapwrap"><svg class="map" id="layers" xmlns="http://www.w3.org/2000/svg"></svg></div>
+      </div>
+      <aside class="card side panel" id="uppanel"></aside>
+    </div>
   </section>
   <section id="tab-flows" hidden>
     <p class="hint">Ordered walks through the code. Click a flow's title to number its boxes on the map, or a step to light its box. Links open the function at this commit.</p>
@@ -157,7 +188,7 @@
   </section>
   <section id="tab-matrix" hidden>
     <div class="card">
-      <p class="hint">Row uses column; a cell counts the files that make the reference. Red cells are two-way pairs: the reverse cell is filled too. Hover a cell for its symbols.</p>
+      <p class="hint">Row uses column; a cell counts the references. Red cells are two-way pairs: the reverse cell is filled too. Hover a cell for its symbols.</p>
       <div class="tablewrap"><table class="matrix" id="matrix"></table></div>
     </div>
   </section>
@@ -172,7 +203,7 @@
       <p class="hint"><code>just archmap</code> and <code>just book</code> fail when any of these fail.</p>
       <ul class="plain checks" id="checks"></ul>
       <h2 style="margin-top:16px">Cycles</h2>
-      <p class="hint">Groups of boxes that can each reach the others through their dependencies. The red arrows on the map are the two-way pairs inside them.</p>
+      <p class="hint">Groups of boxes that can each reach the others through their references.</p>
       <ul class="plain" id="cycles"></ul>
     </div>
   </section>
@@ -184,58 +215,13 @@ const REPO = "https://github.com/anasgets111/mantle/blob/" + DATA.commit + "/";
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const fmt = (n) => n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + "k" : String(n);
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 const groupOf = Object.fromEntries(DATA.groups.map((g) => [g.id, g]));
-const boxes = DATA.boxes, edges = DATA.edges;
+const boxes = DATA.boxes, edges = DATA.edges, S = DATA.stats;
 const outOf = boxes.map(() => []), inOf = boxes.map(() => []);
 edges.forEach((e, i) => { outOf[e.from].push(i); inOf[e.to].push(i); });
-const inMutual = new Set(edges.filter((e) => e.mutual).flatMap((e) => [e.from, e.to]));
-
-// Header
-$("sub").innerHTML = `Read from commit <a href="https://github.com/anasgets111/mantle/commit/${esc(DATA.commit)}">${esc(DATA.commit)}</a>, ${esc(DATA.date)}` +
-  (DATA.dirty ? ", <b>plus uncommitted changes</b> (line links may be off)" : "") +
-  `. Code lines leave out blank lines, comments and tests. External crates are not shown.`;
-const S = DATA.stats;
-const stat = (n, l, bad) => `<div class="stat${bad ? " bad" : ""}"><b>${n}</b><span>${l}</span></div>`;
-$("stats").innerHTML = stat(S.boxes, "boxes") + stat(S.files, "files") + stat(fmt(S.lines), "code lines") +
-  stat(S.edges, "box references") + stat(S.mutual, "two-way pairs", S.mutual > 0) +
-  stat(S.cycle_boxes, "boxes in cycles", S.cycle_boxes > 0) + stat(S.longest, "longest chain, a cycle counted once");
-
-// Tabs
-document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => {
-  document.querySelectorAll("nav button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
-  document.querySelectorAll("main > section").forEach((s) => s.hidden = s.id !== "tab-" + b.dataset.tab);
-}));
-const showTab = (name) => document.querySelector(`nav button[data-tab="${name}"]`).click();
-
-// Layout: rows of columns of stacked groups; boxes flow inside each group.
-const W = 1240, BW = 186, BH = 46, GAP = 10, PAD = 12, TITLE = 22, COLGAP = 18, ROWGAP = 18;
-const pos = [];
-const groupRects = [];
-let y = 0;
-for (const row of DATA.layout) {
-  const colW = (W - COLGAP * (row.length - 1)) / row.length;
-  let rowH = 0;
-  row.forEach((col, ci) => {
-    const x0 = ci * (colW + COLGAP);
-    let gy = y;
-    for (const gid of col) {
-      const members = boxes.map((b, i) => [b, i]).filter(([b]) => b.group === gid);
-      const per = Math.max(1, Math.floor((colW - 2 * PAD + GAP) / (BW + GAP)));
-      const lines = Math.ceil(members.length / per);
-      const h = TITLE + PAD + lines * BH + (lines - 1) * GAP + PAD;
-      groupRects.push({ gid, x: x0, y: gy, w: colW, h });
-      members.forEach(([, i], k) => {
-        pos[i] = { x: x0 + PAD + (k % per) * (BW + GAP), y: gy + TITLE + PAD / 2 + Math.floor(k / per) * (BH + GAP) };
-      });
-      gy += h + ROWGAP;
-    }
-    rowH = Math.max(rowH, gy - y);
-  });
-  y += rowH;
-}
-const H = y;
-const svg = $("map");
-svg.setAttribute("viewBox", `-4 -4 ${W + 8} ${H + 8}`);
+const maxRefs = Math.max(...edges.map((e) => e.refs)), maxChurn = Math.max(1, ...boxes.map((b) => b.churn));
+const width = (e) => 1 + 3.5 * Math.sqrt(e.refs / maxRefs);
 const NS = "http://www.w3.org/2000/svg";
 const el = (tag, attrs, parent) => {
   const n = document.createElementNS(NS, tag);
@@ -243,135 +229,37 @@ const el = (tag, attrs, parent) => {
   if (parent) parent.appendChild(n);
   return n;
 };
-const defs = el("defs", {}, svg);
-for (const [id, color] of [["a-flow", "var(--fg)"], ["a-edge", "var(--edge)"], ["a-mutual", "var(--warn)"], ["a-out", "var(--out)"], ["a-in", "var(--in)"]]) {
-  const m = el("marker", { id, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse" }, defs);
-  el("path", { d: "M0,0 L10,5 L0,10 z", fill: color }, m);
-}
-const gLayer = el("g", {}, svg), eLayer = el("g", {}, svg), bLayer = el("g", {}, svg), hLayer = el("g", {}, svg);
-for (const r of groupRects) {
-  const c = groupOf[r.gid].color;
-  el("rect", { class: "grp-bg", x: r.x, y: r.y, width: r.w, height: r.h, rx: 10, fill: c + "14", stroke: c + "55" }, gLayer);
-  const t = el("text", { class: "grp-title", x: r.x + PAD, y: r.y + 16, fill: c }, gLayer);
-  t.textContent = groupOf[r.gid].title;
+
+const measureCtx = document.createElement("canvas").getContext("2d");
+function measure(text) {
+  measureCtx.font = `600 13px ${getComputedStyle(document.documentElement).getPropertyValue("--sans")}`;
+  return measureCtx.measureText(text).width;
 }
 
-// Edges leave and enter through the facing sides of the two boxes.
-function anchor(i, tx, ty) {
-  const p = pos[i], cx = p.x + BW / 2, cy = p.y + BH / 2;
-  const dx = tx - cx, dy = ty - cy;
-  if (Math.abs(dy) * BW > Math.abs(dx) * BH) return [cx + Math.max(-BW / 2 + 12, Math.min(BW / 2 - 12, dx * 0.25)), dy > 0 ? p.y + BH : p.y, 0, Math.sign(dy)];
-  return [dx > 0 ? p.x + BW : p.x, cy, Math.sign(dx), 0];
-}
-const edgeEls = edges.map((e, i) => {
-  const a = pos[e.from], b = pos[e.to];
-  const [x1, y1, sx1, sy1] = anchor(e.from, b.x + BW / 2, b.y + BH / 2);
-  const [x2, y2, sx2, sy2] = anchor(e.to, a.x + BW / 2, a.y + BH / 2);
-  const k = Math.min(120, Math.hypot(x2 - x1, y2 - y1) * 0.4);
-  const off = e.mutual ? (e.from < e.to ? 6 : -6) : 0;
-  const d = `M${x1 + off * Math.abs(sy1)},${y1 + off * Math.abs(sx1)} C${x1 + sx1 * k + off},${y1 + sy1 * k + off} ${x2 + sx2 * k + off},${y2 + sy2 * k + off} ${x2 + off * Math.abs(sy2)},${y2 + off * Math.abs(sx2)}`;
-  const path = el("path", { class: "edge" + (e.mutual ? " mutual" : ""), d, "marker-end": `url(#${e.mutual ? "a-mutual" : "a-edge"})` }, eLayer);
-  const hit = el("path", { class: "hit", d }, hLayer);
-  hit.addEventListener("mousemove", (ev) => showTip(ev, edgeTip(i)));
-  hit.addEventListener("mouseleave", hideTip);
-  return { path, hit };
-});
+// Header
+$("sub").innerHTML = `Read from commit <a href="https://github.com/anasgets111/mantle/commit/${esc(DATA.commit)}">${esc(DATA.commit)}</a>, ${esc(DATA.date)}` +
+  (DATA.dirty ? ", <b>plus uncommitted changes</b> (line links may be off)" : "") +
+  `. Code lines leave out blank lines, comments and tests; churn counts commits in the last ${S.churn_days} days.`;
+const stat = (n, l, bad) => `<span${bad ? ' class="bad"' : ""}><b>${n}</b> ${l}</span>`;
+$("stats").innerHTML = stat(S.boxes, "boxes") + stat(S.files, "files") + stat(fmt(S.lines), "code lines") +
+  stat(S.edges, "box references") + stat(S.mutual, "two-way pairs", S.mutual > 0) +
+  stat(S.cycle_boxes, "boxes in cycles", S.cycle_boxes > 0);
 
-const boxEls = boxes.map((b, i) => {
-  const p = pos[i], c = groupOf[b.group].color;
-  const g = el("g", { class: "box", transform: `translate(${p.x},${p.y})`, tabindex: 0 }, bLayer);
-  el("rect", { class: "body", width: BW, height: BH, rx: 6 }, g);
-  el("rect", { width: 4, height: BH, rx: 2, fill: c }, g);
-  const name = el("text", { class: "name", x: 12, y: 18 }, g);
-  name.textContent = b.name.length > 21 ? b.name.slice(0, 20) + "…" : b.name;
-  el("rect", { class: "track", x: 12, y: 29, width: 100, height: 4, rx: 2 }, g);
-  el("rect", { x: 12, y: 29, width: Math.max(2, 100 * b.lines / maxLines()), height: 4, rx: 2, fill: c }, g);
-  const ln = el("text", { class: "lines", x: 118, y: 34 }, g);
-  ln.textContent = `${fmt(b.lines)} · ${b.files}f`;
-  if (inMutual.has(i)) el("circle", { cx: BW - 9, cy: 9, r: 3, fill: "var(--warn)" }, g);
-  const title = el("title", {}, g);
-  title.textContent = `${b.name}: ${b.lines} lines in ${b.files} files` + (b.note ? `\n${b.note}` : "");
-  g.addEventListener("mouseenter", () => { if (pinned === null && flowMark === null) focusBox(i); });
-  g.addEventListener("mouseleave", () => { if (pinned === null && flowMark === null) clearFocus(); });
-  g.addEventListener("click", (ev) => { ev.stopPropagation(); pin(pinned === i ? null : i); });
-  g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pin(pinned === i ? null : i); } });
-  return g;
-});
-function maxLines() { return Math.max(...boxes.map((b) => b.lines)); }
-
-// Focus: one box, its arrows lit by direction, everything else faded.
-let pinned = null, flowMark = null;
-function focusBox(i) {
-  const near = new Set([i]);
-  edges.forEach((e, k) => {
-    const ep = edgeEls[k];
-    const out = e.from === i, inn = e.to === i;
-    ep.path.classList.toggle("out", out);
-    ep.path.classList.toggle("in", inn);
-    ep.path.classList.toggle("faded", !out && !inn);
-    ep.path.setAttribute("marker-end", `url(#${out ? "a-out" : inn ? "a-in" : e.mutual ? "a-mutual" : "a-edge"})`);
-    ep.hit.classList.toggle("live", out || inn);
-    if (out) near.add(e.to);
-    if (inn) near.add(e.from);
-  });
-  boxEls.forEach((g, k) => {
-    g.classList.toggle("dim", !near.has(k));
-    g.classList.toggle("focus", k === i);
-    g.classList.toggle("near", near.has(k) && k !== i);
-  });
-  applyFilters(true);
-}
-function clearFocus() {
-  edges.forEach((e, k) => {
-    const ep = edgeEls[k];
-    ep.path.classList.remove("out", "in", "faded");
-    ep.path.setAttribute("marker-end", `url(#${e.mutual ? "a-mutual" : "a-edge"})`);
-    ep.hit.classList.remove("live");
-  });
-  boxEls.forEach((g) => g.classList.remove("dim", "focus", "near"));
-  applyFilters(false);
-}
-function applyFilters(focused) {
-  const all = $("allEdges").checked, mut = $("mutualOnly").checked;
-  edges.forEach((e, k) => {
-    const lit = edgeEls[k].path.classList.contains("out") || edgeEls[k].path.classList.contains("in");
-    const show = (focused && lit) || ((all || (mut && e.mutual)) && (!mut || e.mutual));
-    edgeEls[k].path.classList.toggle("hidden", !show);
-  });
-}
-$("allEdges").addEventListener("change", () => refresh());
-$("mutualOnly").addEventListener("change", () => refresh());
-function refresh() { if (pinned !== null) focusBox(pinned); else if (flowMark === null) clearFocus(); else applyFilters(false); }
-svg.addEventListener("click", () => { pin(null); clearFlow(); });
-svg.addEventListener("mouseleave", hideTip);
-
-function pin(i) {
-  clearFlow();
-  pinned = i;
-  if (i === null) { clearFocus(); $("detail").innerHTML = '<span class="empty">Click a box to pin it.</span>'; return; }
-  focusBox(i);
-  const b = boxes[i], g = groupOf[b.group];
-  const list = (ids, side) => ids.map((k) => {
-    const e = edges[k], other = side === "out" ? e.to : e.from;
-    return `<div><span class="k" data-box="${other}">${esc(boxes[other].name)}</span>${e.mutual ? ' <span class="fail">two-way</span>' : ""}<br>` +
-      `<span class="v">${esc(e.items.slice(0, 10).join(", "))}${e.items.length > 10 ? `, +${e.items.length - 10} more` : ""}</span> ` +
-      `<span class="v">(${e.files.length} file${e.files.length > 1 ? "s" : ""})</span></div>`;
-  }).join("") || '<div class="v">none</div>';
-  $("detail").innerHTML = `<h3>${esc(b.name)}</h3><div class="sub"><span class="swatch" style="background:${g.color}"></span>${esc(g.title)} · ` +
-    `${b.lines} lines in ${b.files} files${b.note ? " · " + esc(b.note) : ""}</div>` +
-    `<div class="sub mono" style="margin-top:6px">${b.paths.map((p) => `<a href="${REPO + p}">${esc(p)}</a>`).join(" &nbsp; ")}</div>` +
-    `<div class="cols"><div class="deps"><h2>Uses (${outOf[i].length})</h2>${list(outOf[i], "out")}</div>` +
-    `<div class="deps"><h2>Used by (${inOf[i].length})</h2>${list(inOf[i], "in")}</div></div>`;
-  $("detail").querySelectorAll(".k").forEach((n) => n.addEventListener("click", () => pin(Number(n.dataset.box))));
-}
+// Tabs
+document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll("nav button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+  document.querySelectorAll("main > section").forEach((s) => s.hidden = s.id !== "tab-" + b.dataset.tab);
+  hideTip();
+}));
+const showTab = (name) => document.querySelector(`nav button[data-tab="${name}"]`).click();
 
 // Tooltips
 const tip = $("tip");
-function edgeTip(k) {
-  const e = edges[k];
+function edgeTip(e) {
   const items = e.items.slice(0, 14).map(esc).join(", ") + (e.items.length > 14 ? `, +${e.items.length - 14} more` : "");
-  return `<b>${esc(boxes[e.from].name)} → ${esc(boxes[e.to].name)}</b>${e.mutual ? " <span style='color:var(--warn)'>(two-way)</span>" : ""}<br>${items}` +
-    `<div class="files">${e.files.length} file${e.files.length > 1 ? "s" : ""}: ${e.files.slice(0, 5).map(esc).join(", ")}${e.files.length > 5 ? ", …" : ""}</div>`;
+  return `<b>${esc(boxes[e.from].name)} → ${esc(boxes[e.to].name)}</b> · ${plural(e.refs, "reference")}` +
+    `${e.mutual ? " <span style='color:var(--warn)'>(two-way)</span>" : ""}<br>${items}` +
+    `<div class="files">${plural(e.files.length, "file")}: ${e.files.slice(0, 5).map(esc).join(", ")}${e.files.length > 5 ? ", …" : ""}</div>`;
 }
 function showTip(ev, html) {
   tip.innerHTML = html;
@@ -382,65 +270,312 @@ function showTip(ev, html) {
 }
 function hideTip() { tip.style.display = "none"; }
 
-// Groups table
-const gTotals = DATA.groups.map((g) => ({ g, n: boxes.filter((b) => b.group === g.id).length,
-  lines: boxes.filter((b) => b.group === g.id).reduce((s, b) => s + b.lines, 0) }));
-const gMax = Math.max(...gTotals.map((t) => t.lines));
-$("groups").innerHTML = gTotals.map((t) => `<div class="grp-row"><div><span class="swatch" style="background:${t.g.color}"></span>${esc(t.g.title)} ` +
-  `<span class="sub">${t.n}</span></div><div><div class="bar" style="width:${(100 * t.lines / gMax).toFixed(1)}%;background:${t.g.color}"></div></div>` +
-  `<div class="n">${fmt(t.lines)}</div></div>`).join("");
+// A view: one SVG of boxes and edges with hover, pin and search. `restClass(e)` names an edge's look at
+// rest, or null to hide it until a box is focused.
+function makeView(svg, layout, restClass, onPin) {
+  const { pos, groups, W, H } = layout;
+  svg.setAttribute("viewBox", `-4 -12 ${W + 8} ${H + 16}`);
+  const defs = el("defs", {}, svg);
+  for (const [id, color] of [["flow", "var(--fg)"], ["edge", "var(--edge)"], ["two", "var(--warn)"], ["out", "var(--out)"], ["in", "var(--in)"]]) {
+    const m = el("marker", { id: svg.id + "-" + id, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 8, markerHeight: 8,
+      markerUnits: "userSpaceOnUse", orient: "auto-start-reverse" }, defs);
+    el("path", { d: "M0,0 L10,5 L0,10 z", fill: color }, m);
+  }
+  const mk = (id) => `url(#${svg.id}-${id})`;
+  const gLayer = el("g", {}, svg), eLayer = el("g", {}, svg), bLayer = el("g", {}, svg), hLayer = el("g", {}, svg), fLayer = el("g", {}, svg);
+  for (const r of groups) {
+    const c = groupOf[r.gid].color;
+    el("rect", { x: r.x, y: r.y, width: r.w, height: r.h, rx: 12, fill: `color-mix(in oklab, ${c} 6%, transparent)`,
+      stroke: `color-mix(in oklab, ${c} 30%, transparent)` }, gLayer);
+    el("text", { class: "grp-title", x: r.x + 14, y: r.y + 19, fill: c }, gLayer).textContent = groupOf[r.gid].title;
+  }
+  function anchor(i, tx, ty) {
+    const p = pos[i], cx = p.x + p.w / 2, cy = p.y + p.h / 2, dx = tx - cx, dy = ty - cy;
+    if (Math.abs(dy) * p.w > Math.abs(dx) * p.h) return [cx + Math.max(-p.w / 2 + 14, Math.min(p.w / 2 - 14, dx * 0.25)), dy > 0 ? p.y + p.h : p.y, 0, Math.sign(dy)];
+    return [dx > 0 ? p.x + p.w : p.x, cy, Math.sign(dx), 0];
+  }
+  function curve(from, to, off = 0) {
+    const a = pos[from], b = pos[to];
+    const [x1, y1, sx1, sy1] = anchor(from, b.x + b.w / 2, b.y + b.h / 2);
+    const [x2, y2, sx2, sy2] = anchor(to, a.x + a.w / 2, a.y + a.h / 2);
+    const k = Math.min(120, Math.hypot(x2 - x1, y2 - y1) * 0.4);
+    return `M${x1 + off * Math.abs(sy1)},${y1 + off * Math.abs(sx1)} C${x1 + sx1 * k + off},${y1 + sy1 * k + off} ${x2 + sx2 * k + off},${y2 + sy2 * k + off} ${x2 + off * Math.abs(sy2)},${y2 + off * Math.abs(sx2)}`;
+  }
+  const edgeEls = edges.map((e) => {
+    const d = curve(e.from, e.to, e.mutual ? (e.from < e.to ? 5 : -5) : 0);
+    const path = el("path", { class: "edge", d, "stroke-width": width(e) }, eLayer);
+    const hit = el("path", { class: "hit", d }, hLayer);
+    hit.addEventListener("mousemove", (ev) => showTip(ev, edgeTip(e)));
+    hit.addEventListener("mouseleave", hideTip);
+    return { path, hit };
+  });
+  let fill = "group";
+  const boxEls = boxes.map((b, i) => {
+    const p = pos[i], c = groupOf[b.group].color;
+    const g = el("g", { class: "box", transform: `translate(${p.x},${p.y})`, tabindex: 0, role: "button",
+      "aria-label": `${b.name}, ${b.lines} lines, ${plural(b.files, "file")}, ${plural(b.churn, "commit")}` }, bLayer);
+    const body = el("rect", { class: "body", width: p.w, height: p.h, rx: 8, stroke: `color-mix(in oklab, ${c} 55%, var(--line))` }, g);
+    const name = el("text", { class: "name", x: 12, y: 21 }, g);
+    name.textContent = b.name;
+    // Long names lose letters to an ellipsis rather than spill past the box.
+    // A canvas measures even while the view's tab is hidden.
+    for (let n = b.name.length; n > 4 && measure(name.textContent) > p.w - 22; n--) name.textContent = b.name.slice(0, n - 1) + "…";
+    const meta = el("text", { class: "meta", x: 12, y: 38 }, g);
+    el("title", {}, g).textContent = `${b.name}: ${b.lines} lines in ${b.files} files, ${b.churn} commits in ${S.churn_days} days` + (b.note ? `\n${b.note}` : "");
+    g.addEventListener("mouseenter", () => { if (state.pinned === null && !state.busy()) focus(i); });
+    g.addEventListener("mouseleave", () => { if (state.pinned === null && !state.busy()) rest(); });
+    g.addEventListener("click", (ev) => { ev.stopPropagation(); pin(state.pinned === i ? null : i); });
+    g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pin(state.pinned === i ? null : i); } });
+    return { g, body, meta, b };
+  });
+  function paintBoxes() {
+    for (const { body, meta, b } of boxEls) {
+      const t = Math.sqrt(b.churn / maxChurn);
+      body.setAttribute("fill", fill === "churn" ? `color-mix(in oklab, var(--heat) ${Math.round(t * 55)}%, var(--panel))` : "var(--panel)");
+      meta.textContent = `${fmt(b.lines)} lines · ` + (fill === "churn" ? plural(b.churn, "commit") : plural(b.files, "file"));
+    }
+  }
+  const state = { pinned: null, busy: () => false };
+  function rest() {
+    edges.forEach((e, k) => {
+      const { path, hit } = edgeEls[k], cls = restClass(e);
+      path.setAttribute("class", "edge " + (cls || "off"));
+      path.setAttribute("marker-end", cls ? mk(cls === "rest-all" ? "edge" : "two") : "");
+      hit.classList.toggle("live", !!cls && cls !== "rest-all");
+    });
+    boxEls.forEach(({ g }) => g.classList.remove("dim", "focus"));
+    applySearch();
+  }
+  function focus(i) {
+    const near = new Set([i]);
+    edges.forEach((e, k) => {
+      const { path, hit } = edgeEls[k], out = e.from === i, inn = e.to === i;
+      if (out || inn) {
+        path.setAttribute("class", "edge " + (out ? "out" : "in") + (e.mutual ? " two" : ""));
+        path.setAttribute("marker-end", mk(e.mutual ? "two" : out ? "out" : "in"));
+        near.add(out ? e.to : e.from);
+      } else {
+        path.setAttribute("class", "edge faded " + (restClass(e) || "off"));
+      }
+      hit.classList.toggle("live", out || inn);
+    });
+    boxEls.forEach(({ g }, k) => { g.classList.toggle("dim", !near.has(k)); g.classList.toggle("focus", k === i); });
+  }
+  function pin(i) {
+    state.pinned = i;
+    if (i === null) rest(); else focus(i);
+    onPin(i);
+  }
+  let query = "";
+  function applySearch() {
+    if (state.pinned !== null) return;
+    const q = query.trim().toLowerCase();
+    boxEls.forEach(({ g, b }) => g.classList.toggle("dim", !!q && !b.name.toLowerCase().includes(q)));
+  }
+  svg.addEventListener("click", () => { if (state.pinned !== null) pin(null); });
+  svg.addEventListener("mouseleave", hideTip);
+  paintBoxes();
+  rest();
+  return {
+    state, pin, rest, focus, curve, anchor, pos, boxEls, edgeEls, fLayer, mk,
+    setFill(f) { fill = f; paintBoxes(); },
+    search(q) { query = q; applySearch(); const q2 = q.trim().toLowerCase(); return q2 ? boxes.findIndex((b) => b.name.toLowerCase().includes(q2)) : -1; },
+  };
+}
+
+// Map layout: rows of columns of stacked groups; boxes flow inside each group.
+function gridLayout() {
+  const W = 1080, BH = 48, GAP = 10, PAD = 14, TITLE = 30, COLGAP = 16, ROWGAP = 16, MINW = 150;
+  const pos = [], groups = [];
+  let y = 0;
+  for (const row of DATA.layout) {
+    const colW = (W - COLGAP * (row.length - 1)) / row.length;
+    let rowH = 0;
+    row.forEach((col, ci) => {
+      const x0 = ci * (colW + COLGAP);
+      let gy = y;
+      for (const gid of col) {
+        const members = boxes.map((b, i) => [b, i]).filter(([b]) => b.group === gid);
+        const per = Math.max(1, Math.floor((colW - 2 * PAD + GAP) / (MINW + GAP)));
+        const bw = (colW - 2 * PAD - (per - 1) * GAP) / per;
+        const lines = Math.ceil(members.length / per);
+        const h = TITLE + lines * BH + (lines - 1) * GAP + PAD;
+        groups.push({ gid, x: x0, y: gy, w: colW, h });
+        members.forEach(([, i], k) => {
+          pos[i] = { x: x0 + PAD + (k % per) * (bw + GAP), y: gy + TITLE + Math.floor(k / per) * (BH + GAP), w: bw, h: BH };
+        });
+        gy += h + ROWGAP;
+      }
+      rowH = Math.max(rowH, gy - y);
+    });
+    y += rowH;
+  }
+  return { pos, groups, W, H: y - ROWGAP };
+}
+
+// Layers: a greedy feedback-arc-set order (Eades, Lin and Smyth) ranks boxes so most references point
+// down; each box then sits one level above the highest box it uses downward.
+function layerLayout() {
+  const n = boxes.length, out = boxes.map(() => new Set()), inn = boxes.map(() => new Set());
+  edges.forEach((e) => { out[e.from].add(e.to); inn[e.to].add(e.from); });
+  const alive = new Set(boxes.map((_, i) => i)), head = [], tail = [];
+  const drop = (v) => { alive.delete(v); out[v].forEach((w) => inn[w].delete(v)); inn[v].forEach((w) => out[w].delete(v)); };
+  while (alive.size) {
+    let moved = true;
+    while (moved) {
+      moved = false;
+      for (const v of [...alive]) {
+        if (!out[v].size) { tail.unshift(v); drop(v); moved = true; } else if (!inn[v].size) { head.push(v); drop(v); moved = true; }
+      }
+    }
+    if (!alive.size) break;
+    let best = -1, score = -Infinity;
+    for (const v of alive) { const s = out[v].size - inn[v].size; if (s > score) { score = s; best = v; } }
+    head.push(best); drop(best);
+  }
+  const rank = [];
+  [...head, ...tail].forEach((v, k) => rank[v] = k);
+  const level = [];
+  for (const v of [...head, ...tail].reverse()) {
+    level[v] = Math.max(0, ...outOf[v].map((k) => edges[k].to).filter((w) => rank[w] > rank[v]).map((w) => level[w] + 1));
+  }
+  const W = 1080, PER = 7, GAP = 10, BH = 48, bw = (W - (PER - 1) * GAP) / PER, pos = [];
+  let y = 0;
+  for (let L = Math.max(...level); L >= 0; L--) {
+    const row = boxes.map((_, i) => i).filter((i) => level[i] === L)
+      .sort((a, b) => DATA.groups.findIndex((g) => g.id === boxes[a].group) - DATA.groups.findIndex((g) => g.id === boxes[b].group) || a - b);
+    for (let s = 0; s < row.length; s += PER) {
+      const part = row.slice(s, s + PER), x0 = (W - (part.length * (bw + GAP) - GAP)) / 2;
+      part.forEach((i, k) => pos[i] = { x: x0 + k * (bw + GAP), y, w: bw, h: BH });
+      y += BH + 14;
+    }
+    y += 22;
+  }
+  return { pos, groups: [], W, H: y - 36, up: (e) => rank[e.to] < rank[e.from] };
+}
+
+// Map tab
+let arrows = "mutual";
+const map = makeView($("map"), gridLayout(),
+  (e) => arrows === "all" ? (e.mutual ? "rest-mutual" : "rest-all") : arrows === "mutual" && e.mutual ? "rest-mutual" : null,
+  (i) => { clearFlow(); panel(i); });
+const mutualPairs = edges.filter((e) => e.mutual && e.from < e.to)
+  .map((e) => { const back = edges[outOf[e.to].find((k) => edges[k].to === e.from)]; return e.refs <= back.refs ? [e, back] : [back, e]; })
+  .sort((a, b) => a[0].refs - b[0].refs || b[1].refs - a[1].refs);
+function edgeRow(e, other, label) {
+  return `<div><span class="k" data-box="${other}">${esc(boxes[other].name)}</span>${e.mutual ? '<span class="two">two-way</span>' : ""}` +
+    `<span class="n">${e.refs}</span><span class="v">${esc(e.items.slice(0, 8).join(", "))}${e.items.length > 8 ? `, +${e.items.length - 8}` : ""}</span></div>`;
+}
+function panel(i) {
+  const P = $("panel");
+  if (i === null) {
+    P.innerHTML = `<h2>Two-way pairs · ${mutualPairs.length}</h2><p class="empty" style="margin:0 0 8px">Each pair's thinner direction,
+      with its references against the other way's. Thinnest first: the least to move. Click one to pin it.</p><div class="rows">` +
+      mutualPairs.map(([thin, thick]) => `<div><span class="k" data-box="${thin.from}">${esc(boxes[thin.from].name)} → ${esc(boxes[thin.to].name)}</span>` +
+        `<span class="n" title="${thin.refs} this way, ${thick.refs} back">${thin.refs} vs ${thick.refs}</span><span class="v">${esc(thin.items.slice(0, 6).join(", "))}</span></div>`).join("") + "</div>";
+  } else {
+    const b = boxes[i], g = groupOf[b.group];
+    const byRefs = (ids) => [...ids].sort((x, y) => edges[y].refs - edges[x].refs);
+    P.innerHTML = `<h3>${esc(b.name)}</h3><div class="sub"><span class="swatch" style="background:${g.color}"></span>${esc(g.title)}</div>` +
+      `<div class="sub" style="margin-top:4px">${b.lines} lines · ${plural(b.files, "file")} · ${plural(b.churn, "commit")} in ${S.churn_days} days</div>` +
+      (b.note ? `<p class="note">${esc(b.note)}</p>` : "") +
+      `<div class="paths">${b.paths.map((p) => `<a href="${REPO + p}">${esc(p)}</a>`).join("<br>")}</div>` +
+      `<h2>Uses · ${outOf[i].length}</h2><div class="rows">${byRefs(outOf[i]).map((k) => edgeRow(edges[k], edges[k].to)).join("") || '<div class="empty">nothing</div>'}</div>` +
+      `<h2>Used by · ${inOf[i].length}</h2><div class="rows">${byRefs(inOf[i]).map((k) => edgeRow(edges[k], edges[k].from)).join("") || '<div class="empty">nothing</div>'}</div>` +
+      `<p style="margin:12px 0 0"><button class="linkbtn" style="margin:0" id="unpin">Back to two-way pairs</button></p>`;
+    $("unpin").addEventListener("click", () => map.pin(null));
+  }
+  P.querySelectorAll(".k").forEach((n) => n.addEventListener("click", () => map.pin(Number(n.dataset.box))));
+}
+panel(null);
+function seg(id, get, set) {
+  const s = $(id);
+  const sync = () => s.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === get())));
+  s.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { set(b.dataset.v); sync(); }));
+  sync();
+}
+seg("arrows", () => arrows, (v) => { arrows = v; legend(); if (map.state.pinned === null && flowMark === null) map.rest(); });
+let fill = "group";
+seg("fill", () => fill, (v) => { fill = v; map.setFill(v); layers.setFill(v); legend(); });
+function legend() {
+  const line = (stroke, dash) => `<svg width="28" height="8"><line x1="0" y1="4" x2="28" y2="4" stroke="${stroke}" stroke-width="2"${dash ? ` stroke-dasharray="${dash}"` : ""}/></svg>`;
+  $("legend").innerHTML = `<span>${line("var(--out)")}uses</span><span>${line("var(--in)", "5 3")}used by</span>` +
+    `<span>${line("var(--warn)", "4 3")}two-way pair</span><span>Hover a box, or an arrow for its symbols. Thicker means more references.</span>` +
+    (fill === "churn" ? `<span>fewer<i class="heatkey"></i>more commits in ${S.churn_days} days</span>` : "");
+}
+legend();
+$("search").addEventListener("input", (ev) => {
+  const miss = map.search(ev.target.value) < 0 && ev.target.value.trim() !== "";
+  ev.target.classList.toggle("miss", miss);
+  ev.target.title = miss ? "No box matches" : "";
+});
+$("search").addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter") { const i = map.search(ev.target.value); if (i >= 0) map.pin(i); }
+});
+document.addEventListener("keydown", (ev) => {
+  const typing = document.activeElement && document.activeElement.tagName === "INPUT";
+  if (ev.key === "/" && !typing) { ev.preventDefault(); showTab("map"); $("search").focus(); }
+  if (ev.key === "Escape") {
+    $("search").value = ""; map.search(""); clearFlow(); map.pin(null); layers.pin(null);
+    if (typing) document.activeElement.blur();
+  }
+});
+
+// Layers tab
+const LL = layerLayout();
+const upEdges = edges.filter(LL.up).sort((a, b) => a.refs - b.refs);
+const layers = makeView($("layers"), LL, (e) => LL.up(e) ? "rest-up" : null, (i) => upPanel(i));
+function upPanel(i) {
+  const list = i === null ? upEdges : upEdges.filter((e) => e.from === i || e.to === i);
+  $("uppanel").innerHTML = `<h2>${i === null ? "Upward references" : esc(boxes[i].name) + ": upward references"} · ${list.length}</h2>` +
+    `<p class="empty" style="margin:0 0 8px">Remove or invert these and the map has no cycles left. Thinnest first.</p><div class="rows">` +
+    list.map((e) => `<div><span class="k" data-box="${e.from}">${esc(boxes[e.from].name)} → ${esc(boxes[e.to].name)}</span>` +
+      `<span class="n">${e.refs}</span><span class="v">${esc(e.items.slice(0, 6).join(", "))}</span></div>`).join("") + "</div>";
+  $("uppanel").querySelectorAll(".k").forEach((n) => n.addEventListener("click", () => layers.pin(Number(n.dataset.box))));
+}
+upPanel(null);
 
 // Flows: numbered badges on the map for the chosen flow.
-let badges = [];
-const fLayer = el("g", {}, svg);
+let flowMark = null, badges = [];
+map.state.busy = () => flowMark !== null;
 function clearFlow() {
+  if (flowMark === null) return;
   badges.forEach((b) => b.remove());
   badges = [];
-  fLayer.replaceChildren();
+  map.fLayer.replaceChildren();
   $("banner").style.display = "none";
   flowMark = null;
   document.querySelectorAll(".flow li.on").forEach((n) => n.classList.remove("on"));
+  if (map.state.pinned === null) map.rest();
 }
 function markFlow(fi, only) {
-  pinned = null;
-  $("detail").innerHTML = '<span class="empty">Click a box to pin it.</span>';
+  map.pin(null);
   clearFlow();
-  clearFocus();
   flowMark = fi;
-  const steps = DATA.flows[fi].steps;
-  const lit = new Set();
-  const perBox = {};
-  steps.forEach((s, si) => {
+  const f = DATA.flows[fi], lit = new Set(), perBox = {};
+  f.steps.forEach((s, si) => {
     if (s.box === null || (only !== undefined && only !== si)) return;
     lit.add(s.box);
     (perBox[s.box] = perBox[s.box] || []).push(si + 1);
   });
-  boxEls.forEach((g, k) => g.classList.toggle("dim", !lit.has(k)));
-  edgeEls.forEach((ep) => ep.path.classList.add("faded"));
-  // The walk itself: one dashed arrow from each step's box to the next one's.
+  map.boxEls.forEach(({ g }, k) => g.classList.toggle("dim", !lit.has(k)));
+  map.edgeEls.forEach(({ path }) => path.classList.add("faded"));
   if (only === undefined) {
-    const seq = steps.map((s) => s.box).filter((b) => b !== null);
+    const seq = f.steps.map((s) => s.box).filter((b) => b !== null);
     for (let k = 1; k < seq.length; k++) {
-      if (seq[k] === seq[k - 1]) continue;
-      const a = pos[seq[k - 1]], b = pos[seq[k]];
-      const [x1, y1, sx1, sy1] = anchor(seq[k - 1], b.x + BW / 2, b.y + BH / 2);
-      const [x2, y2, sx2, sy2] = anchor(seq[k], a.x + BW / 2, a.y + BH / 2);
-      const kk = Math.min(120, Math.hypot(x2 - x1, y2 - y1) * 0.4);
-      el("path", { class: "flowpath", d: `M${x1},${y1} C${x1 + sx1 * kk},${y1 + sy1 * kk} ${x2 + sx2 * kk},${y2 + sy2 * kk} ${x2},${y2}`, "marker-end": "url(#a-flow)" }, fLayer);
+      if (seq[k] !== seq[k - 1]) el("path", { class: "flowpath", d: map.curve(seq[k - 1], seq[k]), "marker-end": map.mk("flow") }, map.fLayer);
     }
   }
-  const f = DATA.flows[fi];
   $("banner").innerHTML = `Showing <b>${esc(f.title)}</b>` + (only === undefined ? ` (${f.steps.length} steps)` : `, step ${only + 1}: ${esc(f.steps[only].title)}`) +
     `<button type="button" id="clearFlow">Clear</button>`;
   $("banner").style.display = "block";
-  $("clearFlow").addEventListener("click", () => { clearFlow(); clearFocus(); });
+  $("clearFlow").addEventListener("click", clearFlow);
   for (const k in perBox) {
-    const list = perBox[k];
+    const list = perBox[k], w = map.pos[k].w;
     list.forEach((n, j) => {
-      const g = el("g", { class: "badge", transform: `translate(${BW - 12 - (list.length - 1 - j) * 20},${-8})` }, boxEls[k]);
+      const g = el("g", { class: "badge", transform: `translate(${w - 12 - (list.length - 1 - j) * 20},${-6})` }, map.boxEls[k].g);
       el("circle", { r: 9, cx: 0, cy: 0 }, g);
-      const t = el("text", { x: 0, y: 3.5, "text-anchor": "middle" }, g);
-      t.textContent = n;
+      el("text", { x: 0, y: 3.5, "text-anchor": "middle" }, g).textContent = n;
       badges.push(g);
     });
   }
@@ -451,34 +586,30 @@ $("flows").innerHTML = DATA.flows.map((f, fi) => `<div class="card flow" data-fl
     `<span class="chip">${s.box === null ? "?" : esc(boxes[s.box].name)}</span>` +
     `<span class="where"><a href="${REPO + s.file}${s.line ? "#L" + s.line : ""}" onclick="event.stopPropagation()">${esc(s.file)}</a> :: <span class="mono">${esc(s.fn)}</span></span>` +
     (s.note ? `<span class="note">${esc(s.note)}</span>` : "") + `</li>`).join("") + `</ol></div>`).join("");
-document.querySelectorAll(".flow h3").forEach((h) => h.addEventListener("click", () => { markFlow(Number(h.dataset.flow)); showTab("map"); }));
-document.querySelectorAll(".flow li").forEach((li) => li.addEventListener("click", () => {
-  markFlow(Number(li.dataset.flow), Number(li.dataset.step));
-  showTab("map");
-}));
+document.querySelectorAll(".flow h3").forEach((h) => h.addEventListener("click", () => { showTab("map"); markFlow(Number(h.dataset.flow)); }));
+document.querySelectorAll(".flow li").forEach((li) => li.addEventListener("click", () => { showTab("map"); markFlow(Number(li.dataset.flow), Number(li.dataset.step)); }));
 
 // Matrix
 {
-  const order = boxes.map((_, i) => i);
   const byPair = {};
   edges.forEach((e) => byPair[e.from + ":" + e.to] = e);
-  let h = "<thead><tr><th></th>" + order.map((j) => `<th><div>${esc(boxes[j].name)}</div></th>`).join("") + "</tr></thead><tbody>";
-  for (const i of order) {
-    h += `<tr><th><span class="swatch" style="background:${groupOf[boxes[i].group].color}"></span>${esc(boxes[i].name)}</th>`;
-    for (const j of order) {
+  let h = "<thead><tr><th></th>" + boxes.map((b) => `<th><div>${esc(b.name)}</div></th>`).join("") + "</tr></thead><tbody>";
+  boxes.forEach((bi, i) => {
+    h += `<tr><th><span class="swatch" style="background:${groupOf[bi.group].color}"></span>${esc(bi.name)}</th>`;
+    boxes.forEach((bj, j) => {
       const e = byPair[i + ":" + j];
       if (i === j) h += '<td class="self"></td>';
       else if (!e) h += "<td></td>";
-      else h += `<td class="${e.mutual ? "m" : "y"}" title="${esc(boxes[i].name)} → ${esc(boxes[j].name)}: ${esc(e.items.slice(0, 12).join(", "))}">${e.files.length}</td>`;
-    }
+      else h += `<td class="${e.mutual ? "m" : "y"}" title="${esc(bi.name)} → ${esc(bj.name)}: ${esc(e.items.slice(0, 12).join(", "))}">${e.refs}</td>`;
+    });
     h += "</tr>";
-  }
+  });
   $("matrix").innerHTML = h + "</tbody>";
 }
 
 // Wire
 $("wire").innerHTML = [["SupervisorFrame", "Sent by the Supervisor"], ["RendererFrame", "Received by the Supervisor"]].map(([k, t]) =>
-  `<div><h2>${t} <span class="sub">(${DATA.wire[k].length})</span></h2><ul class="plain">` +
+  `<div><h2>${t} · ${DATA.wire[k].length}</h2><ul class="plain">` +
   DATA.wire[k].map((v) => `<li><code>${esc(v.name)}</code> ${esc(v.doc).replace(/`([^`]+)`/g, "<code>$1</code>")}</li>`).join("") + "</ul></div>").join("");
 
 // Checks and cycles
