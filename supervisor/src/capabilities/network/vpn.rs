@@ -114,16 +114,17 @@ impl NetworkController {
 
     /// The VPN and WireGuard profiles `network_profiles` lists, with the activations it last read.
     pub(super) fn build_vpns(&self) -> Vec<VpnInfo> {
-        let vpn = |profile: ProfileInfo| {
+        let profiles = self.profiles.lock().expect("mutex poisoned");
+        let vpn = |(_, profile): &(OwnedObjectPath, ProfileInfo)| {
             let kind = match profile.kind {
                 ProfileKind::Vpn => VpnKind::Vpn,
                 ProfileKind::Wireguard => VpnKind::Wireguard,
                 _ => return None,
             };
-            let (id, uuid, active, activating) = (profile.id, profile.uuid, profile.active, profile.activating);
-            Some(VpnInfo { id, kind, uuid, active, activating })
+            let (active, activating) = profiles.activation(profile);
+            Some(VpnInfo { id: profile.id.clone(), kind, uuid: profile.uuid.clone(), active, activating })
         };
-        self.profiles.lock().expect("mutex poisoned").snapshot().profiles.into_iter().filter_map(vpn).collect()
+        profiles.list.iter().filter_map(vpn).collect()
     }
 
     /// `ActivateConnection`, dropping `accepted` once NetworkManager replies, then the verdict into

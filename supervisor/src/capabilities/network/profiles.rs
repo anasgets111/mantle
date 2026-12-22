@@ -23,17 +23,19 @@ pub(super) struct Profiles {
 }
 
 impl Profiles {
+    /// Whether `profile` is active, then activating.
+    pub(super) fn activation(&self, profile: &ProfileInfo) -> (bool, bool) {
+        let state = |wanted| self.active.iter().any(|(uuid, state)| *uuid == profile.uuid && *state == wanted);
+        (state(ACTIVE_STATE_ACTIVATED), state(ACTIVE_STATE_ACTIVATING))
+    }
+
     pub(super) fn snapshot(&self) -> NetworkProfilesState {
         let profiles = self
             .list
             .iter()
             .map(|(_, profile)| {
-                let state = |wanted| self.active.iter().any(|(uuid, state)| *uuid == profile.uuid && *state == wanted);
-                ProfileInfo {
-                    active: state(ACTIVE_STATE_ACTIVATED),
-                    activating: state(ACTIVE_STATE_ACTIVATING),
-                    ..profile.clone()
-                }
+                let (active, activating) = self.activation(profile);
+                ProfileInfo { active, activating, ..profile.clone() }
             })
             .collect();
         NetworkProfilesState { profiles, error: self.error.clone() }
