@@ -240,9 +240,6 @@ fn elide_edges<'s>(
     width: f32,
     shaping: &ShapingHandle,
 ) -> Fitted<'s> {
-    let mut cuts: Vec<usize> = text.grapheme_indices(true).map(|(index, _)| index).collect();
-    cuts.push(text.len());
-    let n = cuts.len() - 1;
     let rtl = matches!(unicode_bidi::get_base_direction(text), unicode_bidi::Direction::Rtl);
     let build = |head: usize, tail: usize| {
         let mut fitted = Fitted::new(text, runs);
@@ -259,6 +256,9 @@ fn elide_edges<'s>(
             (elide_cut(text, runs, 0..text.len(), face, width, shaping), text.len())
         }
         node::Elide::Start | node::Elide::Middle => {
+            let mut cuts: Vec<usize> = text.grapheme_indices(true).map(|(index, _)| index).collect();
+            cuts.push(text.len());
+            let n = cuts.len() - 1;
             let at = |kept: usize| {
                 if elide == node::Elide::Start {
                     (0, cuts[n - kept])
