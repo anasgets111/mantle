@@ -156,7 +156,7 @@ pub(crate) fn array_len(name: &str, table: &mlua::Table, limit: usize) -> Result
         return Err(invalid(name, format!("at most {limit} entries")));
     }
     let mut count = 0;
-    for pair in table.clone().pairs::<Value, Value>() {
+    for pair in table.pairs::<Value, Value>() {
         let (key, _) = pair.map_err(|e| invalid(name, e.to_string()))?;
         if !matches!(key, Value::Integer(i) if i > 0 && i as usize <= len) {
             return Err(invalid(name, "expected a dense array with no named keys"));
