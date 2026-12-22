@@ -121,7 +121,7 @@ type Pooled<T> = (u64, u64, Vec<T>);
 /// 32 or more can hold more until its next paint asks for fewer. An idle surface keeps its orphans
 /// until it paints again; upgrade path: a wall-clock grace period.
 fn stalest<T>(scratch: &HashMap<PoolKey, Pooled<T>>, now: u64, painted: &HashMap<String, u64>) -> Vec<PoolKey> {
-    let mut by_age: Vec<_> = scratch.iter().map(|(key, (asked, ..))| (*asked, key.clone())).collect();
+    let mut by_age: Vec<_> = scratch.iter().map(|(key, (asked, ..))| (*asked, key)).collect();
     by_age.sort_unstable();
     let mut bytes: usize = scratch.iter().map(|((_, (w, h)), (.., free))| w * h * 4 * free.len()).sum();
     let mut sizes = scratch.len();
@@ -131,8 +131,8 @@ fn stalest<T>(scratch: &HashMap<PoolKey, Pooled<T>>, now: u64, painted: &HashMap
             break;
         }
         sizes -= 1;
-        bytes -= (key.1).0 * (key.1).1 * 4 * scratch[&key].2.len();
-        evicted.push(key);
+        bytes -= (key.1).0 * (key.1).1 * 4 * scratch[key].2.len();
+        evicted.push(key.clone());
     }
     for (key, (_, mine, _)) in scratch {
         let idle = painted.get(&key.0).map_or(0, |own| own.saturating_sub(*mine));
