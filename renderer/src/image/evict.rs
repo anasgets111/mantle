@@ -107,8 +107,8 @@ impl ImageCache {
         }
         let pinned = pinned.into_iter().map(|(_, key)| key).chain(held).collect::<Vec<_>>();
         let candidates = self.entries.iter().filter_map(|(key, entry)| match entry.slot {
-            Slot::Ready { bytes, .. } => Some((key.clone(), bytes, entry.last_hit)),
-            Slot::Pending | Slot::Failed => None,
+            Slot::Ready { bytes, .. } if !pinned.contains(key) => Some((key.clone(), bytes, entry.last_hit)),
+            _ => None,
         });
         for key in victims(candidates, self.texture_budget, &pinned) {
             self.evict(&key);
