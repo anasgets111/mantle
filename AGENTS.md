@@ -99,7 +99,8 @@ Never hand-edit generated output (`lua-meta/`, `docs/capabilities/`, property ta
 
 ## Delegating to agents
 
-Before assigning, accepting or landing delegated work, read `docs/development/delegating.md`.
+Before assigning, accepting or landing delegated work, or starting a big feature, read
+`docs/development/delegating.md`.
 
 - Run every commit and build, bare cargo included, through `git config mantle.buildWrapper`, one
   machine-wide lock. `.cargo/config.toml` caps builds at 8 jobs.

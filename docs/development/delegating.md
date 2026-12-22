@@ -14,10 +14,25 @@ Any agent may coordinate others. The coordinator owns the result: it reviews, la
   `main`; serial work stays in the main checkout. Claude Code's worktree hook names the branch;
   rename any other (`git branch -m wt/<name>`) first. A delegate commits only there, one commit
   per change (`--amend` for follow-ups), and never stashes: the stash is shared across worktrees.
-  Research runs read-only, with no worktree.
+  Research runs read-only, with no worktree, unless it builds a prototype.
 - **Shared outputs.** Delegates run `just stubs` and commit the regenerated files with their change.
   On a rebase conflict in a generated file, take either side, then `just stubs`; resolve
   changelog conflicts by hand.
+
+## Big features
+
+A big feature adds a new Lua API, touches privacy or security, or behaves differently per compositor.
+It takes three steps, and the user approves the design before the last one:
+
+1. **Research.** Read how the compositors, protocols and other shells do it. Name the configs that
+   need it and what they can already do without it. "Don't build it" is a valid result.
+2. **Prototype.** Build the smallest version that tests the riskiest assumption, in a worktree. Never
+   land it: save it as an untracked patch.
+3. **Build.** Show the user the API options with a Lua example each, the evidence, the risks and the
+   open questions. Write the final version from the design they approve, not by polishing the prototype.
+
+Mark each claim in the report as read in source, measured or assumed. Bug fixes and small additions to
+an existing API skip these steps.
 
 ## Building
 
