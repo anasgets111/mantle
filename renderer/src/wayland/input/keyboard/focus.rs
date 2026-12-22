@@ -74,25 +74,23 @@ struct Control {
     masked: Option<node::SecureSubmitTarget>,
 }
 
+/// The control `node` itself is, with a masked field's target.
+fn control_kind(node: &layout::ResolvedNode) -> Option<(ControlKind, Option<node::SecureSubmitTarget>)> {
+    if !(node.rect.width > 0.0 && node.rect.height > 0.0) {
+        return None;
+    }
+    match focused_field(&[node]) {
+        Some(FieldTarget::Plain { .. }) => Some((ControlKind::Plain, None)),
+        Some(FieldTarget::Masked { target, .. }) => Some((ControlKind::Masked, Some(target))),
+        _ => layout::scene::is_named_control(node).then_some((ControlKind::Button, None)),
+    }
+}
+
 fn controls(surface_id: &str, node: &layout::ResolvedNode, out: &mut Vec<Control>) {
     if !node.visible || node.leaving {
         return;
     }
-    let target = focused_field(&[node]);
-    let field = matches!(&target, Some(FieldTarget::Plain { .. }));
-    let masked = match target {
-        Some(FieldTarget::Masked { target, .. }) => Some(target),
-        _ => None,
-    };
-    let button = layout::scene::is_named_control(node);
-    if node.rect.width > 0.0 && node.rect.height > 0.0 && (field || masked.is_some() || button) {
-        let kind = if field {
-            ControlKind::Plain
-        } else if masked.is_some() {
-            ControlKind::Masked
-        } else {
-            ControlKind::Button
-        };
+    if let Some((kind, masked)) = control_kind(node) {
         out.push(Control { focus: FocusedControl { surface_id: surface_id.to_owned(), id: node.id, kind }, masked });
     }
     for child in node.content_children() {
@@ -106,16 +104,24 @@ pub(super) fn first_focusable(
     tree: &layout::ResolvedNode,
     matches: impl Fn(&layout::ResolvedNode) -> bool,
 ) -> Option<FocusedControl> {
-    let mut list = Vec::new();
-    controls(surface_id, tree, &mut list);
-    list.into_iter().map(|control| control.focus).find(|focus| {
-        find(tree, focus.id).is_some_and(|(node, _)| match focus.kind {
-            ControlKind::Plain => matches(node),
+    fn walk(
+        node: &layout::ResolvedNode,
+        matches: &impl Fn(&layout::ResolvedNode) -> bool,
+    ) -> Option<(layout::scene::NodeId, ControlKind)> {
+        if !node.visible || node.leaving {
+            return None;
+        }
+        let kind = matches(node).then(|| control_kind(node)).flatten().map(|(kind, _)| kind);
+        match kind {
+            Some(ControlKind::Plain) => return Some((node.id, ControlKind::Plain)),
             // A textfield that is not a plain field takes no focus, whatever name and key handler it has.
-            ControlKind::Button => node.kind != "textfield" && matches(node),
-            ControlKind::Masked => false,
-        })
-    })
+            Some(ControlKind::Button) if node.kind != "textfield" => return Some((node.id, ControlKind::Button)),
+            _ => {}
+        }
+        node.content_children().find_map(|child| walk(child, matches))
+    }
+    let (id, kind) = walk(tree, &matches)?;
+    Some(FocusedControl { surface_id: surface_id.to_owned(), id, kind })
 }
 
 fn next_index(len: usize, current: Option<usize>, backwards: bool) -> usize {
