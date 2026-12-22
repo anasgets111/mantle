@@ -549,14 +549,14 @@ impl NotificationsController {
             }
             (state.dnd || state.quiet, state.sound_registry.get(&urgency).cloned())
         };
-        let client_sound_file =
-            hints.sound_file.and_then(|path| validate_trusted_path(hint_path(&path), &self.sound_roots));
-        let named_sound = hints.sound_name.and_then(|name| resolve_sound_name(&name, &self.sound_roots));
-        let sound_path = resolve_sound_path(suppress_sound, client_sound_file, named_sound, tier_default_sound);
-        if should_play_sound(silenced, urgency)
-            && let Some(sound_path) = sound_path
-        {
-            let _ = self.sound_tx.try_send(sound_path);
+        // Checked first: resolving a sound stats files under every trusted root.
+        if !suppress_sound && should_play_sound(silenced, urgency) {
+            let client_sound_file =
+                hints.sound_file.and_then(|path| validate_trusted_path(hint_path(&path), &self.sound_roots));
+            let named_sound = hints.sound_name.and_then(|name| resolve_sound_name(&name, &self.sound_roots));
+            if let Some(path) = resolve_sound_path(suppress_sound, client_sound_file, named_sound, tier_default_sound) {
+                let _ = self.sound_tx.try_send(path);
+            }
         }
 
         id
