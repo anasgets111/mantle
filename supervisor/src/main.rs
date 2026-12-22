@@ -90,14 +90,6 @@ fn route_inbound(supervisor: &mut Supervisor, generation_id: u32, frame: Rendere
     None
 }
 
-/// Sleeps until the session lock's next deadline, or forever without one.
-async fn lock_timer(deadline: Option<std::time::Instant>) {
-    match deadline {
-        Some(at) => tokio::time::sleep_until(at.into()).await,
-        None => std::future::pending().await,
-    }
-}
-
 /// Logs a command for a controller never built (ADR-0070). A config cannot reach this: reading
 /// `mantle.<name>` sends the start before its first action on the same socket. This is a buggy Renderer
 /// or hand-written frame, so name the capability instead of staying silent.
@@ -517,7 +509,7 @@ async fn run_supervisor(
                 // StateSnapshot/revision path: a threshold crossing is an event, not state (ADR-0032).
                 send_frame_logged(&supervisor.registry, event.generation_id, &SupervisorFrame::IdleEvent(event));
             }
-            () = lock_timer(lock_deadline) => supervisor.lock_deadline_passed(std::time::Instant::now()),
+            () = capabilities::sleep_until_opt(lock_deadline.map(Into::into)) => supervisor.lock_deadline_passed(std::time::Instant::now()),
             Some(()) = logind_lock_requests.recv() => supervisor.lock_requested_by_logind(),
             Some(event) = sleep_events.recv() => match event {
                 lock::sleep::SleepEvent::Prepare(locked) => supervisor.lock_before_sleep(locked),
@@ -665,10 +657,10 @@ mod tests {
         supervisor.lock.set_unlock_animation(Duration::from_millis(50));
         pam_succeeds(&mut supervisor, &started);
         assert_eq!(sent(&mut frames), []);
-        within(lock_timer(supervisor.next_lock_deadline())).await;
+        within(capabilities::sleep_until_opt(supervisor.next_lock_deadline().map(Into::into))).await;
         supervisor.lock_deadline_passed(std::time::Instant::now());
         assert_eq!(sent(&mut frames), [(false, id)]);
-        assert!(tokio::time::timeout(Duration::from_millis(50), lock_timer(None)).await.is_err());
+        assert!(tokio::time::timeout(Duration::from_millis(50), capabilities::sleep_until_opt(None)).await.is_err());
     }
 
     #[test]

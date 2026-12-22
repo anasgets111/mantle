@@ -4,7 +4,7 @@
 pub use shared::state::mpris::PlayerState;
 
 use crate::capabilities::scale::percent_from_fraction;
-use crate::capabilities::{Dict, get_all, get_property, truncate_utf8_bytes};
+use crate::capabilities::{Dict, get_all, get_property, sleep_until_opt, truncate_utf8_bytes};
 use shared::state::mpris::LoopStatus;
 use shared::state::mpris::PlayState;
 
@@ -454,13 +454,6 @@ fn spawn_player_forwarder(
             }
         }
     })
-}
-
-async fn sleep_until_opt(deadline: Option<tokio::time::Instant>) {
-    match deadline {
-        Some(deadline) => tokio::time::sleep_until(deadline).await,
-        None => std::future::pending().await,
-    }
 }
 
 /// `None` for a spelling outside the MPRIS spec.
