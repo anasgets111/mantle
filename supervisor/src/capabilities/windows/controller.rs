@@ -3,7 +3,7 @@
 
 pub use shared::state::windows::{WindowEntry, WindowsState};
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use shared::debug;
 use tokio::sync::mpsc::UnboundedSender;
@@ -68,14 +68,15 @@ impl WindowsController {
                 None => Self { state, backend: Backend::Compositor(backend_or_unsupported(None, "window")) },
             },
         };
-        if controller.snapshot() != WindowsState::default() {
+        if *controller.snapshot() != WindowsState::default() {
             let _ = events.send(());
         }
         controller
     }
 
-    pub fn snapshot(&self) -> WindowsState {
-        self.state.lock().expect("windows state mutex poisoned").clone()
+    /// The state under its lock: a push serializes it in place instead of cloning it.
+    pub fn snapshot(&self) -> MutexGuard<'_, WindowsState> {
+        self.state.lock().expect("windows state mutex poisoned")
     }
 
     /// `read`'s last published value for `id`; a toggle-only compositor writes only on a real change.

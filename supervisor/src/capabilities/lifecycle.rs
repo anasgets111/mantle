@@ -537,6 +537,14 @@ impl Capabilities {
                 }
             };
         }
+        // `snapshot` lends these larger states under their lock.
+        macro_rules! push_locked {
+            ($capability:ident, $held:expr) => {
+                if let Some(controller) = &$held {
+                    push!(Capability::$capability, &*controller.snapshot());
+                }
+            };
+        }
         match signal {
             Signal::AndroidConnect => push_held!(AndroidConnect, self.android_connect),
             Signal::Audio(state) => push!(Capability::Audio, &state),
@@ -559,10 +567,10 @@ impl Capabilities {
             Signal::Radio => push_held!(Radio, self.radio),
             // Controller already filters compositor events to real changes.
             Signal::Workspaces => push_held!(Workspaces, self.workspaces),
-            Signal::Windows => push_held!(Windows, self.windows),
+            Signal::Windows => push_locked!(Windows, self.windows),
             // Controller filters UPower's roughly once-per-minute EnergyRate repeats.
             Signal::Power => push_held!(Power, self.power),
-            Signal::Applications => push_held!(Applications, self.applications),
+            Signal::Applications => push_locked!(Applications, self.applications),
             // `watch`/`unwatch` and each settled folder-change burst.
             Signal::Folders => push_held!(Folders, self.folders),
             // Every `open`/`set`, before debounced save (ADR-0136).
@@ -574,7 +582,7 @@ impl Capabilities {
             Signal::Privacy => push_held!(Privacy, self.privacy),
             Signal::Appearance => push_held!(Appearance, self.appearance),
             // Periodic checks and install progress updates.
-            Signal::Updates => push_held!(Updates, self.updates),
+            Signal::Updates => push_locked!(Updates, self.updates),
             // Inhibitor watch sends state directly, like `Audio`.
             Signal::Idle(state) => push!(Capability::Idle, &state),
             Signal::Secrets(state) => push!(Capability::Secrets, &state),

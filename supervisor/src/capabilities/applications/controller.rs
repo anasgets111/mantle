@@ -5,7 +5,7 @@ pub use shared::state::applications::ApplicationsState;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use shared::warn;
 
@@ -171,8 +171,9 @@ impl ApplicationsController {
         ApplicationsController { state, launch_targets, rescan, spawn_url, watch, badges }
     }
 
-    pub fn snapshot(&self) -> ApplicationsState {
-        self.state.lock().expect("applications state mutex poisoned").clone()
+    /// The state under its lock: a push serializes it in place instead of cloning it.
+    pub fn snapshot(&self) -> MutexGuard<'_, ApplicationsState> {
+        self.state.lock().expect("applications state mutex poisoned")
     }
 
     /// Rescans off-thread, then signals `main`'s `select!` to push.
@@ -499,7 +500,7 @@ mod tests {
         controller.refresh();
         wait_for_entry(&controller, &mut rx, "Other").await;
 
-        let snap = controller.snapshot();
+        let snap = controller.snapshot().clone();
         assert_eq!(snap.entries.len(), 2);
         assert_eq!(
             snap.badges.get("org.telegram.desktop"),

@@ -3,7 +3,7 @@
 pub use shared::state::updates::UpdatesState;
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use shared::{debug, warn};
@@ -147,8 +147,9 @@ impl UpdatesController {
         run_install(backend, Arc::clone(&self.state), self.events.clone()).await;
     }
 
-    pub fn snapshot(&self) -> UpdatesState {
-        self.state.lock().expect("mutex poisoned").clone()
+    /// The state under its lock: a push serializes it in place instead of cloning it.
+    pub fn snapshot(&self) -> MutexGuard<'_, UpdatesState> {
+        self.state.lock().expect("mutex poisoned")
     }
 }
 
@@ -510,7 +511,7 @@ mod tests {
             packages: vec![candidate()],
             aur: false,
         });
-        let seeded = controller.snapshot();
+        let seeded = controller.snapshot().clone();
         assert_eq!(seeded.last_successful_check, Some(1_800_000_000));
         assert_eq!(seeded.packages, vec![candidate()]);
         assert_eq!(events_rx.recv().await, Some(()), "a seed is Lua-visible, so it pushes");
@@ -522,7 +523,7 @@ mod tests {
             packages: vec![],
             aur: false,
         });
-        let kept = controller.snapshot();
+        let kept = controller.snapshot().clone();
         assert_eq!(
             kept.last_successful_check,
             Some(1_800_000_000),
@@ -554,7 +555,7 @@ mod tests {
     #[tokio::test]
     async fn failed_checks_count_up_and_leave_the_last_good_answer_alone() {
         let (controller, mut events_rx) = failing_controller().await;
-        let fresh = controller.snapshot();
+        let fresh = controller.snapshot().clone();
         assert_eq!(fresh.package_manager.as_deref(), Some("stub"));
         assert!(fresh.packages.is_empty());
         assert_eq!(fresh.last_successful_check, None, "naming the manager is not a check");
@@ -564,7 +565,7 @@ mod tests {
         // Dormant mode answers `check_now`; a config may use a button without a timer.
         controller.check_now();
         await_one_check(&mut events_rx).await;
-        let snapshot = controller.snapshot();
+        let snapshot = controller.snapshot().clone();
         assert!(!snapshot.checking, "checking must fall again once the answer is written");
         assert!(snapshot.check_error.is_some());
         assert_eq!(snapshot.consecutive_check_failures, 1);
@@ -573,7 +574,7 @@ mod tests {
         controller.check_now();
         await_one_check(&mut events_rx).await;
 
-        let snapshot = controller.snapshot();
+        let snapshot = controller.snapshot().clone();
         assert_eq!(snapshot.consecutive_check_failures, 2);
         assert_eq!(snapshot.packages.len(), 3, "a failed check reports the failure, it does not clear the list");
     }
@@ -651,7 +652,7 @@ mod tests {
         controller.install().await;
 
         assert_eq!(
-            controller.snapshot(),
+            *controller.snapshot(),
             UpdatesState::default(),
             "no action may write state on a machine there is no manager to act with"
         );
@@ -703,7 +704,7 @@ mod tests {
         controller.state.lock().unwrap().install_exit_code = Some(1);
         dispatch("install", vec![]);
         poll_until(|| backend.0.load(std::sync::atomic::Ordering::SeqCst).then_some(())).await;
-        let snapshot = controller.snapshot();
+        let snapshot = controller.snapshot().clone();
         assert!(snapshot.installing);
         assert_eq!(snapshot.install_exit_code, None, "a new install clears the last one's result");
         assert_eq!(events_rx.try_recv().ok(), Some(()), "and pushes before it runs");
