@@ -185,10 +185,10 @@ pub enum PaintStyle {
         /// to paint, which measures only the labels it draws whose clip depends on it (#197).
         widest_line: Option<f32>,
     },
-    /// Theme name; `layout::paint::execute` resolves it, keeping filesystem access out of parsing
+    /// Theme names; `layout::paint::execute` resolves them, keeping filesystem access out of parsing
     /// and display-list building.
     Icon {
-        name: String,
+        names: Arc<[String]>,
         /// `foreground` for `currentColor` fills (ADR-0072); `None` preserves file colours.
         color: Option<Rgba>,
     },
@@ -337,7 +337,7 @@ pub fn paint_style_with(
                 widest_line: Some(0.0),
             }
         }
-        "icon" => PaintStyle::Icon { name: icon::name.read(properties)?, color: icon::foreground.read(properties)? },
+        "icon" => PaintStyle::Icon { names: icon::name.read(properties)?, color: icon::foreground.read(properties)? },
         "image" => {
             let (transition, source) = (image::transition.read(properties)?, image::source.read(properties)?);
             // resvg cannot be interrupted, so an `image`'s SVG, which an app may supply, never
@@ -579,6 +579,36 @@ mod tests {
         }
     }
 
+    /// #209: an icon's `name` is a string or a dense list of them, with a signal in it read.
+    #[test]
+    fn an_icon_name_list_takes_only_strings() {
+        let lua = Lua::new();
+        crate::lua::signal::register(&lua, crate::lua::signal::DirtyFlag::new()).unwrap();
+        let read = |name: &str| {
+            let props = props_from_src(&lua, format!(r#"return {{ kind = "icon", name = {name} }}"#));
+            paint_style("icon", &resolve::resolve_declared(&props, "icon", false, &lua)?)
+        };
+        let names = |name: &str| match read(name) {
+            Ok(Some(PaintStyle::Icon { names, .. })) => Ok(names.to_vec()),
+            Err(err) => Err(err.to_string()),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(names("nil"), Ok(vec![String::new()]));
+        let list = |names: &[&str]| Ok(names.iter().map(|name| name.to_string()).collect::<Vec<_>>());
+        assert_eq!(names("{}"), list(&[""]));
+        assert_eq!(names(r#"{ state("own", "a"), "b" }"#), list(&["a", "b", ""]));
+        assert_eq!(names(r#"state("all", { "a" })"#), list(&["a", ""]));
+        for (bad, why) in [
+            (r#"{ state("none", nil), "b" }"#, "would leave a hole"),
+            ("5", "expected a string or a list of strings, got integer 5"),
+            (r#"{ "a", 5 }"#, "`name[2]` must be string, got integer 5"),
+            (r#"{ "a", nil, "c" }"#, "expected a dense array"),
+        ] {
+            let err = names(bad).unwrap_err();
+            assert!(err.contains(why), "{bad}: {err}");
+        }
+    }
+
     /// A leading `~/` is `$HOME` for every path a node takes, so caches and decoders see absolute paths.
     #[test]
     fn a_leading_tilde_slash_is_home_in_every_node_path() {
@@ -600,12 +630,16 @@ mod tests {
         let parsed = style(&lua, r#"return { kind = "image", source = "~/a.png" }"#);
         assert!(matches!(parsed, Ok(Some(PaintStyle::Image { source, .. })) if source == at("a.png")));
         let parsed = style(&lua, r#"return { kind = "icon", name = "~/a.svg" }"#);
-        assert!(matches!(parsed, Ok(Some(PaintStyle::Icon { name, .. })) if name == at("a.svg")));
+        assert!(matches!(parsed, Ok(Some(PaintStyle::Icon { names, .. })) if *names == [at("a.svg")]));
+        let parsed = style(&lua, r#"return { kind = "icon", name = { "a", "~/a.svg" } }"#);
+        assert!(
+            matches!(parsed, Ok(Some(PaintStyle::Icon { names, .. })) if *names == ["a".into(), at("a.svg"), String::new()])
+        );
         let parsed = style(&lua, r#"return { kind = "shader", source = "~/s.frag", images = { m = "~/m.png" } }"#);
         let Ok(Some(PaintStyle::Shader { source, images, .. })) = parsed else { panic!("{parsed:?}") };
         assert_eq!((source, images), (at("s.frag"), vec![("m".to_string(), at("m.png"))]));
         let parsed = style(&lua, r#"return { kind = "icon", name = "~a" }"#);
-        assert!(matches!(parsed, Ok(Some(PaintStyle::Icon { name, .. })) if name == "~a"), "only `~/` expands");
+        assert!(matches!(parsed, Ok(Some(PaintStyle::Icon { names, .. })) if *names == ["~a"]), "only `~/` expands");
         let mask = style(&lua, mask).unwrap().unwrap();
         assert!(format!("{mask:?}").contains(&at("m.png")), "mask.source expands: {mask:?}");
     }

@@ -21,12 +21,16 @@ thread_local! {
     pub(crate) static FIXTURE_ICONS: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
-/// The file for `name` at `px` pixels, or `None` if the active theme chain has no match.
+/// The file for the first of `names` that resolves at `px` pixels, or `None`, warned once per theme.
+/// A list ends in `""` ([`IconNames`](crate::layout::node::prop::IconNames)), so one of a single entry
+/// is still a list here.
 ///
-/// An absolute `name` is returned directly. `.desktop` `Icon=` accepts either spelling, letting the
-/// tray use `icon { name = item.icon_name or item.icon_path }` without two node kinds.
+/// An absolute name is a path. `.desktop` `Icon=` accepts either spelling, letting the tray use
+/// `icon { name = item.icon_name or item.icon_path }` without two node kinds.
 ///
-/// Absolute paths are not checked: `ImageCache::image` opens them, logs once, and caches failure.
+/// A lone path is not checked: `ImageCache::image` opens it, logs once, and caches failure. In a
+/// list it is skipped while no file is there, so a stale `Icon=` path reaches its fallback; that
+/// `stat` is not memoized, since a spool file can land later.
 ///
 /// Memoized because `ImageCache` keys on the resolved *path*: the texture was cached while this
 /// ran every frame for every icon. Idle bar, release build, 30 seconds: 62 calls, 101.6ms, mean
@@ -36,25 +40,58 @@ thread_local! {
 ///
 /// Each theme's `index.theme` is parsed once per process. This map removes the per-name walk,
 /// which is what the 1.6ms measurement was.
-pub fn resolve(name: &str, px: u32) -> Option<PathBuf> {
+pub fn resolve(names: &[String], px: u32) -> Option<PathBuf> {
     // Themes have no directory above 512.
     let size = px.min(512);
-    if name.is_empty() {
-        return None;
-    }
-    if Path::new(name).is_absolute() {
-        return Some(PathBuf::from(name));
-    }
-    // One path component. A slash would join outside the theme directory; `./x.png` is not a name.
-    if Path::new(name).file_name() != Some(OsStr::new(name)) {
-        return None;
-    }
     #[cfg(test)]
     if let Some(dir) = FIXTURE_ICONS.with_borrow(Clone::clone) {
-        let found = ["svg", "png"].iter().map(|ext| dir.join(format!("{name}.{ext}"))).find(|path| path.is_file());
-        return Some(found.unwrap_or_else(|| panic!("no fixture icon {name:?}: add {name}.svg to {}", dir.display())));
+        let found = first_of(names, |name| existing_icon(&dir, name));
+        assert!(
+            found.is_some() || names.iter().all(String::is_empty),
+            "no fixture icon {names:?}: add one to {}",
+            dir.display()
+        );
+        return found;
     }
-    memoized(resolved(), name, size, |theme| lookup(name, size, theme))
+    let found = first_of(names, |name| memoized(resolved(), name, size, |theme| lookup(name, size, theme)));
+    if found.is_none()
+        && let Some(missing) = newly_missing(resolved(), names)
+    {
+        shared::warn!("{missing}");
+    }
+    found
+}
+
+/// The first of `names` with a file: a path as [`resolve`] documents, else what `themed` finds.
+fn first_of(names: &[String], themed: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    names.iter().find_map(|name| {
+        let path = Path::new(name);
+        if path.is_absolute() {
+            return (names.len() == 1 || path.is_file()).then(|| path.to_path_buf());
+        }
+        // One path component. A slash would join outside the theme directory; `./x.png` is not a name.
+        if path.file_name() == Some(OsStr::new(name)) { themed(name) } else { None }
+    })
+}
+
+/// The warning for `names`, none of which resolved, the first time this theme misses them. Decided
+/// here and not per lookup, because a list skips a miss silently and the memo then answers for a lone
+/// icon of that name.
+// ponytail: a missing icon formats this on every paint; upgrade: remember reported names beside the memo.
+fn newly_missing(resolved: &Mutex<Resolved>, names: &[String]) -> Option<String> {
+    let names: Vec<_> = names.iter().filter(|name| !name.is_empty()).map(|name| format!("{name:?}")).collect();
+    if names.is_empty() {
+        return None;
+    }
+    let theme = resolved.lock().expect("icon memo poisoned").theme.get_or_insert_with(gtk_theme).clone();
+    let warning = format!("icon {} is not in the {theme:?} theme or a fallback", names.join(" or "));
+    super::first_failure(&warning).then_some(warning)
+}
+
+/// Forgets every resolved path and parsed `index.theme`, so a config load finds icons installed since.
+pub fn reload() {
+    indexes().lock().expect("icon index cache poisoned").clear();
+    resolved().lock().expect("icon memo poisoned").memo.clear();
 }
 
 /// Switches to the settings portal's theme, or back to [`gtk_theme`] for `None`, and forgets every
@@ -81,11 +118,7 @@ fn lookup(name: &str, size: u32, theme: &str) -> Option<PathBuf> {
         .collect();
     let pixmaps: Vec<PathBuf> =
         roots.iter().map(|root| root.join("pixmaps")).chain([PathBuf::from("/usr/share/pixmaps")]).collect();
-    let found = find_icon(name, size, theme, &bases, &pixmaps);
-    if found.is_none() && super::first_failure(&format!("{theme}/{name}")) {
-        shared::warn!("icon {name:?} is in neither the {theme:?} theme nor its fallbacks");
-    }
-    found
+    find_icon(name, size, theme, &bases, &pixmaps)
 }
 
 /// [`resolve`]'s memo, with the filesystem walk injected so tests can count it. A correct answer
@@ -396,6 +429,65 @@ mod tests {
         assert!(switch_theme(&state, "New".into()));
         assert_eq!(resolve("both"), Some(root.path().join("icons/New/16x16/apps/both.png")));
         assert_eq!(resolve("only-new"), Some(root.path().join("icons/New/16x16/apps/only-new.png")));
+    }
+
+    #[test]
+    fn a_reload_forgets_misses_and_hits() {
+        let look_up = |found: Option<&str>| memoized(resolved(), "mantle-test-reload", 16, |_| found.map(Into::into));
+        assert_eq!(look_up(None), None);
+        reload();
+        assert_eq!(look_up(Some("/installed.png")), Some("/installed.png".into()));
+        reload();
+        assert_eq!(look_up(None), None, "a deleted icon's path");
+    }
+
+    fn icon(root: &Path, theme: &str, name: &str) -> Option<PathBuf> {
+        Some(root.join(format!("icons/{theme}/16x16/apps/{name}.png")))
+    }
+
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|name| name.to_string()).collect()
+    }
+
+    /// [`resolve`] at 16 px for the themes under `root`.
+    fn resolve_in(root: &Path, state: &Mutex<Resolved>, list: &[&str]) -> Option<PathBuf> {
+        first_of(&names(list), |name| memoized(state, name, 16, |theme| find(name, 16, theme, &[root])))
+    }
+
+    /// #209: the first entry that resolves wins in each theme, a skipped one is silent, and a whole
+    /// miss warns once per theme, as does a lone name the list already memoized.
+    #[test]
+    fn a_name_list_draws_its_first_match_and_reports_only_a_whole_miss() {
+        let root = tempfile::tempdir().unwrap();
+        for theme in ["Old", "New"] {
+            write_index(root.path(), theme, &fixed_index(None));
+            write_icon(root.path(), theme, "16x16/apps", "second");
+        }
+        write_icon(root.path(), "New", "16x16/apps", "first");
+        let state = in_theme("Old");
+        let resolve = |list: &[&str]| resolve_in(root.path(), &state, list);
+        let list = ["../Old/16x16/apps/second", "first", "second", ""];
+        assert_eq!(resolve(&list), icon(root.path(), "Old", "second"));
+        switch_theme(&state, "New".into());
+        assert_eq!(resolve(&list), icon(root.path(), "New", "first"), "an earlier name wins once a theme has it");
+
+        // A path counts only while its file is there, unless it is alone.
+        let file = root.path().join("own.png");
+        let file = file.to_str().unwrap();
+        assert_eq!(resolve(&[file, "second", ""]), icon(root.path(), "New", "second"));
+        assert_eq!((resolve(&[file, ""]), resolve(&[file])), (None, Some(file.into())));
+        std::fs::write(file, b"x").unwrap();
+        assert_eq!(resolve(&[file, "second", ""]), Some(file.into()));
+
+        assert_eq!(resolve(&["gone", "lost", ""]), None);
+        let report = |list: &[&str]| newly_missing(&state, &names(list));
+        let warning = r#"icon "gone" or "lost" is not in the "New" theme or a fallback"#;
+        assert_eq!(report(&["gone", "lost", ""]).as_deref(), Some(warning));
+        assert!(report(&["gone"]).is_some() && report(&["", ""]).is_none());
+        switch_theme(&state, "Old".into());
+        assert!(report(&["gone"]).is_some(), "another theme is another answer");
+        switch_theme(&state, "New".into());
+        assert_eq!((report(&["gone"]), report(&["gone", "lost", ""])), (None, None), "once per theme");
     }
 
     fn find(name: &str, px: u32, theme: &str, roots: &[&Path]) -> Option<PathBuf> {

@@ -73,7 +73,7 @@ cited as ADR-NNNN for the why behind behavior the code confirms.
 | **Solver tree** | An instance's layout-solver state, kept for the instance's lifetime (ADR-0294). |
 | **Paint pass** | Drawing one surface instance from its resolved nodes without changing the scene. An unchanged `DisplayList` skips it (ADR-0063, ADR-0258). |
 | **Image cache** | A generation's decoded and uploaded textures (`CacheKey`: path, target box, file version, tint, crop, blur). A new generation starts cold. |
-| **Icon resolver** | `image::icons::resolve`: an icon theme name to an image file, memoized; an absolute path passes through (ADR-0054). |
+| **Icon resolver** | `image::icons::resolve`: a list of icon theme names to the first one's image file, memoized per name; a lone absolute path passes through (ADR-0054). |
 
 ## Capabilities
 

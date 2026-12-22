@@ -217,7 +217,7 @@ it.
 | Tree depth | 64 levels | Nested nodes in one surface | The pass fails |
 | Scalar values | Numbers finite, integers within ±(2^53 − 1), strings at most 64 KiB | `state` seeds, `:set()`, `mantle set`, and number or string node properties. Tables are not checked | `state` and `:set` raise. `mantle set` is refused: it exits 1 and logs a warning. A node property is invalid, as below |
 | Numeric properties | `[0, 8192]` logical px for most sizes and each `padding` edge. `[-8192, 8192]` for `translate`, `rotate`, shader `progress`, shadow offset and spread. `opacity` and `origin` `[0, 1]`, `scale` `[0, 64]`, `font_size` `[1, 8192]`. `margin`, `spacing` and icon `size` are unbounded (a tween still clamps them) | Node and surface properties ([nodes](../nodes/index.md)) | A startup or live pass uses the property's default; a reload and `mantle check` fail. Each names the property |
-| Array length | 10,000 | `children` of one node, items of one `list` (`items`, and `limit` is clamped to it), runs in one `text` `content` | The pass fails; a startup or live pass gives a `content` its default instead |
+| Array length | 10,000 | `children` of one node, items of one `list` (`items`, and `limit` is clamped to it), runs in one `text` `content`, names in one `icon` `name` | The pass fails; a startup or live pass gives a `content` or `name` its default instead |
 | `delay`, `pulse` duration | `[1, 60000]` ms | `delay(signal, ms)`, `pulse(signal, ms)` ([signals](signals.md)) | Raises at the call |
 | `timer` and `interval` delay | `[1, 86400000]` ms (one day) | `timer(ms, fn)`, `interval(ms, fn)` ([scripting](scripting.md#timer)) | Raises at the call |
 | Action answer | 1 MiB of JSON | What an `action` handler returns | The `mantle call` fails |
@@ -258,7 +258,7 @@ started with `process.run`, whose output callback sets a `state`.
 | `log.error/warn/info/debug(...)` | Stamped lines under the `config` subsystem ([log](scripting.md#log)) |
 | A raise from any callback: input handlers, `on_close_request`, `on_dismiss`, `on_change`, `timer`, `process.run`, `palette` or idle | A warning |
 | A `process.run` or `process.detach` that cannot spawn, a failing `mantle call` | A warning |
-| An icon name no theme has, an image that does not decode | A warning, once per name |
+| An `icon` with no name the theme has, an image that does not decode | A warning, once per theme for an icon's `name` or list, once per file for an image |
 
 Both streams land in the shell's log file. Read it with [`mantle log`](cli.md). A terminal that
 started `mantle` in the foreground also gets a copy.

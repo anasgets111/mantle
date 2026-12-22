@@ -807,6 +807,25 @@ mod tests {
         assert!(destroyed() && app.surfaces.len() == 1);
     }
 
+    /// #209. An icon's display list names no file, so an applied reload repaints it to pick up icons
+    /// installed since; one that fails keeps what is on screen.
+    #[test]
+    fn an_applied_reload_repaints_the_surfaces_drawing_icons() {
+        let source = r#"return window { id = "win", child = icon { name = "", size = 16 } }"#;
+        let (mut app, dir) = App::test_app(source);
+        let list = layout::paint::build(app.client.scene().surface("win").unwrap(), 1.0, None);
+        let key = PaintKey { physical: (16, 16), scale_120: 120, logical: (16, 16), fonts: 0 };
+        app.surfaces[0].last_painted = Some((key, list));
+        for (source, repaints) in [("error('broken')", false), (source, true)] {
+            std::fs::write(dir.path().join("shell.lua"), source).unwrap();
+            if app.client.reevaluate() {
+                let qh = app.queue_handle.clone();
+                app.apply_pending(&qh, None);
+            }
+            assert_eq!(app.surfaces[0].stale.is_some(), repaints, "{source}");
+        }
+    }
+
     /// ADR-0258. A back buffer `age` frames old lacks this frame's damage and the `age - 1` before
     /// it. An unknown age, a history too short, or a whole-surface frame in that window repaints all.
     #[test]

@@ -16,8 +16,8 @@ use crate::geometry::LogicalPoint;
 use crate::geometry::LogicalRect;
 use crate::image::{CaptureFit, Fit};
 use crate::layout::node::prop::{
-    Bound, Callback, Color, Field, FileText, Flag, Focus, Handle, Id, Name, Num, OneOf, Path, Pixels, Prop, Refused,
-    Resets, Span, Structural, Text,
+    Bound, Callback, Color, Field, FileText, Flag, Focus, Handle, IconNames, Id, Name, Num, OneOf, Path, Pixels, Prop,
+    Refused, Resets, Span, Structural, Text,
 };
 use crate::layout::node::{
     Align, Anchor, AnchorRect, Animations, Axes, Background, Blend, Caret, Children, ClipShape, ColorOrEdges,
@@ -491,10 +491,10 @@ props! {
     }
     /// A square icon from the icon theme or a file path; symbolic SVGs take a tint.
     mod icon(ICON) {
-        /// Icon theme name, or an image path, absolute or `~/` under `$HOME` (ADR-0054); `""` draws nothing.
+        /// Icon theme name, or an image path, absolute or `~/` under `$HOME` (ADR-0054); `""` draws nothing. A list draws its first match.
         ///
-        /// Book: An icon theme name (`"firefox"`, `"audio-volume-high-symbolic"`), looked up at the drawn size, or an image path (absolute, or `~/` under `$HOME`), used as is. `""` or a name the theme lacks draws nothing
-        name: Bound<FileText> = absent(Lua(r#""""#));
+        /// Book: An icon theme name (`"firefox"`, `"audio-volume-high-symbolic"`), looked up at the drawn size, or an image path (absolute, or `~/` under `$HOME`), used as is. `""` or a name the theme lacks draws nothing. A list draws the first entry that resolves: see [fallback names](#fallback-names)
+        name: Bound<IconNames> = absent(Lua(r#""""#));
         /// The box is `size` × `size` px, not range-checked; the picture inside is rasterized at most 8192 px a side and scaled up past that.
         size: Bound<Num> = absent(Number(12.0));
         /// Colour for the SVG's `currentColor` (CSS `color`), which tints symbolic icons (ADR-0072); a `-symbolic` icon with no `currentColor` is recoloured whole, hard-coded fills included. Full-colour icons ignore it.

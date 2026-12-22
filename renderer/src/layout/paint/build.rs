@@ -515,8 +515,8 @@ fn draw_for(node: &ResolvedNode, rect: LogicalRect, scale: f32, opacity: f32, fo
         }),
 
         // Icons use `Contain` and the shorter edge: `size` is a bounding-box diameter.
-        PaintStyle::Icon { name, color } => Some(Draw::Icon {
-            name: name.clone(),
+        PaintStyle::Icon { names, color } => Some(Draw::Icon {
+            names: names.clone(),
             px: physical_edge(rect.width.min(rect.height), scale),
             alpha: opacity,
             color: *color,

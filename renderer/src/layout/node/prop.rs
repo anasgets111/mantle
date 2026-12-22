@@ -4,12 +4,13 @@
 //! particular to one property live beside the code that uses them; the shared ones are here.
 
 use std::marker::PhantomData;
+use std::sync::Arc;
 
 use mlua::{Function, Value};
 
 use super::{
-    LayoutError, PropMap, Rgba, checked_string, invalid, lua_hex_color, parse_hex_color, preview_for_error,
-    preview_str, reject_signal_in_structural_field, value_as_f32,
+    LayoutError, PropMap, Rgba, checked_string, expected, input, invalid, lua_hex_color, parse_hex_color,
+    preview_for_error, preview_str, reject_signal_in_structural_field, value_as_f32,
 };
 use crate::layout::node::properties::{Absent, Property, kind_of};
 use crate::lua::luacats::{LuaType, spelled};
@@ -305,6 +306,27 @@ impl Prop for FileText {
     type Out = String;
     fn read(row: &Property, value: Option<&Value>) -> Result<String, LayoutError> {
         expand_tilde(row.name, &Text::read(row, value)?)
+    }
+}
+
+/// `icon.name`: one [`FileText`], or a list of them tried in order, which ends in `""` to tell a list
+/// of one from a lone name. Shared, as every paint clones it.
+pub(crate) struct IconNames;
+
+spelled!(IconNames => format!("{0}|({0}|Bound)[]", String::lua()));
+
+impl Prop for IconNames {
+    type Out = Arc<[String]>;
+    fn read(row: &Property, value: Option<&Value>) -> Result<Arc<[String]>, LayoutError> {
+        match value {
+            Some(list @ Value::Table(_)) => input::read::<Vec<String>>(row.name, row.name, list.clone())?
+                .iter()
+                .map(|name| expand_tilde(row.name, name))
+                .chain([Ok(String::new())])
+                .collect(),
+            None | Some(Value::String(_)) => Ok(Arc::new([FileText::read(row, value)?])),
+            Some(other) => Err(expected(row.name, "a string or a list of strings", other)),
+        }
     }
 }
 

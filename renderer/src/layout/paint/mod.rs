@@ -68,10 +68,10 @@ pub enum Draw {
         /// kept layer at another scale with the same buffer size compare unequal (#165).
         scale: f32,
     },
-    /// Theme name, resolved in [`execute`]. Icons carry alpha separately because `Paint::image`
+    /// Theme names, resolved in [`execute`]. Icons carry alpha separately because `Paint::image`
     /// takes it as an argument.
     Icon {
-        name: String,
+        names: std::sync::Arc<[String]>,
         px: u32,
         alpha: f32,
         /// `currentColor` tint (ADR-0072); `ImageCache` keys on it.
@@ -329,8 +329,10 @@ impl DisplayList {
             matches!(draw, Draw::Image { source, retained, .. } if files.iter().any(|file| {
                 file.as_os_str() == source.as_str()
                     || retained.as_ref().is_some_and(|cover| file.as_os_str() == cover.as_str())
-            })) || matches!(draw, Draw::Icon { name, px, .. } if image::icons::resolve(name, *px)
-                .is_some_and(|path| files.contains(&path)))
+            })) || matches!(draw, Draw::Icon { names, px, .. } if image::icons::resolve(names, *px)
+                .is_some_and(|path| files.contains(&path))
+                // A listed path just deleted no longer resolves, and its fallback is due.
+                || names.iter().any(|name| files.iter().any(|file| file.as_os_str() == name.as_str())))
                 || mask_file(draw).is_some_and(|mask| files.iter().any(|file| file.as_os_str() == mask))
                 || sampler_images(draw)
                     .iter()
@@ -704,6 +706,12 @@ mod tests {
         // was keyed on, the 100x40 rect it fills.
         let pinned = pins(&list);
         assert_eq!(pinned, vec![(std::path::PathBuf::from("/tmp/a.png"), (100, 40))]);
+
+        let src = r##"return panel { id = "bar", width = 16, height = 16,
+            child = icon { name = { "/no/such/mantle-a.png", "/no/such/mantle-b.png" } } }"##;
+        let list = build(&resolved_surface(&lua, src, LogicalSize { width: 16.0, height: 16.0 }), 1.0, None);
+        assert!(list.draws_any_of(&["/no/such/mantle-b.png".into()]), "a deleted file's icon owes its fallback");
+        assert!(!list.draws_any_of(&["/no/such/mantle-c.png".into()]));
 
         // A shader's sampler is drawn from a file too, so its rewrite has to repaint (ADR-0371).
         let src = r##"return panel { id = "bar", width = 64, height = 16, child = shader { width = 64, height = 16,
