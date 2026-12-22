@@ -1300,6 +1300,11 @@ dir's `pixmaps` and `/usr/share/pixmaps`.
 
 2. Absolute icon names draw files directly; other names use theme resolution.
 
+Amendment (#183, #209): `icon.name` also takes a list, and the first entry that resolves draws; a
+listed path counts only while its file exists. The config's `icon_theme` and its parents come before
+the desktop's theme, name by name. A `hicolor` the shell's theme inherits waits until after the
+desktop's theme, since most themes list it. Each applied config load forgets resolved icons.
+
 3. Add image for non-square path-based content; icon adds square sizing and name resolution.
 
 4. Rasterize SVG with resvg and decode raster formats with femtovg's image dependency. Cache by
