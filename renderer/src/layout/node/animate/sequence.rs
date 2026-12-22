@@ -82,9 +82,9 @@ impl Sequence {
     /// duration is a jump rather than a stop, so it is stepped over and its value shows only as
     /// the start of whatever follows.
     pub(super) fn at(&self, elapsed: Duration, property: &str) -> Animatable {
-        let last = self.frames.last().expect("a parsed sequence has frames").value.clone();
+        let last = || self.frames.last().expect("a parsed sequence has frames").value.clone();
         if self.done(elapsed) {
-            return last;
+            return last();
         }
         // The phase and the walk across segments stay in whole nanoseconds, and only the chosen
         // segment's fraction of itself becomes a float. An endless sequence runs for the life of
@@ -103,7 +103,7 @@ impl Sequence {
             }
             at -= end.duration;
         }
-        last
+        last()
     }
 
     /// How much longer the segment `elapsed` into the run sits on one value, when it ends where it began.
