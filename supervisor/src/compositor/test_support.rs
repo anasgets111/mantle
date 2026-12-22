@@ -39,6 +39,18 @@ impl Compositor for Recorder {
     fn move_window(&self, id: &str, workspace_id: &str) {
         self.0.lock().unwrap().push(format!("move_window {id} {workspace_id}"));
     }
+    fn move_window_to_index(&self, id: &str, index: usize) {
+        self.0.lock().unwrap().push(format!("move_window_to_index {id} {index}"));
+    }
+    fn set_floating(&self, id: &str, floating: bool) {
+        self.0.lock().unwrap().push(format!("set_floating {id} {floating}"));
+    }
+    fn move_workspace_to_index(&self, id: &str, index: usize) {
+        self.0.lock().unwrap().push(format!("move_workspace_to_index {id} {index}"));
+    }
+    fn set_overview(&self, open: bool) {
+        self.0.lock().unwrap().push(format!("set_overview {open}"));
+    }
     fn switch_layout(&self, index: usize) {
         self.0.lock().unwrap().push(format!("switch_layout {index}"));
     }

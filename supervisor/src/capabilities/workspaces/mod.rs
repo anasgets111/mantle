@@ -21,5 +21,7 @@ pub fn dispatch(controller: &WorkspacesController, envelope: &shared::CommandEnv
     match action {
         WorkspacesAction::Focus { id } => controller.focus(&id),
         WorkspacesAction::ToggleSpecial { name } => controller.toggle_special(&name),
+        WorkspacesAction::MoveToIndex { id, index } => controller.move_to_index(&id, index),
+        WorkspacesAction::SetOverview { open } => controller.set_overview(open),
     }
 }

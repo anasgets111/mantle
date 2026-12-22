@@ -78,6 +78,19 @@ pub trait Compositor: Sync {
     fn move_window(&self, id: &str, workspace_id: &str) {
         unsupported(format_args!("move_window({id:?}, {workspace_id:?})"))
     }
+    fn move_window_to_index(&self, id: &str, index: usize) {
+        unsupported(format_args!("move_window_to_index({id:?}, {index})"))
+    }
+    /// A no-op when the window already is; a toggle-only compositor reads the live state first.
+    fn set_floating(&self, id: &str, floating: bool) {
+        unsupported(format_args!("set_floating({id:?}, {floating})"))
+    }
+    fn move_workspace_to_index(&self, id: &str, index: usize) {
+        unsupported(format_args!("move_workspace_to_index({id:?}, {index})"))
+    }
+    fn set_overview(&self, open: bool) {
+        unsupported(format_args!("set_overview({open})"))
+    }
     fn switch_layout(&self, index: usize) {
         unsupported(format_args!("switch_layout({index})"))
     }
@@ -172,8 +185,13 @@ fn focused_window(windows: &[WindowEntry]) -> Option<FocusedWindow> {
     })
 }
 
+/// A client's process id as a compositor reports it; some use `0` or `-1` for unknown.
+fn client_pid(pid: i64) -> Option<u32> {
+    u32::try_from(pid).ok().filter(|pid| *pid > 0)
+}
+
 /// Runs `job` after every earlier one on a single shared thread, so rapid write actions reach the
-/// compositor in the order they were sent. Each job blocks for at most one IPC round trip.
+/// compositor in the order they were sent. Each job blocks for a few IPC round trips at most.
 fn run_in_order(job: impl FnOnce() + Send + 'static) {
     type Job = Box<dyn FnOnce() + Send>;
     static QUEUE: std::sync::OnceLock<std::sync::mpsc::Sender<Job>> = std::sync::OnceLock::new();
@@ -271,6 +289,32 @@ mod tests {
         );
 
         assert_eq!((follows, connects), (3, 4), "the first connect failed once and was retried");
+    }
+
+    #[test]
+    #[ignore = "run by a_write_no_compositor_supports_is_logged_and_dropped"]
+    fn unsupported_writes_child() {
+        test_support::writes_child(|| Unsupported.set_floating("7", true));
+    }
+
+    /// `set_floating`'s trait default, which every backend here overrides.
+    #[test]
+    fn a_write_no_compositor_supports_is_logged_and_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let (requests, _) = test_support::run_writes(
+            "compositor::tests::unsupported_writes_child",
+            &dir.path().join("unused.sock"),
+            &[],
+            test_support::read_line,
+            |_| Vec::new(),
+            &[r#"set_floating("7", true) is not supported"#],
+        );
+        assert!(requests.is_empty());
+    }
+
+    #[test]
+    fn a_client_pid_that_is_not_positive_is_unknown() {
+        assert_eq!([-1, 0, 1, 4242, 1 << 32].map(client_pid), [None, None, Some(1), Some(4242), None]);
     }
 
     #[test]

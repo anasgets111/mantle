@@ -44,6 +44,17 @@ pub struct WindowEntry {
     /// Whether the window is maximized; `nil` on niri and sway.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub maximized: Option<bool>,
+    /// 1-based column in niri's scrolling layout; `nil` while the window floats or is dragged, and on
+    /// other backends.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column: Option<usize>,
+    /// 1-based tile within `column`, counted from the top; `nil` when `column` is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tile: Option<usize>,
+    /// Process id of the window's client; `nil` when the compositor knows none, and on wlr. Windows
+    /// of one process share it, and an Xwayland or portal window may name a helper process.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
     /// Whether the window is asking for attention; always `false` on wlr, which has no such state.
     pub urgent: bool,
 }

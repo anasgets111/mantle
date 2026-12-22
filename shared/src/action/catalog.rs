@@ -711,6 +711,16 @@ pub enum WorkspacesAction {
         #[serde(deserialize_with = "super::non_empty")]
         name: String,
     },
+    /// Moves a `WorkspaceEntry.id` to a 1-based position on its own output, counted as `number` is.
+    /// `0` counts as `1`, and an index past the end as the last. An unknown id is ignored. niri only.
+    MoveToIndex {
+        #[serde(deserialize_with = "super::non_empty")]
+        id: String,
+        index: usize,
+    },
+    /// Opens or closes the overview; no change when it already is. On mango it acts on the focused
+    /// output. No-op on Hyprland and sway.
+    SetOverview { open: bool },
 }
 
 // An action a backend does not support logs at debug and does nothing.
@@ -751,6 +761,19 @@ pub enum WindowsAction {
         #[serde(deserialize_with = "super::non_empty")]
         id: String,
         workspace_id: String,
+    },
+    /// Moves the window's whole column to a 1-based position on its workspace and focuses the window.
+    /// `0` counts as `1`, and an index past the end as the last. Ignores a floating window. niri only.
+    MoveToIndex {
+        #[serde(deserialize_with = "super::non_empty")]
+        id: String,
+        index: usize,
+    },
+    /// Floats or tiles a window; no change when it already is. No-op on wlr.
+    SetFloating {
+        #[serde(deserialize_with = "super::non_empty")]
+        id: String,
+        floating: bool,
     },
 }
 

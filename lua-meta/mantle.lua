@@ -718,6 +718,7 @@
 ---@class WindowEntry
 ---One toplevel window. `nil` optional fields are ones the backend does not report.
 ---@field app_id string Wayland `app_id` (Hyprland's `class`); empty when unset.
+---@field column? integer 1-based column in niri's scrolling layout; `nil` while the window floats or is dragged, and on other backends.
 ---@field floating? boolean Whether the window floats rather than tiles; `nil` on wlr.
 ---@field focused boolean Whether the window has keyboard focus.
 ---@field fullscreen? boolean Whether the window is fullscreen; `nil` on niri.
@@ -725,6 +726,8 @@
 ---@field maximized? boolean Whether the window is maximized; `nil` on niri and sway.
 ---@field minimized? boolean Whether the window is minimized; `nil` on niri, Hyprland and sway.
 ---@field output? string Connector name; `nil` when unknown. On wlr, the earliest-entered output the window is still on.
+---@field pid? integer Process id of the window's client; `nil` when the compositor knows none, and on wlr. Windows of one process share it, and an Xwayland or portal window may name a helper process.
+---@field tile? integer 1-based tile within `column`, counted from the top; `nil` when `column` is.
 ---@field title string Window title; empty when unset.
 ---@field urgent boolean Whether the window is asking for attention; always `false` on wlr, which has no such state.
 ---@field workspace_id? string `WorkspaceEntry.id`; `nil` on wlr and on Hyprland special workspaces.
@@ -898,7 +901,7 @@
 ---@field active_client? ActiveClient The focused window, or `nil` when none has focus. One per session, not per output.
 ---@field compositor string `"niri"`, `"hyprland"`, `"sway"` or `"mango"` (ADR-0119).
 ---@field outputs OutputWorkspaces[] One entry per output, sorted by connector name.
----@field overview_open? boolean Whether niri's overview is open; `nil` on Hyprland, which has none.
+---@field overview_open? boolean Whether niri's overview is open; `nil` on other backends. Set it with `"set_overview"`.
 ---@field special? SpecialWorkspace[] Hyprland special workspaces, sorted by name (ADR-0119). `nil` on niri; empty means none exist.
 
 ---@class RadioState
@@ -1127,6 +1130,8 @@ local PrivacyCapability = {}
 ---@class WorkspacesCapability: Capability<WorkspacesState>, userdata
 ---@field focus fun(self: WorkspacesCapability, id: string) Focuses a `WorkspaceEntry.id`. Hyprland creates a missing number and sway a missing name; niri ignores it. mango shows only that tag on its output and focuses the output.
 ---@field toggle_special fun(self: WorkspacesCapability, name: string) Shows or hides a `special[].name` on Hyprland, creating an unknown one; no-op on niri.
+---@field move_to_index fun(self: WorkspacesCapability, id: string, index: integer) Moves a `WorkspaceEntry.id` to a 1-based position on its own output, counted as `number` is. `0` counts as `1`, and an index past the end as the last. An unknown id is ignored. niri only.
+---@field set_overview fun(self: WorkspacesCapability, open: boolean) Opens or closes the overview; no change when it already is. On mango it acts on the focused output. No-op on Hyprland and sway.
 
 ---[docs](https://anasgets111.github.io/mantle/capabilities/radio.html)
 ---@class RadioCapability: Capability<RadioState>, userdata
@@ -1181,6 +1186,8 @@ local AppearanceCapability = {}
 ---@field set_minimized fun(self: WindowsCapability, id: string, minimized: boolean) Sets minimized on or off; wlr only.
 ---@field set_maximized fun(self: WindowsCapability, id: string, maximized: boolean) Sets maximized on or off; no-op on niri, sway and mango.
 ---@field move_to_workspace fun(self: WindowsCapability, id: string, workspace_id: string) Moves a window to a workspace.
+---@field move_to_index fun(self: WindowsCapability, id: string, index: integer) Moves the window's whole column to a 1-based position on its workspace and focuses the window. `0` counts as `1`, and an index past the end as the last. Ignores a floating window. niri only.
+---@field set_floating fun(self: WindowsCapability, id: string, floating: boolean) Floats or tiles a window; no change when it already is. No-op on wlr.
 
 ---[docs](https://anasgets111.github.io/mantle/capabilities/network_profiles.html)
 ---@class NetworkProfilesCapability: ReadOnlyCapability<NetworkProfilesState>, userdata

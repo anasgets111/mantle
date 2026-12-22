@@ -314,8 +314,14 @@ impl Compositor for Hyprland {
     /// Same dispatcher as fullscreen, with `mode = "maximized"`.
     fn set_maximized(&self, id: &str, maximized: bool, current: Option<bool>) {
         if toggle_needed(current, maximized) {
-            window_dispatch("hl.dsp.window.fullscreen", id, Some("maximized"));
+            window_dispatch("hl.dsp.window.fullscreen", id, Some(("mode", "maximized")));
         }
+    }
+
+    /// An explicit action, so unlike fullscreen it needs no read of the current state.
+    fn set_floating(&self, id: &str, floating: bool) {
+        let action = if floating { "enable" } else { "disable" };
+        window_dispatch("hl.dsp.window.float", id, Some(("action", action)));
     }
 
     fn move_window(&self, id: &str, workspace_id: &str) {
@@ -530,6 +536,8 @@ mod tests {
             Hyprland.set_fullscreen("0xa", false, Some(true));
             Hyprland.set_maximized("0xa", false, Some(false));
             Hyprland.set_maximized("0xa", true, Some(false));
+            Hyprland.set_floating("0xa", true);
+            Hyprland.set_floating("0xa", false);
             Hyprland.move_window("0xa", "2");
             Hyprland.move_window("0xa", "-98");
             Hyprland.toggle_special("special:term");
@@ -582,6 +590,8 @@ mod tests {
                 r#"dispatch hl.dsp.window.fullscreen({ window = "address:0xa" })"#,
                 r#"dispatch hl.dsp.window.fullscreen({ window = "address:0xa" })"#,
                 r#"dispatch hl.dsp.window.fullscreen({ window = "address:0xa", mode = "maximized" })"#,
+                r#"dispatch hl.dsp.window.float({ window = "address:0xa", action = "enable" })"#,
+                r#"dispatch hl.dsp.window.float({ window = "address:0xa", action = "disable" })"#,
                 r#"dispatch hl.dsp.window.move({ window = "address:0xa", workspace = 2, follow = false })"#,
                 "j/workspaces",
                 r#"dispatch hl.dsp.window.move({ window = "address:0xa", workspace = "name:chat", follow = false })"#,

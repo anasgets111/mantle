@@ -40,6 +40,7 @@ One toplevel window. `nil` optional fields are ones the backend does not report.
 | Field | Type | Description |
 | --- | --- | --- |
 | `app_id` | `string` | Wayland `app_id` (Hyprland's `class`); empty when unset. |
+| `column?` | `integer` | 1-based column in niri's scrolling layout; `nil` while the window floats or is dragged, and on other backends. |
 | `floating?` | `boolean` | Whether the window floats rather than tiles; `nil` on wlr. |
 | `focused` | `boolean` | Whether the window has keyboard focus. |
 | `fullscreen?` | `boolean` | Whether the window is fullscreen; `nil` on niri. |
@@ -47,6 +48,8 @@ One toplevel window. `nil` optional fields are ones the backend does not report.
 | `maximized?` | `boolean` | Whether the window is maximized; `nil` on niri and sway. |
 | `minimized?` | `boolean` | Whether the window is minimized; `nil` on niri, Hyprland and sway. |
 | `output?` | `string` | Connector name; `nil` when unknown. On wlr, the earliest-entered output the window is still on. |
+| `pid?` | `integer` | Process id of the window's client; `nil` when the compositor knows none, and on wlr. Windows of one process share it, and an Xwayland or portal window may name a helper process. |
+| `tile?` | `integer` | 1-based tile within `column`, counted from the top; `nil` when `column` is. |
 | `title` | `string` | Window title; empty when unset. |
 | `urgent` | `boolean` | Whether the window is asking for attention; always `false` on wlr, which has no such state. |
 | `workspace_id?` | `string` | `WorkspaceEntry.id`; `nil` on wlr and on Hyprland special workspaces. |
@@ -63,6 +66,8 @@ Call each as `mantle.windows:<action>(arguments...)`; `?` marks an argument you 
 | `set_minimized` | `id: string, minimized: boolean` | Sets minimized on or off; wlr only. |
 | `set_maximized` | `id: string, maximized: boolean` | Sets maximized on or off; no-op on niri, sway and mango. |
 | `move_to_workspace` | `id: string, workspace_id: string` | Moves a window to a workspace. |
+| `move_to_index` | `id: string, index: integer` | Moves the window's whole column to a 1-based position on its workspace and focuses the window. `0` counts as `1`, and an index past the end as the last. Ignores a floating window. niri only. |
+| `set_floating` | `id: string, floating: boolean` | Floats or tiles a window; no change when it already is. No-op on wlr. |
 
 ## Backend
 
@@ -71,10 +76,10 @@ niri, Hyprland, sway and mango share the `workspaces` reader; any other composit
 
 | Backend | Reports | Writes |
 | :--- | :--- | :--- |
-| niri | `floating` | `focus`, `close`, `move_to_workspace` |
-| Hyprland | `floating`, `fullscreen`, `maximized` | `focus`, `close`, `set_fullscreen`, `set_maximized`, `move_to_workspace` |
-| sway | `floating`, `fullscreen` | `focus`, `close`, `set_fullscreen`, `move_to_workspace` |
-| mango | `floating`, `fullscreen`, `maximized`, `minimized` | `focus`, `close`, `set_fullscreen` |
+| niri | `floating`, `column`, `tile`, `pid` | `focus`, `close`, `move_to_workspace`, `move_to_index`, `set_floating` |
+| Hyprland | `floating`, `fullscreen`, `maximized`, `pid` | `focus`, `close`, `set_fullscreen`, `set_maximized`, `move_to_workspace`, `set_floating` |
+| sway | `floating`, `fullscreen`, `pid` | `focus`, `close`, `set_fullscreen`, `move_to_workspace`, `set_floating` |
+| mango | `floating`, `fullscreen`, `maximized`, `minimized`, `pid` | `focus`, `close`, `set_fullscreen`, `set_floating` |
 | wlr foreign-toplevel | `fullscreen`, `maximized`, `minimized` | `focus`, `close`, `set_fullscreen`, `set_minimized`, `set_maximized` |
 
 A mango window's `workspace_id` is its lowest tag on its output (`nil` on the special tag).
@@ -82,12 +87,55 @@ A mango window's `workspace_id` is its lowest tag on its output (`nil` on the sp
 A flag a backend does not report is `nil`; an action it lacks is logged at debug level and dropped.
 On Hyprland, a window's `id` also feeds [`capture { window = id }`](../nodes/capture.md).
 
+## How do I…
+
+### Draw niri's columns in order
+
+`windows` lists a workspace's windows in the order they opened. Sort by `column`, then `tile`, for the
+order niri lays them out in. Here a click floats a window, and a middle click moves its column to the
+front:
+
+```lua
+list {
+    direction = "horizontal",
+    items = mantle.windows:map(function(state)
+        local tiled = {}
+        for _, window in ipairs(state.windows) do
+            if window.column then tiled[#tiled + 1] = window end
+        end
+        table.sort(tiled, function(a, b)
+            if a.workspace_id ~= b.workspace_id then return a.workspace_id < b.workspace_id end
+            if a.column ~= b.column then return a.column < b.column end
+            return a.tile < b.tile
+        end)
+        return tiled
+    end),
+    key = function(window) return window.id end,
+    each = function(window)
+        return rect {
+            on_click = function(_, button)
+                if button == "middle" then
+                    mantle.windows:move_to_index(window.id, 1)
+                else
+                    mantle.windows:set_floating(window.id, true)
+                end
+            end,
+            children = { text { content = window.app_id } },
+        }
+    end,
+}
+```
+
 ## Gotchas
 
 | Trap | Fix |
 | :--- | :--- |
 | `window.app_id` is a class on sway | Xwayland windows have no `app_id`; sway reports their X11 class instead |
 | `if window.fullscreen == false` never matches on niri | The flag is `nil` there. Test truthiness, or branch on `source` |
+| `move_to_index` takes focus on niri | niri moves only the focused column, so the window is focused first and stays focused, and its workspace becomes the active one. To go back, call `focus` with the window that had it |
+| `move_to_index` raises on a position computed from a drag | `x // width + 1` is a float when `x` is, and a negative index raises too, as for [every integer argument](index.md). Pass `math.max(1, math.floor(x / width) + 1)` |
+| `set_floating` ends fullscreen or maximized on mango | mango changes floating only by leaving that state. A window already floating or tiled as asked is left as it is |
+| `set_floating` does nothing in mango's overview | mango ignores it while the focused output's overview is open. Close it first with `mantle.workspaces:set_overview(false)` |
 | `output` is `nil` for a window on a monitor plugged in after startup | wlr binds outputs once, at connect. Restart the Supervisor after a hotplug if a dock sorts by `output` |
 
 See also: [workspaces](workspaces.md) for the focused window and per-output workspaces.

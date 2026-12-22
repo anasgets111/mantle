@@ -19,5 +19,7 @@ pub fn dispatch(controller: &WindowsController, envelope: &shared::CommandEnvelo
         WindowsAction::SetMinimized { id, minimized } => controller.set_minimized(&id, minimized),
         WindowsAction::SetMaximized { id, maximized } => controller.set_maximized(&id, maximized),
         WindowsAction::MoveToWorkspace { id, workspace_id } => controller.move_to_workspace(&id, &workspace_id),
+        WindowsAction::MoveToIndex { id, index } => controller.move_to_index(&id, index),
+        WindowsAction::SetFloating { id, floating } => controller.set_floating(&id, floating),
     }
 }

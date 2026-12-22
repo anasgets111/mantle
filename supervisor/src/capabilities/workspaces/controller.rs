@@ -173,6 +173,14 @@ impl WorkspacesController {
     pub fn toggle_special(&self, name: &str) {
         self.compositor.toggle_special(name);
     }
+
+    pub fn move_to_index(&self, id: &str, index: usize) {
+        self.compositor.move_workspace_to_index(id, index);
+    }
+
+    pub fn set_overview(&self, open: bool) {
+        self.compositor.set_overview(open);
+    }
 }
 
 #[cfg(test)]
@@ -331,7 +339,7 @@ mod tests {
         let controller = WorkspacesController { state: Arc::default(), compositor: recorder };
         let dispatch = dispatcher(shared::Capability::Workspaces, super::super::dispatch, &controller);
 
-        // Both routed actions, each between drops: a missing, mistyped or empty argument and an
+        // Every routed action, some between drops: a missing, mistyped or empty argument and an
         // unknown action reach no compositor.
         dispatch("focus", vec!["3".into()]);
         dispatch("focus", vec![]);
@@ -340,7 +348,22 @@ mod tests {
         dispatch("toggle_special", vec![]);
         dispatch("nonsense", vec!["3".into()]);
         dispatch("toggle_special", vec!["special:term".into()]);
+        dispatch("move_to_index", vec!["3".into(), 2.into()]);
+        dispatch("move_to_index", vec!["3".into(), (-1).into()]);
+        dispatch("move_to_index", vec!["".into(), 2.into()]);
+        dispatch("set_overview", vec![true.into()]);
+        dispatch("set_overview", vec![]);
+        dispatch("set_overview", vec![false.into()]);
 
-        assert_eq!(*recorder.0.lock().unwrap(), ["focus_workspace 3", "toggle_special special:term"]);
+        assert_eq!(
+            *recorder.0.lock().unwrap(),
+            [
+                "focus_workspace 3",
+                "toggle_special special:term",
+                "move_workspace_to_index 3 2",
+                "set_overview true",
+                "set_overview false",
+            ]
+        );
     }
 }

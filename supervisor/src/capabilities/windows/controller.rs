@@ -132,6 +132,20 @@ impl WindowsController {
             Backend::Wlr(_) => debug!("move_to_workspace({id:?}, {workspace_id}) called on wlr backend; ignored"),
         }
     }
+
+    pub fn move_to_index(&self, id: &str, index: usize) {
+        match &self.backend {
+            Backend::Compositor(compositor) => compositor.move_window_to_index(id, index),
+            Backend::Wlr(_) => debug!("move_to_index({id:?}, {index}) called on wlr backend; ignored"),
+        }
+    }
+
+    pub fn set_floating(&self, id: &str, floating: bool) {
+        match &self.backend {
+            Backend::Compositor(compositor) => compositor.set_floating(id, floating),
+            Backend::Wlr(_) => debug!("set_floating({id:?}, {floating}) called on wlr backend; ignored"),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -146,13 +160,7 @@ mod tests {
             title: String::new(),
             app_id: String::new(),
             workspace_id: workspace_id.map(|id| id.to_string()),
-            output: None,
-            focused: false,
-            floating: None,
-            fullscreen: None,
-            minimized: None,
-            maximized: None,
-            urgent: false,
+            ..WindowEntry::default()
         }
     }
 
@@ -225,6 +233,11 @@ mod tests {
         // No compositor here can minimize: logged and dropped.
         dispatch("set_minimized", vec!["5".into(), true.into()]);
         dispatch("move_to_workspace", vec!["6".into(), "2".into()]);
+        dispatch("move_to_index", vec!["6".into(), 3.into()]);
+        dispatch("move_to_index", vec!["6".into(), (-1).into()]);
+        dispatch("set_floating", vec!["5".into(), true.into()]);
+        dispatch("set_floating", vec!["5".into(), false.into()]);
+        dispatch("set_floating", vec!["".into(), true.into()]);
         dispatch("nonsense", vec!["5".into()]);
 
         assert_eq!(
@@ -236,6 +249,9 @@ mod tests {
                 "set_maximized 5 false Some(true)",
                 "set_maximized 9 true None",
                 "move_window 6 2",
+                "move_window_to_index 6 3",
+                "set_floating 5 true",
+                "set_floating 5 false",
             ]
         );
     }
@@ -257,8 +273,10 @@ mod tests {
         // No window "9": dropped, not sent to another toplevel.
         dispatch("set_maximized", vec!["9".into(), true.into()]);
         dispatch("set_maximized", vec!["5".into(), "yes".into()]);
-        // wlr has no workspaces: logged and dropped.
+        // wlr has no workspaces, columns or floating state: logged and dropped.
         dispatch("move_to_workspace", vec!["6".into(), "2".into()]);
+        dispatch("move_to_index", vec!["6".into(), 1.into()]);
+        dispatch("set_floating", vec!["6".into(), true.into()]);
         dispatch("set_maximized", vec!["6".into(), false.into()]);
 
         assert_eq!(

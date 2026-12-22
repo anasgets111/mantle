@@ -13,7 +13,9 @@ use std::path::Path;
 use serde::Deserialize;
 use shared::{debug, warn};
 
-use super::{Compositor, End, connect, focused_window, keep_following, lost, run_in_order, socket_var, toggle_needed};
+use super::{
+    Compositor, End, client_pid, connect, focused_window, keep_following, lost, run_in_order, socket_var, toggle_needed,
+};
 use crate::capabilities::RETRY_FIRST;
 use crate::capabilities::keyboard::controller::LayoutSink;
 use crate::capabilities::windows::controller::{StatePublisher as WindowsPublisher, WindowEntry};
@@ -56,6 +58,8 @@ struct Clients {
 #[derive(Deserialize)]
 struct Client {
     id: u32,
+    #[serde(default)]
+    pid: i64,
     #[serde(default)]
     title: String,
     #[serde(default)]
@@ -130,6 +134,9 @@ fn window_rows(clients: &[Client]) -> Vec<WindowEntry> {
                 fullscreen: Some(client.is_fullscreen),
                 minimized: Some(client.is_minimized),
                 maximized: Some(client.is_maximized),
+                column: None,
+                tile: None,
+                pid: client_pid(client.pid),
                 urgent: client.is_urgent,
             }
         })
@@ -239,9 +246,9 @@ fn window_command(function: &str, id: &str) -> Option<String> {
     Some(format!("{function} client,{}", id.parse::<i32>().ok().filter(|id| *id > 0)?))
 }
 
-fn dispatch_window(function: &str, id: &str) {
+fn dispatch_window(function: &str, id: &str, needed: impl FnOnce(&Path) -> bool + Send + 'static) {
     match window_command(function, id) {
-        Some(command) => mango_dispatch(command, "windows"),
+        Some(command) => mango_dispatch(command, "windows", needed),
         None => debug!("{function}({id:?}) is not a mango window id; ignored"),
     }
 }
@@ -277,18 +284,25 @@ fn mango_request(socket_path: &Path, command: &str) -> std::io::Result<String> {
     Ok(mango_read_line(&mut std::io::BufReader::new(stream), MANGO_LINE_MAX)?.unwrap_or_default())
 }
 
-/// A mango `dispatch` through [`run_in_order`], logging a refusal (`{"error":...}`) at debug level.
-fn mango_dispatch(command: String, capability: &'static str) {
+/// One [`mango_run`] through [`run_in_order`], sent only if `needed` holds when its turn comes.
+fn mango_dispatch(command: String, capability: &'static str, needed: impl FnOnce(&Path) -> bool + Send + 'static) {
     run_in_order(move || {
         let Some(path) = socket_var("MANGO_INSTANCE_SIGNATURE") else {
             return debug!("{capability}: MANGO_INSTANCE_SIGNATURE is unset; `{command}` ignored");
         };
-        match mango_request(&path, &format!("dispatch {command}")) {
-            Ok(reply) if reply.contains("\"success\":true") => debug!(2; "{capability}: mango `{command}` succeeded"),
-            Ok(reply) => debug!("{capability}: mango refused `{command}`: {}", reply.trim()),
-            Err(err) => debug!("{capability}: mango `{command}` request failed: {err}"),
+        if needed(&path) {
+            mango_run(&path, &command, capability);
         }
     });
+}
+
+/// A mango `dispatch`, blocking, logging a refusal (`{"error":...}`) at debug level.
+fn mango_run(path: &Path, command: &str, capability: &str) {
+    match mango_request(path, &format!("dispatch {command}")) {
+        Ok(reply) if reply.contains("\"success\":true") => debug!(2; "{capability}: mango `{command}` succeeded"),
+        Ok(reply) => debug!("{capability}: mango refused `{command}`: {}", reply.trim()),
+        Err(err) => debug!("{capability}: mango `{command}` request failed: {err}"),
+    }
 }
 
 /// mango over `$MANGO_INSTANCE_SIGNATURE`'s socket.
@@ -325,23 +339,47 @@ impl Compositor for Mango {
     /// `workspaces:focus(id)`: `viewcrossmon` focuses the output, then shows only that tag.
     fn focus_workspace(&self, id: &str) {
         match focus_command(id) {
-            Some(command) => mango_dispatch(command, "workspaces"),
+            Some(command) => mango_dispatch(command, "workspaces", |_| true),
             None => warn!("{id:?} is not a mango workspace id; ignored"),
         }
     }
 
     fn focus_window(&self, id: &str) {
-        dispatch_window("focusid", id);
+        dispatch_window("focusid", id, |_| true);
     }
 
     fn close_window(&self, id: &str) {
-        dispatch_window("killclient", id);
+        dispatch_window("killclient", id, |_| true);
     }
 
     fn set_fullscreen(&self, id: &str, fullscreen: bool, current: Option<bool>) {
         if toggle_needed(current, fullscreen) {
-            dispatch_window("togglefullscreen", id);
+            dispatch_window("togglefullscreen", id, |_| true);
         }
+    }
+
+    /// mango only toggles, so this reads the live state first: two quick calls must not undo each
+    /// other. A toggle ends fullscreen or maximized and leaves the window floating, so tiling one that
+    /// floats takes a second, after another read. mango ignores both while its overview is open.
+    fn set_floating(&self, id: &str, floating: bool) {
+        let wanted = id.to_string();
+        dispatch_window("togglefloating", id, move |path| {
+            let differs = || {
+                let clients = read_clients(path)?;
+                clients.into_iter().find(|client| client.id.to_string() == wanted && client.is_floating != floating)
+            };
+            let Some(client) = differs() else { return false };
+            if client.is_floating && (client.is_fullscreen || client.is_maximized) {
+                mango_run(path, &format!("togglefloating client,{wanted}"), "windows");
+                return differs().is_some();
+            }
+            true
+        });
+    }
+
+    /// The focused output's overview; mango does not report whether it is open.
+    fn set_overview(&self, open: bool) {
+        mango_dispatch(if open { "enteroverview" } else { "leaveoverview" }.to_string(), "workspaces", |_| true);
     }
 }
 
@@ -363,7 +401,7 @@ mod tests {
 
     // Trimmed from `get all-clients` (`build_client_json`).
     const CLIENTS: &str = r#"{"clients":[
-        {"id":7,"title":"vim","appid":"kitty","monitor":"DP-9","tags":[1],"is_focused":false,"is_fullscreen":false,
+        {"id":7,"pid":812,"title":"vim","appid":"kitty","monitor":"DP-9","tags":[1],"is_focused":false,"is_fullscreen":false,
          "is_floating":false,"is_maximized":false,"is_minimized":false,"is_urgent":false},
         {"id":4,"title":"Docs","appid":"firefox","monitor":"DP-9","tags":[1,2],"is_focused":false,"is_fullscreen":false,
          "is_floating":false,"is_maximized":false,"is_minimized":false,"is_urgent":true},
@@ -416,6 +454,7 @@ mod tests {
             (Some(true), Some(true), Some(true), true)
         );
         assert_eq!(focused_window(&windows).map(|w| w.title), Some("Player".to_string()));
+        assert_eq!((windows[2].pid, player.pid, player.column), (Some(812), None, None));
     }
 
     /// Stands in for mango: one connection per reply, which is dropped unanswered when `None`.
@@ -528,6 +567,16 @@ mod tests {
             Mango.close_window("7");
             Mango.set_fullscreen("7", true, Some(true));
             Mango.set_fullscreen("7", true, Some(false));
+            // 7 tiles, 9 floats, 5 is no client; 11 floats fullscreen and 12 maximized.
+            Mango.set_floating("7", true);
+            Mango.set_floating("7", false);
+            Mango.set_floating("9", true);
+            Mango.set_floating("9", false);
+            Mango.set_floating("5", true);
+            Mango.set_floating("11", false);
+            Mango.set_floating("12", false);
+            Mango.set_overview(true);
+            Mango.set_overview(false);
             Mango.focus_window("0");
             Mango.move_window("7", "eDP-1:1");
             Mango.switch_layout(1);
@@ -540,14 +589,30 @@ mod tests {
     fn every_mango_write_sends_its_dispatch_and_logs_mangos_verdict() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("mango.sock");
+        // As mango's `toggle_floating` does: the first toggle of a fullscreen or maximized window ends
+        // that and leaves it floating.
+        let toggled = std::sync::Mutex::new(Vec::new());
         let (requests, _) = crate::compositor::test_support::run_writes(
             "compositor::mango::tests::mango_writes_child",
             &socket,
             &[("MANGO_INSTANCE_SIGNATURE", socket.as_os_str())],
             crate::compositor::test_support::read_line,
-            |request| {
+            move |request| {
+                let mut toggled = toggled.lock().unwrap();
+                if let Some(id) = request.strip_prefix(b"dispatch togglefloating client,") {
+                    toggled.push(id.trim_ascii().to_vec());
+                }
                 if request.starts_with(b"dispatch killclient") {
                     b"{\"error\":\"no such client\"}\n".to_vec()
+                } else if request.starts_with(b"get") {
+                    let [fullscreen, maximized] = [b"11", b"12"].map(|id| !toggled.iter().any(|t| t == id));
+                    let clients = serde_json::json!({ "clients": [
+                        { "id": 7 },
+                        { "id": 9, "is_floating": true },
+                        { "id": 11, "is_floating": true, "is_fullscreen": fullscreen },
+                        { "id": 12, "is_floating": true, "is_maximized": maximized },
+                    ]});
+                    format!("{clients}\n").into_bytes()
                 } else {
                     b"{\"success\":true}\n".to_vec()
                 }
@@ -569,6 +634,23 @@ mod tests {
                 "dispatch focusid client,7\n",
                 "dispatch killclient client,7\n",
                 "dispatch togglefullscreen client,7\n",
+                "get all-clients\n",
+                "dispatch togglefloating client,7\n",
+                "get all-clients\n",
+                "get all-clients\n",
+                "get all-clients\n",
+                "dispatch togglefloating client,9\n",
+                "get all-clients\n",
+                "get all-clients\n",
+                "dispatch togglefloating client,11\n",
+                "get all-clients\n",
+                "dispatch togglefloating client,11\n",
+                "get all-clients\n",
+                "dispatch togglefloating client,12\n",
+                "get all-clients\n",
+                "dispatch togglefloating client,12\n",
+                "dispatch enteroverview\n",
+                "dispatch leaveoverview\n",
             ]
         );
     }

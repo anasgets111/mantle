@@ -9,7 +9,7 @@ use std::path::Path;
 
 use shared::{debug, warn};
 
-use super::{Compositor, End, connect, focused_window, keep_following, lost, run_in_order, socket_var};
+use super::{Compositor, End, client_pid, connect, focused_window, keep_following, lost, run_in_order, socket_var};
 use crate::capabilities::RETRY_FIRST;
 use crate::capabilities::keyboard::controller::LayoutSink;
 use crate::capabilities::windows::controller::{StatePublisher as WindowsPublisher, WindowEntry};
@@ -70,6 +70,9 @@ fn window_rows(
             fullscreen: None,
             minimized: None,
             maximized: None,
+            column: window.layout.pos_in_scrolling_layout.map(|(column, _)| column),
+            tile: window.layout.pos_in_scrolling_layout.map(|(_, tile)| tile),
+            pid: window.pid.and_then(|pid| client_pid(pid.into())),
             urgent: window.is_urgent,
         })
         .collect()
@@ -96,6 +99,21 @@ impl Parts {
             WindowClosed { id } => !self.windows.windows.contains_key(id),
             WindowLayoutsChanged { changes } => changes.iter().any(|(id, _)| !self.windows.windows.contains_key(id)),
             _ => false,
+        }
+    }
+
+    /// Whether a published row reads what `event`, not yet applied, changes. A resize sends a layout
+    /// change per frame, of which rows read only the column and tile.
+    fn moves_rows(&self, event: &niri_ipc::Event) -> bool {
+        match event {
+            // Follows every `WindowFocusChanged`, and its one field is in no row.
+            niri_ipc::Event::WindowFocusTimestampChanged { .. }
+            | niri_ipc::Event::WorkspaceActiveWindowChanged { .. } => false,
+            niri_ipc::Event::WindowLayoutsChanged { changes } => changes.iter().any(|(id, layout)| {
+                self.windows.windows.get(id).map(|window| window.layout.pos_in_scrolling_layout)
+                    != Some(layout.pos_in_scrolling_layout)
+            }),
+            _ => true,
         }
     }
 
@@ -141,13 +159,7 @@ fn follow(
         if keyboard.apply_niri(&mut layout_names, &event) {
             continue;
         }
-        // No published row reads layouts, focus timestamps or a workspace's active window.
-        let moves_rows = !matches!(
-            event,
-            niri_ipc::Event::WindowLayoutsChanged { .. }
-                | niri_ipc::Event::WindowFocusTimestampChanged { .. }
-                | niri_ipc::Event::WorkspaceActiveWindowChanged { .. }
-        );
+        let moves_rows = parts.moves_rows(&event);
         if !parts.apply(event) {
             warn!("niri event state went out of sync; restarting the event stream");
             return lost(publisher, windows_publisher, Some(false));
@@ -203,24 +215,50 @@ fn niri_event_stream() -> std::io::Result<niri_ipc::socket::Socket> {
 /// One niri request on a fresh connection (`read_events` shuts down the event-stream socket's
 /// write half), through [`connect`]'s timeouts: `niri_ipc::socket::Socket` has no timeout API.
 /// The connect itself cannot stall on a unix socket short of a full backlog.
-pub(super) fn niri_request(path: &Path, request: &niri_ipc::Request) -> std::io::Result<()> {
+pub(super) fn niri_request(path: &Path, request: &niri_ipc::Request) -> std::io::Result<String> {
     let mut stream = connect(path)?;
     let mut line = serde_json::to_string(request).map_err(std::io::Error::other)?;
     line.push('\n');
     stream.write_all(line.as_bytes())?;
-    std::io::BufRead::read_line(&mut std::io::BufReader::new(stream), &mut String::new())?;
-    Ok(())
+    let mut reply = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(stream), &mut reply)?;
+    Ok(reply)
 }
 
-/// One niri action, fire-and-forget through [`run_in_order`].
+/// Whether `id` sits in a column: `false` for a floating or unknown window.
+fn in_a_column(path: &Path, id: u64) -> std::io::Result<bool> {
+    let reply = niri_request(path, &niri_ipc::Request::Windows)?;
+    match serde_json::from_str::<niri_ipc::Reply>(&reply)? {
+        Ok(niri_ipc::Response::Windows(windows)) => {
+            Ok(windows.iter().any(|window| window.id == id && window.layout.pos_in_scrolling_layout.is_some()))
+        }
+        other => Err(std::io::Error::other(format!("unexpected reply to the niri Windows request: {other:?}"))),
+    }
+}
+
+/// One action, blocking; niri's refusal is an error.
+fn niri_act(path: &Path, action: niri_ipc::Action) -> std::io::Result<()> {
+    let label = format!("{action:?}");
+    let reply = niri_request(path, &niri_ipc::Request::Action(action))?;
+    match serde_json::from_str::<niri_ipc::Reply>(&reply)? {
+        Ok(_) => Ok(()),
+        Err(refusal) => Err(std::io::Error::other(format!("niri refused {label}: {refusal}"))),
+    }
+}
+
+/// One niri action, fire-and-forget.
 fn niri_action(action: niri_ipc::Action, capability: &'static str) {
+    niri_job(format!("{action:?}"), capability, move |path| niri_act(path, action));
+}
+
+/// `job` on `$NIRI_SOCKET` through [`run_in_order`].
+fn niri_job(label: String, capability: &'static str, job: impl FnOnce(&Path) -> std::io::Result<()> + Send + 'static) {
     run_in_order(move || {
-        let label = format!("{action:?}");
         let Some(path) = socket_var(niri_ipc::socket::SOCKET_PATH_ENV) else {
             return debug!("{capability}: {} is unset; {label} ignored", niri_ipc::socket::SOCKET_PATH_ENV);
         };
-        if let Err(err) = niri_request(&path, &niri_ipc::Request::Action(action)) {
-            debug!("{capability}: niri {label} request failed: {err}");
+        if let Err(err) = job(&path) {
+            debug!("{capability}: {label} failed: {err}");
         }
     });
 }
@@ -290,6 +328,45 @@ impl Compositor for Niri {
             niri_ipc::Action::MoveWindowToWorkspace { window_id: Some(id), reference, focus: false },
             "windows",
         );
+    }
+
+    /// niri moves only the focused column, so this focuses the window first and leaves it focused:
+    /// niri has no batch request and redraws between two, so restoring focus would show both
+    /// switches and could undo one the user made meanwhile. An unknown or floating window is checked
+    /// for first, since the focus would fail and the move would take the user's own column.
+    /// ponytail: if the window closes or floats after that check, or focus changes before the move,
+    /// the column focused by then moves instead; fix it when niri takes a window id here.
+    fn move_window_to_index(&self, id: &str, index: usize) {
+        let Some(id) = window_id(id) else { return };
+        niri_job(format!("move of window {id} to column {index}"), "windows", move |path| {
+            if !in_a_column(path, id)? {
+                debug!("window {id} is in no column; move to column {index} ignored");
+                return Ok(());
+            }
+            niri_act(path, niri_ipc::Action::FocusWindow { id })?;
+            niri_act(path, niri_ipc::Action::MoveColumnToIndex { index })
+        });
+    }
+
+    fn set_floating(&self, id: &str, floating: bool) {
+        let Some(id) = window_id(id) else { return };
+        let action = if floating {
+            niri_ipc::Action::MoveWindowToFloating { id: Some(id) }
+        } else {
+            niri_ipc::Action::MoveWindowToTiling { id: Some(id) }
+        };
+        niri_action(action, "windows");
+    }
+
+    /// niri clamps `index`, reads `0` as `1` and ignores an unknown id.
+    fn move_workspace_to_index(&self, id: &str, index: usize) {
+        let Some(reference) = workspace_reference(id) else { return };
+        niri_action(niri_ipc::Action::MoveWorkspaceToIndex { index, reference: Some(reference) }, "workspaces");
+    }
+
+    fn set_overview(&self, open: bool) {
+        let action = if open { niri_ipc::Action::OpenOverview {} } else { niri_ipc::Action::CloseOverview {} };
+        niri_action(action, "workspaces");
     }
 
     fn switch_layout(&self, index: usize) {
@@ -408,6 +485,58 @@ mod tests {
         assert!(kitty.focused);
         assert_eq!(kitty.floating, Some(true));
         assert_eq!((kitty.fullscreen, kitty.minimized, kitty.maximized), (None, None, None));
+        assert_eq!((kitty.column, kitty.tile, kitty.pid), (Some(3), Some(1), Some(1481)));
+
+        let mut portal = window(2, "Open File", "", false, true);
+        (portal.pid, portal.layout.pos_in_scrolling_layout) = (None, None);
+        let rows = window_rows(&map(vec![(2, portal)]), &workspaces);
+        assert_eq!((rows[0].column, rows[0].tile, rows[0].pid), (None, None, None));
+    }
+
+    /// A window id, its column and tile, and its width.
+    type LayoutChange = (u64, Option<(usize, usize)>, f64);
+
+    fn layouts_changed(changes: &[LayoutChange]) -> niri_ipc::Event {
+        let changes = changes.iter().map(|&(id, pos, width)| {
+            let mut layout = window(id, "", "", false, false).layout;
+            (layout.pos_in_scrolling_layout, layout.tile_size.0) = (pos, width);
+            (id, layout)
+        });
+        niri_ipc::Event::WindowLayoutsChanged { changes: changes.collect() }
+    }
+
+    #[test]
+    fn a_layout_change_moves_rows_only_when_a_column_or_tile_moved() {
+        let mut parts = Parts::default();
+        parts.apply(niri_ipc::Event::WindowsChanged {
+            windows: vec![window(2, "", "", true, false), window(3, "", "", false, false)],
+        });
+
+        // Both start at column 3, tile 1, 1920 wide.
+        assert!(!parts.moves_rows(&layouts_changed(&[(2, Some((3, 1)), 900.0), (3, Some((3, 1)), 901.0)])), "resize");
+        assert!(parts.moves_rows(&layouts_changed(&[(2, Some((3, 1)), 900.0), (3, Some((4, 1)), 1920.0)])), "column");
+        assert!(parts.moves_rows(&layouts_changed(&[(2, Some((3, 2)), 1920.0)])), "tile");
+        assert!(parts.moves_rows(&layouts_changed(&[(2, None, 1920.0)])), "left the columns");
+        assert!(!parts.moves_rows(&niri_ipc::Event::WindowFocusTimestampChanged { id: 2, focus_timestamp: None }));
+        assert!(parts.moves_rows(&niri_ipc::Event::WindowFocusChanged { id: Some(3) }));
+    }
+
+    #[test]
+    fn follow_publishes_a_moved_column_and_stays_quiet_through_a_resize() {
+        let lines = |changes: &[&[LayoutChange]]| {
+            let opened = niri_ipc::Event::WindowsChanged { windows: vec![window(2, "", "", true, false)] };
+            std::iter::once(event_line(&opened))
+                .chain(changes.iter().map(|c| event_line(&layouts_changed(c))))
+                .collect()
+        };
+        let signals = |lines| {
+            let mut windows = run_follow(lines, true, true).win_rx.unwrap();
+            std::iter::from_fn(|| windows.try_recv().ok()).count()
+        };
+
+        // The window opening and the closing stream signal once each.
+        assert_eq!(signals(lines(&[&[(2, Some((3, 1)), 900.0)], &[(2, Some((3, 1)), 901.0)]])), 2);
+        assert_eq!(signals(lines(&[&[(2, Some((3, 1)), 900.0)], &[(2, Some((1, 1)), 900.0)]])), 3);
     }
 
     #[test]
@@ -577,13 +706,24 @@ mod tests {
             Niri.move_window("7", "5");
             Niri.switch_layout(2);
             Niri.switch_layout(256);
+            Niri.move_window_to_index("7", 2);
+            // Floating, then unknown: neither may move the focused column in its place.
+            Niri.move_window_to_index("8", 2);
+            Niri.move_window_to_index("9", 2);
+            // Its focus is refused, so no move either.
+            Niri.move_window_to_index("6", 2);
+            Niri.set_floating("7", true);
+            Niri.set_floating("7", false);
+            Niri.move_workspace_to_index("5", 1);
+            Niri.set_overview(true);
+            Niri.set_overview(false);
             Niri.focus_window("x");
             Niri.set_fullscreen("7", true, None);
         });
     }
 
     /// The lines are niri's `Request::Action` wire form, written out by hand from `niri-ipc`'s
-    /// externally tagged enums. niri's reply carries no verdict a write acts on.
+    /// externally tagged enums.
     #[test]
     fn every_niri_write_sends_its_action_as_one_json_line() {
         let dir = tempfile::tempdir().unwrap();
@@ -593,11 +733,26 @@ mod tests {
             &socket,
             &[(niri_ipc::socket::SOCKET_PATH_ENV, socket.as_os_str())],
             crate::compositor::test_support::read_line,
-            |_| b"{\"Ok\":\"Handled\"}\n".to_vec(),
+            |request| {
+                if request == b"{\"Action\":{\"FocusWindow\":{\"id\":6}}}\n" {
+                    return b"{\"Err\":\"no such action\"}\n".to_vec();
+                }
+                if request != b"\"Windows\"\n" {
+                    return b"{\"Ok\":\"Handled\"}\n".to_vec();
+                }
+                let mut floating = window(8, "", "", true, true);
+                floating.layout.pos_in_scrolling_layout = None;
+                let windows = vec![window(6, "", "", false, false), window(7, "", "", false, false), floating];
+                let reply: niri_ipc::Reply = Ok(niri_ipc::Response::Windows(windows));
+                (serde_json::to_string(&reply).unwrap() + "\n").into_bytes()
+            },
             &[
                 "switch_layout index 256 is out of range for niri",
                 r#""x" is not a niri window id"#,
                 r#"set_fullscreen("7", true) is not supported"#,
+                "window 8 is in no column",
+                "window 9 is in no column",
+                "niri refused FocusWindow { id: 6 }: no such action",
             ],
         );
 
@@ -609,6 +764,18 @@ mod tests {
                 "{\"Action\":{\"CloseWindow\":{\"id\":7}}}\n",
                 "{\"Action\":{\"MoveWindowToWorkspace\":{\"window_id\":7,\"reference\":{\"Id\":5},\"focus\":false}}}\n",
                 "{\"Action\":{\"SwitchLayout\":{\"layout\":{\"Index\":2}}}}\n",
+                "\"Windows\"\n",
+                "{\"Action\":{\"FocusWindow\":{\"id\":7}}}\n",
+                "{\"Action\":{\"MoveColumnToIndex\":{\"index\":2}}}\n",
+                "\"Windows\"\n",
+                "\"Windows\"\n",
+                "\"Windows\"\n",
+                "{\"Action\":{\"FocusWindow\":{\"id\":6}}}\n",
+                "{\"Action\":{\"MoveWindowToFloating\":{\"id\":7}}}\n",
+                "{\"Action\":{\"MoveWindowToTiling\":{\"id\":7}}}\n",
+                "{\"Action\":{\"MoveWorkspaceToIndex\":{\"index\":1,\"reference\":{\"Id\":5}}}}\n",
+                "{\"Action\":{\"OpenOverview\":{}}}\n",
+                "{\"Action\":{\"CloseOverview\":{}}}\n",
             ]
         );
     }

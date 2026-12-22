@@ -40,7 +40,7 @@ panel {
 | `active_client?` | `ActiveClient` | The focused window, or `nil` when none has focus. One per session, not per output. |
 | `compositor` | `string` | `"niri"`, `"hyprland"`, `"sway"` or `"mango"`. |
 | `outputs` | `OutputWorkspaces[]` | One entry per output, sorted by connector name. |
-| `overview_open?` | `boolean` | Whether niri's overview is open; `nil` on Hyprland, which has none. |
+| `overview_open?` | `boolean` | Whether niri's overview is open; `nil` on other backends. Set it with `"set_overview"`. |
 | `special?` | `SpecialWorkspace[]` | Hyprland special workspaces, sorted by name. `nil` on niri; empty means none exist. |
 
 ### `ActiveClient`
@@ -99,6 +99,8 @@ Call each as `mantle.workspaces:<action>(arguments...)`; `?` marks an argument y
 | --- | --- | --- |
 | `focus` | `id: string` | Focuses a `WorkspaceEntry.id`. Hyprland creates a missing number and sway a missing name; niri ignores it. mango shows only that tag on its output and focuses the output. |
 | `toggle_special` | `name: string` | Shows or hides a `special[].name` on Hyprland, creating an unknown one; no-op on niri. |
+| `move_to_index` | `id: string, index: integer` | Moves a `WorkspaceEntry.id` to a 1-based position on its own output, counted as `number` is. `0` counts as `1`, and an index past the end as the last. An unknown id is ignored. niri only. |
+| `set_overview` | `open: boolean` | Opens or closes the overview; no change when it already is. On mango it acts on the focused output. No-op on Hyprland and sway. |
 
 ## Backend
 
@@ -111,11 +113,11 @@ The Supervisor picks the compositor once, from `$HYPRLAND_INSTANCE_SIGNATURE`, t
 | `workspaces` | IPC event stream | `.socket2.sock` events, then one re-read per burst over `.socket.sock`; a title change alone patches in place | i3 IPC subscription (`workspace`, `window`, `input` events), then `GET_WORKSPACES` and `GET_TREE` re-read per event | `watch all-monitors` snapshots plus one `get all-clients` each | `nil` for the run |
 | `windows` | Same event stream | Same re-read | Same re-read | Same snapshots | `zwlr_foreign_toplevel_manager_v1` on its own Wayland connection; `nil` if the protocol is missing or setup takes over 5 s |
 
-Hyprland's, sway's and mango's refusal of a write logs at debug level only (`MANTLE_LOG=debug`); niri's is not logged.
+A compositor's refusal of a write logs at debug level only (`MANTLE_LOG=debug`).
 
 ### mango tags
 
-mango has tags, not workspaces: each output has a fixed set (1 to 9 by default) and may show several at once. Every tag is one workspace with `number` = the tag number, no `name`, and `id` = `"<output>:<tag>"` (for example `"DP-1:3"`), listed whether empty or not. With several tags shown, only the lowest is `active_workspace`; `focus` shows just the chosen tag on its output and moves focus there. `special` and `overview_open` are `nil`.
+mango has tags, not workspaces: each output has a fixed set (1 to 9 by default) and may show several at once. Every tag is one workspace with `number` = the tag number, no `name`, and `id` = `"<output>:<tag>"` (for example `"DP-1:3"`), listed whether empty or not. With several tags shown, only the lowest is `active_workspace`; `focus` shows just the chosen tag on its output and moves focus there. `special` and `overview_open` are `nil`; `set_overview` works on the focused output but nothing reports the result.
 
 ## How do I…
 
@@ -147,6 +149,29 @@ list {
     end,
 }
 ```
+
+### Reorder workspaces and open the overview
+
+Both work on niri; mango has only `set_overview`. `move_to_index` counts from 1 within the workspace's
+own output, as `number` does, and moves no focus. On niri a click here toggles the overview, and a middle
+click moves the workspace shown on the first output, by connector name, to the front:
+
+```lua
+rect {
+    on_click = function(_, button)
+        local state = mantle.workspaces:get()
+        if button == "middle" then
+            mantle.workspaces:move_to_index(state.outputs[1].active_workspace, 1)
+        else
+            mantle.workspaces:set_overview(not state.overview_open)
+        end
+    end,
+    children = { text { content = "overview" } },
+}
+```
+
+On mango `overview_open` is `nil`, so `not state.overview_open` always opens. Call `set_overview(false)` from
+a control of its own to close it.
 
 ## Gotchas
 

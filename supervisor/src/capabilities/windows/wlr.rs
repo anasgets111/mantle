@@ -142,6 +142,9 @@ impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for ThreadState {
                 fullscreen: Some(false),
                 minimized: Some(false),
                 maximized: Some(false),
+                column: None,
+                tile: None,
+                pid: None,
                 urgent: false,
             },
         );

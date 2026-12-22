@@ -7,6 +7,7 @@ use serde::Deserialize;
 
 use crate::capabilities::windows::controller::WindowEntry;
 use crate::capabilities::workspaces::controller::{FocusedWindow, SpecialWorkspace, WorkspaceRow};
+use crate::compositor::client_pid;
 use shared::debug;
 
 /// One `j/workspaces` entry. Hyprland's `windows` count identifies empty workspaces without a
@@ -62,6 +63,9 @@ pub(super) struct HyprlandClient {
     class: String,
     #[serde(default)]
     title: String,
+    /// `-1` when Hyprland knows none.
+    #[serde(default)]
+    pid: i64,
     workspace: WorkspaceRef,
     #[serde(default)]
     floating: bool,
@@ -237,6 +241,9 @@ pub(super) fn window_rows(
             floating: Some(client.floating),
             fullscreen: Some(client.fullscreen.is_fullscreen()),
             minimized: None,
+            column: None,
+            tile: None,
+            pid: client_pid(client.pid),
             maximized: Some(client.fullscreen.is_maximized()),
             urgent: false,
         })
@@ -616,6 +623,7 @@ mod tests {
         assert_eq!(kitty.output.as_deref(), Some("DP-1"));
         assert!(kitty.focused, "its address matches j/activewindow's");
         assert_eq!(kitty.minimized, None, "Hyprland has no minimize concept");
+        assert_eq!((kitty.pid, kitty.column, kitty.tile), (Some(4242), None, None));
         let firefox = rows.iter().find(|row| row.app_id == "firefox").unwrap();
         assert!(!firefox.focused);
         assert_eq!(firefox.maximized, Some(true));

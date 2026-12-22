@@ -17,7 +17,7 @@ pub struct WorkspacesState {
     /// exist.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub special: Option<Vec<SpecialWorkspace>>,
-    /// Whether niri's overview is open; `nil` on Hyprland, which has none.
+    /// Whether niri's overview is open; `nil` on other backends. Set it with `"set_overview"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub overview_open: Option<bool>,
 }

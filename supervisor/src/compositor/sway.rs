@@ -12,7 +12,7 @@ use std::path::Path;
 use serde::Deserialize;
 use shared::{debug, warn};
 
-use super::{Compositor, End, connect, focused_window, keep_following, lost, run_in_order, socket_var};
+use super::{Compositor, End, client_pid, connect, focused_window, keep_following, lost, run_in_order, socket_var};
 use crate::capabilities::RETRY_FIRST;
 use crate::capabilities::keyboard::controller::LayoutSink;
 use crate::capabilities::windows::controller::{StatePublisher as WindowsPublisher, WindowEntry};
@@ -46,6 +46,9 @@ struct Node {
     focused: bool,
     #[serde(default)]
     urgent: bool,
+    /// Views only.
+    #[serde(default)]
+    pid: i64,
     app_id: Option<String>,
     window_properties: Option<WindowProperties>,
     #[serde(default)]
@@ -99,6 +102,9 @@ fn collect_windows(
             fullscreen: Some(node.fullscreen_mode != 0),
             minimized: None,
             maximized: None,
+            column: None,
+            tile: None,
+            pid: client_pid(node.pid),
             urgent: node.urgent,
         });
     }
@@ -413,6 +419,10 @@ impl Compositor for Sway {
         send(window_command(id, if fullscreen { "fullscreen enable" } else { "fullscreen disable" }), "windows");
     }
 
+    fn set_floating(&self, id: &str, floating: bool) {
+        send(window_command(id, if floating { "floating enable" } else { "floating disable" }), "windows");
+    }
+
     fn move_window(&self, id: &str, workspace_id: &str) {
         send(move_command(id, workspace_id), "windows");
     }
@@ -444,7 +454,7 @@ mod tests {
       {"id":2,"type":"output","name":"eDP-1","nodes":[
         {"id":3,"type":"workspace","name":"1:web","nodes":[
           {"id":20,"type":"con","name":null,"nodes":[
-            {"id":21,"type":"con","name":"Docs","app_id":"firefox","fullscreen_mode":0,"focused":false,"urgent":false,"nodes":[],"floating_nodes":[]},
+            {"id":21,"pid":812,"type":"con","name":"Docs","app_id":"firefox","fullscreen_mode":0,"focused":false,"urgent":false,"nodes":[],"floating_nodes":[]},
             {"id":22,"type":"con","name":"term","app_id":"kitty","fullscreen_mode":0,"focused":true,"urgent":false,"nodes":[],"floating_nodes":[]}
           ],"floating_nodes":[]}],
          "floating_nodes":[
@@ -484,6 +494,8 @@ mod tests {
             ]
         );
         assert!(windows[3].urgent && windows[2].focused);
+        assert_eq!((windows[1].pid, windows[2].pid), (Some(812), None));
+        assert_eq!((windows[1].column, windows[1].tile), (None, None));
         assert_eq!(focused_window(&windows).unwrap().app_id, "kitty");
     }
 
@@ -616,11 +628,16 @@ mod tests {
             Sway.close_window("7");
             Sway.set_fullscreen("7", true, Some(true));
             Sway.set_fullscreen("7", false, Some(false));
+            Sway.set_floating("7", true);
+            Sway.set_floating("7", false);
             Sway.move_window("7", "web");
             Sway.switch_layout(1);
             Sway.focus_window("x");
             Sway.set_maximized("7", true, None);
             Sway.toggle_special("scratch");
+            Sway.move_window_to_index("7", 1);
+            Sway.move_workspace_to_index("2", 1);
+            Sway.set_overview(true);
         });
     }
 
@@ -657,6 +674,9 @@ mod tests {
                 "windows: sway refused `[con_id=7] move",
                 r#"set_maximized("7", true) is not supported"#,
                 r#"toggle_special("scratch") is not supported"#,
+                r#"move_window_to_index("7", 1) is not supported"#,
+                r#"move_workspace_to_index("2", 1) is not supported"#,
+                "set_overview(true) is not supported",
             ],
         );
 
@@ -668,6 +688,8 @@ mod tests {
                 "0 [con_id=7] kill",
                 "0 [con_id=7] fullscreen enable",
                 "0 [con_id=7] fullscreen disable",
+                "0 [con_id=7] floating enable",
+                "0 [con_id=7] floating disable",
                 r#"0 [con_id=7] move --no-auto-back-and-forth container to workspace "web""#,
                 "0 input type:keyboard xkb_switch_layout 1",
             ]

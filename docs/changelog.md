@@ -15,6 +15,12 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 - Changed: an `icon` whose `name` is a relative path, which draws nothing, logs the missing-icon warning.
 - Fixed: a `path` stroke with `taper_start` or `taper_end` no longer draws stray specks beside a curve when `trim_start`, `trim_end` or `stroke_dash` cuts it.
 - Fixed: a colour emoji in a `text` or `textfield` fades with the `opacity` of its node and ancestors, and is gone at `0`, instead of staying fully opaque. A transparent `foreground` still leaves it drawn.
+- Added: `mantle.windows` reports each window's place in niri's scrolling layout on `column` and `tile`, both counted from 1 and `nil` while it floats and on other compositors.
+- Added: `mantle.windows` reports each window's client process id on `pid`, for niri, Hyprland, sway and mango. `nil` when the compositor does not know it.
+- Added: `mantle.windows:move_to_index(id, index)` moves a window's column to a position on its niri workspace, counted from 1; past the end means last. It focuses the window.
+- Added: `mantle.windows:set_floating(id, floating)` floats or tiles a window on niri, Hyprland, sway and mango.
+- Added: `mantle.workspaces:move_to_index(id, index)` moves a niri workspace to a position on its output, counted from 1; past the end means last.
+- Added: `mantle.workspaces:set_overview(open)` opens or closes the overview on niri and mango.
 
 ## 0.17.2 - 2026-12-20
 
