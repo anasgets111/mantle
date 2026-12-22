@@ -255,7 +255,7 @@ fn until_due(last_successful_check: Option<i64>, now: i64, interval: Duration) -
 async fn run_install(backend: Arc<dyn Backend>, state: Arc<Mutex<UpdatesState>>, events: UnboundedSender<()>) {
     let command = backend.install_command();
     let log = shared::runtime_root().map(|root| root.join("install.log"));
-    let (child, output, lock) = match log.and_then(|log| spawn_logged(&command, &log, "tail")) {
+    let (child, output, lock) = match log.and_then(|log| spawn_logged(&command, &log)) {
         Ok(spawned) => spawned,
         Err(err) => {
             let message = format!("failed to spawn {}: {err}", command.program);
@@ -281,11 +281,7 @@ async fn run_install(backend: Arc<dyn Backend>, state: Arc<Mutex<UpdatesState>>,
 // the log and follow it again.
 // ponytail: two Supervisors installing in the same instant can race the open and the lock; the
 // package manager's own lock stops the second. Upgrade: recheck the locked inode against the path.
-fn spawn_logged(
-    command: &InstallCommand,
-    log: &Path,
-    follower: &str,
-) -> std::io::Result<(Child, Option<ChildStdout>, std::fs::File)> {
+fn spawn_logged(command: &InstallCommand, log: &Path) -> std::io::Result<(Child, Option<ChildStdout>, std::fs::File)> {
     let open = |options: &mut std::fs::OpenOptions| options.mode(0o600).custom_flags(libc::O_NOFOLLOW).open(log);
     let failed = |err: std::io::Error| std::io::Error::other(format!("cannot replace {}: {err}", log.display()));
     let last = match open(std::fs::OpenOptions::new().append(true)) {
@@ -310,7 +306,7 @@ fn spawn_logged(
     let child = installer.spawn()?;
     let pid = format!("--pid={}", child.id().unwrap_or_default());
     // Without a reader the install still runs, so it is still tracked to its exit.
-    let tail = Command::new(follower).args(["-c", "+1", "-f", &pid]).stdin(reader).stdout(Stdio::piped()).spawn();
+    let tail = Command::new("tail").args(["-c", "+1", "-f", &pid]).stdin(reader).stdout(Stdio::piped()).spawn();
     let tail = tail.map_err(|err| warn!("cannot follow {}: {err}; install_log stays empty", log.display()));
     Ok((child, tail.ok().and_then(|mut tail| tail.stdout.take()), lock))
 }
@@ -713,8 +709,7 @@ mod tests {
     /// A fake installer running `script`, logged under a fresh tempdir.
     fn installer(script: &str) -> (Child, Option<ChildStdout>, std::fs::File) {
         let log = tempfile::tempdir().unwrap().keep().join("install.log");
-        spawn_logged(&InstallCommand { program: "sh".into(), arguments: process::sh_args(script) }, &log, "tail")
-            .unwrap()
+        spawn_logged(&InstallCommand { program: "sh".into(), arguments: process::sh_args(script) }, &log).unwrap()
     }
 
     #[tokio::test]
@@ -728,7 +723,7 @@ mod tests {
             go.display()
         );
         let command = InstallCommand { program: "sh".into(), arguments: process::sh_args(&script) };
-        let (mut child, output, _lock) = spawn_logged(&command, &log, "tail").unwrap();
+        let (mut child, output, _lock) = spawn_logged(&command, &log).unwrap();
         let mut lines = BoundedLines::new(output.unwrap(), "test".into());
         assert_eq!(within(lines.next_line()).await.unwrap().as_deref(), Some("first"));
         // The Supervisor exits, restarts or crashes.
@@ -749,7 +744,7 @@ mod tests {
         std::os::unix::fs::symlink(&target, &log).unwrap();
 
         let command = InstallCommand { program: "true".into(), arguments: vec![] };
-        let refused = spawn_logged(&command, &log, "tail").unwrap_err().to_string();
+        let refused = spawn_logged(&command, &log).unwrap_err().to_string();
         assert!(refused.starts_with("cannot replace"), "not taken for a running install: {refused}");
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "keep");
     }
@@ -922,16 +917,16 @@ exit {exit_code}"
             "echo first; i=0; while [ ! -e '{}' ] && [ $i -lt 500 ]; do sleep 0.01; i=$((i+1)); done; echo last",
             go.display()
         );
-        let (mut first, _output, _) = spawn_logged(&sh(first), &log, "tail").unwrap();
+        let (mut first, _output, _) = spawn_logged(&sh(first), &log).unwrap();
         poll_until(|| std::fs::read_to_string(&log).ok().filter(|text| text == "first\n")).await;
 
-        let refused = spawn_logged(&sh("echo second".into()), &log, "tail");
+        let refused = spawn_logged(&sh("echo second".into()), &log);
         assert!(refused.unwrap_err().to_string().contains("still running"));
         std::fs::write(&go, "").unwrap();
         within(first.wait()).await.unwrap();
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "first\nlast\n", "the first install's log is whole");
 
-        let (mut next, _output, _) = spawn_logged(&sh("echo next".into()), &log, "tail").unwrap();
+        let (mut next, _output, _) = spawn_logged(&sh("echo next".into()), &log).unwrap();
         within(next.wait()).await.unwrap();
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "next\n", "a finished install's log is replaced");
     }
@@ -946,14 +941,14 @@ exit {exit_code}"
         };
         // A build daemon: it keeps the installer's stdout, and so the locked log, after the installer exits.
         let daemon = format!("({}; echo late; touch '{}') & echo started", wait(&go), wrote.display());
-        let (child, output, lock) = spawn_logged(&sh(daemon), &log, "tail").unwrap();
+        let (child, output, lock) = spawn_logged(&sh(daemon), &log).unwrap();
         let state = || Arc::new(Mutex::new(UpdatesState::default()));
         let (events_tx, _events_rx) = tokio::sync::mpsc::unbounded_channel();
         // `tail --pid` stops with the installer, so the read ends while the daemon still runs.
         within(run_install_with_child(Arc::new(StubBackend), state(), events_tx.clone(), child, output, lock)).await;
 
         let next = format!("echo next; {}; echo done", wait(&wrote));
-        let (child, output, lock) = spawn_logged(&sh(next), &log, "tail").expect("the daemon kept the install lock");
+        let (child, output, lock) = spawn_logged(&sh(next), &log).expect("the daemon kept the install lock");
         std::fs::write(&go, "").unwrap();
         let state = state();
         within(run_install_with_child(Arc::new(StubBackend), Arc::clone(&state), events_tx, child, output, lock)).await;
