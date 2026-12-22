@@ -149,6 +149,10 @@ Glyph ink that runs past the box paints outside it, up to one `font_size` away: 
 `line_height`, which sets layout only, or a script or italic face's last glyph past its advance. Text wider than its box
 is cut at the box's width, and an ancestor's `clip` cuts either.
 
+A colour glyph, such as an emoji, keeps its own colours: `foreground` and a run's `color` do not change it, and a
+transparent one leaves it drawn. The exception is a vector (`COLR`) emoji font drawn above 92 physical pixels, whose
+glyphs take the text's colour as plain outlines. `opacity` fades every glyph alike.
+
 Bind an [`elided(name)` signal](../guide/signals.md#elided-read-text-truncation) as `elided` to
 detect content removed by `elide` or `max_lines`. Wrapping alone keeps it `false`.
 Elision cuts at grapheme boundaries, preserving combining marks and emoji sequences.

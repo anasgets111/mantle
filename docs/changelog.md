@@ -14,6 +14,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 - Added: `icon_theme("Papirus")` in `shell.lua` gives the shell its own icon theme. Each `icon` name is tried there and in the themes it inherits, then in the desktop's theme. Apps and the desktop's setting are untouched, and a reload applies a change.
 - Changed: an `icon` whose `name` is a relative path, which draws nothing, logs the missing-icon warning.
 - Fixed: a `path` stroke with `taper_start` or `taper_end` no longer draws stray specks beside a curve when `trim_start`, `trim_end` or `stroke_dash` cuts it.
+- Fixed: a colour emoji in a `text` or `textfield` fades with the `opacity` of its node and ancestors, and is gone at `0`, instead of staying fully opaque. A transparent `foreground` still leaves it drawn.
 
 ## 0.17.2 - 2026-12-20
 

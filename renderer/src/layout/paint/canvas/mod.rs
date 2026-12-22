@@ -241,7 +241,20 @@ fn run(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, commands: &[DrawCmd],
                     current_clip = None;
                 }
             }
-            Draw::Text { content, runs, face, color, align, centered, caret, caret_on, caret_style, wrap, .. } => {
+            Draw::Text {
+                content,
+                runs,
+                face,
+                color,
+                opacity,
+                align,
+                centered,
+                caret,
+                caret_on,
+                caret_style,
+                wrap,
+                ..
+            } => {
                 let mut rect = rect;
                 if *centered {
                     rect.y += ((rect.height - face.line_height * scale) / 2.0).max(0.0);
@@ -251,6 +264,7 @@ fn run(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, commands: &[DrawCmd],
                     runs,
                     face,
                     color: *color,
+                    opacity: *opacity,
                     align: *align,
                     caret: *caret,
                     caret_on: *caret_on,
@@ -515,6 +529,9 @@ fn draw_text(
     rect: LogicalRect,
     target: RenderTarget,
 ) {
+    if draw.opacity <= 0.0 {
+        return;
+    }
     let m = painter.canvas_mut().transform().0;
     let baked =
         m[1].abs() < 1e-3 && m[2].abs() < 1e-3 && (m[0] - m[3]).abs() < 1e-3 * m[0].abs().max(1.0) && m[0] > 0.0;
@@ -527,7 +544,7 @@ fn draw_text(
     let area = super::grow(rect, margin);
     let size = ((area.width * scale).ceil() as usize, (area.height * scale).ceil() as usize);
     if baked || !scale.is_finite() || size.0 == 0 || size.1 == 0 {
-        painter.draw_text(draw, rect, walk.scale);
+        draw_glyphs(painter, walk, draw, rect, target);
         return;
     }
     let steady = draw.caret.is_none();
@@ -538,7 +555,7 @@ fn draw_text(
             // Pooled, not snug: `raster` clears the slack, and the one-em margin leaves the raster's
             // edge transparent too, so sampling past it reads what `CLAMP_TO_EDGE` would (ADR-0425).
             let Some(image) = scratch(painter, walk, size, false) else {
-                painter.draw_text(draw, rect, walk.scale);
+                draw_glyphs(painter, walk, draw, rect, target);
                 return;
             };
             raster(painter, walk, draw, rect, (image, area, scale, size));
@@ -555,6 +572,48 @@ fn draw_text(
     canvas.set_render_target(target);
     let paint = pooled_paint(canvas, image, size, area, 1.0);
     canvas.fill_path(&box_path(area, &node::Radii::default()), &paint);
+}
+
+/// [`TextPainter::draw_text`] onto `target`. femtovg draws a colour glyph at full alpha whatever its
+/// paint says, so a faded run of them goes into a scratch composited at the text's opacity (#216).
+/// ponytail: one scratch per run of colour glyphs, redrawn each paint, and under a scale that puts the
+/// glyphs on exact half pixels femtovg's nearest sampling can round them 1 px apart from a direct draw;
+/// upgrade: femtovg keeping the paint's alpha.
+fn draw_glyphs(
+    painter: &mut TextPainter,
+    walk: &mut Walk<'_, '_>,
+    draw: TextDraw<'_>,
+    rect: LogicalRect,
+    target: RenderTarget,
+) {
+    let (scale, opacity) = (walk.scale, draw.opacity);
+    painter.draw_text(draw, rect, scale, &mut |painter, ink, fill| {
+        let canvas = painter.canvas_mut();
+        let transform = canvas.transform();
+        // Whole target pixels, so the glyphs rasterize and composite as they would drawn directly.
+        let at = crate::geometry::snap_to_physical(node::transformed_bounds(transform.0, ink), 1.0);
+        let at = at.intersect(PhysicalRect { x0: 0, y0: 0, x1: canvas.width() as i32, y1: canvas.height() as i32 });
+        if at.is_empty() {
+            return;
+        }
+        let used = effects::rect_size(at);
+        let Some(image) = scratch(painter, walk, used, false) else { return fill(painter) };
+        let canvas = painter.canvas_mut();
+        draw_into(canvas, image, Some(used));
+        canvas.scissor(0.0, 0.0, used.0 as f32, used.1 as f32);
+        canvas.translate(-at.x0 as f32, -at.y0 as f32);
+        canvas.set_transform(&transform);
+        fill(painter);
+        let canvas = painter.canvas_mut();
+        canvas.restore();
+        canvas.set_render_target(target);
+        canvas.save();
+        canvas.reset_transform();
+        let at = LogicalRect { x: at.x0 as f32, y: at.y0 as f32, width: used.0 as f32, height: used.1 as f32 };
+        let paint = pooled_paint(canvas, image, used, at, opacity).with_anti_alias(false);
+        canvas.fill_path(&box_path(at, &node::Radii::default()), &paint);
+        canvas.restore();
+    });
 }
 
 /// Draws a box whose gradient femtovg rebuilds on every flush once into a pooled raster of its
@@ -622,7 +681,7 @@ fn draw_kept_box(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, command: &D
 /// cleared and stays clear.
 fn raster(
     painter: &mut TextPainter,
-    walk: &Walk<'_, '_>,
+    walk: &mut Walk<'_, '_>,
     draw: TextDraw<'_>,
     rect: LogicalRect,
     (image, area, scale, size): (ImageId, LogicalRect, f32, (usize, usize)),
@@ -633,7 +692,7 @@ fn raster(
     // texture's own edge stopped it when rasters were exact-size, and the slack stays clear.
     canvas.scissor(0.0, 0.0, size.0 as f32, size.1 as f32);
     canvas.set_transform(&femtovg::Transform2D([scale, 0.0, 0.0, scale, -area.x * scale, -area.y * scale]));
-    painter.draw_text(draw, rect, walk.scale);
+    draw_glyphs(painter, walk, draw, rect, RenderTarget::Image(image));
     painter.canvas_mut().restore();
 }
 
@@ -1408,6 +1467,106 @@ pub(crate) mod tests {
         let near = |p: &(u8, u8, u8, u8), c: [u8; 3]| [p.0, p.1, p.2].iter().zip(c).all(|(a, b)| a.abs_diff(b) <= 3);
         assert!(near(&px[2 * 120 + 2], [255, 0, 0]), "highlight above the glyphs: {:?}", px[2 * 120 + 2]);
         assert!(px.iter().any(|p| near(p, [0, 0, 255])), "no selected glyph pixel took the foreground");
+    }
+
+    /// #216: femtovg drops the paint's alpha for a colour glyph, so an emoji kept full strength in a
+    /// faded text. Every pixel is the full-opacity one times the opacity, the plain glyph's and
+    /// underline's too, and only a faded colour glyph takes an offscreen.
+    #[test]
+    fn opacity_fades_a_colour_glyph_and_the_text_around_it_once() {
+        let Some(instance) = init_headless_egl(320, 160) else { return };
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
+        let shaping = ShapingHandle::spawn_with(Some(fixtures.join("shots/fonts/fonts.conf")));
+        let emoji =
+            ["shots/fonts/split/ColorEmoji-2764-200D-1F600.ttf", "colr/fire.ttf"].map(|file| fixtures.join(file));
+        shaping.set_chain(&["Noto Sans".into()], &emoji);
+        // `S` is the subtree's opacity; `focus` selects the whole field, with the caret shown or
+        // not. Also returns the count and bytes of the offscreens the paint used.
+        let paint = |child: &str, opacity: f32, scale: f32, focus: Option<bool>| {
+            let mut painter = text_painter(&instance, &shaping, 320, 160).expect("a second painter on this context");
+            let child = child.replace('S', &format!("{opacity:.2}"));
+            let src = format!(r#"return panel {{ id = "bar", width = 160, height = 80, child = {child} }}"#);
+            let root = resolved_surface(&Lua::new(), &src, LogicalSize { width: 160.0, height: 80.0 });
+            let (id, text, caret) = (root.children[0].id, "M😀", Some((0, "M😀".len(), false)));
+            let focus = focus.map(|caret_on| super::super::FieldFocus::Plain { id, text, caret, caret_on });
+            let whole = PhysicalRect { x0: 0, y0: 0, x1: 320, y1: 160 };
+            let (list, images) = (build(&root, scale, focus.as_ref()), &mut ImageCache::new());
+            let captures = &mut CaptureCache::default();
+            let _ = execute("test", &mut painter, images, captures, &list, scale, (320.0, 160.0), &[whole], None);
+            let shot = painter.canvas_mut().screenshot().expect("screenshot");
+            let (pooled, bytes, ..) = painter.census();
+            (shot.pixels().map(|p| [p.r, p.g, p.b, p.a]).collect::<Vec<_>>(), (pooled, bytes))
+        };
+        // The full-opacity pixels, once those at each opacity are shown to be them times it.
+        let fades = |child: &str, times: i32, scale: f32| {
+            let (full, _) = paint(child, 1.0, scale, None);
+            for opacity in [0.0, 0.5, 0.75] {
+                let (faded, _) = paint(child, opacity, scale, None);
+                let off = |(px, full): (&[u8; 4], &[u8; 4])| {
+                    (0..4)
+                        .map(|c| (f32::from(px[c]) - f32::from(full[c]) * opacity.powi(times)).abs())
+                        .fold(0.0, f32::max)
+                };
+                let worst = faded.iter().zip(&full).map(off).fold(0.0, f32::max);
+                assert!(worst <= if opacity == 0.0 { 0.0 } else { 3.0 }, "{child} at {opacity}: off by {worst}");
+            }
+            full
+        };
+        // 52 tall, so `scale = 1.5` about the centre moves the glyphs by whole pixels.
+        let emoji = r##"width = 100, height = 52, font_size = 32, foreground = "#FFFFFF",
+            content = { { text = "M", underline = true }, { text = "😀" } }"##;
+        let clear = emoji.replace("#FFFFFF", "#FFFFFF00");
+        let colr = emoji.replace('😀', "🔥");
+        let long = r#"text { opacity = S, margin = { left = 10, top = 30 }, content = "MMMM😀😀", font_size = 16 }"#;
+        for (child, times, scale) in [
+            (format!("text {{ opacity = S, {emoji} }}"), 1, 1.0),
+            (format!("rect {{ opacity = S, children = {{ text {{ {emoji} }} }} }}"), 1, 1.0),
+            (format!("rect {{ opacity = S, children = {{ text {{ opacity = S, {emoji} }} }} }}"), 2, 1.0),
+            (format!("text {{ opacity = S, {clear} }}"), 1, 1.0),
+            (format!("text {{ opacity = S, {colr} }}"), 1, 1.0),
+            (format!("rect {{ opacity = S, scale = 1.5, children = {{ text {{ {emoji} }} }} }}"), 1, 1.0),
+            (format!("rect {{ opacity = S, rotate = 20, children = {{ text {{ {emoji} }} }} }}"), 1, 1.0),
+            (
+                format!(
+                    r#"rect {{ opacity = S, radius = 9, clip = "rounded", translate = {{ x = 7, y = 5 }}, children = {{
+                    text {{ {emoji} }} }} }}"#
+                ),
+                1,
+                1.0,
+            ),
+            (r#"textfield { opacity = S, width = 100, font_size = 32, placeholder = "M😀" }"#.into(), 1, 1.0),
+            (long.into(), 1, 2.0),
+        ] {
+            let full = fades(&child, times, scale);
+            let coloured = full.iter().filter(|px| px[3] > 200 && px[0].abs_diff(px[2]) > 60).count();
+            assert!(coloured > 100, "{child}: no colour glyph drawn");
+            let plain = full.iter().filter(|px| px[3] == 255 && px[0] == px[2]).count();
+            assert_eq!(plain > 20, !child.contains("#FFFFFF00"), "{child}: {plain} plain pixels");
+        }
+        // Past 92 px femtovg fills the outline in the text's colour instead.
+        let outline =
+            fades(r##"text { opacity = S, content = "🔥", font_size = 100, foreground = "#0000FF" }"##, 1, 1.0);
+        assert!(outline.contains(&[0, 0, 255, 255]), "drawn in the foreground");
+
+        // The highlight behind selected text fades once beside the emoji too.
+        let field = r##"textfield { opacity = S, width = 100, height = 60, font_size = 32,
+            on_change = function(text) end, selection = { background = "#FF0000" },
+            caret = { color = "#00FF00", width = 4 } }"##;
+        let ((full, _), (half, (pooled, _))) =
+            (paint(field, 1.0, 1.0, Some(false)), paint(field, 0.5, 1.0, Some(false)));
+        let highlight: Vec<_> = full.iter().zip(&half).filter(|(full, _)| **full == [255, 0, 0, 255]).collect();
+        assert!(highlight.len() > 100 && pooled == 1, "{} highlight pixels, {pooled} offscreens", highlight.len());
+        assert!(highlight.iter().all(|(_, px)| px[0].abs_diff(128) <= 1 && px[1] == 0), "the highlight fades once");
+        let (full, half) = (paint(field, 1.0, 1.0, Some(true)).0, paint(field, 0.5, 1.0, Some(true)).0);
+        let caret: Vec<_> = full.iter().zip(&half).filter(|(full, _)| **full == [0, 255, 0, 255]).collect();
+        assert!(caret.len() > 20, "{} caret pixels", caret.len());
+        assert!(caret.iter().all(|(_, px)| px[1].abs_diff(128) <= 1), "the caret fades once: {:?}", caret[0]);
+
+        let used = |child: &str, opacity| paint(child, opacity, 2.0, None).1;
+        let plain = long.replace('😀', "");
+        assert_eq!([(plain.as_str(), 0.5), (long, 1.0), (long, 0.0)].map(|(child, at)| used(child, at).0), [0, 0, 0]);
+        // Two 40 px glyphs and an em either side, in 64 px steps: the plain ones stay outside.
+        assert_eq!(used(long, 0.5), (1, 192 * 128 * 4), "one offscreen, the size of the emoji");
     }
 
     /// femtovg fills an outline under rotate, skew or non-uniform scale ~0.5 px fat per edge,

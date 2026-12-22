@@ -17,6 +17,10 @@ use femtovg::renderer::OpenGl;
 use femtovg::{Canvas, FontId, ImageFlags, ImageId, ImageInfo, Paint, Path, PixelFormat, PositionedGlyph, TextContext};
 use glow::HasContext;
 use shared::debug;
+use skrifa::bitmap::BitmapData;
+use skrifa::color::ColorGlyphFormat;
+use skrifa::instance::Size;
+use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 use crate::layout::field_rows;
 use crate::layout::node::{CaretStyle, Rgba, StyleRun, TextAlign, Typeface, font_runs};
@@ -61,8 +65,8 @@ pub struct TextPainter {
     /// Scratch textures are registered with femtovg by name, so this painter owns their deletion,
     /// each with the framebuffer that cleared it, kept for `read_target`'s blits.
     scratch_textures: HashMap<ImageId, (glow::Texture, glow::Framebuffer)>,
-    /// femtovg's id for each face, keyed by the worker's mapped fontdb id (ADR-0211).
-    faces: HashMap<fontdb::ID, FontId>,
+    /// femtovg's id for each face and the face itself, keyed by the worker's mapped fontdb id (ADR-0211).
+    faces: HashMap<fontdb::ID, (FontId, FontFace)>,
     /// The shaping worker's face-set generation this was built from, so [`TextPainter::sync`] can
     /// tell in one atomic load whether femtovg's registry is behind.
     generation: u64,
@@ -150,6 +154,8 @@ pub struct TextDraw<'a> {
     pub runs: &'a [StyleRun],
     pub face: &'a Typeface,
     pub color: Rgba,
+    /// What the colours were already multiplied by; a colour glyph ignores them.
+    pub opacity: f32,
     pub align: TextAlign,
     /// A focused plain `textfield`'s `(anchor, caret, upstream)` (ADR-0236, [`field_rows::row_of`]).
     pub caret: Option<(usize, usize, bool)>,
@@ -160,6 +166,9 @@ pub struct TextDraw<'a> {
     pub wrap: Option<(f32, f32)>,
 }
 
+/// Composites a run at the text's opacity, given its ink bounds and the draw at full opacity (#216).
+pub type FadeLayer<'a> = &'a mut dyn FnMut(&mut TextPainter, LogicalRect, &dyn Fn(&mut TextPainter));
+
 /// Registers every face of `font_chain` femtovg does not hold yet, and maps each face's shaping id
 /// to its `FontId`. `registered` carries the ids femtovg minted across calls, because it mints a
 /// new one every time it is asked (see [`TextPainter::registered`]).
@@ -167,7 +176,7 @@ fn register(
     text_context: &TextContext,
     registered: &mut HashMap<(usize, u32), FontId>,
     font_chain: Vec<FontFace>,
-) -> HashMap<fontdb::ID, FontId> {
+) -> HashMap<fontdb::ID, (FontId, FontFace)> {
     let mut faces = HashMap::with_capacity_and_hasher(font_chain.len(), Default::default());
     for face in font_chain {
         let key = (face.data.addr(), face.index);
@@ -185,7 +194,7 @@ fn register(
                 }
             },
         };
-        faces.insert(face.id, id);
+        faces.insert(face.id, (id, face));
     }
     faces
 }
@@ -706,7 +715,7 @@ impl TextPainter {
     /// reached the painter, and kept the id it was first given.
     #[cfg(test)]
     pub fn font_id(&self, face: fontdb::ID) -> Option<FontId> {
-        self.faces.get(&face).copied()
+        self.faces.get(&face).map(|(id, _)| *id)
     }
 
     /// Draws `text` with its snapped top-left corner at `rect`'s origin, in `color`, row by row.
@@ -716,8 +725,9 @@ impl TextPainter {
     ///
     /// Rows are the glyphs [`ShapingHandle::shape_lines`] laid out, so measurement and paint share
     /// one shaper (ADR-0211); `runs` (ADR-0104) colour and decorate by the byte each glyph came from.
-    pub fn draw_text(&mut self, line: TextDraw<'_>, rect: LogicalRect, scale: f32) {
-        let TextDraw { text, runs, face, color, align, caret, caret_on, caret_style, wrap } = line;
+    /// A run holding a colour glyph in a faded text goes to `layer` instead.
+    pub fn draw_text(&mut self, line: TextDraw<'_>, rect: LogicalRect, scale: f32, layer: FadeLayer<'_>) {
+        let TextDraw { text, runs, face, color, opacity, align, caret, caret_on, caret_style, wrap } = line;
         let Typeface { font_size, line_height, ref font, .. } = *face;
         let physical = snap_to_physical(rect, 1.0);
         let step = line_height * scale;
@@ -801,7 +811,22 @@ impl TextPainter {
                         glyph_id: glyph.id,
                     });
                     let (face, coords, tint) = key(&group[0]);
-                    self.fill_run(face, &shaped.coords[coords as usize], tint, glyphs, font_size * scale);
+                    let (coords, em) = (&shaped.coords[coords as usize], font_size * scale);
+                    if opacity < 1.0 && self.any_colour(face, group) {
+                        let (first, last) = (&group[0], &group[group.len() - 1]);
+                        // ponytail: an em of room around the line; upgrade: the glyphs' own bounds.
+                        let ink = LogicalRect {
+                            x: left + first.x * scale - em,
+                            y: baseline - 2.0 * em,
+                            width: (last.x + last.advance - first.x) * scale + 2.0 * em,
+                            height: 3.0 * em,
+                        };
+                        // Whole, for an outline drawn beside or in place of the colour one.
+                        let whole = Rgba { a: tint.a / opacity, ..tint };
+                        layer(self, ink, &|painter| painter.fill_run(face, coords, whole, glyphs.clone(), em));
+                    } else {
+                        self.fill_run(face, coords, tint, glyphs, em);
+                    }
                 }
                 // Over them, so a glyph's side bearing cannot swallow it.
                 if let Some((.., at)) = selection.filter(|_| caret_on && bar_here) {
@@ -825,6 +850,21 @@ impl TextPainter {
         }
     }
 
+    /// Whether femtovg draws any of `glyphs` in its own colours: a `COLR` v0 or a colour bitmap
+    /// glyph, the two its rasterizer asks for.
+    fn any_colour(&self, face: fontdb::ID, glyphs: &[Glyph]) -> bool {
+        let Some((_, face)) = self.faces.get(&face) else { return false };
+        let Ok(font) = FontRef::from_index(face.data.as_ref(), face.index) else { return false };
+        let (outlines, bitmaps) = (font.color_glyphs(), font.bitmap_strikes());
+        glyphs.iter().any(|glyph| {
+            let id = GlyphId::from(glyph.id);
+            outlines.get_with_format(id, ColorGlyphFormat::ColrV0).is_some()
+                || bitmaps
+                    .glyph_for_size(Size::unscaled(), id)
+                    .is_some_and(|glyph| !matches!(glyph.data, BitmapData::Mask(_)))
+        })
+    }
+
     /// One filled rectangle, rounded by `radius` (femtovg squares off a zero one): an underline, a strike-through, a caret, or the highlight behind a selection.
     fn fill(&mut self, x: f32, y: f32, width: f32, height: f32, radius: f32, color: Rgba) {
         let mut path = Path::new();
@@ -842,7 +882,7 @@ impl TextPainter {
         glyphs: impl IntoIterator<Item = PositionedGlyph>,
         font_size: f32,
     ) {
-        let Some(font) = self.faces.get(&face) else { return };
+        let Some((font, _)) = self.faces.get(&face) else { return };
         let mut paint = Paint::color(tint.into());
         paint.set_font_size(font_size);
         let _ = self.canvas.fill_glyph_run(*font, coords, glyphs, &paint);

@@ -219,8 +219,8 @@ pub(super) fn draw_layer(
             let waits = walk.images.waits();
             // Whole: the blur and the shadow read past the repaint's edge. Without a target the
             // subtree falls back into the parent, faded there (#117).
-            // ponytail: GL-stage draws (a `shader` node, an image mid-cross, a backdrop shader) skip
-            // femtovg's alpha and stay unfaded there; upgrade: multiply it into their run's alpha.
+            // ponytail: GL-stage draws (a `shader` node, an image mid-cross, a backdrop shader) and colour
+            // glyphs skip femtovg's alpha and stay unfaded there; upgrade: multiply it into their run's alpha.
             let fallback = Frame { fade: frame.fade * alpha, ..frame };
             let source_clip = (!sharp
                 && shader.is_none()

@@ -51,6 +51,8 @@ pub enum Draw {
         runs: Vec<StyleRun>,
         face: node::Typeface,
         color: Rgba,
+        /// The opacity every colour here already carries, for the glyphs that ignore colour (#216).
+        opacity: f32,
         align: TextAlign,
         /// Center a `textfield` line; ordinary text starts at the top of its content box.
         centered: bool,
