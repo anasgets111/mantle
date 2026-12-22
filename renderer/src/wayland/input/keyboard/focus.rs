@@ -488,7 +488,14 @@ impl App {
             (None, Some(armed)) => self.scope_of(armed),
             _ => self.keyboard_focus_scope(),
         };
-        if !self.scoped_controls(&scope).iter().any(|control| &control.focus == focused) {
+        let kept = scope.contains(&focused.surface_id)
+            && self
+                .client
+                .scene()
+                .surface(&focused.surface_id)
+                .and_then(|tree| find(tree, focused.id))
+                .is_some_and(|(node, _)| control_kind(node).is_some_and(|(kind, _)| kind == focused.kind));
+        if !kept {
             self.set_control_focus(None);
         }
     }
