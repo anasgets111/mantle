@@ -10,12 +10,15 @@ use super::*;
 
 type WireLog = Arc<Mutex<Vec<(u32, u16, u32)>>>;
 type RectLog = Arc<Mutex<Vec<(u32, [i32; 4])>>>;
+/// Each `inhibit_shortcuts` request: its place in the `WireLog`, the inhibitor's id and its surface's.
+type InhibitLog = Arc<Mutex<Vec<(usize, u32, u32)>>>;
 
 pub(in crate::wayland) struct MockWayland {
     pub(in crate::wayland) requests: WireLog,
     /// Every opcode-1 request with four `int` args, by object: what `wl_region.add` sends.
     rects: RectLog,
     lock_id: Arc<AtomicU32>,
+    inhibits: InhibitLog,
     writer: Mutex<UnixStream>,
     /// Every frame the app queued for the Supervisor.
     outbound: Mutex<tokio::sync::mpsc::UnboundedReceiver<RendererFrame>>,
@@ -37,11 +40,41 @@ impl MockWayland {
         self.rects.lock().unwrap().iter().filter(|(id, _)| *id == region).map(|&(_, r)| r).collect()
     }
 
+    /// Every surface inhibited so far, in order, and those whose inhibitor still stands. Panics on a
+    /// second inhibitor for a surface that has one, the protocol error `already_inhibited`.
+    pub(in crate::wayland) fn inhibited(&self) -> (Vec<u32>, Vec<u32>) {
+        let (reqs, inhibits) = (self.requests.lock().unwrap(), self.inhibits.lock().unwrap());
+        let destroyed = |id: u32| reqs.iter().position(|&(object, op, _)| object == id && op == 0);
+        let mut standing: Vec<(u32, u32)> = Vec::new();
+        for &(created, id, surface) in inhibits.iter() {
+            standing.retain(|&(old, _)| destroyed(old).is_none_or(|at| at > created));
+            assert!(standing.iter().all(|&(_, held)| held != surface), "already_inhibited on wl_surface@{surface}");
+            standing.push((id, surface));
+        }
+        standing.retain(|&(id, _)| destroyed(id).is_none());
+        (inhibits.iter().map(|&(_, _, s)| s).collect(), standing.into_iter().map(|(_, s)| s).collect())
+    }
+
     /// Sends one event, `payload` already wire-encoded.
     pub(in crate::wayland) fn send(&self, object_id: u32, opcode: u16, payload: &[u8]) {
         let mut msg = Vec::new();
         push_wire_msg(&mut msg, object_id, opcode, payload);
         self.writer.lock().unwrap().write_all(&msg).unwrap();
+    }
+
+    /// The seat's `wl_seat.capabilities`: a keyboard, or nothing.
+    pub(in crate::wayland) fn send_seat_keyboard(&self, app: &App, on: bool) {
+        let seat = app.seat_state.seats().next().unwrap().id().protocol_id();
+        self.send(seat, 0, &(if on { 2u32 } else { 0 }).to_ne_bytes());
+    }
+
+    /// `wl_registry` drops the seat and offers another, as unplugging a dock's input does.
+    pub(in crate::wayland) fn replace_seat(&self) {
+        self.send(2, 1, &8u32.to_ne_bytes());
+        let mut global = 14u32.to_ne_bytes().to_vec();
+        push_wire_str(&mut global, "wl_seat");
+        global.extend_from_slice(&7u32.to_ne_bytes());
+        self.send(2, 0, &global);
     }
 
     pub(in crate::wayland) fn send_lock_finished(&self) {
@@ -84,7 +117,7 @@ fn push_wire_msg(buf: &mut Vec<u8>, object_id: u32, opcode: u16, payload: &[u8])
     buf.extend_from_slice(payload);
 }
 
-fn spawn_mock_wayland_server(mut stream: UnixStream, wire: Option<(WireLog, RectLog, Arc<AtomicU32>)>) {
+fn spawn_mock_wayland_server(mut stream: UnixStream, wire: Option<(WireLog, RectLog, Arc<AtomicU32>, InhibitLog)>) {
     std::thread::spawn(move || {
         let mut req = [0u8; 24]; // `wl_display.get_registry(2)` + `wl_display.sync(3)`
         if stream.read_exact(&mut req).is_err() {
@@ -105,6 +138,7 @@ fn spawn_mock_wayland_server(mut stream: UnixStream, wire: Option<(WireLog, Rect
             (10, "wp_fractional_scale_manager_v1", 1),
             (11, "wp_viewporter", 1),
             (12, "wp_single_pixel_buffer_manager_v1", 1),
+            (13, "zwp_keyboard_shortcuts_inhibit_manager_v1", 1),
         ];
         let mut reply = Vec::new();
         for &(name, iface, version) in &all_globals[..if wire.is_some() { all_globals.len() } else { 4 }] {
@@ -118,12 +152,12 @@ fn spawn_mock_wayland_server(mut stream: UnixStream, wire: Option<(WireLog, Rect
         if stream.write_all(&reply).is_err() {
             return;
         }
-        let Some((requests, rects, lock_id)) = wire else {
+        let Some((requests, rects, lock_id, inhibits)) = wire else {
             let mut discard = [0u8; 256];
             while matches!(stream.read(&mut discard), Ok(n) if n > 0) {}
             return;
         };
-        let mut lock_mgr_id = None;
+        let (mut lock_mgr_id, mut inhibit_mgr_id) = (None, None);
         let mut hdr = [0u8; 8];
         while stream.read_exact(&mut hdr).is_ok() {
             let object_id = u32::from_ne_bytes(hdr[0..4].try_into().unwrap());
@@ -152,10 +186,15 @@ fn spawn_mock_wayland_server(mut stream: UnixStream, wire: Option<(WireLog, Rect
                         push_wire_msg(&mut out, new_id, 0, &1u32.to_ne_bytes());
                     }
                     Some("ext_session_lock_manager_v1") => lock_mgr_id = Some(new_id),
+                    Some("zwp_keyboard_shortcuts_inhibit_manager_v1") => inhibit_mgr_id = Some(new_id),
                     _ => {}
                 }
             } else if lock_mgr_id == Some(object_id) && opcode == 1 {
                 lock_id.store(arg0, Ordering::Release);
+            } else if inhibit_mgr_id == Some(object_id) && opcode == 1 {
+                let surface = u32::from_ne_bytes(payload[4..8].try_into().unwrap());
+                let at = requests.lock().unwrap().len();
+                inhibits.lock().unwrap().push((at, arg0, surface));
             }
             if opcode == 1 && payload.len() == 16 {
                 let arg = |i: usize| i32::from_ne_bytes(payload[i * 4..i * 4 + 4].try_into().unwrap());
@@ -180,12 +219,13 @@ impl App {
             requests: Arc::default(),
             rects: Arc::default(),
             lock_id: Arc::default(),
+            inhibits: Arc::default(),
             writer: Mutex::new(server_stream.try_clone().unwrap()),
             outbound: Mutex::new(outbound),
         });
         spawn_mock_wayland_server(
             server_stream,
-            mock.as_ref().map(|m| (Arc::clone(&m.requests), Arc::clone(&m.rects), Arc::clone(&m.lock_id))),
+            mock.as_ref().map(|m| (m.requests.clone(), m.rects.clone(), m.lock_id.clone(), m.inhibits.clone())),
         );
         let conn = Connection::from_socket(client_stream).unwrap();
         let (globals, mut event_queue) = registry_queue_init::<App>(&conn).unwrap();
@@ -228,7 +268,7 @@ impl App {
 
     /// Same as [`App::test_app`], with `wl_output`, `ext_background_effect_manager_v1` (Blur),
     /// `ext_session_lock_manager_v1`, a `wl_seat` that announces nothing, `wl_data_device_manager`,
-    /// and a wire request log synchronized via `event_queue.roundtrip`.
+    /// `zwp_keyboard_shortcuts_inhibit_manager_v1` and a wire request log synchronized via `event_queue.roundtrip`.
     pub(in crate::wayland) fn test_app_with_wire(
         source: &str,
     ) -> (Self, tempfile::TempDir, EventQueue<App>, MockWayland) {

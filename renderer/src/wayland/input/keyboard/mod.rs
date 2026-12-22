@@ -547,7 +547,9 @@ impl App {
         }
         self.prune_text_field_focus();
         self.prune_control_focus();
-        if self.apply_tab_key(event) {
+        // A Tab chord whose press went to `on_key` does not move focus once its modifier is let go.
+        let offered = repeat && on_key::was_offered(&self.pressed_keys, event.raw_code);
+        if !offered && self.apply_tab_key(event) {
             return;
         }
         let handler = (event.keysym == Keysym::Escape).then(|| self.surface_escape_handler(repeat)).flatten();

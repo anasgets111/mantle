@@ -121,6 +121,7 @@ opens.
 | `visible` | `boolean\|Bound` | `true` | Opens and closes the window; state and `id` survive |
 | `width` | `Length\|Bound`, `[0, 8192]` | Fill the window | The root's size inside the window, not the window's ([size](#size)) |
 | `height` | `Length\|Bound`, `[0, 8192]` | Fill the window | As `width` |
+| `inhibit_shortcuts` | `boolean\|Bound` | `false` | While this surface has the keyboard, asks the compositor for the keys it binds, for a keybind recorder ([compositor shortcuts](../guide/input.md#compositor-shortcuts)) |
 | `on_escape` | `fun()` | None | Escape pressed while this surface or a popup under it has the keyboard and no focused field took it: a field with text to clear or an `on_cancel` keeps its own Escape. Once per press; the innermost shown popup declaring it wins, with no order promised among sibling popups. Never on a surface without `keyboard_interactivity` |
 | `reset_on_close` | `(StateSignal<any>\|ScrollSignal)[]` | `{}` | `state` and `scroll` handles written back when the surface stops being shown: a state to its `initial`, a scroll to the top ([reset on close](index.md#reset-on-close)) |
 | `child` | `Node\|Bound` | None | The one root node; a function `child` is refused |

@@ -623,7 +623,7 @@ impl App {
 
     /// Tab moves control focus; whether it did, else the key goes on to the field or `on_key`.
     pub(in crate::wayland) fn apply_tab_key(&mut self, event: &KeyEvent) -> bool {
-        if self.held.ctrl {
+        if self.held.chords() {
             return false;
         }
         let backwards = event.keysym == Keysym::ISO_Left_Tab || (event.keysym == Keysym::Tab && self.held.shift);

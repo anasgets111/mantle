@@ -322,9 +322,10 @@ paths = ["renderer/src/wayland/input"]
 [[box]]
 name = "Surfaces"
 group = "ren_wayland"
-note = "layer shell, xdg_shell, session lock, outputs"
+note = "layer shell, xdg_shell, session lock, outputs, shortcuts inhibitor"
 paths = ["renderer/src/wayland/surface", "renderer/src/wayland/layer.rs", "renderer/src/wayland/xdg_shell",
-  "renderer/src/wayland/lock.rs", "renderer/src/wayland/output.rs", "renderer/src/wayland/scale.rs"]
+  "renderer/src/wayland/lock.rs", "renderer/src/wayland/output.rs", "renderer/src/wayland/scale.rs",
+  "renderer/src/wayland/shortcuts.rs"]
 
 [[box]]
 name = "Capture"

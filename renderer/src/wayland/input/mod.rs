@@ -66,6 +66,7 @@ impl SeatHandler for App {
                     self.text_input.attach(qh, &seat);
                     self.transfer.device =
                         self.transfer.manager.as_ref().map(|manager| manager.get_data_device(qh, &seat));
+                    self.sync_shortcuts_inhibitors();
                 }
                 // Nonfatal, but `enter`/`leave` stop tracking focus and stale textfield focus may
                 // outlive the user.
@@ -120,6 +121,7 @@ impl SeatHandler for App {
                         keyboard.release();
                     }
                 }
+                self.sync_shortcuts_inhibitors();
             }
             _ => {}
         }
@@ -153,7 +155,7 @@ impl App {
         Some(self.pointer.as_ref()?.pointer().data::<PointerData<()>>()?.seat().clone())
     }
 
-    fn keyboard_seat(&self) -> Option<wl_seat::WlSeat> {
+    pub(in crate::wayland) fn keyboard_seat(&self) -> Option<wl_seat::WlSeat> {
         Some(self.keyboard.as_ref()?.data::<KeyboardData<App, ()>>()?.seat().clone())
     }
 

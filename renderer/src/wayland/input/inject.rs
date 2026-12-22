@@ -283,8 +283,7 @@ mod tests {
     /// The compositor's `wl_keyboard.enter` on `surface_id`, after announcing a keyboard once.
     fn enter(app: &mut App, queue: &mut EventQueue<App>, mock: &MockWayland, surface_id: &str) {
         if app.keyboard.is_none() {
-            let seat = app.seat_state.seats().next().unwrap();
-            mock.send(seat.id().protocol_id(), 0, &2u32.to_ne_bytes()); // wl_seat.capabilities: keyboard
+            mock.send_seat_keyboard(app, true);
             queue.roundtrip(app).unwrap();
         }
         let (conn, qh, keyboard) = (app.conn.clone(), queue.handle(), app.keyboard.clone().unwrap());
@@ -396,6 +395,38 @@ mod tests {
                 assert_eq!(app.lua_log(), ["", "1:nil", "1:nil", "1:nil", "1:nil", "1:nil", "1:nil", "1", "11"]);
             }
         }
+    }
+
+    /// Tab from a multiline field: a chord reaches `on_key` and moves nothing, plain and Shift+Tab move.
+    #[test]
+    fn a_tab_chord_reaches_on_key_and_moves_no_focus() {
+        let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(
+            r#"log = {}
+            local function field(name) return textfield { width = 100, height = 20, multiline = true, autofocus = name == "a",
+                focused = focused(name), on_change = function() end } end
+            return panel { id = "bar", layer = "top", output = "TEST", width = 200, height = 80, keyboard_interactivity = "on_demand",
+                on_key = function(key) log[#log + 1] = key.name end, child = column { children = { field("a"), field("b"), field("c") } } }"#,
+        );
+        enter(&mut app, &mut queue, &mock, "bar@TEST");
+        app.repeat_info = Some(Default::default());
+        let none = Held::default();
+        for held in [Held { ctrl: true, ..none }, Held { alt: true, ..none }, Held { logo: true, ..none }] {
+            app.held = held;
+            press(&mut app, &queue, parse_combo("Tab").unwrap().0);
+            assert!(is_focused(&app, "a"));
+            app.held = none;
+            app.fire_due_repeat();
+            assert!(is_focused(&app, "a"), "nor when it repeats with the modifier let go");
+        }
+        assert_eq!(app.lua_log(), ["Tab"; 6]);
+        press(&mut app, &queue, parse_combo("Tab").unwrap().0);
+        assert!(is_focused(&app, "b"));
+        app.fire_due_repeat();
+        assert!(is_focused(&app, "c"), "a held plain Tab goes on moving");
+        app.held.shift = true;
+        press(&mut app, &queue, parse_combo("ISO_Left_Tab").unwrap().0);
+        assert!(is_focused(&app, "b"));
+        assert_eq!(app.lua_log(), ["Tab"; 6]);
     }
 
     /// A `bar` with one `autofocus` field, logging what its `on_key` hears.

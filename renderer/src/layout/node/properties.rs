@@ -757,6 +757,12 @@ props! {
         /// Opens and closes the popup; state and `id` survive (ADR-0049).
         visible: Bound<Flag> = absent(Bool(true));
     }
+    mod shortcuts(PANEL | WINDOW) {
+        /// While this surface has the keyboard, asks the compositor for the keys it binds as shortcuts, so a keybind recorder hears them in `on_key`. Give it a cancel button and a timeout: the user's own shortcuts stop working. The compositor may refuse, and the config cannot tell.
+        ///
+        /// Book: While this surface has the keyboard, asks the compositor for the keys it binds, for a keybind recorder ([compositor shortcuts](../guide/input.md#compositor-shortcuts))
+        inhibit_shortcuts: Bound<Flag> = absent(Bool(false));
+    }
     mod closable(PANEL | WINDOW | POPUP) {
         /// Escape pressed while this surface or a popup under it has the keyboard and no focused field took it: a field with text to clear or an `on_cancel` keeps its own Escape. Once per press; the innermost shown popup declaring it wins, with no order promised among sibling popups. Never on a surface without `keyboard_interactivity`.
         on_escape();

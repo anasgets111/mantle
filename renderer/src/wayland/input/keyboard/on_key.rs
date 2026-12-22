@@ -46,6 +46,11 @@ pub(in crate::wayland::input) fn take_press(pressed: &mut Vec<HeldPress>, raw_co
     Some(pressed.swap_remove(at))
 }
 
+/// Whether the held press of `raw_code` was offered to `on_key`.
+pub(super) fn was_offered(pressed: &[HeldPress], raw_code: u32) -> bool {
+    pressed.iter().any(|held| held.event.raw_code == raw_code)
+}
+
 /// The `on_key` (or, for a `release`, `on_key_release`) of every node on `path` (root first),
 /// innermost first. Empty when the path ends at a masked field, so a destination-bound field never
 /// has a handler above it called.

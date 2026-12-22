@@ -326,7 +326,7 @@ Keys reach controls only on the surface with keyboard focus. Panels use
 focus scope.
 
 Tab moves to the next control in document order across the focused surface and its shown popups.
-Shift+Tab moves backward, and both wrap. Hidden, leaving and zero-size controls are skipped.
+Shift+Tab moves backward, and both wrap. With Ctrl, Alt or Super held, Tab moves nothing and reaches `on_key`. Hidden, leaving and zero-size controls are skipped.
 Tab on the only control, while it holds focus, moves nothing, shows the outline and reaches `on_key`.
 Enter or Space activates a named control once per press, calling `on_click(rect, "left", pointer)`
 with `pointer` at the node's centre, and running `submits_secure` when set. Pointer presses also focus
@@ -380,7 +380,7 @@ motion, Ctrl+A/Z/Y, and Escape, unless `escape = "pass"` or there is nothing to 
 Up, Down, paging, Tab when the field is the only control, an arrow at the caret's edge, F-keys and other
 Ctrl chords (Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste while a field takes them, and reach `on_key` otherwise), and any character key held
 with Alt or Super (AltGr still types). Tab moves control focus when it can, so
-`on_key` hears Tab only where nothing moves. Repeats arrive with `repeat = true`.
+`on_key` hears a plain Tab only where nothing moves. Repeats arrive with `repeat = true`.
 
 A key typed into a `secure_submit` field never reaches `on_key`, and while one is armed no `on_key` on
 that surface is called.
@@ -492,6 +492,77 @@ plain fields expose their draft. Secure fields expose a password role but no val
 Assistive-technology focus and click actions use the same control path as keyboard input. A
 screen reader can also click a button on a surface without keyboard focus; the keyboard stays
 where it is.
+
+### Compositor shortcuts
+
+The compositor keeps the keys it binds, so a keybind recorder never hears a shortcut already in use.
+`inhibit_shortcuts = true` on a [`panel`](../surfaces/panel.md) or [`window`](../surfaces/window.md)
+asks for those keys while that surface has the keyboard. They then reach `on_key` like any other key.
+A launcher or dialog does not need it: `keyboard_interactivity = "exclusive"` is enough.
+
+```lua
+local recording = state("recording", false)
+local combo = state("combo", "None")
+local timeout
+
+local function stop() recording:set(false) end
+
+local function limit()
+    if timeout then timeout:cancel() end
+    timeout = timer(10000, stop)
+end
+if recording:get() then limit() end -- a reload cleared the timer
+
+local function button(label, on_click)
+    return rect { padding = 8, background = "#313244", accessible_name = label, on_click = on_click,
+        children = { text { content = label } } }
+end
+
+return {
+    panel { id = "settings", layer = "top", child = row { spacing = 8, children = {
+        text { content = combo },
+        button("Record", function() recording:set(true) limit() end),
+    } } },
+    panel {
+        id = "recorder", layer = "overlay", visible = recording,
+        keyboard_interactivity = "exclusive",
+        inhibit_shortcuts = true,
+        on_key = function(key)
+            if key.name == "Escape" then return end
+            local parts = {}
+            for _, name in ipairs({ "super", "ctrl", "alt", "shift" }) do
+                if key.modifiers[name] then parts[#parts + 1] = name end
+            end
+            parts[#parts + 1] = key.name
+            combo:set(table.concat(parts, "+"))
+            stop()
+            return true
+        end,
+        on_escape = stop,
+        child = row { spacing = 8, children = { text { content = "Press a shortcut" }, button("Cancel", stop) } },
+    },
+}
+```
+
+**Always give a way out that needs no key**, like the button and the timeout here. While an `"exclusive"`
+panel inhibits shortcuts, a config that ignores Escape locks the user out of every other window. The
+engine adds no escape of its own; the compositor has one, except mango:
+
+| Compositor | Escape | Bound by default |
+| :--- | :--- | :--- |
+| Hyprland | A bind with `dont_inhibit`: `hl.bind("SUPER + Escape", hl.dsp.exec_cmd("mantle set recording false"), { dont_inhibit = true })` | No |
+| niri | `Mod+Escape allow-inhibiting=false { toggle-keyboard-shortcuts-inhibit; }` | In the default config |
+| sway | `bindsym --inhibited $mod+Escape seat - shortcuts_inhibitor toggle` | No |
+| mango | **None.** Every bind stops, `chvt` included; only the config can end it. `allow_shortcuts_inhibit=0` refuses every request | |
+
+Ctrl+Alt+F1 to F12 still switches the virtual terminal on Hyprland, niri and sway.
+
+- A config cannot see a refusal. The compositor may ignore the request, by its own settings or the
+  user's escape, and the recorder then misses bound keys. `mantle log` shows the compositor's answers at
+  debug level; Hyprland answers yes even when its rules refuse.
+- A compositor without `zwp_keyboard_shortcuts_inhibit_manager_v1` keeps its shortcuts, and `mantle log` warns once.
+- A shown `popup` has no such property: it falls under the surface it opened from. A `lock` has none
+  either, because it would stop the binds the user allowed on the lock screen, such as volume keys.
 
 ## Text fields
 
@@ -778,6 +849,7 @@ return lock {
 | Close a search box on a second Escape | The same example: `on_cancel(cleared)` closes only when `cleared` is `false` |
 | Let Escape reach the surface from a field | `escape = "pass"` on the `textfield` |
 | Handle arrows or shortcuts on a custom control | `on_key` ([key handlers](#key-handlers)) |
+| Record a shortcut the compositor already binds | `inhibit_shortcuts` on the surface ([compositor shortcuts](#compositor-shortcuts)) |
 | Close a dialog or menu on Escape | `on_escape` on the surface ([keyboard controls](#keyboard-controls-and-accessibility)) |
 | Ask for a password | The lock example under [secure fields](#secure-fields) |
 | Reach a button by keyboard or screen reader | Give the node with `on_click` or `submits_secure` an `accessible_name` ([keyboard controls](#keyboard-controls-and-accessibility)) |
@@ -911,7 +983,7 @@ return panel {
 | A field with only `on_key`/`on_cancel` ignores clicks | Add `on_change` or `on_submit` |
 | Tab skips a button, or Tab does nothing | Give the button an `accessible_name`, and the panel a `keyboard_interactivity` other than `"none"` |
 | A clicked or `autofocus` field shows no focus outline | The outline follows keyboard navigation only. Bind `focus_visible(name)` to draw your own ring by the same rule, or `focused(name)` for a style that tracks any focus |
-| Tab stopped reaching `on_key` | With two or more controls in the focus scope, Tab moves focus instead. It reaches `on_key` only when the focused node is the sole control |
+| Tab stopped reaching `on_key` | With two or more controls in the focus scope, Tab moves focus instead. It reaches `on_key` only when the focused node is the sole control, or with Ctrl, Alt or Super held |
 | The mouse wheel does nothing over a scrolling `row` | Rows scroll on the horizontal axis. Use a `column`, or an `on_wheel` on a node around it that moves the row |
 | A `scroll` container never scrolls | Bound its size on the scroll axis; content-sized means nothing overflows |
 | `on_hover` is refused | Add `hover = hover("name")` on the same node |
@@ -927,6 +999,6 @@ See also: [nodes](../nodes/index.md) ([`textfield`](../nodes/textfield.md), [`li
 [`polkit`](../capabilities/polkit.md), [`network`](../capabilities/network.md)).
 
 Source: [pointer](../../renderer/src/wayland/input/pointer/mod.rs), [press and click](../../renderer/src/wayland/input/pointer/press.rs), [callbacks](../../renderer/src/wayland/input/pointer/callbacks.rs), [wheel](../../renderer/src/wayland/input/pointer/wheel.rs),
-[keyboard](../../renderer/src/wayland/input/keyboard/mod.rs), [text fields](../../renderer/src/wayland/input/keyboard/plain.rs),
+[keyboard](../../renderer/src/wayland/input/keyboard/mod.rs), [compositor shortcuts](../../renderer/src/wayland/shortcuts.rs), [text fields](../../renderer/src/wayland/input/keyboard/plain.rs),
 [secure fields](../../renderer/src/wayland/input/keyboard/secure.rs), [hit testing](../../renderer/src/layout/hit.rs),
 [hover](../../renderer/src/layout/hover.rs), [scroll](../../renderer/src/layout/scene/scroll.rs).

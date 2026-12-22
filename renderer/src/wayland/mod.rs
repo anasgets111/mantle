@@ -38,6 +38,7 @@ use wayland_client::protocol::{wl_keyboard, wl_output, wl_pointer, wl_seat, wl_s
 use wayland_client::{Connection, Proxy, QueueHandle};
 use wayland_egl::WlEglSurface;
 use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_manager_v1;
+use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1;
 use wayland_protocols::xdg::shell::client::{xdg_positioner, xdg_surface};
 
 use capture::CaptureRegistry;
@@ -71,6 +72,7 @@ mod main_loop;
 mod memory_profile;
 mod output;
 mod scale;
+mod shortcuts;
 mod surface;
 #[cfg(test)]
 mod test_support;
@@ -117,6 +119,8 @@ pub struct App {
     /// without the global is not an error: `compositor_blur = true` there is silently nothing, the same answer
     /// every other unavailable compositor feature gets here.
     background_effect: BackgroundEffectState,
+    /// Bound at the first `inhibit_shortcuts`; `None` inside when the compositor lacks it, logged then.
+    shortcuts_inhibit: std::cell::OnceCell<Option<ZwpKeyboardShortcutsInhibitManagerV1>>,
     /// Whether the manager announces `blur`. [`BackgroundEffectState`] holds the same bit, but only
     /// the current one, and `update_capabilities` needs the previous value to tell a change from a
     /// repeat. Only a change invalidates every surface's pushed region. A compositor may advertise
@@ -308,6 +312,7 @@ impl App {
             field_revision: 0,
             field_edits: 0,
             waker: waker.clone(),
+            shortcuts_inhibit: std::cell::OnceCell::new(),
             blur_supported: false,
             hyprland: false,
             session_lock: None,

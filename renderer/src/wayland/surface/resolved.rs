@@ -147,6 +147,8 @@ impl App {
         self.apply_input_region(index, regions);
         self.apply_blur_region(index, blur, asks_for_blur);
         self.apply_visibility(index, visible);
+        // After the show, or the #132 remap, that made this pass's `wl_surface`.
+        self.sync_shortcuts_inhibitor(index);
     }
 
     /// Set the per-surface input region from the resolved tree (ADR-0038 decision 5): no

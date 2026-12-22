@@ -6,6 +6,7 @@ use shared::{debug, error, warn};
 use super::*;
 use crate::geometry::PhysicalRect;
 use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1;
+use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1;
 
 mod paint;
 mod resolved;
@@ -323,6 +324,8 @@ pub(super) struct TrackedSurface {
     pub(super) last_blur_region: Vec<crate::geometry::PhysicalRect>,
     /// The input region last sent, `None` before this `wl_surface` was sent one (ADR-0261).
     pub(super) last_input_region: Option<Vec<crate::geometry::PhysicalRect>>,
+    /// This surface's keyboard-shortcuts inhibitor, only while it asks (`App::sync_shortcuts_inhibitor`).
+    pub(super) shortcuts_inhibitor: Option<ZwpKeyboardShortcutsInhibitorV1>,
     /// Hover signals currently hovered or awaiting a pointer-leave crossing on this surface, paired
     /// with the declaring node's latest `on_hover` so removed/replaced nodes still clear.
     pub(super) last_hover: Vec<(crate::lua::signal::Signal, Option<Function>)>,
@@ -347,6 +350,7 @@ impl TrackedSurface {
             blur_effect: None,
             last_blur_region: Vec::new(),
             last_input_region: None,
+            shortcuts_inhibitor: None,
             last_hover: Vec::new(),
         }
     }
@@ -413,6 +417,9 @@ impl TrackedSurface {
 
     /// [`App::drop_role_object`]'s per-entry half.
     fn forget_role_object(&mut self) {
+        if let Some(inhibitor) = self.shortcuts_inhibitor.take() {
+            inhibitor.destroy();
+        }
         self.scale.destroy();
         match &mut self.role {
             TrackedRole::Panel { layer, .. } => drop(layer.take()),
