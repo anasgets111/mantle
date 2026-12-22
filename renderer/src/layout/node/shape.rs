@@ -189,7 +189,7 @@ impl Shape {
                     None => placed(path, shares, size, (rect.x, rect.y), *scale),
                 }
             }
-            Self::Melt(melt) => melt.placed(rect) * melt.traced(rect).path.clone(),
+            Self::Melt(melt) => melt.placed(rect) * &melt.traced(rect).path,
         }
     }
 
