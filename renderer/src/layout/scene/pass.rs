@@ -534,8 +534,8 @@ fn list_view(node: &PreparedNode) -> Option<node::View> {
     };
     let asked = scroll.scroll_offset().unwrap_or(0.0);
     // An eased request runs from the offset shown now, so the window stays there.
-    let eased = node::scroll_spec(node.kind, &node.properties).ok().flatten().is_some();
-    let (offset, reveal) = match scroll.pending_scroll().filter(|_| !eased) {
+    let eased = || node::scroll_spec(node.kind, &node.properties).ok().flatten().is_some();
+    let (offset, reveal) = match scroll.pending_scroll().filter(|_| !eased()) {
         Some(ScrollRequest::To(to)) => (to, None),
         Some(ScrollRequest::By(by)) => (asked + by, None),
         Some(ScrollRequest::Reveal(index)) => (asked, Some(index)),
