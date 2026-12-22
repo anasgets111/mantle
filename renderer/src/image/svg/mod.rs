@@ -51,10 +51,11 @@ pub(super) fn rasterize_svg(
     // GTK's recolour for a symbolic icon without `currentColor` (Tela): `!important` beats attributes
     // and inline `style`. One with it (Adwaita) keeps its hard-coded accents.
     // ponytail: `<mask>` fills and `fill="none"` stroke-only shapes get filled too, as GTK does.
-    let hard_coded = is_symbolic(path) && !uses_current_color(&data);
+    let current = tint.is_some() && uses_current_color(&data);
+    let hard_coded = is_symbolic(path) && !current;
     let data = match tint {
-        Some(tint) => tinted_svg(&data, tint),
-        None => data,
+        Some(tint) if current => tinted_svg(&data, tint),
+        _ => data,
     };
     let style_sheet = tint
         .filter(|_| hard_coded)
