@@ -33,7 +33,7 @@ use tokio::sync::mpsc;
 /// Handled inotify kinds: create, atomic-save rename in/out (including delete-via-rename),
 /// delete, completed write, and the root renamed away. `MODIFY` fires per `write()` and would hash
 /// half-written files; `CLOSE_WRITE` follows it with the whole file.
-fn watch_mask() -> WatchMask {
+pub(crate) fn watch_mask() -> WatchMask {
     WatchMask::CREATE
         | WatchMask::MOVED_TO
         | WatchMask::MOVED_FROM

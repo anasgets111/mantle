@@ -178,13 +178,7 @@ async fn relist(
 /// Listing events: entries appearing, finishing writes, or going away. Exclude `MODIFY`, which a
 /// copy emits per chunk; `CLOSE_WRITE` marks its end. `DELETE_SELF`/`MOVE_SELF` catch folder loss.
 pub(crate) fn watch_mask() -> WatchMask {
-    WatchMask::CREATE
-        | WatchMask::MOVED_TO
-        | WatchMask::MOVED_FROM
-        | WatchMask::DELETE
-        | WatchMask::CLOSE_WRITE
-        | WatchMask::DELETE_SELF
-        | WatchMask::MOVE_SELF
+    crate::watcher::watch_mask() | WatchMask::DELETE_SELF
 }
 
 /// What an ancestor of a missing folder reports: the awaited child arriving, or the ancestor going.
