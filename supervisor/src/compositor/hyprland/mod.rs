@@ -48,6 +48,7 @@ use crate::capabilities::RETRY_FIRST;
 use crate::capabilities::keyboard::controller::LayoutSink;
 use crate::capabilities::windows::controller::StatePublisher as WindowsPublisher;
 use crate::capabilities::workspaces::controller::StatePublisher;
+use shared::state::keyboard::KeyboardLayout;
 use shared::{Capability, debug, warn, warn_first};
 
 mod commands;
@@ -157,19 +158,38 @@ impl LayoutSink {
     }
 
     fn apply_hyprland(&self, keyboard: HyprlandKeyboard) {
-        let count = keyboard.layout.split(',').filter(|s| !s.is_empty()).count() as u32;
-        self.write(keyboard.active_keymap, keyboard.active_layout_index, count);
+        // `variant` lines up with `layout` and may be shorter: `"us,eg"` comes with `""`.
+        let variants = keyboard.variant.split(',').chain(std::iter::repeat(""));
+        // xkbcommon trims each entry, so `"us, eg"` is a working config.
+        let configured =
+            keyboard.layout.split(',').zip(variants).map(|(layout, variant)| (layout.trim(), variant.trim()));
+        let configured = configured.filter(|(layout, _)| !layout.is_empty());
+        let mut layouts: Vec<_> = configured.map(|(layout, variant)| self.registry.coded(layout, variant)).collect();
+        let index = keyboard.active_layout_index;
+        let name = keyboard.active_keymap;
+        // A `kb_file` or a virtual keyboard's own keymap leaves `layout` as configured, so a code
+        // whose known name is not the active one describes some other layout.
+        let active = match layouts.get(index as usize) {
+            Some(entry) if entry.name.is_empty() || entry.name == name => KeyboardLayout { name, ..entry.clone() },
+            _ => self.registry.named(&name),
+        };
+        if let Some(entry) = layouts.get_mut(index as usize) {
+            entry.clone_from(&active);
+        }
+        self.write(active, index, Some(layouts));
     }
 }
 
-/// Needed fields from `j/devices`'s `keyboards` entries; comma-separated `layout` only supplies the
-/// count. `main` is Hyprland's `m_active`, reassigned on every key event, so it is the keyboard
-/// being typed on, media and power-button nodes included. That is Hyprland's own answer and is not
-/// narrowed here.
+/// Needed fields from `j/devices`'s `keyboards` entries; comma-separated `layout` and `variant` are
+/// the configured codes. `main` is Hyprland's `m_active`, reassigned on every key event, so it is
+/// the keyboard being typed on, media and power-button nodes included. That is Hyprland's own answer
+/// and is not narrowed here.
 #[derive(Debug, Clone, Deserialize)]
 struct HyprlandKeyboard {
     active_keymap: String,
     layout: String,
+    #[serde(default)]
+    variant: String,
     #[serde(default, deserialize_with = "layout_index")]
     active_layout_index: u32,
     #[serde(default)]
@@ -320,6 +340,7 @@ impl Compositor for Hyprland {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capabilities::keyboard::xkb::tests::{FIXTURE, layout};
 
     #[test]
     fn parse_hyprland_devices_reads_the_main_keyboard_and_gives_up_on_nothing_usable() {
@@ -343,17 +364,61 @@ mod tests {
         }
     }
 
+    /// The state one `devices` reply leaves, with xkeyboard-config's registry read from `rules`.
+    fn applied(rules: &str, keyboard: &str) -> shared::state::keyboard::KeyboardState {
+        let sink = LayoutSink::new(Path::new(rules));
+        sink.apply_hyprland(parse_hyprland_devices(&format!(r#"{{"keyboards":[{keyboard}]}}"#)).expect("should parse"));
+        sink.state.lock().unwrap().clone()
+    }
+
     #[test]
-    fn apply_hyprland_layout_counts_the_configured_layouts_and_keeps_the_reported_index() {
+    fn apply_hyprland_layout_lists_the_configured_layouts_and_keeps_the_reported_index() {
         // Regression: the index was pinned to `0`, so Lua could not cycle from the reported value.
-        let json = r#"{"keyboards":[{"active_keymap":"Arabic (Egypt)","layout":"us,ara","active_layout_index":1,"main":true}]}"#;
-        let sink = LayoutSink::default();
-        sink.apply_hyprland(parse_hyprland_devices(json).expect("should parse"));
-        let guard = sink.state.lock().unwrap();
-        assert_eq!(
-            (guard.active_layout.as_str(), guard.active_layout_index, guard.layout_count),
-            ("Arabic (Egypt)", 1, 2)
+        let state = applied(
+            FIXTURE,
+            r#"{"active_keymap":"Arabic (Egypt)","layout":"us, eg,us,us","variant":"intl,, mine","active_layout_index":1,"main":true}"#,
         );
+        assert_eq!(
+            (state.active_layout.as_str(), state.active_layout_index, state.layout_count),
+            ("Arabic (Egypt)", 1, 4)
+        );
+        assert_eq!(
+            (state.active_layout_code.as_deref(), state.active_layout_short.as_deref()),
+            (Some("eg"), Some("ar"))
+        );
+        assert_eq!(
+            state.layouts.unwrap(),
+            [
+                layout("English (US, intl.)", Some("us(intl)"), Some("en")),
+                layout("Arabic (Egypt)", Some("eg"), Some("ar")),
+                layout("", Some("us(mine)"), None),
+                layout("English (US)", Some("us"), Some("en")),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_hyprland_keymap_other_than_the_configured_one_is_looked_up_by_name() {
+        for (configured, name, code, short) in [
+            ("us", "Arabic (Egypt)", Some("eg"), Some("ar")),
+            ("us", "My own keymap", None, None),
+            ("", "Arabic (Egypt)", Some("eg"), Some("ar")),
+        ] {
+            let json = format!(r#"{{"active_keymap":"{name}","layout":"{configured}","active_layout_index":0}}"#);
+            let state = applied(FIXTURE, &json);
+            let active =
+                layout(&state.active_layout, state.active_layout_code.as_deref(), state.active_layout_short.as_deref());
+            assert_eq!(active, layout(name, code, short));
+            assert_eq!(state.layouts.unwrap().first(), (!configured.is_empty()).then_some(&active));
+        }
+    }
+
+    #[test]
+    fn hyprland_codes_and_the_active_name_stand_without_xkeyboard_config() {
+        let state =
+            applied("", r#"{"active_keymap":"English (US)","layout":"us,eg","variant":"","active_layout_index":0}"#);
+        assert_eq!((state.active_layout_code.as_deref(), state.active_layout_short), (Some("us"), None));
+        assert_eq!(state.layouts.unwrap(), [layout("English (US)", Some("us"), None), layout("", Some("eg"), None)]);
     }
 
     #[test]
@@ -426,8 +491,13 @@ mod tests {
         let mut publisher = StatePublisher::new(state.clone(), ws_tx, crate::compositor::CompositorKind::Hyprland);
         let mut windows_publisher = WindowsPublisher::new(Default::default(), win_tx, "hyprland");
 
-        let end =
-            follow(BufReader::new(&b""[..]), &path, &mut publisher, &mut windows_publisher, &LayoutSink::default());
+        let end = follow(
+            BufReader::new(&b""[..]),
+            &path,
+            &mut publisher,
+            &mut windows_publisher,
+            &LayoutSink::new(Path::new("")),
+        );
 
         server.join().unwrap();
         let outputs = state.lock().unwrap().outputs.len();

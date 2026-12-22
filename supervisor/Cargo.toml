@@ -26,6 +26,8 @@ nonstick = "0.1.2"
 pipewire = "0.10.1"
 png.workspace = true
 regex-lite = "0.1.9"
+# Already built for the renderer's SVGs, so this compiles no new crate.
+roxmltree = "0.21.1"
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 shared.workspace = true

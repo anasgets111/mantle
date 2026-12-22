@@ -198,7 +198,7 @@ fn follow<R: Read>(
         let Some(clients) = read_clients(clients_path) else { continue };
         let layout = monitors.iter().find(|monitor| monitor.active).map(|monitor| monitor.keyboardlayout.clone());
         if layout.is_some() && layout != last_layout {
-            keyboard.write(layout.clone().unwrap_or_default(), 0, 0);
+            keyboard.write_named(layout.as_deref().unwrap_or_default(), 0, None);
             last_layout = layout;
         }
         let rows = workspace_rows(&monitors, &clients);
@@ -209,7 +209,7 @@ fn follow<R: Read>(
             return End::Unwanted;
         }
     }
-    keyboard.write(String::new(), 0, 0);
+    keyboard.write(Default::default(), 0, None);
     lost(publisher, windows_publisher, None)
 }
 
@@ -348,6 +348,7 @@ impl Compositor for Mango {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capabilities::keyboard::xkb::tests::FIXTURE;
     use std::os::unix::net::UnixListener;
 
     // Trimmed from `get all-monitors` (`build_monitor_json`); tags 1 and 2 shown together on eDP-1.
@@ -439,7 +440,7 @@ mod tests {
         end: End,
         state: shared::state::workspaces::WorkspacesState,
         windows: shared::state::windows::WindowsState,
-        layout: String,
+        keyboard: shared::state::keyboard::KeyboardState,
         extra_request: bool,
     }
 
@@ -456,7 +457,7 @@ mod tests {
         let windows = std::sync::Arc::new(std::sync::Mutex::new(Default::default()));
         let mut publisher = StatePublisher::new(state.clone(), ws_tx, crate::compositor::CompositorKind::Mango);
         let mut windows_publisher = WindowsPublisher::new(windows.clone(), win_tx, "mango");
-        let keyboard = LayoutSink::default();
+        let keyboard = LayoutSink::new(Path::new(FIXTURE));
         let _receivers = listening.then_some((ws_rx, win_rx));
 
         let end =
@@ -464,8 +465,8 @@ mod tests {
         let listener = server.join().unwrap();
         listener.set_nonblocking(true).unwrap();
         let (state, windows) = (state.lock().unwrap().clone(), windows.lock().unwrap().clone());
-        let layout = keyboard.state.lock().unwrap().active_layout.clone();
-        Run { end, state, windows, layout, extra_request: listener.accept().is_ok() }
+        let keyboard = keyboard.state.lock().unwrap().clone();
+        Run { end, state, windows, keyboard, extra_request: listener.accept().is_ok() }
     }
 
     fn monitors_with_layout(layout: &str) -> String {
@@ -485,17 +486,26 @@ mod tests {
         assert_eq!(ran.end, End::Lost);
         assert!(!ran.extra_request);
         assert!(ran.state.outputs.is_empty() && ran.windows.windows.is_empty());
-        assert_eq!(ran.layout, "");
+        assert_eq!(ran.keyboard, Default::default());
     }
 
     #[test]
     fn a_burst_of_snapshots_costs_one_clients_request_and_publishes_the_last() {
-        let lines = ["First", "Second", "Third"].map(|name| monitors_with_layout(name) + "\n").concat();
+        let lines = ["First", "Second", "English (US)"].map(|name| monitors_with_layout(name) + "\n").concat();
         let ran = run(lines.as_bytes(), 1 << 16, vec![Some(clients_line())], false);
 
         assert_eq!(ran.end, End::Unwanted);
         assert!(!ran.extra_request);
-        assert_eq!(ran.layout, "Third");
+        assert_eq!(
+            ran.keyboard,
+            shared::state::keyboard::KeyboardState {
+                active_layout: "English (US)".to_string(),
+                active_layout_code: Some("us".to_string()),
+                active_layout_short: Some("en".to_string()),
+                ..Default::default()
+            },
+            "mango names only the active layout, so `layouts` is absent"
+        );
         assert_eq!(ran.state.outputs.len(), 2);
     }
 

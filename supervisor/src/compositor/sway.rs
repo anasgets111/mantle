@@ -340,15 +340,15 @@ impl LayoutSink {
             Err(err) => return debug!("sway `GET_INPUTS` request failed; layout not updated this round: {err}"),
         };
         match parse_sway_inputs(&reply) {
-            Some((name, index, count)) => self.write(name, index, count),
+            Some((name, index, names)) => self.write_named(&name, index, Some(&names)),
             None => debug!("sway `GET_INPUTS` reply held no keyboard with layouts; layout not updated this round"),
         }
     }
 }
 
-/// `(active layout, index, count)` of the first sway keyboard that reports layouts; sway lists
+/// `(active layout, index, every layout)` of the first sway keyboard that reports layouts; sway lists
 /// every keyboard device and gives no "typed on last" marker.
-fn parse_sway_inputs(json: &[u8]) -> Option<(String, u32, u32)> {
+fn parse_sway_inputs(json: &[u8]) -> Option<(String, u32, Vec<String>)> {
     #[derive(Deserialize)]
     struct Input {
         #[serde(rename = "type")]
@@ -367,7 +367,8 @@ fn parse_sway_inputs(json: &[u8]) -> Option<(String, u32, u32)> {
         .xkb_active_layout_name
         .or_else(|| keyboard.xkb_layout_names.get(keyboard.xkb_active_layout_index as usize).cloned().flatten())
         .unwrap_or_default();
-    Some((name, keyboard.xkb_active_layout_index, keyboard.xkb_layout_names.len() as u32))
+    let names = keyboard.xkb_layout_names.into_iter().map(Option::unwrap_or_default).collect();
+    Some((name, keyboard.xkb_active_layout_index, names))
 }
 
 /// sway over `$SWAYSOCK`.
@@ -425,6 +426,7 @@ impl Compositor for Sway {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capabilities::keyboard::xkb::tests::{FIXTURE, layout};
 
     const EVENT_WINDOW: u32 = (1 << 31) | 3;
     use std::sync::{Arc, Mutex};
@@ -517,7 +519,7 @@ mod tests {
                     }
                     SWAY_GET_WORKSPACES => WORKSPACES.as_bytes(),
                     SWAY_GET_TREE => TREE.as_bytes(),
-                    SWAY_GET_INPUTS => br#"[{"name":"kbd","type":"keyboard","xkb_layout_names":["English (US)"],"xkb_active_layout_index":0,"xkb_active_layout_name":"English (US)"}]"#,
+                    SWAY_GET_INPUTS => br#"[{"name":"kbd","type":"keyboard","xkb_layout_names":["English (US)",null],"xkb_active_layout_index":0,"xkb_active_layout_name":"English (US)"}]"#,
                     other => panic!("unexpected request {other}"),
                 };
                 sway_write(&mut conn, kind, reply).unwrap();
@@ -535,7 +537,7 @@ mod tests {
         let ws_state = Arc::new(Mutex::new(Default::default()));
         let mut publisher = StatePublisher::new(Arc::clone(&ws_state), ws_tx, crate::compositor::CompositorKind::Sway);
         let mut windows_publisher = WindowsPublisher::new(Arc::default(), win_tx, "sway");
-        let keyboard = LayoutSink::default();
+        let keyboard = LayoutSink::new(Path::new(FIXTURE));
 
         let stream = subscribe(&path).unwrap();
         let end = follow(stream, &path, &mut publisher, &mut windows_publisher, &keyboard);
@@ -544,8 +546,13 @@ mod tests {
         let subscribed = server.join().unwrap();
         assert_eq!(subscribed, br#"["workspace","window","input"]"#);
         assert!(ws_rx.try_recv().is_ok(), "the first read published workspaces");
-        let layout = keyboard.state.lock().unwrap().clone();
-        assert_eq!((layout.active_layout.as_str(), layout.layout_count), ("English (US)", 1));
+        let state = keyboard.state.lock().unwrap().clone();
+        assert_eq!((state.active_layout.as_str(), state.layout_count), ("English (US)", 2));
+        assert_eq!(
+            (state.active_layout_code.as_deref(), state.active_layout_short.as_deref()),
+            (Some("us"), Some("en"))
+        );
+        assert_eq!(state.layouts.unwrap(), [layout("English (US)", Some("us"), Some("en")), layout("", None, None)]);
     }
 
     #[test]
@@ -586,7 +593,7 @@ mod tests {
              "xkb_layout_names":["English (US)",null],"xkb_active_layout_index":1}
         ]"#;
 
-        assert_eq!(parse_sway_inputs(json), Some((String::new(), 1, 2)));
+        assert_eq!(parse_sway_inputs(json), Some((String::new(), 1, vec!["English (US)".to_string(), String::new()])));
         assert_eq!(parse_sway_inputs(b"[]"), None);
         assert_eq!(parse_sway_inputs(b"not json"), None);
 
@@ -594,7 +601,10 @@ mod tests {
         let json = br#"[{"type":"keyboard","xkb_layout_names":["English (US)","Arabic (Egypt)"],
             "xkb_active_layout_index":1,"xkb_active_layout_name":null}]"#;
 
-        assert_eq!(parse_sway_inputs(json), Some(("Arabic (Egypt)".to_string(), 1, 2)));
+        assert_eq!(
+            parse_sway_inputs(json),
+            Some(("Arabic (Egypt)".to_string(), 1, vec!["English (US)".to_string(), "Arabic (Egypt)".to_string()]))
+        );
     }
 
     #[test]

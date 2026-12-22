@@ -1,6 +1,7 @@
 //! [`KeyboardController`] owns `mantle.keyboard` state and write actions. Backlight, lock state,
 //! and layout share one `Arc<Mutex<KeyboardState>>` and signal channel (ADR-0034).
 
+use shared::state::keyboard::KeyboardLayout;
 pub use shared::state::keyboard::KeyboardState;
 
 use std::os::unix::fs::FileExt;
@@ -18,6 +19,7 @@ use super::super::brightness::controller::set_brightness;
 use super::super::read_parsed;
 use super::super::scale::{raw_from_percent, read_percent};
 use super::locks::{find_leds, watch_locks};
+use super::xkb::Registry;
 
 /// A `*::kbd_backlight` LED and its `max_brightness`, which does not change at runtime.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,19 +140,35 @@ fn watch_backlight(led: LedBacklight, state: Arc<Mutex<KeyboardState>>, events: 
 
 /// `keyboard`'s state as the compositor reader sees it. The reader writes layout from its first
 /// event, and signals once `keyboard` has started and set `events`.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct LayoutSink {
     pub state: Arc<Mutex<KeyboardState>>,
     pub events: Arc<OnceLock<UnboundedSender<()>>>,
+    pub registry: Arc<Registry>,
 }
 
 impl LayoutSink {
-    pub fn write(&self, active_layout: String, active_layout_index: u32, layout_count: u32) {
+    /// `rules` is xkeyboard-config's registry, [`super::xkb::RULES`] outside tests.
+    pub fn new(rules: &Path) -> Self {
+        Self { state: Arc::default(), events: Arc::default(), registry: Arc::new(Registry::new(rules)) }
+    }
+
+    /// [`Self::write`] for a compositor that reports display names. `names` is every configured
+    /// layout, or `None` where the compositor reports only the active one.
+    pub fn write_named(&self, active: &str, index: u32, names: Option<&[String]>) {
+        let layouts = names.map(|names| names.iter().map(|name| self.registry.named(name)).collect());
+        self.write(self.registry.named(active), index, layouts);
+    }
+
+    pub fn write(&self, active: KeyboardLayout, index: u32, layouts: Option<Vec<KeyboardLayout>>) {
         {
             let mut guard = self.state.lock().expect("mutex poisoned");
-            guard.active_layout = active_layout;
-            guard.active_layout_index = active_layout_index;
-            guard.layout_count = layout_count;
+            guard.active_layout = active.name;
+            guard.active_layout_code = active.code;
+            guard.active_layout_short = active.short;
+            guard.active_layout_index = index;
+            guard.layout_count = layouts.as_ref().map_or(0, Vec::len) as u32;
+            guard.layouts = layouts;
         }
         if let Some(events) = self.events.get() {
             let _ = events.send(());

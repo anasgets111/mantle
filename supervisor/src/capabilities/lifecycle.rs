@@ -86,7 +86,6 @@ pub struct Capabilities {
 }
 
 /// The state handles always exist; only the reader thread is deferred to first use.
-#[derive(Default)]
 struct CompositorReader {
     workspaces: Arc<Mutex<workspaces::controller::WorkspacesState>>,
     windows: Arc<Mutex<windows::controller::WindowsState>>,
@@ -137,7 +136,12 @@ impl Capabilities {
             sound_tx,
             privacy_tx: Some(privacy_tx),
             privacy_sources,
-            compositor_reader: CompositorReader::default(),
+            compositor_reader: CompositorReader {
+                workspaces: Arc::default(),
+                windows: Arc::default(),
+                keyboard: keyboard::controller::LayoutSink::new(std::path::Path::new(keyboard::xkb::RULES)),
+                compositor: Default::default(),
+            },
         };
         (capabilities, signals)
     }

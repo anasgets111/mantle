@@ -15,7 +15,7 @@ rect {
     children = {
         text {
             content = mantle.keyboard:map(function(keyboard)
-                return keyboard.active_layout .. (keyboard.caps_lock and " ⇪" or "")
+                return (keyboard.active_layout_short or keyboard.active_layout) .. (keyboard.caps_lock and " ⇪" or "")
             end, ""),
         },
     },
@@ -31,12 +31,25 @@ rect {
 | Field | Type | Description |
 | --- | --- | --- |
 | `active_layout` | `string` | Layout display name, e.g. `"English (US)"`; empty before the compositor answers or without one. |
+| `active_layout_code?` | `string` | The active layout's xkb code, e.g. `"us"`, or `"us(intl)"` with a variant. `nil` when its display name is not in xkeyboard-config or names two layouts; Hyprland reports the configured code itself. |
 | `active_layout_index` | `integer` | 0-based position of the active layout, as `switch_layout` takes it. |
+| `active_layout_short?` | `string` | The active layout's short name from xkeyboard-config, e.g. `"en"`; a variant without one has its layout's. `nil` when there is none or the layout can't be looked up. |
 | `backlight_percent?` | `integer` | Keyboard backlight, `0` to `100`, or `nil` without a backlight device or readable level. Refreshes on hardware hotkeys and `set_backlight` only, not on other software writes. |
 | `caps_lock` | `boolean` | Caps Lock is on. |
 | `layout_count` | `integer` | Configured layout count; below `2` there is nothing to switch. |
+| `layouts?` | `KeyboardLayout[]` | Every configured layout, in `switch_layout` order. `nil` before the compositor answers, without one, and on mango, which reports only the active layout. |
 | `num_lock` | `boolean` | Num Lock is on. |
 | `scroll_lock` | `boolean` | Scroll Lock is on. |
+
+### `KeyboardLayout`
+
+One configured keyboard layout.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `code?` | `string` | Its code, as `active_layout_code`. |
+| `name` | `string` | Display name, e.g. `"English (US)"`. Empty when the compositor has none for it and, on Hyprland, for an inactive layout xkeyboard-config does not list. |
+| `short?` | `string` | Its short name, as `active_layout_short`. |
 
 ## Actions
 
@@ -53,7 +66,11 @@ Call each as `mantle.keyboard:<action>(arguments...)`; `?` marks an argument you
 | :--- | :--- | :--- |
 | Lock keys | `EV_LED` events from the first `/dev/input` device with a Caps Lock LED; a replugged keyboard is reopened | sysfs `*::capslock`, `*::numlock`, `*::scrolllock` polled every 250 ms; with none of those, `false` |
 | Backlight | Reads sysfs `*::kbd_backlight`, writes through logind's `SetBrightness` | `backlight_percent = nil`; `set_backlight` is logged and ignored |
-| Layout | The event stream [`workspaces`](workspaces.md) reads: niri's layout events, Hyprland's `devices` for the keyboard marked `main` (the one typed on last), sway's `GET_INPUTS` for the first keyboard that lists layouts, or mango's `keyboardlayout` name | `active_layout = ""`, `layout_count = 0`; `switch_layout` is logged and ignored. On mango only `active_layout` is set, so `layout_count` stays `0` and `switch_layout` is ignored |
+| Layout | The event stream [`workspaces`](workspaces.md) reads: niri's layout events, Hyprland's `devices` for the keyboard marked `main` (the one typed on last), sway's `GET_INPUTS` for the first keyboard that lists layouts, or mango's `keyboardlayout` name | `active_layout = ""`, `layout_count = 0`; `switch_layout` is logged and ignored. mango reports only the active layout, so `layouts` is `nil`, `layout_count` stays `0` and `switch_layout` is ignored |
+| Codes and short names | xkeyboard-config's `/usr/share/X11/xkb/rules/evdev.xml`, looked up by display name. Hyprland reports the codes itself | `code` (except on Hyprland) and `short` are `nil` |
+
+A code is `layout` or `layout(variant)`, the way xkb's own `xkb_symbols` files write it.
+`string.match(code, "^[^(]+")` is the layout alone.
 
 The first push comes when `keyboard` starts, with whatever layout the compositor has reported.
 
@@ -63,6 +80,7 @@ The first push comes when `keyboard` starts, with whatever layout the compositor
 | :--- | :--- |
 | `caps_lock` changes up to 250 ms after the key | The Supervisor cannot read `/dev/input`, so it polls sysfs. Add the user to the `input` group |
 | `backlight_percent` misses a change another program made | It refreshes only on hardware hotkeys and `set_backlight`. Change it through `set_backlight` |
+| `active_layout_code` is `nil` for a layout that has a name | Its name is not in `evdev.xml` (a custom layout, or one from `evdev.extras.xml`), or two layouts share it (`"Mara"`). Fall back to `active_layout` |
 | `switch_layout` on niri with an index above 255 does nothing | niri takes a `u8`; the call is logged and dropped |
 
 See also: [brightness](brightness.md) for the screen backlight.

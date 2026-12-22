@@ -3,6 +3,7 @@
 
 pub mod controller;
 pub mod locks;
+pub mod xkb;
 
 pub use controller::KeyboardController;
 use shared::action::KeyboardAction;

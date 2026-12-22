@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE xkbConfigRegistry SYSTEM "xkb.dtd">
+<xkbConfigRegistry version="1.1">
+  <modelList>
+    <model><configItem><name>pc105</name><description>Generic 105-key PC</description></configItem></model>
+  </modelList>
+  <layoutList>
+    <layout>
+      <configItem>
+        <name>us</name>
+        <!-- Keyboard indicator for English layouts -->
+        <shortDescription>en</shortDescription>
+        <description>English (US)</description>
+      </configItem>
+      <variantList>
+        <variant><configItem><name>chr</name><shortDescription>chr</shortDescription><description>Cherokee</description></configItem></variant>
+        <variant><configItem><name>intl</name><description>English (US, intl.)</description></configItem></variant>
+      </variantList>
+    </layout>
+    <layout>
+      <configItem><name>eg</name><shortDescription>ar</shortDescription><description>Arabic (Egypt)</description></configItem>
+    </layout>
+    <layout>
+      <configItem><name>custom</name><description>A user-defined custom Layout</description></configItem>
+    </layout>
+    <layout>
+      <configItem><name>mm</name><shortDescription>my</shortDescription><description>Burmese</description></configItem>
+      <variantList><variant><configItem><name>mara</name><description>Mara</description></configItem></variant></variantList>
+    </layout>
+    <layout>
+      <configItem><name>in</name><shortDescription>in</shortDescription><description>Indian</description></configItem>
+      <variantList><variant><configItem><name>mara</name><description>Mara</description></configItem></variant></variantList>
+    </layout>
+  </layoutList>
+</xkbConfigRegistry>

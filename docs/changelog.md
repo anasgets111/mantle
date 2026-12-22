@@ -9,6 +9,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 
 - Fixed: a suspend locks the screen again after an update that touched other surfaces only, such as a workspace switch on the bar. Before, the shell could take the config to have no lock screen until the lock surface next updated, and the suspend went ahead unlocked. `mantle.lock:lock()`, idle locks and `loginctl lock-session` were not affected.
 - Fixed: `mantle.sysinfo.gpu` reads `nvtop` 4. Its new output format left `gpu` at `nil` on machines without `nvidia-smi`, with nothing in the log.
+- Added: `mantle.keyboard` reports the active layout's xkb code on `active_layout_code` (`"us"`, or `"us(intl)"` with a variant) and its short name on `active_layout_short` (`"en"`), and every configured layout on `layouts`, a list of `{ name, code, short }` in `switch_layout` order. A layout xkeyboard-config does not list has no short name and, except on Hyprland, no code. `layouts` is `nil` on mango, which reports only the active layout.
 
 ## 0.17.2 - 2026-12-20
 

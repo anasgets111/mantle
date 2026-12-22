@@ -305,6 +305,12 @@
 ---@field message string Display text, such as `"wrong password"` or `"network not found"`.
 ---@field ssid string The network the join was for.
 
+---@class KeyboardLayout
+---One configured keyboard layout.
+---@field code? string Its code, as `active_layout_code`.
+---@field name string Display name, e.g. `"English (US)"`. Empty when the compositor has none for it and, on Hyprland, for an inactive layout xkeyboard-config does not list.
+---@field short? string Its short name, as `active_layout_short`.
+
 ---@class LaunchOpts
 ---Options of a detached launch: `process.detach`'s third argument, `launch`'s second and
 ---`launch_action`'s third.
@@ -807,10 +813,13 @@
 ---@class KeyboardState
 ---`mantle.keyboard`'s payload (ADR-0034). Lock keys read `false` when no source resolves.
 ---@field active_layout string Layout display name, e.g. `"English (US)"`; empty before the compositor answers or without one.
+---@field active_layout_code? string The active layout's xkb code, e.g. `"us"`, or `"us(intl)"` with a variant. `nil` when its display name is not in xkeyboard-config or names two layouts; Hyprland reports the configured code itself.
 ---@field active_layout_index integer 0-based position of the active layout, as `switch_layout` takes it.
+---@field active_layout_short? string The active layout's short name from xkeyboard-config, e.g. `"en"`; a variant without one has its layout's. `nil` when there is none or the layout can't be looked up.
 ---@field backlight_percent? integer Keyboard backlight, `0` to `100`, or `nil` without a backlight device or readable level. Refreshes on hardware hotkeys and `set_backlight` only, not on other software writes.
 ---@field caps_lock boolean Caps Lock is on.
 ---@field layout_count integer Configured layout count; below `2` there is nothing to switch.
+---@field layouts? KeyboardLayout[] Every configured layout, in `switch_layout` order. `nil` before the compositor answers, without one, and on mango, which reports only the active layout.
 ---@field num_lock boolean Num Lock is on.
 ---@field scroll_lock boolean Scroll Lock is on.
 

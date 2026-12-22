@@ -237,7 +237,8 @@ impl LayoutSink {
             niri_ipc::Event::KeyboardLayoutSwitched { idx } => *idx,
             _ => return false,
         };
-        self.write(names.get(idx as usize).cloned().unwrap_or_default(), u32::from(idx), names.len() as u32);
+        let active = names.get(usize::from(idx)).map_or("", String::as_str);
+        self.write_named(active, u32::from(idx), Some(names));
         true
     }
 }
@@ -306,6 +307,7 @@ impl Compositor for Niri {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capabilities::keyboard::xkb::tests::{FIXTURE, layout};
 
     /// Fixtures deserialize niri wire JSON, copied from live `niri msg -j workspaces`/`-j windows`
     /// rather than struct literals. A renamed field breaks them; the wire contract is the niri
@@ -485,7 +487,7 @@ mod tests {
         let win_state = std::sync::Arc::new(std::sync::Mutex::new(Default::default()));
         let mut publisher = StatePublisher::new(ws_state.clone(), ws_tx, crate::compositor::CompositorKind::Niri);
         let mut windows_publisher = WindowsPublisher::new(win_state.clone(), win_tx, "niri");
-        let keyboard = LayoutSink::default();
+        let keyboard = LayoutSink::new(Path::new(FIXTURE));
 
         let socket = niri_ipc::socket::Socket::connect_to(&path).unwrap();
         let (done_tx, done_rx) = std::sync::mpsc::channel();
@@ -531,12 +533,19 @@ mod tests {
 
     #[test]
     fn a_niri_switch_names_its_layout_from_the_last_list_and_signals_once_keyboard_listens() {
-        let sink = LayoutSink::default();
+        let sink = LayoutSink::new(Path::new(FIXTURE));
         let mut names = Vec::new();
-        let layouts: niri_ipc::KeyboardLayouts =
-            serde_json::from_value(serde_json::json!({ "names": ["English (US)", "Arabic"], "current_idx": 0 }))
-                .unwrap();
+        let layouts: niri_ipc::KeyboardLayouts = serde_json::from_value(
+            serde_json::json!({ "names": ["English (US)", "Arabic", "Cherokee"], "current_idx": 0 }),
+        )
+        .unwrap();
         assert!(sink.apply_niri(&mut names, &niri_ipc::Event::KeyboardLayoutsChanged { keyboard_layouts: layouts }));
+
+        let first = sink.state.lock().unwrap().clone();
+        assert_eq!(
+            (first.active_layout_code.as_deref(), first.active_layout_short.as_deref()),
+            (Some("us"), Some("en"))
+        );
 
         let (events, mut signals) = tokio::sync::mpsc::unbounded_channel();
         sink.events.set(events).unwrap();
@@ -544,7 +553,16 @@ mod tests {
         assert!(!sink.apply_niri(&mut names, &niri_ipc::Event::OverviewOpenedOrClosed { is_open: true }));
 
         let guard = sink.state.lock().unwrap();
-        assert_eq!((guard.active_layout.as_str(), guard.active_layout_index, guard.layout_count), ("Arabic", 1, 2));
+        assert_eq!((guard.active_layout.as_str(), guard.active_layout_index, guard.layout_count), ("Arabic", 1, 3));
+        assert_eq!((guard.active_layout_code.as_deref(), guard.active_layout_short.as_deref()), (None, None));
+        assert_eq!(
+            guard.layouts.as_deref().unwrap(),
+            [
+                layout("English (US)", Some("us"), Some("en")),
+                layout("Arabic", None, None),
+                layout("Cherokee", Some("us(chr)"), Some("chr")),
+            ]
+        );
         assert_eq!(signals.try_recv(), Ok(()));
         assert!(signals.try_recv().is_err(), "the write before `keyboard` started sent nothing");
     }

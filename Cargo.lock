@@ -2361,6 +2361,7 @@ dependencies = [
  "pipewire",
  "png",
  "regex-lite",
+ "roxmltree",
  "schemars",
  "serde",
  "serde_json",
