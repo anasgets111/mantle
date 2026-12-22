@@ -13,6 +13,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 - Added: an `icon`'s `name` also takes a list, `name = { "foo-symbolic", "foo", "application-x-executable" }`, and draws the first entry that resolves. `mantle log` warns once when the whole list fails. A reload looks every icon up again, so it picks up newly installed ones.
 - Added: `icon_theme("Papirus")` in `shell.lua` gives the shell its own icon theme. Each `icon` name is tried there and in the themes it inherits, then in the desktop's theme. Apps and the desktop's setting are untouched, and a reload applies a change.
 - Changed: an `icon` whose `name` is a relative path, which draws nothing, logs the missing-icon warning.
+- Fixed: a `path` stroke with `taper_start` or `taper_end` no longer draws stray specks beside a curve when `trim_start`, `trim_end` or `stroke_dash` cuts it.
 
 ## 0.17.2 - 2026-12-20
 

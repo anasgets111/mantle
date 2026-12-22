@@ -131,9 +131,13 @@ fn tapered(path: &Path, paint: &Paint, (start, end): (f32, f32), px: f64) -> (Pa
         let dirs: Vec<Vec2> = samples.windows(2).map(|w| (w[1].0 - w[0].0).normalize()).collect();
         let Some(&last) = dirs.last() else { continue };
         let side = |sign: f64| {
-            let mut out = Vec::new();
+            let mut out: Vec<Point> = Vec::new();
+            // The last sample with a point on this side; a bend turns from the edge that left it.
+            let mut kept = 0;
             for (i, &(p, h)) in samples.iter().enumerate() {
-                let (a, b) = (dirs[i.saturating_sub(1)], dirs.get(i).copied().unwrap_or(last));
+                let b = dirs.get(i).copied().unwrap_or(last);
+                // The end is square to its own edge, where the cap starts, whatever turn still waits.
+                let a = if i + 1 < samples.len() { dirs[kept] } else { b };
                 let (na, nb) = (a.turn_90() * sign * h, b.turn_90() * sign * h);
                 // An exact reversal turns one way: one side takes the join, the other the centre.
                 let cross = if a.cross(b) == 0.0 && a.dot(b) < 0.0 { f64::MIN_POSITIVE } else { a.cross(b) };
@@ -144,10 +148,26 @@ fn tapered(path: &Path, paint: &Paint, (start, end): (f32, f32), px: f64) -> (Pa
                 let miter = || p + (na + nb) * (2.0 / (sum * sum));
                 // Inside a bend the offsets meet h * tan(θ/2) short of the vertex. Past half an
                 // edge that crosses the next bend's, so a tighter bend goes through the centre,
-                // which NonZero fills as the union of both sides. Not every bend: femtovg moves a
-                // fill's vertices along their miters, up to 12 px off a centre point doubled back on.
-                let edges = || p.distance(samples[i - 1].0).min(p.distance(samples[i + 1].0));
-                if turn > 0.0 && 2.0 * h * diff <= edges() * sum {
+                // which NonZero fills as the union of both sides.
+                let edges = || p.distance(samples[kept].0).min(p.distance(samples[i + 1].0));
+                let roomy = turn > 0.0 && 2.0 * h * diff <= edges() * sum;
+                // femtovg insets a fill's vertices along their miters, and the centre point doubles
+                // back: it moves 1/diff px, up to 12, past the inner edge once the offsets are under
+                // a pixel apart. So a turn that small, unless a miter fits at its own sample, only
+                // starts the next edge's offset, at the first sample where that lies ahead of the last
+                // point. Turns before then add up.
+                // ponytail: a ramp's end sample can wait too, losing 0.14 px² on a 5 px arc in 1.2 px
+                // edges, and a sharper bend within a pixel of the end can still leave a speck; exact
+                // offsets would need a boolean union of the edges' quads.
+                if turn > 0.0 && (!roomy || kept + 1 < i) && h * diff < px && a.dot(b) > 0.0 {
+                    if (p + nb - out[out.len() - 1]).dot(b) > 0.01 * px {
+                        out.push(p + nb);
+                        kept = i;
+                    }
+                    continue;
+                }
+                kept = i;
+                if roomy {
                     out.push(miter());
                     continue;
                 }
@@ -447,8 +467,111 @@ fn x_trimmed(path: &Path, (lo, hi): (f64, f64)) -> Path {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::paint_points;
+    use super::super::paint_tree;
+    use super::super::tests::{paint_points, test_painter};
     use super::*;
+    use crate::image::ImageCache;
+    use crate::layout::paint::tests::resolved_surface;
+    use crate::layout::scene::LogicalSize;
+    use mlua::Lua;
+
+    /// A taper only narrows a stroke, and only on its ramps. Neither copy's antialiasing is exact,
+    /// so a rim pixel may gain or lose up to 200 of 255. The worst gains 148: a dash cap covers 68 of
+    /// it, the stroker draws 0 and the fill 148. The specks gain up to 255. A pixel with nothing lit
+    /// in the plain copy's 3x3 around it may gain none.
+    #[test]
+    fn a_taper_lights_nothing_the_plain_stroke_leaves_dark_and_thins_only_its_ramps() {
+        const SIDE: usize = 160;
+        let (_instance, mut painter) = test_painter(SIDE as u32, SIDE as u32).expect("headless EGL required");
+        let lua = Lua::new();
+        let mut shot = |style: &str, commands: &str, scale: u32| {
+            let src = format!(
+                r##"return panel {{ id='bar',width=160,height=160,background='#000000',child=rect {{ width=160,height=160,scale={scale},origin={{x=0,y=0}},children={{
+                path {{ width=80,height=34,stroke='#ffffff',stroke_cap='round',stroke_join='round',{style},commands={{{commands}}} }} }} }} }}"##
+            );
+            let root = resolved_surface(&lua, &src, LogicalSize { width: SIDE as f32, height: SIDE as f32 });
+            paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
+            let image = painter.canvas_mut().screenshot().expect("screenshot reads back the pbuffer");
+            image.pixels().map(|p| p.r).collect::<Vec<_>>()
+        };
+        let cubic =
+            |c: [f64; 6]| format!("{{op='C',points={{{},{},{},{},{},{}}}}},", c[0], c[1], c[2], c[3], c[4], c[5]);
+        // A slightly uneven circle through 17 points, as Catmull-Rom cubics.
+        let at = |i: i32| {
+            let a = (-90.0 + 22.5 * f64::from(i.clamp(0, 16))).to_radians();
+            let r = 10.5 + 0.45 * (0.7 * (2.0 * a + 1.3).sin() + 0.3 * (3.0 * a + 4.1).sin());
+            Point::new(17.0, 17.0) + Vec2::from_angle(a) * r
+        };
+        let mut ring = format!("{{op='M',points={{{},{}}}}},", at(0).x, at(0).y);
+        for i in 0..16 {
+            let (a, b) = (at(i) + (at(i + 1) - at(i - 1)) / 6.0, at(i + 1) - (at(i + 2) - at(i)) / 6.0);
+            ring += &cubic([a.x, a.y, b.x, b.y, at(i + 1).x, at(i + 1).y]);
+        }
+        let mut wave = "{op='M',points={4,15}},".to_owned();
+        for i in 0..12 {
+            let (x, y) = (4.0 + 6.0 * f64::from(i), if i % 2 == 0 { 14.0 } else { 16.0 });
+            wave += &cubic([x + 2.0, y, x + 4.0, y, x + 6.0, 15.0]);
+        }
+        let k = 5.523;
+        let circle = "{op='M',points={40,5}},".to_owned()
+            + &cubic([40.0 + k, 5.0, 50.0, 15.0 - k, 50.0, 15.0])
+            + &cubic([50.0, 15.0 + k, 40.0 + k, 25.0, 40.0, 25.0])
+            + &cubic([40.0 - k, 25.0, 30.0, 15.0 + k, 30.0, 15.0])
+            + &cubic([30.0, 15.0 - k, 40.0 - k, 5.0, 40.0, 5.0]);
+        let arc = "{op='A',points={17,17,10.5,-90,360}}";
+        let (ends, start) = ("taper_start=4,taper_end=7", "taper_start=1.5");
+        let trim = |a: f64, b: f64| format!("stroke_width=2.6,trim_start={a},trim_end={b}");
+        let dash = "stroke_width=2,stroke_dash={6.5,1.7,2.4,2.3,8.5,1.5,3.2,2.8,5,1.9}";
+        // Each path, its style, taper and scale, and the x its end ramp stays right of, if it has one.
+        let mut cases = vec![(ring.clone(), trim(0.3, 0.8), ends.to_owned(), 4, 0.0)];
+        for (path, scale) in [(&wave, 1), (&circle, 1), (&circle, 2)] {
+            cases.push((path.clone(), dash.to_owned(), start.to_owned(), scale, 0.0));
+        }
+        for i in 0..8 {
+            for j in i + 1..=9 {
+                let trim = trim(f64::from(i) / 8.7, (f64::from(j) / 8.7).min(1.0));
+                for (path, scale) in [(arc, 1), (arc, 4), (&ring, 1)] {
+                    cases.push((path.to_owned(), trim.clone(), ends.to_owned(), scale, 0.0));
+                }
+            }
+        }
+        // 10 px straight in, a kink, then 40 px bending back by `back`, all in edges of `step`.
+        for (width, step, kink, back) in [(12.0, 0.5, 0.15, 0.0), (2.6, 0.25, 0.7, 40.0 / 60.0)] {
+            let mut at = Point::new(8.0, 8.0);
+            let mut leg = "{op='M',points={8,8}},".to_owned();
+            for i in 0..(50.0 / step) as i32 {
+                let along = f64::from(i) * step - 10.0;
+                at += Vec2::from_angle(if along < 0.0 { 0.0 } else { kink - back * along / 40.0 }) * step;
+                leg += &format!("{{op='L',points={{{},{}}}}},", at.x, at.y);
+            }
+            let clear = at.x - 8.0 - width / 2.0 - 2.0;
+            cases.push((leg, format!("stroke_width={width}"), "taper_end=8".to_owned(), 1, clear));
+        }
+        // An end moving from 0.25 px before a 60 degree corner, 40 of 60 px along, to 2 px past it.
+        let corner = "{op='M',points={8,8}},{op='L',points={48,8}},{op='L',points={58,25.3205}}";
+        for (width, taper) in [(4, 3.0), (8, 6.0)] {
+            for step in 0..16 {
+                let end = (39.75 + 0.15 * f64::from(step)) / 60.0;
+                let style = format!("stroke_width={width},trim_end={end}");
+                cases.push((corner.to_owned(), style, format!("taper_end={taper}"), 1, 48.0 - taper - 2.0));
+            }
+        }
+        for (path, style, taper, scale, clear) in cases {
+            let plain = shot(&style, &path, scale);
+            let tapered = shot(&format!("{style},{taper}"), &path, scale);
+            let wrong = |&i: &usize| {
+                let around = [i - SIDE, i, i + SIDE].map(|i| plain[i - 1..=i + 1].iter().any(|&p| p > 0));
+                tapered[i].saturating_sub(plain[i]) > if around.contains(&true) { 200 } else { 0 }
+                    || (i % SIDE) as f64 + 1.0 < clear && plain[i].saturating_sub(tapered[i]) > 200
+            };
+            let wrong: Vec<_> = (SIDE + 1..SIDE * (SIDE - 1) - 1)
+                .filter(wrong)
+                .map(|i| (i % SIDE, i / SIDE, plain[i], tapered[i]))
+                .collect();
+            assert!(wrong.is_empty(), "{style},{taper} at {scale}x, x, y, plain, tapered: {wrong:?}: {path}");
+        }
+    }
+
     #[test]
     fn path_chart_strokes_and_curves_render() {
         let src = r##"path { width=64,height=64,stroke='#00ff00',stroke_width=4,commands={
@@ -566,6 +689,42 @@ mod tests {
         ] {
             let bent = ring(&path, (1.0, 1.0));
             assert_eq!(bent.iter().any(|p| p.distance(corner) < 1e-3), through, "{bent:?}");
+        }
+
+        // A turn whose offsets stay under a pixel apart (0.2 rad: 1 px at this width) has no spur
+        // through a centre point; the turns of a curl add up until one does.
+        for (turn, bends, through) in [(0.05, 2, false), (0.25, 2, true), (0.05, 40, true)] {
+            let mut at = vec![Point::ZERO, Point::new(50.0, 0.0)];
+            for i in 1..=bends {
+                let along = Vec2::from_angle(turn * f64::from(i));
+                at.push(at[at.len() - 1] + along * if i == bends { 50.0 } else { 0.1 });
+            }
+            let bent = ring(&lines(&at.iter().map(|p| (p.x as f32, p.y as f32)).collect::<Vec<_>>()), (1.0, 1.0));
+            let has = |at: Point| bent.iter().any(|p| p.distance(at) < 1e-3);
+            assert_eq!(at[1..at.len() - 1].iter().any(|&p| has(p)), through, "{turn} x {bends}: {bent:?}");
+            // The far leg keeps its width on both sides up to the ramp, 1 px from its end.
+            let along = Vec2::from_angle(turn * f64::from(bends));
+            let ramp = at[at.len() - 1] - along;
+            assert!([5.0, -5.0].iter().all(|&h| has(ramp + along.turn_90() * h)), "{turn} x {bends}: {bent:?}");
+        }
+
+        // A 0.05 rad turn onto a last edge of `length`: 50 px on, a miter needs 0.25 px of edge, and
+        // without it the last edge's offset starts at the turn. 0.1 px after a spur, that start lies
+        // behind the spur's end, so the end follows that.
+        for (spur, length, [miter, start, before]) in
+            [(false, 0.4, [true, false, false]), (false, 0.2, [false, true, false]), (true, 0.6, [false, false, true])]
+        {
+            let into = Vec2::from_angle(if spur { 0.25 } else { 0.0 });
+            let after = Vec2::from_angle(into.atan2() + 0.05);
+            let corner = Point::new(50.0, 0.0);
+            let turn = if spur { corner + into * 0.1 } else { corner };
+            let end = turn + after * length;
+            let bent = ring(&lines(&[Point::ZERO, corner, turn, end].map(|p| (p.x as f32, p.y as f32))), (1.0, 0.0));
+            let has = |at: Point| bent.iter().any(|p| p.distance(at) < 1e-3);
+            let inner = turn + after.turn_90() * 5.0;
+            let found = [inner + after * 5.0 * 0.025_f64.tan(), inner, corner + into.turn_90() * 5.0].map(has);
+            assert_eq!(found, [miter, start, before], "{spur} {length}: {bent:?}");
+            assert!(has(end + after.turn_90() * 5.0), "the end is square to its edge: {bent:?}");
         }
 
         // Magnified past 64x, round caps stop gaining points.
