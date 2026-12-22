@@ -208,8 +208,9 @@ fn follow<R: Read>(
     keyboard.read_hyprland(command_path);
     let mut last = read_state(command_path);
     let mut urgent = HashSet::new();
+    let mut changed = true;
     loop {
-        if let Some((rows, focused, special, windows)) = &last {
+        if changed && let Some((rows, focused, special, windows)) = &last {
             let workspaces_alive = publisher.publish(rows, focused.as_ref(), Some(special.as_slice()), None);
             let windows_alive = windows_publisher.publish(windows.clone());
             if !workspaces_alive && !windows_alive {
@@ -225,12 +226,15 @@ fn follow<R: Read>(
             keyboard.read_hyprland(command_path);
         }
         urgent.extend(burst.urgent);
+        changed = false;
         // Urgency only changes on a read: an `urgent` event, focus and close all trigger one.
         if burst.reread {
             let Some(mut state) = read_state(command_path) else { continue };
             mark_urgent(&mut state, &mut urgent);
             last = Some(state);
+            changed = true;
         } else if let Some(state) = &mut last {
+            changed = !burst.titles.is_empty();
             burst.titles.iter().for_each(|(address, title)| patch_title(state, address, title));
         }
     }
