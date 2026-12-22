@@ -87,7 +87,8 @@ pub(crate) const fn row<T: Prop>(name: &'static str, kinds: u16, doc: &'static s
         choices: T::CHOICES,
         range: None,
         absent: Unset,
-        doc,
+        // Only the stub generator, a test, reads it: about 47 KB of text the binary need not carry.
+        doc: if cfg!(test) { doc } else { "" },
         raw: T::RAW,
         refused: T::REFUSED,
         check: check::<T>,
