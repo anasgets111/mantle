@@ -137,9 +137,14 @@ impl App {
     /// Frees rendering, EGL, and `wl_egl_window`, leaving the role object untouched. The caller
     /// owns its later drop; hidden windows keep their tracking entry (ADR-0049 decision 1).
     pub(super) fn release_bound(&mut self, index: usize) {
-        let Some(bound) = self.surfaces[index].bound.take() else {
-            return;
-        };
+        if let Some(bound) = self.surfaces[index].bound.take() {
+            let surface_id = self.surfaces[index].surface_id.clone();
+            self.release_window(&surface_id, bound);
+        }
+    }
+
+    /// `surface_id` also names what the painter kept for it.
+    pub(super) fn release_window(&mut self, surface_id: &str, bound: BoundSurface) {
         // `khronos_egl::Surface` has no `Drop`; destroy it before `wl_egl_window`, or each
         // unplugged monitor/closed window leaks an EGL surface. `ensure_bound` creates both, but
         // keep the guard so a mismatch leaks rather than panics.
@@ -152,12 +157,12 @@ impl App {
             if let Some(painter) = self.text_painter.as_mut()
                 && egl.make_current(Some(bound.egl_surface), Some(egl.context)).is_ok()
             {
-                painter.release_surface(&self.surfaces[index].surface_id);
+                painter.release_surface(surface_id);
             }
             let _ = egl.make_current(None, None);
             self.current_egl_surface = None;
             if let Err(err) = egl.destroy_surface(bound.egl_surface) {
-                log_bind_failure(&self.surfaces[index].surface_id, "eglDestroySurface", err);
+                log_bind_failure(surface_id, "eglDestroySurface", err);
             }
         }
         // `BoundSurface`'s drop sends `wl_egl_window_destroy`.

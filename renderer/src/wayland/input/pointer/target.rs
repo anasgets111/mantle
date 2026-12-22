@@ -170,6 +170,7 @@ pub(super) struct PointerHit {
     pub(super) caret: Option<(usize, bool)>,
     /// `on_drag` node under the press, with its rect (ADR-0116 decision 1).
     pub(super) drag: Option<PressTarget>,
+    pub(super) drag_out: Option<PressTarget>,
     pub(super) press: Option<PressTarget>,
     pub(super) double: Option<PressTarget>,
 }
@@ -216,6 +217,7 @@ impl App {
                 .and_then(|held| layout::hit::caret_at(&path, point, &held.buffer, held.selection.1, &self.shaping)),
             field,
             drag: press_target(&path, point, 0, on_drag),
+            drag_out: press_target(&path, point, 0, super::drag_out::on_drag_out),
             press,
             double,
         }

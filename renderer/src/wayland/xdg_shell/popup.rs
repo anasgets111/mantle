@@ -335,6 +335,7 @@ impl App {
         }
         if let Some((seat, armed)) = &grab {
             popup.xdg_popup().grab(seat, armed.serial);
+            self.transfer.popup_grab_serial = Some(armed.serial);
         }
         // Required initial unbuffered commit, after all rooting/grab requests.
         popup.wl_surface().commit();
@@ -365,15 +366,21 @@ impl App {
     }
 
     /// Nested popups inherit the output of the panel their chain opened on.
-    fn popup_parent_output_size<'a>(&'a self, mut parent_id: &'a str) -> Option<layout::LogicalSize> {
-        while let Some(parent) = self.surfaces.iter().find(|surface| surface.surface_id == parent_id) {
-            match &parent.role {
-                TrackedRole::Panel { output_size, .. } => return Some(*output_size),
-                TrackedRole::Popup { parent_id: Some(id), .. } => parent_id = id,
-                _ => break,
-            }
+    fn popup_parent_output_size(&self, parent_id: &str) -> Option<layout::LogicalSize> {
+        let parent = self.surfaces.iter().position(|surface| surface.surface_id == parent_id)?;
+        match &self.surfaces[*self.popup_ancestry(parent).last()?].role {
+            TrackedRole::Panel { output_size, .. } => Some(*output_size),
+            _ => None,
         }
-        None
+    }
+
+    /// Surface `index`, then the surface each popup of its chain opened on, up to the root.
+    pub(in crate::wayland) fn popup_ancestry(&self, index: usize) -> Vec<usize> {
+        let up = |&index: &usize| match &self.surfaces[index].role {
+            TrackedRole::Popup { parent_id: Some(up), .. } => self.surfaces.iter().position(|s| &s.surface_id == up),
+            _ => None,
+        };
+        std::iter::successors(Some(index), up).collect()
     }
 
     /// Where `parent`'s window geometry starts in its buffer: a `geometry_inset` window's (left, top), else zero.
@@ -493,17 +500,7 @@ impl App {
         inside: usize,
         cause: std::fmt::Arguments<'_>,
     ) -> Vec<(String, LogicalRect)> {
-        let mut ancestry = Vec::new();
-        let mut at = Some(inside);
-        while let Some(index) = at {
-            ancestry.push(index);
-            at = match &self.surfaces[index].role {
-                TrackedRole::Popup { parent_id: Some(up), .. } => {
-                    self.surfaces.iter().position(|s| &s.surface_id == up)
-                }
-                _ => None,
-            };
-        }
+        let ancestry = self.popup_ancestry(inside);
         let grabbing = |app: &Self, index: usize| matches!(&app.surfaces[index].role, TrackedRole::Popup { popup: Some(_), spec, .. } if spec.grab);
         let outside: Vec<usize> =
             (0..self.surfaces.len()).filter(|&i| !ancestry.contains(&i) && grabbing(self, i)).collect();

@@ -756,6 +756,21 @@ mod tests {
     }
 
     #[test]
+    fn a_node_alone_paints_its_whole_box_at_the_origin_without_its_transform_or_move() {
+        let node = |transform: &str| {
+            let src = format!(
+                r##"return panel {{ id = 'bar', width = 100, height = 20, child =
+                    rect {{ width = 10, height = 10, background = "#ffffff", {transform} }} }}"##
+            );
+            resolved_surface(&Lua::new(), &src, LogicalSize { width: 100.0, height: 20.0 }).children.remove(0)
+        };
+        let plain = build(&node("").alone(), 1.0, None);
+        let mut moved = node("margin = { left = 5, top = 3 }, scale = 2, rotate = 30, translate = { x = 40, y = 9 }");
+        moved.movement = Some(Box::new(MoveTween::test((-19.0, 7.0))));
+        assert_eq!(build(&moved.alone(), 1.0, None), plain);
+    }
+
+    #[test]
     fn a_move_paints_into_a_parent_from_outside_the_final_layout_clip() {
         for (child, offset, blurred) in [
             (r##"rect { width = 10, height = 10, margin = { left = 100 }, background = "#ffffff" }"##, -20.0, false),

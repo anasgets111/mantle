@@ -11,7 +11,7 @@
 
 use Absent::{Bool, Choice, Lua, Number, Prose, Required, Unset};
 
-use super::events::{DragPhase, Dropped, Escape, KeyPress, KeyRelease, MouseButton, SubmitKey};
+use super::events::{DragOutOffer, DragPhase, Dropped, Escape, KeyPress, KeyRelease, MouseButton, SubmitKey};
 use crate::geometry::LogicalPoint;
 use crate::geometry::LogicalRect;
 use crate::image::{CaptureFit, Fit};
@@ -328,7 +328,7 @@ props! {
         /// Pointer shape over this node; the innermost node that sets one wins (ADR-0107).
         ///
         /// Book: One of the [cursor names](#cursor-names). The innermost node under the pointer that sets one wins
-        cursor: Bound<Cursor> = absent(Prose(r#"`"pointer"` on a node with `on_click`, `on_double_click`, `on_press`, `on_drag`, `on_wheel` or `submits_secure` and on a link, `"text"` on a `textfield`, else the arrow"#));
+        cursor: Bound<Cursor> = absent(Prose(r#"`"pointer"` on a node with `on_click`, `on_double_click`, `on_press`, `on_drag`, `on_drag_out`, `on_wheel` or `submits_secure` and on a link, `"text"` on a `textfield`, else the arrow"#));
         /// Called on each hover edge from pointer Enter, Motion or Leave; layout moving the node under or off a still pointer does not call it, and the next motion does. Refused without `hover` on the same node.
         on_hover(hovered: bool);
         /// A key pressed or repeating while the keyboard is on this node or one inside it, or, on a surface root, anywhere on that surface. It goes to the focused node first, then each ancestor, then the surface root; a handler that returns `true` stops it. A focused `textfield` takes the keys it edits with and passes on the rest (arrows at the caret's edge, Up, Down, paging, Tab, Ctrl chords); Tab moves control focus when it can. Never called while a `secure_submit` field is armed, or for a bare modifier. Without `accessible_name` the node is not focusable and hears only what its descendants pass up.
@@ -350,6 +350,10 @@ props! {
         on_press(rect: LogicalRect, button: MouseButton, pointer: LogicalPoint, modifiers: Modifiers);
         /// Left-button drag (ADR-0116). `rect` is the node's box at each call, so it follows a node that moves under its own drag. `pointer` is node-local and unclamped. `"start"` on press, `"end"` on release (before `on_click`) or when the pointer leaves the surface. `velocity` is the pointer's `{ x, y }` in surface logical px per second over the last 100 ms of motion, by the compositor's event clock: `{ x = 0, y = 0 }` on `"start"` and after 100 ms without motion. A span under 8 ms keeps the last measured value, and an `"end"` that is not a release (the pointer leaving the surface) reports the last motion's.
         on_drag(rect: LogicalRect, pointer: LogicalPoint, phase: DragPhase, modifiers: Modifiers, velocity: LogicalPoint);
+        /// Called once when a left press on the node moves more than 8 px, to drag files, links or text into another app. Returns what to offer, or nil for no drag, and then `on_drag` and `on_click` go on as if it were not there. Once a drag starts, the click is off and a held `on_drag` gets its `"end"`. Text over 64 KiB, files and URIs over 64 KiB or 256 entries together, a relative path or an unknown key logs the reason and starts no drag. Never on a lock surface, a `textfield`, or for `mantle input`, which has no real press.
+        ///
+        /// Book: A left press that moved more than 8 px, to drag files, links or text into another app: returns what to offer, or nil for no drag ([dragging out](../guide/input.md#dragging-out))
+        on_drag_out() -> Option<DragOutOffer>;
         /// Vertical wheel in notches, positive away from the user, fractional on touchpads (ADR-0116). The innermost handler or scroll container wins; on one node, the `scroll`.
         on_wheel(rect: LogicalRect, steps: f64, modifiers: Modifiers);
         /// Files, links or text dropped from another app. Only a node with `on_drop` under the pointer accepts a drag. Called once the payload is read: `drop.files` holds the local files as absolute paths, `drop.uris` every URI as sent (`file://` ones included), `drop.text` dropped plain text, raw; `drop.rect` and `drop.pointer` are as in `on_click`, at the release. A payload over 64 KiB, 256 URIs or 3 s to read, or a node gone by then, calls nothing. Never on a lock surface. Claims the node's box as input region, so an unpainted one blocks clicks to windows beneath.
@@ -752,7 +756,7 @@ props! {
         ///
         /// Book: Takes an input grab so an outside click dismisses it ([grab](#grab)). `false` for a tooltip
         grab: Bound<Flag> = absent(Bool(true));
-        /// Closed by a click outside it (on another app or another shell surface), a denied grab, or its parent going away; not called when the config hides it. Set `visible = false` here, or it reopens on the next click (ADR-0051).
+        /// Closed by a click outside it (on another app or another shell surface), a denied grab, its parent going away, or the end of a drag out of a popup with a `grab`; not called when the config hides it. Set `visible = false` here, or it reopens on the next click (ADR-0051).
         on_dismiss();
         /// Opens and closes the popup; state and `id` survive (ADR-0049).
         visible: Bound<Flag> = absent(Bool(true));

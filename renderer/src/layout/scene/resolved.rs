@@ -300,6 +300,12 @@ impl ResolvedNode {
         Some(matrix)
     }
 
+    /// This node as laid out, on its own at the origin: neither its transform nor a running move applies.
+    pub(crate) fn alone(&self) -> Self {
+        let rect = LogicalRect { x: 0.0, y: 0.0, ..self.rect };
+        Self { rect, transform: node::Transform::default(), movement: None, ..self.clone() }
+    }
+
     pub(super) fn freeze_move_for_exit(&mut self) {
         if let Some(movement) = self.movement.take() {
             self.rect.x += movement.offset.0;
@@ -371,7 +377,7 @@ impl ResolvedNode {
     /// A node with `submits_secure = true` or a pointer handler (ADR-0214).
     pub fn takes_pointer(&self) -> bool {
         matches!(self.properties.get("submits_secure"), Some(Value::Boolean(true)))
-            || ["on_click", "on_double_click", "on_press", "on_drag", "on_wheel"]
+            || ["on_click", "on_double_click", "on_press", "on_drag", "on_drag_out", "on_wheel"]
                 .iter()
                 .any(|handler| matches!(self.properties.get(*handler), Some(Value::Function(_))))
     }

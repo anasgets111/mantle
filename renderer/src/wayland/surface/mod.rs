@@ -9,9 +9,11 @@ use wayland_protocols::ext::background_effect::v1::client::ext_background_effect
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1;
 
 mod paint;
+mod picture;
 mod resolved;
 
 pub use paint::RepaintSplit;
+pub(super) use picture::DragPicture;
 
 /// A surface bound to shared EGL after its first configure. Field order is load-bearing:
 /// wayland-egl requires `WlEglSurface` to outlive the EGL surface, and Rust drops top to bottom;

@@ -1,5 +1,5 @@
-//! Pointer input: `on_click` (ADR-0050), `on_drag` and `on_wheel` (ADR-0116), links, hover and the
-//! cursor.
+//! Pointer input: `on_click` (ADR-0050), `on_drag` and `on_wheel` (ADR-0116), drags in and out of the
+//! shell, links, hover and the cursor.
 
 use shared::warn;
 use smithay_client_toolkit::seat::pointer::{BTN_BACK, BTN_EXTRA, BTN_FORWARD, BTN_SIDE};
@@ -13,6 +13,7 @@ use crate::lua::marshal::{modifiers_table, rect_table};
 
 mod callbacks;
 mod drag;
+mod drag_out;
 mod drop;
 mod position;
 mod press;
@@ -24,6 +25,8 @@ pub(crate) use callbacks::apply_hover_write;
 pub(in crate::wayland::input) use callbacks::call_on_click;
 use callbacks::{call_on_drag, call_on_press, local_pointer_table};
 use drag::Motion;
+pub(in crate::wayland::input) use drag_out::DragResult;
+pub(in crate::wayland) use drag_out::{ArmedDragOut, DragOut};
 pub(in crate::wayland) use drop::{DragOver, PendingDrop};
 pub(in crate::wayland) use press::{ArmedClick, ArmedSerial, ClickedNode, LastClick};
 use press::{double_click, press_chooses_focus, release_completes_click, release_ends_press};
@@ -113,6 +116,9 @@ impl App {
                 self.input_serial = (!injected).then(|| ArmedSerial { serial, instance_id: instance_id.clone() });
                 // ADR-0051 amendment: preserve the "user asked again" stamp past disarm.
                 self.pointer_input_count += 1;
+                if button == BTN_LEFT && !injected {
+                    self.release_drag_out();
+                }
                 // The press still reaches its target, as the compositor's own outside click does,
                 // unless it lands in a dismissed popup's anchor on its parent: that is the opener,
                 // and a click there toggling the popup would reopen it at once.
@@ -191,12 +197,19 @@ impl App {
                         Some(ActiveDrag { instance_id: instance_id.clone(), target, motion: Motion::default() });
                     self.fire_on_drag(&instance_id, position, DragPhase::Start, Some(time));
                 }
-                // The compositor owns the pointer after a move or resize and may send no release,
-                // so a held drag ends here and nothing stays armed for one.
+                // An injected press has no serial to drag with, and a locked screen gives nothing away.
+                if button == BTN_LEFT && !injected {
+                    let locked = matches!(self.surfaces[index].role, crate::wayland::surface::TrackedRole::Lock { .. });
+                    let target = hit.drag_out.filter(|_| !pressed_a_field && !locked);
+                    self.transfer.drag_out_armed = target.map(|target| ArmedDragOut {
+                        surface_id: instance_id.clone(),
+                        serial,
+                        at: position,
+                        target,
+                    });
+                }
                 if self.send_toplevel_requests() {
-                    self.fire_on_drag(&instance_id, position, DragPhase::End, None);
-                    self.armed = None;
-                    self.armed_double = None;
+                    self.pointer_taken(&instance_id, position);
                 }
             }
             PointerEventKind::Release { button, serial, time } => {
@@ -208,6 +221,9 @@ impl App {
                 // opened by `on_click`.
                 self.input_serial = (!injected).then(|| ArmedSerial { serial, instance_id: instance_id.clone() });
                 self.pointer_input_count += 1;
+                if button == BTN_LEFT && !injected {
+                    self.release_drag_out();
+                }
                 // The pointer is up, so motion stops growing a selection (ADR-0236).
                 if let Some(field) = self.focus.text_field.as_mut() {
                     field.selecting = false;
@@ -272,6 +288,9 @@ impl App {
             // Release will land elsewhere: cancel the armed click. `None` clears all hover
             // (ADR-0062), since no later Motion may arrive to close a tooltip.
             PointerEventKind::Leave { .. } => {
+                if !injected {
+                    self.drag_out_left();
+                }
                 // End held drag at the last position; no release reaches this surface.
                 if let Some(&(_, position)) = self.pointer_at.as_ref() {
                     let instance_id = self.surfaces[index].surface_id.clone();
@@ -291,6 +310,12 @@ impl App {
                 let instance_id = self.surfaces[index].surface_id.clone();
                 // Fires before the write: no `on_drag` handler can read `pointer_at`.
                 if moved.is_some() {
+                    if !injected {
+                        self.retry_refused_drag_out();
+                    }
+                    if !injected && self.try_drag_out(index, position) {
+                        return;
+                    }
                     self.fire_on_drag(&instance_id, position, DragPhase::Move, moved);
                     self.drag_selection(index, &instance_id, position);
                 }
@@ -407,8 +432,18 @@ impl App {
         self.sync_pointer(index);
     }
 
+    /// The compositor owns the pointer after a move, a resize or a drag out and may send no release, so
+    /// a held drag ends here and nothing stays armed for one.
+    fn pointer_taken(&mut self, instance_id: &str, position: (f64, f64)) {
+        self.fire_on_drag(instance_id, position, DragPhase::End, None);
+        self.armed = None;
+        self.armed_double = None;
+        self.transfer.drag_out_armed = None;
+    }
+
     /// The pointer is gone from its surface: no release, no cached cursor, no position.
     pub(in crate::wayland) fn forget_pointer(&mut self) {
+        self.transfer.drag_out_armed = None;
         self.armed = None;
         self.armed_double = None;
         self.last_click = None;

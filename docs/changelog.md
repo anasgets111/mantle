@@ -28,6 +28,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 - Breaking: on a `path` with `stroke_dash` and `taper_start` or `taper_end`, the taper runs once along the whole trimmed stroke and the dashes are cut from it, instead of each dash tapering. Dashes between the two ramps keep `stroke_width`, and a closed path kept whole does not taper. No setting restores the old look; to keep every dash at full width, drop the tapers.
 - Fixed: a closed `path` stroke stays joined across its start when `trim_axis = "x"` keeps that point, instead of getting two caps there, or two thin tips with a taper. A dash across the start of a circle drawn as one 360 degree `A` no longer shows a seam.
 - Fixed: a `path` stroke with `stroke_cap = "round"` or `"square"` keeps its cap when `trim_start`, `trim_end` or a dash ends exactly on a vertex. Before, that cap was missing whenever the cut rounded to just past the vertex.
+- Added: `on_drag_out` on any node drags files, links or text out of the shell into another app. It is called once, when a left press has moved more than 8 px, and returns `{ files, uris, text, picture, on_end }`, or `nil` for no drag. The node's picture follows the pointer unless `picture = false`. `on_end` gets `"dropped"` or `"cancelled"`. See [dragging out](guide/input.md#dragging-out).
+- Changed: `on_drop` and `drop_hover` work on a seat that has a pointer and no keyboard. Before, such a seat took no drops, and unplugging its only keyboard ended them.
 
 ## 0.17.2 - 2026-12-20
 

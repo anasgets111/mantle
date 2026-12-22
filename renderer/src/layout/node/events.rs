@@ -97,6 +97,11 @@ pub(crate) struct Dropped {
 
 spelled!(Dropped => "Drop");
 
+/// What `on_drag_out` returns: `---@class DragOut` in `surfaces.lua`, read by `wayland::input`.
+pub(crate) struct DragOutOffer;
+
+spelled!(DragOutOffer => "DragOut");
+
 impl IntoLua for Dropped {
     fn into_lua(self, lua: &Lua) -> mlua::Result<Value> {
         let table = lua.create_table()?;

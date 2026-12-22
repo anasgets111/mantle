@@ -16,7 +16,9 @@ pub(super) use keyboard::{FocusedField, FocusedTextField};
 
 #[cfg(test)]
 pub(crate) use pointer::apply_hover_write;
-pub(super) use pointer::{ActiveDrag, ArmedClick, ArmedSerial, ClickedNode, DragOver, Fingers, LastClick, PendingDrop};
+pub(super) use pointer::{
+    ActiveDrag, ArmedClick, ArmedDragOut, ArmedSerial, ClickedNode, DragOut, DragOver, Fingers, LastClick, PendingDrop,
+};
 
 impl SeatHandler for App {
     fn seat_state(&mut self) -> &mut SeatState {
@@ -50,6 +52,7 @@ impl SeatHandler for App {
                     Ok(pointer) => {
                         debug!("pointer capability acquired");
                         self.pointer = Some(pointer);
+                        self.sync_data_device();
                     }
                     // Nonfatal: painting, reload, and keyboard input remain; only `on_click` stops.
                     Err(e) => {
@@ -64,8 +67,7 @@ impl SeatHandler for App {
                     debug!("keyboard capability acquired");
                     self.keyboard = Some(keyboard);
                     self.text_input.attach(qh, &seat);
-                    self.transfer.device =
-                        self.transfer.manager.as_ref().map(|manager| manager.get_data_device(qh, &seat));
+                    self.sync_data_device();
                     self.sync_shortcuts_inhibitors();
                 }
                 // Nonfatal, but `enter`/`leave` stop tracking focus and stale textfield focus may
@@ -109,8 +111,6 @@ impl SeatHandler for App {
                 self.keyboard_lost();
                 self.set_control_focus(None);
                 self.focus_secure_submit(None);
-                // No leave comes for a drag over the shell; a drop being read still lands.
-                self.drop_data_device();
                 self.text_input.detach();
                 if let Some(field) = self.focus.text_field.as_mut() {
                     field.history.clear();
@@ -125,6 +125,7 @@ impl SeatHandler for App {
             }
             _ => {}
         }
+        self.sync_data_device();
     }
 
     /// SCTK's `remove_global` calls this and never [`Self::remove_capability`], so a kept

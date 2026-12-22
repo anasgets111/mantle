@@ -12,11 +12,11 @@ use super::*;
 use crate::layout::node::fields::common;
 use crate::wayland::surface::TrackedRole;
 
-const URI_LIST: &str = "text/uri-list";
+pub(super) const URI_LIST: &str = "text/uri-list";
 /// What a drop can carry, best first: a file manager's or browser's URIs, then text.
 const MIMES: [&str; 3] = [URI_LIST, "text/plain;charset=utf-8", "text/plain"];
 /// ponytail: a drop over 256 URIs (or paste's 64 KiB) is refused whole; raise both together.
-const MAX_URIS: usize = 256;
+pub(super) const MAX_URIS: usize = 256;
 
 /// A drag over one of this shell's surfaces whose offer carries a readable mime, last at `position`.
 /// `target` is the `on_drop` node under it; the offer is accepted exactly while there is one.
@@ -81,7 +81,7 @@ fn local_path(uri: &str) -> Option<String> {
 }
 
 /// A scheme (RFC 3986 `ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) ":"`) and no space or control character.
-fn well_formed(uri: &str) -> bool {
+pub(super) fn well_formed(uri: &str) -> bool {
     let Some((scheme, _)) = uri.split_once(':') else { return false };
     scheme.starts_with(|c: char| c.is_ascii_alphabetic())
         && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
@@ -136,8 +136,21 @@ impl App {
         }
     }
 
-    /// Losing the keyboard capability takes the data device, and no leave follows: an undropped
-    /// offer goes with it.
+    /// Keeps the one data device on the keyboard's seat, whose serials copy and paste use, or with no
+    /// keyboard on the pointer's, for drags.
+    pub(in crate::wayland::input) fn sync_data_device(&mut self) {
+        let seat = self.keyboard_seat().or_else(|| self.pointer_seat());
+        if seat == self.transfer.device_seat {
+            return;
+        }
+        self.drop_data_device();
+        let device = seat.as_ref().zip(self.transfer.manager.as_ref());
+        self.transfer.device = device.map(|(seat, manager)| manager.get_data_device(&self.queue_handle, seat));
+        self.transfer.device_seat = seat;
+    }
+
+    /// No leave follows a data device that goes: an undropped offer goes with it, and a drop being
+    /// read still lands.
     pub(in crate::wayland) fn drop_data_device(&mut self) {
         let offer = self.transfer.device.take().and_then(|device| device.data().drag_offer());
         if let Some(offer) = offer.filter(|offer| !offer.dropped) {
@@ -215,10 +228,10 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use wayland_client::{EventQueue, Proxy};
+    use wayland_client::Proxy;
 
     use super::*;
-    use crate::wayland::test_support::MockWayland;
+    use crate::wayland::test_support::Wire;
 
     fn strings(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -280,25 +293,7 @@ mod tests {
             end) } }
     "##;
 
-    struct Wire {
-        app: App,
-        _dir: tempfile::TempDir,
-        queue: EventQueue<App>,
-        mock: MockWayland,
-    }
-
     impl Wire {
-        fn new() -> Self {
-            let (mut app, _dir, queue, mock) = App::test_app_with_wire(DROP_CONFIG);
-            let seat = app.seat_state.seats().next().unwrap();
-            app.transfer.device = app.transfer.manager.as_ref().map(|m| m.get_data_device(&queue.handle(), &seat));
-            Self { app, _dir, queue, mock }
-        }
-
-        fn device(&self) -> u32 {
-            self.app.transfer.device.as_ref().unwrap().inner().id().protocol_id()
-        }
-
         fn send(&mut self, object: u32, opcode: u16, args: &[u32]) {
             self.mock.send(object, opcode, &args.iter().flat_map(|arg| arg.to_ne_bytes()).collect::<Vec<_>>());
             // The second flushes what the handlers sent during the first, so the request log holds it.
@@ -352,11 +347,6 @@ mod tests {
             self.queue.roundtrip(&mut self.app).unwrap();
         }
 
-        fn requests(&self, object: u32, opcode: u16) -> Vec<u32> {
-            let log = self.mock.requests.lock().unwrap();
-            log.iter().filter(|&&(id, op, _)| id == object && op == opcode).map(|&(_, _, arg)| arg).collect()
-        }
-
         fn hovered(&self) -> (bool, bool) {
             let lua = self.app.client.lua();
             lua.load(r#"return drop_hover("files"):get(), drop_hover("spring"):get()"#).eval().unwrap()
@@ -377,7 +367,7 @@ mod tests {
     /// Hyprland and niri both hand layer surfaces the drag; the shell accepts it only over `on_drop`.
     #[test]
     fn a_drag_is_accepted_only_over_an_on_drop_node_and_drop_hover_follows_it_off_the_surface() {
-        let mut wire = Wire::new();
+        let mut wire = Wire::new(DROP_CONFIG);
         let offer = 0xff00_0000;
         wire.enter(offer, &["application/x-gtk-local-dnd", "text/plain;charset=utf-8", URI_LIST], 50.0);
         assert_eq!(wire.requests(offer, SET_ACTIONS), [DndAction::Copy.bits()]);
@@ -420,7 +410,7 @@ mod tests {
     /// No leave follows a torn-down surface or a lost data device, so each ends the hover itself.
     #[test]
     fn a_drag_ends_when_its_surface_or_the_data_device_goes() {
-        let mut wire = Wire::new();
+        let mut wire = Wire::new(DROP_CONFIG);
         wire.enter(0xff00_0000, &[URI_LIST], 50.0);
         wire.app.drag_surface_destroyed("other");
         assert_eq!(wire.hovered(), (true, false), "another surface's teardown leaves the drag");
@@ -439,7 +429,7 @@ mod tests {
 
     #[test]
     fn a_drop_on_an_on_drop_node_is_read_then_finished_and_one_elsewhere_is_refused() {
-        let mut wire = Wire::new();
+        let mut wire = Wire::new(DROP_CONFIG);
         // Released over the spring-loaded node: refused, never read.
         let refused = 0xff00_0000;
         wire.enter(refused, &[URI_LIST], 150.0);

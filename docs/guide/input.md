@@ -53,6 +53,7 @@ sets its own [`cursor`](../nodes/index.md#cursor-names).
 | `on_double_click(rect, button, pointer, modifiers)` | As `on_click` | Fires after `on_click` on the release completing a second click on the same node with the same button, within 400 ms and 4 px of the first click's release. See below |
 | `on_press(rect, button, pointer, modifiers)` | As `on_click` | Fires at press, for any of those buttons, before the release and so before `on_click`. A `textfield` calls only its own, for non-left buttons. See below |
 | `on_drag(rect, pointer, phase, modifiers, velocity)` | `pointer` is `{ x, y }` in the node's own untransformed box (mapped back through its transforms and its ancestors'), unclamped; `phase` is `"start"`, `"move"` or `"end"`; `velocity` is `{ x, y }` in surface px per second | Left button only. See below |
+| `on_drag_out()` | None | A left press that moved more than 8 px. Returns what to drag into another app. See [dragging out](#dragging-out) |
 | `on_wheel(rect, steps, modifiers)` | `steps` is a number of wheel notches | Vertical wheel only. See below |
 | `submits_secure = true` | — | Sends the armed [secure field](#secure-fields) on click, like Enter; works without `on_click` and runs before it |
 
@@ -234,8 +235,8 @@ return panel {
 ## Drag and drop
 
 A shell surface takes files, links and text dragged from another app, such as a file manager or a
-browser. Hyprland and niri deliver drags to layer-shell panels. Dragging out of the shell is not
-supported.
+browser. Hyprland and niri deliver drags to layer-shell panels. The other direction is
+[dragging out](#dragging-out).
 
 | API | Contract |
 | :--- | :--- |
@@ -266,6 +267,56 @@ return panel {
             for _, path in ipairs(drop.files) do log.info("dropped", path) end
         end,
         children = { text { content = "Drop files here" } },
+    },
+}
+```
+
+### Dragging out
+
+`on_drag_out` on any node drags files, links or text into another app, or onto an `on_drop` node of
+this shell. It is called once, when a left press on the node has moved more than 8 px, and returns
+what to offer. Released sooner, the press is a click.
+
+| Field | Contract |
+| :--- | :--- |
+| `files` | Absolute paths, sent as `file://` URIs. Any path your user can name; whether it exists is not checked |
+| `uris` | Links such as `https://`, sent after the files. Each needs a scheme and no spaces |
+| `text` | Plain text. Next to `files` it is what a terminal or an editor without file drops takes |
+| `picture` | `false` for none. By default the node, as it looks when the drag starts and cut to its box, follows the pointer. It is drawn at its laid-out size and upright: `scale`, `rotate`, `translate` and a running `move` do not apply |
+| `on_end(result)` | Runs once: `"dropped"` when the receiver finished, else `"cancelled"`. Runs even if the node is gone or the config reloaded, but not after a Renderer crash |
+
+| Rule | Detail |
+| :--- | :--- |
+| No drag | Return `nil`. `on_drag` and `on_click` go on, and `on_drag_out` is not asked again for this press |
+| Click and `on_drag` | Once the drag starts, the click is off and a held `on_drag` gets its `"end"` |
+| Limits | 64 KiB of text, 64 KiB and 256 entries of files and links together. Anything over, a relative path or an unknown key starts no drag and logs why; nothing is cut |
+| Copy only | The receiver is offered a copy, never a move, so it has no reason to delete your file |
+| Popup | A drag out of a popup with a `grab` closes that popup when it ends, through `on_dismiss` |
+| Not offered | On a `lock` surface, on a `textfield`, and by `mantle input`, whose press the compositor does not know |
+
+`"dropped"` is the receiver's word, not proof that it kept the data. On Hyprland it also comes from an
+app that let go of the drop without finishing it. A receiver that never answers is given 10 s after
+the drop, then the drag ends as `"cancelled"`. Hyprland does not announce the drop, so there such a
+drag has no time limit, and the pointer stays in it until the app answers or exits.
+A Flatpak app gets the path, but may lack the permission to open it.
+
+```lua
+local shot = "/tmp/shot.png"
+local kept = state("kept", true)
+
+return panel {
+    id = "shelf",
+    layer = "top",
+    anchor = { top = true },
+    child = rect {
+        visible = kept,
+        padding = 8,
+        background = "#313244",
+        on_click = function() process.detach("xdg-open", { shot }) end,
+        on_drag_out = function()
+            return { files = { shot }, text = shot, on_end = function(result) kept:set(result ~= "dropped") end }
+        end,
+        children = { text { content = shot } },
     },
 }
 ```
@@ -931,8 +982,8 @@ return {
 measured against the row's current slot, so `pointer.y` divided by the row pitch counts the rows to
 move from where it is now; offsetting from the slot at the press would undo each move on the next
 motion. The dragged row jumps slot by slot rather than following the pointer; to make it follow, also bind
-its `translate` to the drag offset. There is no drag-and-drop between surfaces or applications, and
-no drag image.
+its `translate` to the drag offset. To move something to another surface or app, use
+[`on_drag_out`](#dragging-out).
 
 ```lua
 local items = state("order", { "Music", "Mail", "Files", "Terminal" })

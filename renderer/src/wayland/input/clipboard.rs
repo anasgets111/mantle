@@ -17,22 +17,28 @@ use wayland_client::protocol::wl_surface::WlSurface;
 
 use super::*;
 
-const MIME: &str = "text/plain;charset=utf-8";
-const FALLBACK_MIME: &str = "text/plain";
-const MAX_TEXT_BYTES: usize = 64 * 1024;
+pub(super) const MIME: &str = "text/plain;charset=utf-8";
+pub(super) const FALLBACK_MIME: &str = "text/plain";
+pub(super) const MAX_TEXT_BYTES: usize = 64 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_WRITERS: usize = 4;
 
-/// The seat's `wl_data_device` and every transfer through it: copies this client offers, the paste
-/// being read, and a drag hovering or dropped on a shell surface.
+/// The seat's `wl_data_device` and every transfer through it: copies and the drag this client
+/// offers, the paste being read, and a drag hovering or dropped on a shell surface.
 pub(in crate::wayland) struct Transfer {
-    pub(super) manager: Option<DataDeviceManagerState>,
-    pub(super) device: Option<DataDevice>,
+    pub(in crate::wayland) manager: Option<DataDeviceManagerState>,
+    pub(in crate::wayland) device: Option<DataDevice>,
+    /// The seat `device` belongs to.
+    pub(super) device_seat: Option<wl_seat::WlSeat>,
     sources: Vec<ClipboardSource>,
     writers: Arc<AtomicUsize>,
     pub(super) paste: Option<PendingPaste>,
     pub(super) drag_over: Option<super::DragOver>,
     pub(super) pending_drop: Option<super::PendingDrop>,
+    pub(super) drag_out_armed: Option<super::ArmedDragOut>,
+    pub(super) drag_out: Option<super::DragOut>,
+    /// The serial of the last `xdg_popup.grab`.
+    pub(in crate::wayland) popup_grab_serial: Option<u32>,
 }
 
 impl Transfer {
@@ -40,11 +46,15 @@ impl Transfer {
         Self {
             manager: DataDeviceManagerState::bind(globals, qh).ok(),
             device: None,
+            device_seat: None,
             sources: Vec::new(),
             writers: Arc::new(AtomicUsize::new(0)),
             paste: None,
             drag_over: None,
             pending_drop: None,
+            drag_out_armed: None,
+            drag_out: None,
+            popup_grab_serial: None,
         }
     }
 }
@@ -157,6 +167,21 @@ fn claim_writer(active: &AtomicUsize) -> bool {
 }
 
 impl App {
+    /// Writes `text` to another client on its own thread; past [`MAX_WRITERS`] the pipe just closes.
+    pub(super) fn write_to(&self, fd: WritePipe, text: Arc<str>) {
+        if !claim_writer(&self.transfer.writers) {
+            return;
+        }
+        // A failed spawn drops the closure, and the permit with it.
+        let permit = std::mem::DropGuard::new(Arc::clone(&self.transfer.writers), |active| {
+            active.fetch_sub(1, Ordering::AcqRel);
+        });
+        let _ = std::thread::Builder::new().name("mantle-copy".into()).spawn(move || {
+            let _permit = permit;
+            write_copy(fd, text);
+        });
+    }
+
     /// Whether the selection reached the clipboard.
     pub(super) fn copy_selection(&mut self, serial: u32) -> bool {
         if self.focus.secure.is_some() {
@@ -298,28 +323,31 @@ impl DataSourceHandler for App {
         mime: String,
         fd: WritePipe,
     ) {
+        if self.is_drag_out(source) {
+            return self.send_drag_out(&mime, fd);
+        }
         if mime != MIME && mime != FALLBACK_MIME {
             return;
         }
         let Some(copy) = self.transfer.sources.iter().find(|copy| copy.source.inner() == source) else { return };
-        if !claim_writer(&self.transfer.writers) {
-            return;
-        }
-        let text = Arc::clone(&copy.text);
-        // A failed spawn drops the closure, and the permit with it.
-        let permit = std::mem::DropGuard::new(Arc::clone(&self.transfer.writers), |active| {
-            active.fetch_sub(1, Ordering::AcqRel);
-        });
-        let _ = std::thread::Builder::new().name("mantle-copy".into()).spawn(move || {
-            let _permit = permit;
-            write_copy(fd, text);
-        });
+        self.write_to(fd, Arc::clone(&copy.text));
     }
     fn cancelled(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
+        if self.is_drag_out(source) {
+            return self.drag_out_event(Some(super::pointer::DragResult::Cancelled));
+        }
         self.transfer.sources.retain(|copy| copy.source.inner() != source);
     }
-    fn dnd_dropped(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
-    fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource) {}
+    fn dnd_dropped(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
+        if self.is_drag_out(source) {
+            self.drag_out_event(None);
+        }
+    }
+    fn dnd_finished(&mut self, _: &Connection, _: &QueueHandle<Self>, source: &WlDataSource) {
+        if self.is_drag_out(source) {
+            self.drag_out_event(Some(super::pointer::DragResult::Dropped));
+        }
+    }
     fn action(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &WlDataSource, _: DndAction) {}
 }
 

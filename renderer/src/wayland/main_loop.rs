@@ -145,6 +145,7 @@ pub fn run(
         // Before the turn reads `field_input_changed`, so a repeat lands in this turn's repaint
         // rather than waiting for the next wake.
         app.fire_due_repeat();
+        app.expire_drag_out(std::time::Instant::now());
         app.request_due_captures();
         // Drain every `SupervisorFrame` (ADR-0039), coalescing snapshot bursts into one wake. A
         // dead socket is distinct from an empty one (ADR-0059 decision 1), or the Renderer could
@@ -422,6 +423,7 @@ pub fn run(
                 .chain(app.next_hold_deadline())
                 .chain(app.next_repeat_deadline())
                 .chain(app.next_caret_deadline())
+                .chain(app.drag_out_deadline())
                 .chain(app.captures.next_request_deadline())
                 .chain(app.trim.deadline())
                 .chain(app.still_due)

@@ -71,6 +71,10 @@ impl MockWayland {
     /// `wl_registry` drops the seat and offers another, as unplugging a dock's input does.
     pub(in crate::wayland) fn replace_seat(&self) {
         self.send(2, 1, &8u32.to_ne_bytes());
+        self.add_seat();
+    }
+
+    pub(in crate::wayland) fn add_seat(&self) {
         let mut global = 14u32.to_ne_bytes().to_vec();
         push_wire_str(&mut global, "wl_seat");
         global.extend_from_slice(&7u32.to_ne_bytes());
@@ -104,6 +108,37 @@ impl MockWayland {
     }
 }
 
+/// An app over the mock compositor, with a data device.
+pub(in crate::wayland) struct Wire {
+    pub(in crate::wayland) app: App,
+    pub(in crate::wayland) queue: EventQueue<App>,
+    pub(in crate::wayland) mock: MockWayland,
+    _dir: tempfile::TempDir,
+}
+
+impl Wire {
+    pub(in crate::wayland) fn new(config: &str) -> Self {
+        let (mut app, _dir, queue, mock) = App::test_app_with_wire(config);
+        let seat = app.seat_state.seats().next().unwrap();
+        app.transfer.device = app.transfer.manager.as_ref().map(|m| m.get_data_device(&queue.handle(), &seat));
+        Self { app, queue, mock, _dir }
+    }
+
+    pub(in crate::wayland) fn roundtrip(&mut self) {
+        self.queue.roundtrip(&mut self.app).unwrap();
+    }
+
+    pub(in crate::wayland) fn device(&self) -> u32 {
+        self.app.transfer.device.as_ref().unwrap().inner().id().protocol_id()
+    }
+
+    /// The first argument of every such request so far.
+    pub(in crate::wayland) fn requests(&self, object: u32, opcode: u16) -> Vec<u32> {
+        let log = self.mock.requests.lock().unwrap();
+        log.iter().filter(|&&(id, op, _)| id == object && op == opcode).map(|&(_, _, arg)| arg).collect()
+    }
+}
+
 fn push_wire_str(buf: &mut Vec<u8>, s: &str) {
     buf.extend_from_slice(&((s.len() + 1) as u32).to_ne_bytes());
     buf.extend_from_slice(s.as_bytes());
@@ -126,7 +161,7 @@ fn spawn_mock_wayland_server(mut stream: UnixStream, wire: Option<(WireLog, Rect
         let registry_id = u32::from_ne_bytes(req[8..12].try_into().unwrap());
         let callback_id = u32::from_ne_bytes(req[20..24].try_into().unwrap());
         let all_globals = [
-            (1u32, "wl_compositor", 4u32),
+            (1u32, "wl_compositor", 5u32),
             (2, "zwlr_layer_shell_v1", 1),
             (3, "wl_shm", 1),
             (4, "xdg_wm_base", 3),
