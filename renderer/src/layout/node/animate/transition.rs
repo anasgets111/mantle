@@ -169,7 +169,7 @@ pub(in crate::layout::node) fn parse_shader_params(what: &str, value: &Value) ->
 pub type ShaderImage = (String, String);
 
 /// The most `images` one `shader` takes: GL ES guarantees 16 fragment texture units.
-pub const MAX_SHADER_IMAGES: usize = 8;
+const MAX_SHADER_IMAGES: usize = 8;
 
 /// A `shader`'s `images`: [`parse_shader_images`].
 pub(crate) struct Images;

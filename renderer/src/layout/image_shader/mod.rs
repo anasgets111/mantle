@@ -10,7 +10,7 @@
 //! # What the engine draws around the shader
 //!
 //! femtovg batches; a shader run has to happen *between* its draws, not beside them. So each run
-//! flushes the canvas, captures the GL state it is about to change, draws one quad, and puts every
+//! flushes the canvas, draws one quad, and puts every
 //! captured value back. It never binds framebuffer zero: it draws into whatever target `run` is
 //! already on, which is how a dissolve inside `draw_clipped`'s offscreen still composites through
 //! its parent's rounded mask.
@@ -49,7 +49,7 @@ use crate::geometry::{LogicalRect, PhysicalRect};
 use crate::layout::node;
 use blur::Blur;
 use contract::{FADE, VERTEX, Variant, assemble};
-use state::{State, attach, bind_quad, quad_pass, used_box};
+use state::{attach, bind_quad, quad_pass, settle, used_box};
 
 /// A compiled config shader and the uniform locations it turned out to have.
 struct Program {
@@ -230,13 +230,12 @@ impl ShaderStage {
         // does; `gl.flush()` would not, because the queue this drains is femtovg's own, on the CPU.
         crate::layout::paint::flush(canvas);
 
-        // SAFETY: caller's contract, and every value read here is put back below before femtovg
-        // records another command. The restore runs on the failing path too: a run that gives up
+        // SAFETY: caller's contract, and what the run changes is put back below before femtovg
+        // records another command. That runs on the failing path too: a run that gives up
         // inside `render` has already changed state.
         unsafe {
-            let saved = State::capture(gl);
             let drew = Self::render(gl, program, quad, cross, (first, &textures), run);
-            saved.restore(gl);
+            settle(gl, first as usize + textures.len());
             drew
         }
     }
@@ -247,7 +246,7 @@ impl ShaderStage {
     ///
     /// # Safety
     ///
-    /// The context is current and its state has been captured by the caller.
+    /// The context is current, and the caller puts its state back ([`settle`]).
     unsafe fn render(
         gl: &glow::Context,
         program: &Program,
@@ -492,8 +491,8 @@ fn program_key(path: &Path, variant: Variant, images: &[(&str, Option<ImageId>)]
     (path.to_path_buf(), variant, names.join(","))
 }
 
-/// Binds `textures` to the units from `first` and sets each sampler and `_size`. `State` restores
-/// the units; the parser caps the count at [`node::MAX_SHADER_IMAGES`].
+/// Binds `textures` to the units from `first` and sets each sampler and `_size`. [`settle`] unbinds
+/// the units; the parser caps the count at `MAX_SHADER_IMAGES`.
 ///
 /// # Safety
 ///

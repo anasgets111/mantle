@@ -49,7 +49,7 @@ use spring::Spring;
 pub(crate) use spring::SpringConstants;
 #[cfg(test)]
 pub(crate) use transition::TransitionInput;
-pub use transition::{Dissolve, MAX_SHADER_IMAGES, ShaderImage, ShaderParam, TransitionSpec};
+pub use transition::{Dissolve, ShaderImage, ShaderParam, TransitionSpec};
 pub(crate) use transition::{Images, Params};
 pub(super) use transition::{absolute_shader, parse_shader_images, parse_shader_params};
 
