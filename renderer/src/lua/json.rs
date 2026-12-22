@@ -66,7 +66,7 @@ struct Walk {
 
 impl Walk {
     fn reject_unencodable(&mut self, value: &Value) -> Result<(), String> {
-        self.left = self.left.checked_sub(1).ok_or(format!("more than {MAX_VALUES} values"))?;
+        self.left = self.left.checked_sub(1).ok_or_else(|| format!("more than {MAX_VALUES} values"))?;
         match value {
             Value::Number(n) if !n.is_finite() => Err(format!("{n} has no JSON form")),
             Value::Table(table) => {
