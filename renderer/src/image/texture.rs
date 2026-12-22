@@ -217,18 +217,21 @@ impl ImageCache {
         key: &CacheKey,
         node_clock: Option<(NodeId, bool)>,
     ) -> Option<ImageId> {
+        // A still, or an animation with nothing to replay, never reads a clock or the budget.
+        match &self.entries.get(key)?.slot {
+            Slot::Ready { anim: Some(anim), .. } if !anim.deltas.is_empty() => {}
+            Slot::Ready { image, .. } => return *image,
+            _ => return None,
+        }
         // Only a node still without a texture for `key` asks what the GPU holds.
         let has_texture = |own: &NodeClock| own.texture.as_ref().is_some_and(|texture| texture.key == *key);
         let gpu_bytes = node_clock
             .filter(|(node, _)| !self.clocks.get(node).is_some_and(|clocks| clocks.iter().any(has_texture)))
             .map(|_| self.gpu_bytes());
-        let Some(Slot::Ready { image, clock, anim, .. }) = self.entries.get_mut(key).map(|entry| &mut entry.slot)
+        let Some(Slot::Ready { image, clock, anim: Some(anim), .. }) =
+            self.entries.get_mut(key).map(|entry| &mut entry.slot)
         else {
             return None;
-        };
-        // A still, or an animation with nothing to replay, never reads a clock.
-        let Some(anim) = anim.as_mut().filter(|anim| !anim.deltas.is_empty()) else {
-            return *image;
         };
         let now = Instant::now();
         let (own_id, target, next, playing) = match node_clock {
