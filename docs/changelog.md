@@ -11,6 +11,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 - Fixed: `mantle.sysinfo.gpu` reads `nvtop` 4. Its new output format left `gpu` at `nil` on machines without `nvidia-smi`, with nothing in the log.
 - Added: `mantle.keyboard` reports the active layout's xkb code on `active_layout_code` (`"us"`, or `"us(intl)"` with a variant) and its short name on `active_layout_short` (`"en"`), and every configured layout on `layouts`, a list of `{ name, code, short }` in `switch_layout` order. A layout xkeyboard-config does not list has no short name and, except on Hyprland, no code. `layouts` is `nil` on mango, which reports only the active layout.
 - Added: an `icon`'s `name` also takes a list, `name = { "foo-symbolic", "foo", "application-x-executable" }`, and draws the first entry that resolves. `mantle log` warns once when the whole list fails. A reload looks every icon up again, so it picks up newly installed ones.
+- Added: `icon_theme("Papirus")` in `shell.lua` gives the shell its own icon theme. Each `icon` name is tried there and in the themes it inherits, then in the desktop's theme. Apps and the desktop's setting are untouched, and a reload applies a change.
 - Changed: an `icon` whose `name` is a relative path, which draws nothing, logs the missing-icon warning.
 
 ## 0.17.2 - 2026-12-20

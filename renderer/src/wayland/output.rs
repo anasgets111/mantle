@@ -279,7 +279,7 @@ impl App {
             return;
         }
         // Icons may resolve to other files under unchanged display lists.
-        crate::image::icons::reload();
+        crate::image::icons::reload(crate::lua::icon_theme::declared(self.client.lua()));
         self.mark_surfaces_stale_where(crate::layout::paint::DisplayList::draws_an_icon);
         // The replaced evaluation's tables are garbage now.
         self.trim.request(std::time::Instant::now());

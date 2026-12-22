@@ -808,7 +808,7 @@ mod tests {
     }
 
     /// #209. An icon's display list names no file, so an applied reload repaints it to pick up icons
-    /// installed since; one that fails keeps what is on screen.
+    /// installed since and a changed `icon_theme` (#183); one that fails keeps what is on screen.
     #[test]
     fn an_applied_reload_repaints_the_surfaces_drawing_icons() {
         let source = r#"return window { id = "win", child = icon { name = "", size = 16 } }"#;
@@ -816,13 +816,18 @@ mod tests {
         let list = layout::paint::build(app.client.scene().surface("win").unwrap(), 1.0, None);
         let key = PaintKey { physical: (16, 16), scale_120: 120, logical: (16, 16), fonts: 0 };
         app.surfaces[0].last_painted = Some((key, list));
-        for (source, repaints) in [("error('broken')", false), (source, true)] {
+        let themed = format!("icon_theme('mantle-test') {source}");
+        let failing = "icon_theme('mantle-broken') error('broken')";
+        let theme = Some("mantle-test");
+        for (source, repaints, shell) in [(&*themed, true, theme), (failing, false, theme), (source, true, None)] {
+            app.surfaces[0].stale = None;
             std::fs::write(dir.path().join("shell.lua"), source).unwrap();
             if app.client.reevaluate() {
                 let qh = app.queue_handle.clone();
                 app.apply_pending(&qh, None);
             }
             assert_eq!(app.surfaces[0].stale.is_some(), repaints, "{source}");
+            assert_eq!(crate::image::icons::tests::shell_theme().as_deref(), shell, "{source}");
         }
     }
 

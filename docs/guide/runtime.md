@@ -197,6 +197,7 @@ return panel {
 | `action`, `mantle.<cap>:on_change`, `state:on_change`, a derived `:on_change` | Cleared, re-registered by the new evaluation | Cleared | Gone |
 | `mantle.idle` thresholds | Cleared, re-registered | Cleared | Gone |
 | `fonts { ... }` chain | Not re-read | Re-read | Gone |
+| `icon_theme` | Re-read; back to the desktop's theme when the call is gone | Re-read | Gone |
 | Capability state (`mantle.<cap>`) | Unchanged | Replayed from the Supervisor's last snapshot | Gone |
 
 Top-level side effects run again on every reload. A top-level `timer` chain or long-running

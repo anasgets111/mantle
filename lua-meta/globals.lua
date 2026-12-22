@@ -81,6 +81,13 @@ function log.debug(...) end
 ---@param chain { [integer]: string, files?: string[], [string]: "no such property" } Family names. The first is the body face and the only one whose bold and italic load; the rest cover glyphs it lacks. A hole, a named key other than `files` or a non-string raises; an uninstalled family is skipped and logged at `-vvv`. Never calling it keeps `sans-serif`, Noto Sans CJK JP, Noto Color Emoji. `files`: paths relative to the config directory, absolute or `~/`, whose families resolve to these files before fontconfig; a file that loads no face is skipped with a warning.
 function fonts(chain) end
 
+---Sets an icon theme for this shell alone, tried before the desktop's for every `icon` name. Apps and
+---the desktop setting keep theirs. Call it while `shell.lua` loads: the last call wins, a reload applies
+---a change, and removing the call goes back to the desktop's theme.
+---[docs](https://anasgets111.github.io/mantle/guide/scripting.html#icon_theme)
+---@param name string The theme's directory name under `icons`, such as `"Papirus-Dark"`. An empty name or a path raises; a theme that isn't installed logs one warning and the desktop's theme draws.
+function icon_theme(name) end
+
 ---fzf's score for `needle` in `haystack`, or `nil, nil` when its characters do not appear in order
 ---(ADR-0201). Smart case: one uppercase character in `needle` makes the match case-sensitive.
 ---Scores compare only against the same needle; non-ASCII input takes a cruder scorer.

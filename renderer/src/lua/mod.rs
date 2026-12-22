@@ -11,6 +11,7 @@ pub(crate) mod focus;
 pub mod fonts;
 pub mod fuzzy;
 pub(crate) mod hint;
+pub mod icon_theme;
 pub mod idle;
 pub mod json;
 pub(crate) mod location;
@@ -225,6 +226,7 @@ impl Loader {
         json::register(&lua)?;
         log::register(&lua)?;
         fonts::register(&lua, config_dir)?;
+        icon_theme::register(&lua)?;
         fuzzy::register(&lua)?;
         focus::register(&lua)?;
         toplevel::register(&lua, dirty.clone())?;
@@ -259,6 +261,7 @@ impl Loader {
         }
         signal::begin_evaluation(&self.lua);
         focus::begin_evaluation(&self.lua);
+        icon_theme::begin_evaluation(&self.lua);
         let value: Value = self.lua.load(source).set_name(format!("@{name}")).eval()?;
         Ok(LoadOutput { surfaces: collect_surfaces(value)? })
     }

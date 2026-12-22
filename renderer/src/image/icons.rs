@@ -53,7 +53,7 @@ pub fn resolve(names: &[String], px: u32) -> Option<PathBuf> {
         );
         return found;
     }
-    let found = first_of(names, |name| memoized(resolved(), name, size, |theme| lookup(name, size, theme)));
+    let found = first_of(names, |name| memoized(resolved(), name, size, |themes| lookup(name, size, themes)));
     if found.is_none()
         && let Some(missing) = newly_missing(resolved(), names)
     {
@@ -69,9 +69,14 @@ fn first_of(names: &[String], themed: impl Fn(&str) -> Option<PathBuf>) -> Optio
         if path.is_absolute() {
             return (names.len() == 1 || path.is_file()).then(|| path.to_path_buf());
         }
-        // One path component. A slash would join outside the theme directory; `./x.png` is not a name.
-        if path.file_name() == Some(OsStr::new(name)) { themed(name) } else { None }
+        if is_theme_component(name) { themed(name) } else { None }
     })
+}
+
+/// Whether `name`, an icon's or a theme's, is one path component. A slash would join outside the theme
+/// directory; `./x.png` is not a name.
+pub(crate) fn is_theme_component(name: &str) -> bool {
+    Path::new(name).file_name() == Some(OsStr::new(name))
 }
 
 /// The warning for `names`, none of which resolved, the first time this theme misses them. Decided
@@ -83,15 +88,29 @@ fn newly_missing(resolved: &Mutex<Resolved>, names: &[String]) -> Option<String>
     if names.is_empty() {
         return None;
     }
-    let theme = resolved.lock().expect("icon memo poisoned").theme.get_or_insert_with(gtk_theme).clone();
-    let warning = format!("icon {} is not in the {theme:?} theme or a fallback", names.join(" or "));
+    let Themes { shell, desktop } = resolved.lock().expect("icon memo poisoned").themes();
+    let shell = shell.map(|shell| format!("{shell:?} or ")).unwrap_or_default();
+    let warning = format!("icon {} is not in the {shell}{desktop:?} theme or a fallback", names.join(" or "));
     super::first_failure(&warning).then_some(warning)
 }
 
-/// Forgets every resolved path and parsed `index.theme`, so a config load finds icons installed since.
-pub fn reload() {
+/// Takes a config load's `icon_theme`, and forgets every resolved path and parsed `index.theme` so the
+/// load finds icons installed since.
+pub fn reload(shell: Option<String>) {
     indexes().lock().expect("icon index cache poisoned").clear();
-    resolved().lock().expect("icon memo poisoned").memo.clear();
+    if let Some(theme) = &shell
+        && !is_installed(theme, &search_dirs().0)
+        && super::first_failure(&format!("icon_theme {theme}"))
+    {
+        shared::warn!("icon_theme: {theme:?} is not installed; icons use the desktop's theme");
+    }
+    let mut resolved = resolved().lock().expect("icon memo poisoned");
+    resolved.shell = shell;
+    resolved.memo.clear();
+}
+
+fn is_installed(theme: &str, bases: &[PathBuf]) -> bool {
+    bases.iter().any(|base| theme_index(base, theme, bases).is_some())
 }
 
 /// Switches to the settings portal's theme, or back to [`gtk_theme`] for `None`, and forgets every
@@ -105,11 +124,18 @@ fn switch_theme(resolved: &Mutex<Resolved>, theme: String) -> bool {
     if resolved.theme.as_deref() == Some(theme.as_str()) {
         return false;
     }
-    *resolved = Resolved { theme: Some(theme), memo: Memo::default() };
+    resolved.theme = Some(theme);
+    resolved.memo.clear();
     true
 }
 
-fn lookup(name: &str, size: u32, theme: &str) -> Option<PathBuf> {
+fn lookup(name: &str, size: u32, themes: &Themes) -> Option<PathBuf> {
+    let (bases, pixmaps) = search_dirs();
+    find_icon(name, size, themes, &bases, &pixmaps)
+}
+
+/// The `icons` directories in spec order, then the `pixmaps` ones.
+fn search_dirs() -> (Vec<PathBuf>, Vec<PathBuf>) {
     let roots = data_dirs();
     let bases: Vec<PathBuf> = std::env::var_os("HOME")
         .map(|home| PathBuf::from(home).join(".icons"))
@@ -118,7 +144,7 @@ fn lookup(name: &str, size: u32, theme: &str) -> Option<PathBuf> {
         .collect();
     let pixmaps: Vec<PathBuf> =
         roots.iter().map(|root| root.join("pixmaps")).chain([PathBuf::from("/usr/share/pixmaps")]).collect();
-    find_icon(name, size, theme, &bases, &pixmaps)
+    (bases, pixmaps)
 }
 
 /// [`resolve`]'s memo, with the filesystem walk injected so tests can count it. A correct answer
@@ -127,20 +153,20 @@ fn memoized(
     resolved: &Mutex<Resolved>,
     name: &str,
     size: u32,
-    lookup: impl FnOnce(&str) -> Option<PathBuf>,
+    lookup: impl FnOnce(&Themes) -> Option<PathBuf>,
 ) -> Option<PathBuf> {
-    let theme = {
+    let themes = {
         let mut resolved = resolved.lock().expect("icon memo poisoned");
         if let Some(hit) = resolved.memo.get(&size).and_then(|by_name| by_name.get(name)) {
             return hit.clone();
         }
-        resolved.theme.get_or_insert_with(gtk_theme).clone()
+        resolved.themes()
     };
-    let found = lookup(&theme);
+    let found = lookup(&themes);
     // Do not hold the map across `lookup`: its filesystem walk would serialize callers.
     let mut resolved = resolved.lock().expect("icon memo poisoned");
-    // A switch during `lookup` made this answer the old theme's.
-    if resolved.theme.as_deref() == Some(theme.as_str()) {
+    // A switch during `lookup` made this answer the old themes'.
+    if resolved.themes() == themes {
         let by_name = resolved.memo.entry(size).or_default();
         if by_name.len() >= MEMO_CAPACITY {
             by_name.clear();
@@ -164,16 +190,38 @@ fn memoized(
 ///
 /// Cleared rather than evicted, following `text::shaping`'s cache: an LRU maintains a recency order
 /// on every hit, which is work on the path the memo exists to make cheap.
+#[cfg(not(test))]
 fn resolved() -> &'static Mutex<Resolved> {
     static RESOLVED: OnceLock<Mutex<Resolved>> = OnceLock::new();
     RESOLVED.get_or_init(Mutex::default)
 }
 
-/// `theme` is the directory name, `None` until the first lookup or portal frame sets it.
+/// One per test thread, so a test that reloads a config cannot reach another's icons.
+#[cfg(test)]
+fn resolved() -> &'static Mutex<Resolved> {
+    thread_local!(static RESOLVED: &'static Mutex<Resolved> = Box::leak(Box::default()));
+    RESOLVED.with(|resolved| *resolved)
+}
+
+/// The theme directory names one lookup tries: the config's `icon_theme`, then the desktop's.
+#[derive(PartialEq)]
+struct Themes {
+    shell: Option<String>,
+    desktop: String,
+}
+
+/// `theme` is the desktop's, `None` until the first lookup or portal frame sets it.
 #[derive(Default)]
 struct Resolved {
+    shell: Option<String>,
     theme: Option<String>,
     memo: Memo,
+}
+
+impl Resolved {
+    fn themes(&mut self) -> Themes {
+        Themes { shell: self.shell.clone(), desktop: self.theme.get_or_insert_with(gtk_theme).clone() }
+    }
 }
 
 /// Names remembered per size. Sized like `text::shaping`'s cache: far past any real working set (a
@@ -232,11 +280,17 @@ fn data_dirs() -> Vec<PathBuf> {
     )
 }
 
-/// Named theme, then its `Inherits` chain, then `hicolor`, then `<base>/<name>.<ext>` directly,
-/// then `pixmaps`. `bases` are the `icons` directories in spec order.
-fn find_icon(name: &str, px: u32, theme: &str, bases: &[PathBuf], pixmaps: &[PathBuf]) -> Option<PathBuf> {
+/// Each theme and its `Inherits` chain, the shell's first, then `hicolor`, then `<base>/<name>.<ext>`
+/// directly, then `pixmaps`. `bases` are the `icons` directories in spec order.
+fn find_icon(name: &str, px: u32, themes: &Themes, bases: &[PathBuf], pixmaps: &[PathBuf]) -> Option<PathBuf> {
     let mut seen = HashSet::new();
-    walk_theme(name, px, theme, bases, &mut seen)
+    let shell = themes.shell.as_deref().and_then(|shell| {
+        // Most themes list `hicolor` themselves; walked here it would beat the desktop's theme.
+        let mut seen = HashSet::from_iter((shell != "hicolor").then(|| "hicolor".to_string()));
+        walk_theme(name, px, shell, bases, &mut seen)
+    });
+    shell
+        .or_else(|| walk_theme(name, px, &themes.desktop, bases, &mut seen))
         .or_else(|| if seen.contains("hicolor") { None } else { search_theme(name, px, "hicolor", bases) })
         .or_else(|| bases.iter().chain(pixmaps).find_map(|dir| existing_icon(dir, name)))
 }
@@ -363,7 +417,7 @@ fn indexes() -> &'static Mutex<HashMap<PathBuf, Arc<super::icon_index::ThemeInde
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -419,7 +473,7 @@ mod tests {
         }
         write_icon(root.path(), "New", "16x16/apps", "only-new");
         let state = in_theme("Old");
-        let resolve = |name: &str| memoized(&state, name, 16, |theme| find(name, 16, theme, &[root.path()]));
+        let resolve = |name: &str| resolve_in(root.path(), &state, &[name]);
         assert_eq!(resolve("both"), Some(root.path().join("icons/Old/16x16/apps/both.png")));
         assert_eq!(resolve("only-new"), None);
 
@@ -435,9 +489,9 @@ mod tests {
     fn a_reload_forgets_misses_and_hits() {
         let look_up = |found: Option<&str>| memoized(resolved(), "mantle-test-reload", 16, |_| found.map(Into::into));
         assert_eq!(look_up(None), None);
-        reload();
+        reload(None);
         assert_eq!(look_up(Some("/installed.png")), Some("/installed.png".into()));
-        reload();
+        reload(None);
         assert_eq!(look_up(None), None, "a deleted icon's path");
     }
 
@@ -451,7 +505,7 @@ mod tests {
 
     /// [`resolve`] at 16 px for the themes under `root`.
     fn resolve_in(root: &Path, state: &Mutex<Resolved>, list: &[&str]) -> Option<PathBuf> {
-        first_of(&names(list), |name| memoized(state, name, 16, |theme| find(name, 16, theme, &[root])))
+        first_of(&names(list), |name| memoized(state, name, 16, |themes| find_in(name, 16, themes, &[root])))
     }
 
     /// #209: the first entry that resolves wins in each theme, a skipped one is silent, and a whole
@@ -490,10 +544,59 @@ mod tests {
         assert_eq!((report(&["gone"]), report(&["gone", "lost", ""])), (None, None), "once per theme");
     }
 
+    /// The theme the last applied config handed over.
+    pub(crate) fn shell_theme() -> Option<String> {
+        resolved().lock().unwrap().shell.clone()
+    }
+
+    /// #183: a name is tried in the shell's theme and its parents, then the desktop's, before `hicolor`
+    /// and pixmaps, though the shell's theme lists `hicolor`; a list goes through both name by name.
+    #[test]
+    fn the_shells_theme_comes_before_the_desktops_and_both_before_hicolor_and_pixmaps() {
+        let root = tempfile::tempdir().unwrap();
+        write_index(root.path(), "Shell", &fixed_index(Some("Parent,hicolor")));
+        for theme in ["Parent", "Desktop", "Next", "hicolor"] {
+            write_index(root.path(), theme, &fixed_index(None));
+        }
+        std::fs::create_dir_all(root.path().join("pixmaps")).unwrap();
+        for (at, name) in ["own", "inherited", "desktop", "common", "pixmap"].into_iter().enumerate() {
+            for theme in ["Shell", "Parent", "Desktop", "hicolor"].into_iter().skip(at) {
+                write_icon(root.path(), theme, "16x16/apps", name);
+            }
+            std::fs::write(root.path().join(format!("pixmaps/{name}.png")), b"x").unwrap();
+        }
+        write_icon(root.path(), "Next", "16x16/apps", "desktop");
+        let state = in_theme("Desktop");
+        let resolve = |names: &[&str]| resolve_in(root.path(), &state, names);
+        let icon = |theme: &str, name: &str| icon(root.path(), theme, name);
+        state.lock().unwrap().shell = Some("Shell".into());
+        assert_eq!(resolve(&["own"]), icon("Shell", "own"));
+        assert_eq!(resolve(&["inherited"]), icon("Parent", "inherited"));
+        assert_eq!(resolve(&["desktop"]), icon("Desktop", "desktop"));
+        assert_eq!(resolve(&["common"]), icon("hicolor", "common"));
+        assert_eq!(resolve(&["pixmap"]), Some(root.path().join("pixmaps/pixmap.png")));
+        assert_eq!(resolve(&["desktop", "own"]), icon("Desktop", "desktop"), "name by name, not theme by theme");
+        let warning = r#"icon "gone" is not in the "Shell" or "Desktop" theme or a fallback"#;
+        assert_eq!(newly_missing(&state, &names(&["gone"])).as_deref(), Some(warning));
+
+        switch_theme(&state, "Next".into());
+        assert_eq!(resolve(&["own"]), icon("Shell", "own"), "a desktop switch keeps the shell's theme");
+        assert_eq!(resolve(&["desktop"]), icon("Next", "desktop"));
+        *state.lock().unwrap() = Resolved { shell: Some("hicolor".into()), ..Default::default() };
+        assert_eq!(resolve(&["desktop"]), icon("hicolor", "desktop"), "`hicolor` named on purpose leads");
+
+        let bases = [root.path().join("icons")];
+        assert!(is_installed("Shell", &bases) && !is_installed("Gone", &bases));
+    }
+
     fn find(name: &str, px: u32, theme: &str, roots: &[&Path]) -> Option<PathBuf> {
+        find_in(name, px, &Themes { shell: None, desktop: theme.into() }, roots)
+    }
+
+    fn find_in(name: &str, px: u32, themes: &Themes, roots: &[&Path]) -> Option<PathBuf> {
         let bases: Vec<_> = roots.iter().map(|root| root.join("icons")).collect();
         let pixmaps: Vec<_> = roots.iter().map(|root| root.join("pixmaps")).collect();
-        find_icon(name, px, theme, &bases, &pixmaps)
+        find_icon(name, px, themes, &bases, &pixmaps)
     }
 
     fn fixed_index(inherits: Option<&str>) -> String {

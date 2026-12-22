@@ -25,6 +25,7 @@ Terms used below (*Supervisor*, *Renderer*, *generation*, *push*) are in the
 | Build Material 3 colours from a seed, or from an image (`quantize`, then `score`, then `scheme`; [write them to app configs](app-colours.md)) | [`palette.scheme`](#palettescheme), [`palette.score`](#palettescore), [`palette.hct`](#palettehct), [`palette.from_hct`](#palettefrom_hct), [`palette.harmonize`](#paletteharmonize) |
 | Read or write a text file | [`file`](#file) |
 | Set the font fallback chain | [`fonts`](#fonts) |
+| Give the shell its own icon theme | [`icon_theme`](#icon_theme) |
 
 What each one keeps across a reload, a crash and a restart: [runtime](runtime.md#what-survives-a-reload).
 
@@ -419,6 +420,22 @@ fonts { files = { "fonts/Caveat-Regular.ttf" }, "Caveat", "Noto Sans" }
 | Uncovered glyph | fontconfig is asked for any installed face that covers it |
 | SVG `<text>` | Images, icons and file masks draw it with the loaded chain; declare a family it names ([image](../nodes/image.md)) |
 | Lifetime | Read once at startup. Last call wins; an edit needs a shell restart |
+
+## icon_theme
+
+`icon_theme(name)` gives the shell its own icon theme. Apps and the desktop's setting keep theirs.
+
+```lua
+icon_theme("Papirus-Dark")
+```
+
+| Part | Contract |
+| :--- | :--- |
+| Argument | The theme's directory name under an `icons` directory. An empty name or a path raises |
+| Order | Each [`icon`](../nodes/icon.md) name is tried in this theme and the themes it inherits, then in the desktop's theme and its parents, then in `hicolor`, then in `pixmaps`. A `hicolor` this theme inherits waits until after the desktop's theme |
+| Not installed | One warning in `mantle log`, and the desktop's theme draws. Installed means an `index.theme` in one of the theme's directories. `mantle check` does not look for it |
+| Desktop theme change | Still followed, for the names this theme lacks |
+| Lifetime | Read on each load, last call wins. A reload that sets, changes or removes it redraws the icons, one that fails keeps the old theme. A call from a callback has no effect |
 
 ## How do I…
 

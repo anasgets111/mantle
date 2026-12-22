@@ -52,7 +52,7 @@ return icon { name = { "org.example.App-symbolic", "org.example.App", "applicati
 
 | Entry | In a list |
 | :--- | :--- |
-| Theme name | Skipped without a warning when the theme and its fallbacks lack it. A theme switch tries the whole list again, so an earlier name can win |
+| Theme name | Skipped without a warning when the theme and its fallbacks lack it. With an [`icon_theme`](../guide/scripting.md#icon_theme) set, each name goes through both themes before the next name. A theme switch tries the whole list again, so an earlier name can win |
 | Path, absolute or `~/` | Skipped while no regular file is there. Deleting the file redraws the icon with the next entry. Under `/usr`, `/opt`, `/nix` and `/var/lib/flatpak`, which are not watched, it changes at the icon's next repaint, as it does when a missing file appears. A file that exists but does not decode draws nothing |
 | `""` | Skipped |
 | Signal | Read like any other. One that reads `nil` is an error, since it would leave a hole; map it to `""` |
@@ -67,7 +67,8 @@ looks every name up again, so reload after installing an icon that should replac
 An explicit `width` or `height` overrides that axis of the square; the icon draws at the shorter
 side, centred.
 
-The theme is the desktop portal's `org.gnome.desktop.interface` `icon-theme` (what
+[`icon_theme`](../guide/scripting.md#icon_theme) sets a theme for the shell alone, tried first. The
+desktop's theme is the portal's `org.gnome.desktop.interface` `icon-theme` (what
 `gsettings set org.gnome.desktop.interface icon-theme` writes), else `gtk-icon-theme-name` from
 `$XDG_CONFIG_HOME/gtk-4.0/settings.ini`, else `gtk-3.0/settings.ini`, else `hicolor`. A
 change through the portal redraws every icon at once; a `settings.ini` edit shows after a shell
@@ -93,6 +94,7 @@ restart. Files load as PNG, JPEG, WebP, GIF, ICO, BMP, SVG or SVGZ; an SVG has t
 | An icon file added to a theme draws nothing | A theme with an `icon-theme.cache` is looked up through it, as GTK apps do, and a file dropped into an existing subdirectory leaves the cache current. Run `gtk-update-icon-cache -f <theme dir>`, then reload the config, since the shell remembers a missing name. An `.svgz`, `.ico` or `.bmp` icon is found in such a theme only in a scalable directory, since the cache never lists those formats |
 | `foreground` does not change a colour icon | Only SVGs that use `currentColor` (symbolic icons) take it |
 | The wrong theme's icons appear | Set the theme with `gsettings set org.gnome.desktop.interface icon-theme <theme>` (needs `xdg-desktop-portal` with a GTK or GNOME backend). Without the portal, set `gtk-icon-theme-name` in `settings.ini` and restart the shell |
+| Only the shell should use another theme | [`icon_theme("Papirus")`](../guide/scripting.md#icon_theme) in `shell.lua` |
 | An icon is smaller than its box | It draws at the shorter side of `width`/`height`. Keep them equal, or use `size` alone |
 | An icon given as a relative path draws nothing | A relative `name` is a theme name, and one with a slash matches none. Use `mantle.config_dir .. "/icons/x.svg"` |
 

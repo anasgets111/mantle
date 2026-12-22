@@ -85,6 +85,7 @@ pub fn run(
     // A family a node names by hand is not resolved here: it lands on first sight (ADR-0144).
     let (chain, files) = crate::lua::fonts::declared_chain(app.client.lua());
     app.shaping.set_chain(&chain, &files);
+    crate::image::icons::reload(crate::lua::icon_theme::declared(app.client.lua()));
     // 100 ms: about 6 `fc-match` calls at 15 ms each (#110).
     let mut inline_lookups = true;
     app.shaping.look_up_inline_until(Some(std::time::Instant::now() + std::time::Duration::from_millis(100)));
