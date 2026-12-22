@@ -9,6 +9,8 @@
 //! heap stays on glibc's free lists for the life of the session (a `malloc_trim` returned 4.5% of
 //! one), so an unscrubbed copy is not short-lived.
 
+use std::io::IoSlice;
+
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use thiserror::Error;
@@ -85,8 +87,16 @@ fn payload_buf(len: usize) -> Zeroizing<Vec<u8>> {
 /// Writes a 4-byte big-endian length prefix followed by `payload`, then flushes so a buffered
 /// writer never holds a frame back.
 pub async fn write_frame<W: AsyncWrite + Unpin>(writer: &mut W, payload: &[u8]) -> Result<(), FramingError> {
-    writer.write_all(&prefix(payload)?).await?;
-    writer.write_all(payload).await?;
+    let prefix = prefix(payload)?;
+    // One syscall for both. Not joined into one buffer: that copy of a secret would need scrubbing.
+    let mut parts = &mut [IoSlice::new(&prefix), IoSlice::new(payload)][..];
+    while !parts.is_empty() {
+        let written = writer.write_vectored(parts).await?;
+        if written == 0 {
+            return Err(std::io::Error::from(std::io::ErrorKind::WriteZero).into());
+        }
+        IoSlice::advance_slices(&mut parts, written);
+    }
     writer.flush().await?;
     Ok(())
 }
