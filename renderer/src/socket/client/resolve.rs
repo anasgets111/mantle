@@ -31,6 +31,7 @@ impl RendererClient {
             Ok(failed) => {
                 log_applied_surfaces(&self.scene, &self.instances);
                 start_secure_submit_capabilities(&self.scene, &self.instances, &self.commands);
+                report_can_lock(&self.scene, &self.instances, &self.commands);
                 self.note_pass(failed.map(|err| err.to_string()));
                 // Consume `set_screens`'s pre-evaluation seed (ADR-0041 decision 2) only after
                 // success; a failed apply leaves it for the next one.
@@ -67,6 +68,7 @@ impl RendererClient {
                 notice!("shell reloaded");
                 log_applied_surfaces(&self.scene, &self.instances);
                 start_secure_submit_capabilities(&self.scene, &self.instances, &self.commands);
+                report_can_lock(&self.scene, &self.instances, &self.commands);
                 self.set_rescue_state(false, "");
                 log_re_resolve(&mut self.re_resolve_failure, None);
                 self.state.applied_specs = specs;
@@ -257,6 +259,7 @@ impl RendererClient {
         };
         self.drop_orphan_scrolls();
         start_secure_submit_capabilities(&self.scene, &instances, &self.commands);
+        report_can_lock(&self.scene, &self.instances, &self.commands);
         self.note_pass(failed.map(|err| err.to_string()));
         self.last_resolved = resolved_scope;
         self.settle_layout();
@@ -377,7 +380,6 @@ fn dump_layout_if_asked(scene: &Scene) {
 
 /// Starts capabilities named by applied `textfield` `secure_submit`s (ADR-0070 decision 5), so a
 /// password prompt registers its agent even if nothing reads the member. The sender deduplicates.
-/// Reports `CanLock` from the same walk (ADR-0385).
 ///
 /// Called from every successful apply, `re_resolve_if_dirty` included, so a `textfield` a pushed
 /// value reveals registers its agent on the re-resolve that reveals it rather than waiting for the
@@ -387,14 +389,21 @@ fn dump_layout_if_asked(scene: &Scene) {
 /// `CommandSender::start_capability` dedupes, so a repeat costs one set lookup and no frame.
 /// Upgrade: an accumulated roster, if the walk itself ever shows up.
 fn start_secure_submit_capabilities(scene: &Scene, instances: &[SurfaceInstance], commands: &CommandSender) {
-    let mut can_lock = false;
     for instance in instances {
         let Some(tree) = scene.surface(&instance.instance_id) else { continue };
         for target in crate::layout::secure_submit::secure_submit_targets(tree) {
             commands.start_capability(target.action.capability().as_str());
         }
-        can_lock |= tree.kind == "lock" && crate::layout::secure_submit::tree_can_authenticate(tree);
     }
+}
+
+/// Reports `CanLock` (ADR-0385) from every instance, not the ones a narrowed pass resolved: a pass
+/// over the bar alone would report no lock surface, and the next suspend would not lock.
+fn report_can_lock(scene: &Scene, instances: &[SurfaceInstance], commands: &CommandSender) {
+    let can_lock = instances
+        .iter()
+        .filter_map(|instance| scene.surface(&instance.instance_id))
+        .any(|tree| tree.kind == "lock" && crate::layout::secure_submit::tree_can_authenticate(tree));
     commands.set_can_lock(can_lock);
 }
 
@@ -512,6 +521,21 @@ mod tests {
             secure_submit = { capability = "lock", action = "authenticate" } } }"#;
         assert!(reload(&mut client, &path, field_only));
         assert_eq!(can_lock(&mut outbound_rx), [false], "a lock's field outside a lock cannot lock");
+
+        // A pass over the bar alone says nothing about the lock.
+        let both = r#"w = state("w", 1)
+            return {
+                panel { id = "bar", layer = "top", child = rect { width = w, height = 1 } },
+                lock { id = "screen", child = textfield {
+                    secure_submit = { capability = "lock", action = "authenticate" } } },
+            }"#;
+        let (_dir, _, mut client, mut outbound_rx) = client_for(both);
+        assert!(run_startup(&mut client));
+        client.re_resolve_if_dirty();
+        assert_eq!(can_lock(&mut outbound_rx), [true]);
+        client.loader.lua().load("w:set(2)").exec().unwrap();
+        assert!(client.re_resolve_if_dirty());
+        assert_eq!(can_lock(&mut outbound_rx), Vec::<bool>::new(), "the lock surface did not change");
     }
 
     /// Evaluation success alone is not the truth: the banner clears only when the scene takes it.

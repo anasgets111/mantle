@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 
 ## Unreleased
 
+- Fixed: a suspend locks the screen again after an update that touched other surfaces only, such as a workspace switch on the bar. Before, the shell could take the config to have no lock screen until the lock surface next updated, and the suspend went ahead unlocked. `mantle.lock:lock()`, idle locks and `loginctl lock-session` were not affected.
+
 ## 0.17.2 - 2026-12-20
 
 - Fixed: a `list` whose `key` returns a duplicate or a non-string no longer stops every node on its surface from updating. At startup or in a live update, that list drops `key`, so its items match by position, and sets `mantle.rescue` until the key is fixed. `mantle check` and reloads still refuse it.
