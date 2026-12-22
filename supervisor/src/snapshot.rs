@@ -3,9 +3,9 @@
 
 use std::collections::HashMap;
 
-use shared::{Capability, SupervisorFrame, warn};
+use shared::{Capability, warn};
 
-use crate::{send_frame_logged, socket};
+use crate::socket;
 
 /// A capability's last sent payload as JSON, plus how many pushes since start were dropped as equal
 /// to the one before them. The revision counts the ones sent. Bytes, not a `Value`: the tree takes
@@ -16,23 +16,22 @@ pub(crate) struct Published {
     pub(crate) deduped: u32,
 }
 
-/// Sends `published` as `capability`'s `StateSnapshot`, parsing it back for the frame.
+/// Sends `published` as `capability`'s `SupervisorFrame::StateSnapshot`, splicing in its stored bytes:
+/// parsing them back would build that tree on every push. No connection is silent, as the replay
+/// delivers the snapshot.
 pub(crate) fn send(
     registry: &socket::GenerationRegistry,
     generation_id: u32,
     capability: Capability,
     published: &Published,
 ) {
-    match serde_json::from_slice(&published.payload) {
-        Ok(payload) => {
-            let snapshot = shared::StateSnapshot {
-                capability: capability.as_str().to_owned(),
-                revision: published.revision,
-                payload,
-            };
-            send_frame_logged(registry, generation_id, &SupervisorFrame::StateSnapshot(snapshot));
-        }
-        Err(err) => warn!("failed to parse {capability}'s stored StateSnapshot: {err}"),
+    let head = format!(
+        r#"{{"kind":"StateSnapshot","data":{{"capability":"{capability}","revision":{},"payload":"#,
+        published.revision
+    );
+    let frame = [head.as_bytes(), &published.payload, b"}}"].concat();
+    if socket::frame_fits(capability.as_str(), &frame) {
+        registry.send_to(generation_id, frame);
     }
 }
 
@@ -73,6 +72,8 @@ pub(crate) fn push_snapshot(
 
 #[cfg(test)]
 mod tests {
+    use shared::SupervisorFrame;
+
     use super::*;
 
     #[test]

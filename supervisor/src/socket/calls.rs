@@ -78,17 +78,15 @@ impl CallRoutes {
         };
         let id = result.id;
         let encode = |result| {
-            let frame = shared::SupervisorFrame::CallResult(result);
-            serde_json::to_vec(&frame)
-                .map(|payload| (frame, payload))
+            serde_json::to_vec(&shared::SupervisorFrame::CallResult(result))
                 .map_err(|err| format!("could not encode the answer to call {id}: {err}"))
         };
-        let (frame, mut payload) = encode(result)?;
+        let mut payload = encode(result)?;
         // Re-serializing can outgrow what the Renderer sent (`1e15` comes back as
         // `1000000000000000.0`). A refusal tells the caller why rather than leaving it waiting.
-        if !super::frame_fits(&frame, &payload) {
+        if !super::frame_fits("call answer", &payload) {
             let why = format!("its {}-byte answer is over the frame cap", payload.len());
-            payload = encode(shared::CallResult { id, outcome: shared::CallOutcome::Failed(why) })?.1;
+            payload = encode(shared::CallResult { id, outcome: shared::CallOutcome::Failed(why) })?;
         }
         entry.reply.try_send(payload).map_err(|err| format!("the caller of call {id} is gone: {err}"))
     }

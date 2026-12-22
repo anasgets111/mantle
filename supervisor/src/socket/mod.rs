@@ -515,15 +515,14 @@ fn refuse_frame(control_client: bool, generation_id: u32, frame: &RendererFrame)
         .map(|claimed| format!("it names generation {claimed}, but this connection is generation {generation_id}"))
 }
 
-/// Whether `frame`, serialized as `payload`, fits the frame cap: the one check every queued frame
+/// Whether `payload`, a frame of `kind`, fits the frame cap: the one check every queued frame
 /// passes, where its kind is known. The writer would refuse a larger one and close the socket.
-pub(crate) fn frame_fits(frame: &SupervisorFrame, payload: &[u8]) -> bool {
+pub(crate) fn frame_fits(kind: &str, payload: &[u8]) -> bool {
     if payload.len() <= framing::MAX_FRAME_LEN {
         return true;
     }
     // Warned once per capability or kind: a client re-sending the same state would otherwise log one
     // line per push, and a single flag would hide a second capability.
-    let kind = frame_kind(frame);
     warn_first!(
         format!("oversized frame: {kind}"),
         "dropped a {}-byte {kind} frame: over the frame cap",
@@ -550,7 +549,7 @@ pub(crate) fn send_frame_logged(registry: &GenerationRegistry, generation_id: u3
     }) else {
         return false;
     };
-    if !frame_fits(frame, &payload) {
+    if !frame_fits(frame_kind(frame), &payload) {
         return false;
     }
     if registry.send_to(generation_id, payload) {
