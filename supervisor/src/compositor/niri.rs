@@ -141,10 +141,12 @@ fn follow(
         if keyboard.apply_niri(&mut layout_names, &event) {
             continue;
         }
-        // No published row reads layouts or focus timestamps.
+        // No published row reads layouts, focus timestamps or a workspace's active window.
         let moves_rows = !matches!(
             event,
-            niri_ipc::Event::WindowLayoutsChanged { .. } | niri_ipc::Event::WindowFocusTimestampChanged { .. }
+            niri_ipc::Event::WindowLayoutsChanged { .. }
+                | niri_ipc::Event::WindowFocusTimestampChanged { .. }
+                | niri_ipc::Event::WorkspaceActiveWindowChanged { .. }
         );
         if !parts.apply(event) {
             warn!("niri event state went out of sync; restarting the event stream");
