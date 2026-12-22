@@ -107,20 +107,12 @@ impl CommandSender {
         self.outbound_tx.clone()
     }
 
-    /// Arms folder command staging for a fresh `shell.lua` evaluation; supersedes any prior
-    /// unpromoted staging while preserving live `active` watches.
-    pub(crate) fn begin_folders_evaluation(&self) {
+    /// Drops staged folder commands, leaving live `active` watches intact. `evaluating` stages new
+    /// ones for a fresh `shell.lua` evaluation; `false`, after a failed evaluation or apply, returns
+    /// runtime folder actions to direct send.
+    pub(crate) fn restart_folders_evaluation(&self, evaluating: bool) {
         let mut folders = self.folders.borrow_mut();
-        folders.evaluating = true;
-        folders.pending.clear();
-        folders.commands.clear();
-    }
-
-    /// Discards staged folder commands after an evaluation or apply failure, leaving live watches
-    /// intact and returning runtime folder actions to direct send.
-    pub(crate) fn discard_folders_evaluation(&self) {
-        let mut folders = self.folders.borrow_mut();
-        folders.evaluating = false;
+        folders.evaluating = evaluating;
         folders.pending.clear();
         folders.commands.clear();
     }

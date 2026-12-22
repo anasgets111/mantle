@@ -244,7 +244,7 @@ impl RendererClient {
         lua::signal::clear_state_handlers(self.loader.lua());
         lua::action::clear(self.loader.lua());
         lua::timer::begin_evaluation(self.loader.lua());
-        self.commands.begin_folders_evaluation();
+        self.commands.restart_folders_evaluation(true);
         lua::forget_raised();
     }
 
@@ -288,7 +288,7 @@ impl RendererClient {
                 // because that arms the next evaluation; nothing is running one now.
                 self.clear_change_handlers();
                 lua::timer::discard(self.loader.lua());
-                self.commands.discard_folders_evaluation();
+                self.commands.restart_folders_evaluation(false);
                 self.set_rescue_state(true, &err.to_string());
                 None
             }
@@ -510,7 +510,7 @@ impl RendererClient {
                 // because that arms the next evaluation; nothing is running one now.
                 self.clear_change_handlers();
                 lua::timer::discard(self.loader.lua());
-                self.commands.discard_folders_evaluation();
+                self.commands.restart_folders_evaluation(false);
                 error!("shell.lua re-evaluation failed: {err}");
                 self.set_rescue_state(true, &err.to_string());
                 false
@@ -522,7 +522,7 @@ impl RendererClient {
     pub fn discard_pending(&mut self) {
         self.state.pending = None;
         lua::timer::discard(self.loader.lua());
-        self.commands.discard_folders_evaluation();
+        self.commands.restart_folders_evaluation(false);
     }
 
     /// The poll loop's only timeout: when the earliest pending `delay(signal, ms)` is due
