@@ -55,8 +55,12 @@ fn plain_fields<'a>(
 
 /// Whether a field on a live surface can no longer hold focus: its node is gone or disabled.
 fn field_unusable(tree: Option<&layout::ResolvedNode>, id: layout::scene::NodeId) -> bool {
-    let Some(tree) = tree.filter(|tree| layout::hit::contains_node(tree, id)) else { return true };
-    layout::hit::path_to_node(tree, id).is_some_and(|path| path.last().is_some_and(|node| node.is_disabled_field()))
+    let Some(tree) = tree else { return true };
+    match layout::hit::path_to_node(tree, id) {
+        Some(path) => path.last().is_some_and(|node| node.is_disabled_field()),
+        // Hidden is still there; only a node gone from the tree is unusable.
+        None => !layout::hit::contains_node(tree, id),
+    }
 }
 
 type Parked = std::collections::HashMap<(String, layout::scene::NodeId), (String, (usize, usize))>;
