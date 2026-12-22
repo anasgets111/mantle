@@ -47,7 +47,18 @@ pub(crate) fn push_snapshot(
     capability: Capability,
     state: &impl serde::Serialize,
 ) {
-    match serde_json::to_vec(state) {
+    push_serialized(registry, generation_id, last_snapshots, capability, serde_json::to_vec(state));
+}
+
+/// [`push_snapshot`] past the state's type, so it compiles once and not once per capability.
+fn push_serialized(
+    registry: &socket::GenerationRegistry,
+    generation_id: u32,
+    last_snapshots: &mut HashMap<Capability, Published>,
+    capability: Capability,
+    payload: serde_json::Result<Vec<u8>>,
+) {
+    match payload {
         Ok(payload) => {
             // Tray and notification icons are rewritten in place at the same path, so an equal
             // payload can still mean new pixels for the Renderer to stat.
