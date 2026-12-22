@@ -348,7 +348,9 @@ impl ShaderStage {
         let squircles = radii.squircles(round.width, round.height);
         let reach: [f32; 4] = std::array::from_fn(|i| squircles[i].map_or(radii.0[i], |s| s.reach));
         let power: [f32; 4] = std::array::from_fn(|i| squircles[i].map_or(2.0, |s| s.power));
-        let polygon = radii.2.as_ref().map_or_else(Vec::new, |outline| outline.sdf_polygon(round));
+        let reads_shape = program.shape.is_some() || program.shape_len.is_some();
+        let polygon =
+            radii.2.as_ref().filter(|_| reads_shape).map_or_else(Vec::new, |outline| outline.sdf_polygon(round));
         let points: Vec<f32> = polygon.iter().flat_map(|p| [p.x as f32, p.y as f32]).collect();
         // SAFETY: caller's contract.
         unsafe {
