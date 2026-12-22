@@ -260,7 +260,7 @@ pub(super) fn shape(
     let mut missing = Vec::new();
     let mut partial = false;
     // ASCII holds no right-to-left character, so every paragraph of it is LTR.
-    let bidi = (!request.text.is_ascii()).then(|| unicode_bidi::BidiInfo::new(&request.text, None));
+    let bidi = (!request.text.is_ascii()).then(|| unicode_bidi::InitialInfo::new(&request.text, None));
     for line in layout.lines() {
         let mut source_range = line.text_range();
         source_range.end = source_range.end.min(request.text.len());
