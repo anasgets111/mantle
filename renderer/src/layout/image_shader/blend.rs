@@ -122,6 +122,8 @@ impl ShaderStage {
     /// Runs `pass`, writing every pixel of its target, and answers `false`, drawing nothing, when
     /// [`BLEND`] will not build or a texture is gone.
     ///
+    /// femtovg's queue must be empty: both callers come straight from a flush.
+    ///
     /// # Safety
     ///
     /// As [`ShaderStage::draw`].
@@ -148,7 +150,7 @@ impl ShaderStage {
         let [used, source_used] = pass.sizes;
         // SAFETY: caller's contract.
         unsafe {
-            quad_pass(gl, canvas, (blending.program, framebuffer), (vao, buffer), &WHOLE, (true, 2), |gl| {
+            quad_pass(gl, canvas, (blending.program, framebuffer), (vao, buffer), &WHOLE, (false, 2), |gl| {
                 attach(gl, target, size, used);
                 gl.uniform_4_f32_slice(blending.backdrop_box.as_ref(), &used_box(backdrop_size, used));
                 gl.uniform_4_f32_slice(blending.source_box.as_ref(), &used_box(source_size, source_used));
