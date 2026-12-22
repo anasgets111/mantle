@@ -382,16 +382,12 @@ impl App {
             {
                 source.desktop.get_or_insert_default();
             }
-            let info = match &node.target {
-                CaptureTarget::Output(name) => {
-                    self.wl_output_named(name).and_then(|output| self.output_state.info(&output))
-                }
-                CaptureTarget::Window(_) => None,
-            };
-            let crop = match (protocol, node.region, &info) {
-                (Protocol::Ext, Some(region), Some(info)) => {
-                    let (width, height) = info.logical_size.unwrap_or_default();
-                    Some(crop_fraction(region, (width as f32, height as f32)))
+            let crop = match (protocol, node.region, &node.target) {
+                (Protocol::Ext, Some(region), CaptureTarget::Output(name)) => {
+                    self.wl_output_named(name).and_then(|output| self.output_state.info(&output)).map(|info| {
+                        let (width, height) = info.logical_size.unwrap_or_default();
+                        crop_fraction(region, (width as f32, height as f32))
+                    })
                 }
                 _ => None,
             };
