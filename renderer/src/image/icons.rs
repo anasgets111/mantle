@@ -277,17 +277,19 @@ fn scan_theme_dir(
         cached.as_ref().is_none_or(|cached| cached.contains(&dir.subdir)) || dir.scalable()
     };
     for dir in index.dirs.iter().filter(listed) {
+        let distance = dir.distance(px);
+        // A tie keeps the first, so this directory could not win: skip its `stat`s.
+        if closest.as_ref().is_some_and(|(best, _)| *best <= distance) {
+            continue;
+        }
         // One `stat` for a listed directory this copy lacks, not one per extension: a
         // per-user theme copy holds few of the directories its index lists.
         let subdir = theme_dir.join(&dir.subdir);
         let Some(path) = subdir.is_dir().then(|| existing_icon(&subdir, name)).flatten() else { continue };
-        let distance = dir.distance(px);
         if distance == 0 {
             return Some((0, path));
         }
-        if closest.as_ref().is_none_or(|(best, _)| distance < *best) {
-            closest = Some((distance, path));
-        }
+        closest = Some((distance, path));
     }
     closest
 }
