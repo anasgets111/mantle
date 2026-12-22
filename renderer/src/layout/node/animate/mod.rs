@@ -439,6 +439,10 @@ pub fn retarget_measured(
     now: Instant,
 ) -> Result<Option<f32>, LayoutError> {
     let running = tweens.iter().position(|tween| tween.property == property).map(|at| tweens.remove(at));
+    // Nothing to keep and nowhere to ease: most passes, so skip reading the `animate` table again.
+    if running.is_none() && shown == measured {
+        return Ok(None);
+    }
     let (mut specs, _) = parse::parse_animate(kind, properties)?;
     let Some(spec) = specs.remove(property).filter(|spec| matches!(spec.motion, Motion::Eased { .. })) else {
         return Ok(None);
