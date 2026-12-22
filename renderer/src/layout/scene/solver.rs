@@ -682,7 +682,9 @@ fn fit_slots(
     node: taffy::NodeId,
     (shaping, drafts): (&ShapingHandle, &FieldDrafts),
 ) -> Result<(), LayoutError> {
-    for child in tree.children(node).map_err(taffy_failed)? {
+    // `children` clones the list.
+    for index in 0..tree.child_count(node) {
+        let child = tree.get_child_id(node, index);
         fit_slots(tree, child, (shaping, drafts))?;
     }
     let Some(&Measure::Slots { axis, content, wrap }) = tree.get_node_context(node) else {
