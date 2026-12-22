@@ -96,6 +96,7 @@ The image shows the empty search field and unfiltered list. Typing updates the l
 | `on_cancel` | `fun(cleared: boolean)` | None | Escape; `cleared` says whether it removed text. A plain field clears (firing `on_change("")` only if there was text), gives up focus, then calls this. A `secure_submit` field scrubs and stays armed. Without it Escape clears and keeps focus |
 | `secure_submit` | `{ capability: string, action: string, name?: string }\|Bound` | None | Makes the field masked; bytes never reach Lua. Targets: `lock`/`authenticate`, `polkit`/`authenticate`, `network`/`connect`, `network`/`vpn_secret` with a request id and key in `name`, `secrets`/`store` with a public `name`, or `bluetooth`/`pair` with a request id and MAC in `name` ([secure fields](../guide/input.md#secure-fields)) |
 | `mask_character` | `string\|Bound` | `"•"` | Drawn per typed character in a `secure_submit` field. Only the first character counts; `""` hides the length |
+| `mask_slots` | `MaskSlots` | None | Nodes drawn per typed character instead of `mask_character`: `{ max, layout, empty, filled, cursor, fade }` ([mask slots](#mask-slots)). Never a signal |
 | `masked` | `boolean\|Bound` | `true` | `false` draws a `secure_submit` field's typed text instead of the mask, for a prompt PAM shows (`prompt.echo`). Still no IME, caret or selection, and the text never reaches Lua. Turning it off scrubs what was typed under the mask. Ignored without `secure_submit` |
 <!-- End of the generated table. -->
 
@@ -143,6 +144,72 @@ return { panel { id = "reply", layer = "top", anchor = { bottom = true },
     keyboard_interactivity = "on_demand", child = reply } }
 ```
 
+## Mask slots
+
+`mask_slots` draws a [secure field](../guide/input.md#secure-fields)'s mask from your own nodes:
+
+```lua
+textfield {
+    width = 280,
+    height = 40,
+    accessible_name = "Password",
+    secure_submit = { capability = "lock", action = "authenticate" },
+    mask_slots = {
+        max = 12,
+        layout = row { height = "fill", align_v = "center", spacing = 8 },
+        fade = 120,
+        empty = function() return rect { width = 14, height = 14, radius = 7, background = "#313244" } end,
+        filled = function(index)
+            return rect { width = 14, height = 14, radius = index % 2 == 0 and 3 or 7, background = "#cba6f7" }
+        end,
+        cursor = function()
+            return rect { width = 14, height = 14, radius = 7, background = "#f9e2af", animate = {
+                opacity = { duration = 1000, keyframes = { 1, 0.2, 1 }, loops = "infinite" },
+            } }
+        end,
+    },
+}
+```
+
+| Key | Behaviour |
+| :--- | :--- |
+| `max` | How many slots, 1 to 128. Typing past it lights nothing more |
+| `layout` | The `rect`, `row` or `column` holding the slots, without `children`. Default: a wrapping `row` as wide as the field. In a `rect`, place each slot with its own `translate` or `margin` |
+| `empty(index)` | Slot `index`, always drawn. Returns a `rect` |
+| `filled(index)` | Drawn inside that `rect`, over its children, once the character is typed |
+| `cursor(index)` | Optional. Drawn the same way in the slot the next character fills, while the field has the keyboard. It moves at once, and its `animate` loop runs in step in every slot |
+| `fade` | How `filled` comes and goes: ms, or `{ duration, delay, easing }`, `duration` and `delay` together 1 to 1000 ms. Default: at once |
+
+- `empty`, `filled` and `cursor` are functions; a plain node is refused. Each returns 64 nodes at most.
+- Every template runs for every slot on each resolve of the field, whatever was typed, and never for a
+  key. Lua cannot learn the length, so the count drives nothing else: no scale, no colour, no signal.
+- `empty`'s `opacity` and transform apply to the other two. For a slot that is invisible until lit,
+  give `empty` a size and no `background`.
+- Sending, Escape and losing the keyboard clear every slot at once. Only Backspace fades one out.
+- A loop costs frames while its field can show it: in `filled` or `cursor`, while the field has the
+  keyboard and is masked; in `empty`, while it is masked.
+- On several outputs only the field with the keyboard lights up.
+- With `masked = false` the field shows its text, and no slots.
+- Inside the slots use only `rect`, `row`, `column`, `text` and `path`, with size, spacing, paint,
+  transform and `animate` properties. Anything that reports back, loads a file or reaches the
+  compositor is refused: handlers, `id`, `geometry`, `settled`, `effect`, `mask`, images. `children`
+  and `animate` must be literal tables, and `animate.exit` is refused.
+- Slots take no input and are hidden from screen readers.
+- `mask_slots` needs `secure_submit` and refuses `mask_character` and `placeholder`.
+
+A handler in a slot is refused, by `mantle check` and at load:
+
+```lua,must-fail
+textfield {
+    secure_submit = { capability = "lock", action = "authenticate" },
+    mask_slots = {
+        max = 4,
+        empty = function() return rect { width = 10, height = 10 } end,
+        filled = function() return rect { width = 10, height = 10, on_click = function() end } end,
+    },
+}
+```
+
 ## How do I…
 
 | Task | Answer |
@@ -170,6 +237,6 @@ return { panel { id = "reply", layer = "top", anchor = { bottom = true },
 
 See also: [input](../guide/input.md), [list](list.md), [text](text.md), [surfaces: panel](../surfaces/panel.md).
 
-Source: [vocabulary](../../renderer/src/layout/node/properties.rs), [content parsers](../../renderer/src/layout/node/content.rs),
+Source: [vocabulary](../../renderer/src/layout/node/properties.rs), [mask slots](../../renderer/src/layout/node/mask_slots.rs), [content parsers](../../renderer/src/layout/node/content.rs),
 [secure_submit](../../renderer/src/layout/node/spec.rs), [plain fields](../../renderer/src/wayland/input/keyboard/plain.rs),
 [focus](../../renderer/src/wayland/input/keyboard/focus.rs).

@@ -6,6 +6,8 @@
 //! `ResolvedNode.rect` is parent-relative, so [`build_node`] accumulates an absolute origin as it
 //! descends instead of trusting `rect.x`/`rect.y` as already-absolute.
 
+use rustc_hash::FxHashMap;
+
 use crate::layout::node::shape::inset;
 use crate::layout::node::{
     self, Blend, BorderColor, BorderPaint, CaretStyle, ClipShape, EdgeInsets, Fill, PaintStyle, PathData, PathOp,
@@ -38,6 +40,8 @@ pub enum FieldFocus<'a> {
         target: &'a node::SecureSubmitTarget,
         /// `shared::SecureBuffer::grapheme_count`.
         filled: usize,
+        /// [`node::SlotLevels`].
+        slots: &'a [node::SlotLevel],
         /// The typed text, only while the field is `masked = false`; drawn instead of the mask.
         revealed: Option<&'a str>,
     },
@@ -86,13 +90,13 @@ pub fn build_with_control(
 ) -> DisplayList {
     let mut commands = Vec::new();
     let frame = (UNCLIPPED, scaled(root.rect, scale));
-    build_node(root, 0.0, 0.0, scale, frame, 1.0, focus, control, shaping, &mut commands);
+    build_node(root, 0.0, 0.0, scale, frame, 1.0, focus, None, control, shaping, &mut commands);
     DisplayList { commands }
 }
 
 /// One node, then its children in paint order. Origins accumulate parent-relative rects to an
 /// absolute position.
-// ponytail: keep the nine scalar/context arguments; a wrapper would only bag them for one caller.
+// ponytail: keep the ten scalar/context arguments; a wrapper would only bag them for one caller.
 #[allow(clippy::too_many_arguments)]
 fn build_node(
     node: &ResolvedNode,
@@ -102,6 +106,7 @@ fn build_node(
     (clip, surface): (PhysicalRect, LogicalRect),
     inherited_opacity: f32,
     focus: &[FieldFocus],
+    slots: Option<&Shown>,
     control: Option<NodeId>,
     shaping: &ShapingHandle,
     out: &mut Vec<DrawCmd>,
@@ -109,6 +114,10 @@ fn build_node(
     if !node.visible {
         return;
     }
+    // An unlit `filled` or `cursor` is built like a lit one and its commands dropped after, so the build
+    // costs the same whatever is typed.
+    let before = out.len();
+    let shown = slots.and_then(|slots| slots.0.get(&node.id).copied()).unwrap_or(1.0);
 
     let rect = node.at(origin_x, origin_y);
     // The list is in buffer pixels; everything this walk reasons with stays logical until here.
@@ -152,7 +161,7 @@ fn build_node(
             let shows = wide != narrow && !(wide.is_empty() && narrow.is_empty());
             let widest = widest_line.or_else(|| {
                 (shows || node.layout_style.effect.layers()).then(|| {
-                    let lines = shaping.shape_lines(
+                    let lines = shaping.quiet().shape_lines(
                         content,
                         &node::font_runs(runs),
                         face.shaping_style(),
@@ -177,7 +186,7 @@ fn build_node(
         grow(bounds, reach(effect.backdrop).max(shader_padding(effect.backdrop_shader.as_deref()))),
         scale,
     );
-    let opacity = inherited_opacity * node.opacity;
+    let opacity = inherited_opacity * node.opacity * if shown > 0.0 { shown } else { 1.0 };
     // A shader's layer composites at `opacity`, so what it reads draws whole and fades once, after
     // the program (#117). At 0 the subtree stays at 0: nothing in it draws or captures.
     let held = if effect.shader.is_some() && opacity > 0.0 { 1.0 } else { opacity };
@@ -238,7 +247,13 @@ fn build_node(
     // avoids the passwordless black lock screen ADR-0052 decision 3 rejects. Opacity is baked into
     // the list because ADR-0063 skips unchanged lists; applying it in `execute` would be invisible.
     // A fully clipped node draws nothing, and its children cut to its box return on their own.
-    let draw = if clip.is_empty() { None } else { draw_for(node, rect, scale, held, focus) };
+    let grid = match &node.paint {
+        Some(PaintStyle::TextField { target: Some(target), masked: true, slots: Some(style), .. }) => {
+            node.children.first().map(|grid| (grid, Shown::of(node.id, target, grid, style, focus)))
+        }
+        _ => None,
+    };
+    let draw = if clip.is_empty() || grid.is_some() { None } else { draw_for(node, rect, scale, held, focus) };
 
     // A transformed node paints itself and its subtree as one group under its matrix
     // (ADR-0149), so the group is built into `out` and lifted out of it afterwards. Coordinates
@@ -349,13 +364,13 @@ fn build_node(
             }
             inner.extend(insets);
             for child in node.painted_children() {
-                build_node(child, x, y, scale, (clip, surface), held, focus, control, shaping, &mut inner);
+                build_node(child, x, y, scale, (clip, surface), held, focus, slots, control, shaping, &mut inner);
             }
             inner.extend(border.map(|draw| cmd(clip, draw)));
             if !inner.is_empty() {
                 let draw = if let Some(mask_node) = node.mask_child() {
                     let mut commands = Vec::new();
-                    build_node(mask_node, x, y, scale, (clip, surface), 1.0, &[], None, shaping, &mut commands);
+                    build_node(mask_node, x, y, scale, (clip, surface), 1.0, &[], None, None, shaping, &mut commands);
                     let split = commands.len();
                     commands.extend(inner);
                     Draw::NodeMask {
@@ -397,7 +412,10 @@ fn build_node(
             out.extend(insets);
             out.extend(border.map(|draw| cmd(clip, draw)));
             for child in node.painted_children() {
-                build_node(child, x, y, scale, (child_clip, surface), held, focus, control, shaping, out);
+                build_node(child, x, y, scale, (child_clip, surface), held, focus, slots, control, shaping, out);
+            }
+            if let Some((grid, shown)) = &grid {
+                build_node(grid, x, y, scale, (child_clip, surface), held, &[], Some(shown), None, shaping, out);
             }
         }
         // Rounded order: fill, masked subtree, border. A child reaching the arc would
@@ -410,7 +428,7 @@ fn build_node(
             out.extend(insets);
             let mut inner = Vec::new();
             for child in node.painted_children() {
-                build_node(child, x, y, scale, (clip, surface), held, focus, control, shaping, &mut inner);
+                build_node(child, x, y, scale, (clip, surface), held, focus, slots, control, shaping, &mut inner);
             }
             // A leaf has nothing to clip, so avoid the render target and composite.
             if !inner.is_empty() {
@@ -453,6 +471,53 @@ fn build_node(
         let commands: Vec<DrawCmd> = out.drain(start..).collect();
         // Not through `cmd`: `in_buffer_pixels` skips scale 1, and the matrix is already in pixels.
         out.push(DrawCmd { rect: px, clip: outer, draw: Draw::Transformed { matrix, commands } });
+    }
+    if shown <= 0.0 {
+        out.truncate(before);
+    }
+}
+
+/// How much of each slot's `filled` and `cursor` shows, by node: the one place the typed count meets the
+/// tree. Overwritten when the build is done with it.
+struct Shown(FxHashMap<NodeId, f32>);
+
+impl Shown {
+    /// `node::mask_slots::expand` put them last in each slot. Without the keyboard none shows.
+    fn of(
+        field: NodeId,
+        declared: &node::SecureSubmitTarget,
+        grid: &ResolvedNode,
+        style: &node::SlotStyle,
+        focus: &[FieldFocus],
+    ) -> Self {
+        let masked = focus.iter().find_map(|focus| match focus {
+            FieldFocus::Masked { id, target, filled, slots, .. }
+                if *id == field && target.matches_declared(declared) =>
+            {
+                Some((*slots, *filled))
+            }
+            _ => None,
+        });
+        let (levels, next) = masked.unwrap_or((&[], usize::MAX));
+        // Room for all, so no growth leaves a copy behind.
+        let mut shown = FxHashMap::with_capacity_and_hasher(2 * grid.children.len(), Default::default());
+        for (index, slot) in grid.children.iter().enumerate() {
+            let mut over = slot.children.iter().rev();
+            if let Some(cursor) = style.cursor.then(|| over.next()).flatten() {
+                shown.insert(cursor.id, if index == next { 1.0 } else { 0.0 });
+            }
+            if let Some(filled) = over.next() {
+                shown.insert(filled.id, levels.get(index).map_or(0.0, |level| level.shown));
+            }
+        }
+        Self(shown)
+    }
+}
+
+impl Drop for Shown {
+    fn drop(&mut self) {
+        self.0.values_mut().for_each(|shown| *shown = 0.0);
+        std::hint::black_box(&mut self.0);
     }
 }
 
@@ -599,7 +664,7 @@ fn draw_for(node: &ResolvedNode, rect: LogicalRect, scale: f32, opacity: f32, fo
                 .iter()
                 .find_map(|field| match field {
                     // An empty masked field remains a prompt.
-                    FieldFocus::Masked { id, target: focused, filled, revealed }
+                    FieldFocus::Masked { id, target: focused, filled, revealed, .. }
                         if *filled > 0
                             && *id == node_id
                             && target.as_ref().is_some_and(|declared| focused.matches_declared(declared)) =>
@@ -1142,6 +1207,11 @@ mod tests {
         node::SecureSubmitTarget { action: shared::SecureAction::LockAuthenticate, name: None }
     }
 
+    /// `count` characters typed under the mask of the field `id`.
+    fn typed(id: NodeId, target: &node::SecureSubmitTarget, count: usize) -> FieldFocus<'_> {
+        FieldFocus::Masked { id, target, filled: count, slots: &[], revealed: None }
+    }
+
     /// One surface holding a password field.
     fn password_surface(lua: &Lua) -> ResolvedNode {
         let src = r##"return panel { id = "bar", width = 200, height = 40,
@@ -1302,7 +1372,7 @@ mod tests {
         assert_eq!(drawn_text(&list), vec!["half a sentence".to_string()]);
         // A password being typed elsewhere in the form must not hide it.
         let target = lock_target();
-        let typing = FieldFocus::Masked { id: NodeId::test(999), target: &target, filled: 4, revealed: None };
+        let typing = typed(NodeId::test(999), &target, 4);
         assert_eq!(
             drawn_text(&build_with_control(&tree, 1.0, &[typing, draft], None, &test_shaping())),
             vec!["half a sentence"]
@@ -1368,6 +1438,10 @@ mod tests {
         let tree = password_surface(&lua);
         let id = tree.children[0].id;
         let target = lock_target();
+        let slotted = slots_surface(&Lua::new());
+        assert_eq!(slotted.children[0].id, id);
+        let dark = build(&slotted, 1.0, None);
+        assert_ne!(build(&slotted, 1.0, Some(&typed(id, &target, 9))), dark, "the tenth slot's cursor");
         // Focus is a `{ capability, action }` pair, so a field addressed somewhere else must not
         // fill just because some other field is focused on the same surface. This is the same
         // routing rule `input::keyboard::retarget_secure_submit` enforces for the bytes themselves.
@@ -1378,15 +1452,16 @@ mod tests {
                 Some(FieldFocus::Plain { id, text: "hunter2", caret: Some((0, 0, false)), caret_on: true }),
             ),
             ("no focus", None),
-            ("an empty count", Some(FieldFocus::Masked { id, target: &target, filled: 0, revealed: None })),
-            (
-                "another node",
-                Some(FieldFocus::Masked { id: NodeId::test(999), target: &target, filled: 9, revealed: None }),
-            ),
+            ("an empty count", Some(typed(id, &target, 0))),
+            ("another node", Some(typed(NodeId::test(999), &target, 9))),
             // A PSK's length must not leak onto the lock screen's field.
-            ("another capability", Some(FieldFocus::Masked { id, target: &elsewhere, filled: 9, revealed: None })),
+            ("another capability", Some(typed(id, &elsewhere, 9))),
         ] {
             assert_eq!(drawn_text(&build(&tree, 1.0, focus.as_ref())), vec!["password".to_string()], "{what}");
+            // With slots an empty count shows the first one's cursor.
+            if what != "an empty count" {
+                assert_eq!(build(&slotted, 1.0, focus.as_ref()), dark, "{what}");
+            }
         }
     }
 
@@ -1401,7 +1476,7 @@ mod tests {
         let tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
         let target =
             node::SecureSubmitTarget { action: shared::SecureAction::PolkitAuthenticate, name: Some("1".to_string()) };
-        let focus = FieldFocus::Masked { id: tree.children[0].id, target: &target, filled: 3, revealed: None };
+        let focus = typed(tree.children[0].id, &target, 3);
         assert_eq!(drawn_text(&build(&tree, 1.0, Some(&focus))), vec!["•••".to_string()]);
     }
 
@@ -1415,6 +1490,7 @@ mod tests {
             id: tree.children[0].id,
             target: &target,
             filled: 6,
+            slots: &[],
             revealed: Some("123456"),
         };
         let masked = password_surface(&lua);
@@ -1422,7 +1498,7 @@ mod tests {
         let list = build(&masked, 1.0, Some(&focus(&masked)));
         assert_eq!(drawn_text(&list), vec!["******".to_string()]);
         // Typing changes the list, or `paint_surface` skips the repaint and the dots never appear.
-        let five = FieldFocus::Masked { id: masked.children[0].id, target: &target, filled: 5, revealed: None };
+        let five = typed(masked.children[0].id, &target, 5);
         let five = build(&masked, 1.0, Some(&five));
         assert_eq!(drawn_text(&five), vec!["*****".to_string()], "nothing revealed draws only the mask");
         assert_ne!(list, five);
@@ -1448,11 +1524,7 @@ mod tests {
                 secure_submit = { capability = "lock", action = "authenticate" } } }"##;
         let tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
         let target = lock_target();
-        let list = build(
-            &tree,
-            1.0,
-            Some(&FieldFocus::Masked { id: tree.children[0].id, target: &target, filled: 3, revealed: None }),
-        );
+        let list = build(&tree, 1.0, Some(&typed(tree.children[0].id, &target, 3)));
         let Some(Draw::Text { face, caret, .. }) =
             list.commands.iter().map(|cmd| &cmd.draw).find(|d| matches!(d, Draw::Text { .. }))
         else {
@@ -1791,5 +1863,53 @@ mod tests {
             _ => None,
         });
         assert_eq!(text, Some(12.0), "shaping reads the logical size");
+    }
+
+    /// Ten slots whose elided labels layout leaves to paint to measure.
+    fn slots_surface(lua: &Lua) -> ResolvedNode {
+        let src = r##"local function label(name) return function(i)
+                return text { width = 40, content = i .. name .. " too long to fit", elide = "end" }
+            end end
+            return panel { id = "bar", width = 400, height = 40, child = textfield {
+                width = 400, height = 28, secure_submit = { capability = "lock", action = "authenticate" },
+                mask_slots = { max = 10, filled = label("filled"), cursor = label("cursor"),
+                    empty = function() return rect { width = 30, height = 28, children = { text { content = "own" } } } end } } }"##;
+        resolved_surface(lua, src, LogicalSize { width: 400.0, height: 40.0 })
+    }
+
+    /// What it costs to build the list must not tell how much is typed, so an unlit slot is built too and
+    /// dropped after: every label is measured before a key is pressed, and none for one.
+    #[test]
+    fn every_mask_slot_is_built_whatever_is_typed() {
+        let tree = slots_surface(&Lua::new());
+        let (id, target, shaping) = (tree.children[0].id, lock_target(), ShapingHandle::spawn());
+        let build = |focus: &[FieldFocus]| {
+            let list = build_with_control(&tree, 1.0, focus, None, &shaping);
+            (drawn_text(&list).len(), shaping.census())
+        };
+        let (drawn, measured) = build(&[]);
+        assert_eq!((drawn, measured.0), (10, 20), "each `empty`'s own, and both labels of each slot measured");
+        let Some(PaintStyle::TextField { slots: Some(style), .. }) = &tree.children[0].paint else { panic!() };
+        let mut levels = node::SlotLevels::default();
+        for (count, drawn) in [(0, 11), (5, 16), (10, 20)] {
+            levels.step(count, style, std::time::Instant::now());
+            let focus = FieldFocus::Masked { id, target: &target, filled: count, slots: &levels.0, revealed: None };
+            assert_eq!(build(&[focus]), (drawn, measured), "{count} typed");
+        }
+    }
+
+    /// The table is copied raw once, so paint counts a slot's templates as the scene built them.
+    #[test]
+    fn a_mask_slots_table_is_read_once() {
+        let src = r##"local reads = 0
+            local function box() return rect { width = 9, height = 9 } end
+            local slots = setmetatable({ max = 1, empty = box, filled = box }, { __index = function(_, key)
+                if key == "cursor" then reads = reads + 1; return reads > 1 and box or nil end
+            end })
+            return panel { id = "bar", width = 200, height = 40, child = textfield { width = 200, mask_slots = slots,
+                secure_submit = { capability = "lock", action = "authenticate" } } }"##;
+        let tree = resolved_surface(&Lua::new(), src, LogicalSize { width: 200.0, height: 40.0 });
+        let Some(PaintStyle::TextField { slots: Some(style), .. }) = &tree.children[0].paint else { panic!() };
+        assert_eq!((style.cursor, tree.children[0].children[0].children[0].children.len()), (false, 1));
     }
 }

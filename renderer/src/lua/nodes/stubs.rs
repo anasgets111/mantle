@@ -16,13 +16,13 @@ use crate::layout::node::properties::{ALL, Absent, BOX, KINDS, PLACED, Property,
 use crate::layout::node::shape::{AnchorInput, ShapeCommand};
 use crate::layout::node::{
     Align, Animatable, AnimationSpec, Animations, Axes, BackdropKeys, Blend, BorderColor, CaretKeys, CornersInput,
-    Easing, EdgesInput, EffectKeys, ExitBlock, Gradient, GradientStop, KeyframeInput, Mask, MoveSpec, PathCommand,
-    PopupAnchor, Ring, SelectionKeys, ShaderKeys, ShadowLayer, SpringConstants, TextRun, TransitionInput,
+    Easing, EdgesInput, EffectKeys, ExitBlock, Gradient, GradientStop, KeyframeInput, Mask, MaskSlots, MoveSpec,
+    PathCommand, PopupAnchor, Ring, SelectionKeys, ShaderKeys, ShadowLayer, SpringConstants, TextRun, TransitionInput,
 };
 use crate::lua::luacats::LuaType;
 
 /// The input shapes [`NODES_HEADER`] names as `{Name}`, each supplied by its parser's type.
-const NODE_SHAPES: [fn(&str) -> String; 27] = [
+const NODE_SHAPES: [fn(&str) -> String; 28] = [
     fill::<PathCommand>,
     fill::<AnchorInput>,
     fill::<ShapeCommand>,
@@ -50,6 +50,7 @@ const NODE_SHAPES: [fn(&str) -> String; 27] = [
     fill::<MoveSpec>,
     fill::<Animations>,
     fill::<ExitBlock>,
+    fill::<MaskSlots>,
 ];
 
 /// As [`NODE_SHAPES`], for [`SURFACES_HEADER`].
@@ -365,6 +366,8 @@ const NODES_HEADER: &str = r##"---@meta
 ---@alias MoveAnimation {MoveAnimation} `animate.move`: eased timing for a matched node's changed layout position. A bare number is `duration`; a table requires `duration`. `from`, `keyframes`, `loops` and `spring` are refused.
 ---@alias Animations {Animations} Property name to animation, plus `move` and `exit`; each kind's `animate` field names its own, e.g. `RectAnimations`. Names the node does not accept, `z`, `column_span`, `row_span` and `animate` are refused. Numbers, percents, colours and numeric `Edges`/`Corners`/`Axes` tween against the same shape; anything else snaps.
 ---@alias Exit {Exit} `animate.exit`: timing as in `Animation` (`duration` or `spring` required once a target is named) plus `property = target` pairs the node eases to after a pass drops it (ADR-0150). A target starts from the shown value, or from the identity: `1` for `opacity`/`scale`, `0.5` for `origin`, alpha 0 for a colour, `0` otherwise.
+
+{MaskSlots}
 
 ---[docs]({DOCS}nodes/index.html#common-properties)
 ---@class NodeBase

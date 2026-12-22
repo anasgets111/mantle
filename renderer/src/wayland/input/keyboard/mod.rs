@@ -481,6 +481,7 @@ impl App {
                 id: focused.id,
                 target: &focused.target,
                 filled: focused.buffer.grapheme_count(),
+                slots: &focused.slots.0,
                 revealed: focused.revealed.then(|| std::str::from_utf8(focused.buffer.expose_secret()).ok()).flatten(),
             });
         }

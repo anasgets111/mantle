@@ -69,6 +69,7 @@ pub(super) struct Drawn {
     owed: bool,
     deferred: Option<Instant>,
     animating: bool,
+    fading: bool,
 }
 
 /// EGL's bottom-left `x, y, w, h` quadruples for `rects` on a surface `height` tall.
@@ -296,7 +297,8 @@ impl App {
         // Whatever this paint commits answers a deferred repaint, and it asks for its own callback.
         self.surfaces[index].paint_deferred = false;
         self.surfaces[index].frame_pending = false;
-        let mut animating = self.frames_wanted(index, &surface_id);
+        let mut animating = self.frames_wanted(index);
+        let fading = self.step_mask_slots(&surface_id, Instant::now());
         let tree = self.client.scene().surface(&surface_id);
 
         let control = self.outline_control(&surface_id);
@@ -305,7 +307,7 @@ impl App {
             && !self.surfaces[index].owes_a_paint()
             && self.surfaces[index].last_painted.as_ref().is_some_and(|(s, _)| *s == paint_key)
         {
-            if animating && let Some(surface) = self.surfaces[index].request_frame(&self.queue_handle) {
+            if animating && let Some(surface) = self.surfaces[index].request_frame(&self.queue_handle, true) {
                 surface.commit();
             }
             return None;
@@ -351,8 +353,8 @@ impl App {
             tracked.last_painted = Some((paint_key, list));
             // An owed paint with no tween still commits, so double-buffered state staged for it (the
             // blur region) lands; it asks for no callback, so idle stays idle.
-            let surface = if animating {
-                tracked.request_frame(&self.queue_handle)
+            let surface = if animating || fading {
+                tracked.request_frame(&self.queue_handle, animating)
             } else if owed {
                 tracked.role.wl_surface()
             } else {
@@ -368,6 +370,7 @@ impl App {
         // ponytail: once a solid background panel promotes to EGL (e.g. a colour tween or added
         // child), it stays on EGL until remapped; upgrade by releasing EGL on return to a static fill.
         if !animating
+            && !fading
             && tracked.bound.is_none()
             && tracked.is_background()
             && let Some(color) = solid_color(&list, surface_rect, (logical.0 as f32 * scale, logical.1 as f32 * scale))
@@ -497,11 +500,12 @@ impl App {
                 // `animating` was taken above, and the frame callback below is the only thing that
                 // will ever advance it. Missing this is the tween-gate mistake again: motion
                 // begun where nothing was looking for it (ADR-0183).
+                let typing = self.masked_field(&surface_id);
                 animating |= self
                     .client
                     .scene()
                     .surface(&surface_id)
-                    .is_some_and(|tree| tree.needs_frames(std::time::Instant::now(), &mut None));
+                    .is_some_and(|tree| tree.needs_frames(std::time::Instant::now(), &mut None, typing));
             }
         }
         // Mesa keeps about 6 MB of built-in functions from the first compile until told to drop them;
@@ -521,14 +525,14 @@ impl App {
         // A refused sampler draws again only if that owed paint damages it.
         let refused = self.image_cache.take_refused();
         self.surfaces[index].note_landed(&refused);
-        Some(Drawn { egl_surface, paint_key, list, damage, owed, deferred, animating })
+        Some(Drawn { egl_surface, paint_key, list, damage, owed, deferred, animating, fading })
     }
 
     /// Swaps what [`App::draw_surface`] drew, which attaches and commits it.
     fn swap_surface(
         &mut self,
         index: usize,
-        Drawn { egl_surface, paint_key, list, damage, owed, deferred, animating }: Drawn,
+        Drawn { egl_surface, paint_key, list, damage, owed, deferred, animating, fading }: Drawn,
     ) {
         let surface_id = self.surfaces[index].surface_id.clone();
         let (logical, height) = (paint_key.logical, paint_key.physical.1);
@@ -536,7 +540,7 @@ impl App {
         if !self.make_surface_current(egl_surface, &surface_id) {
             return;
         }
-        self.request_paint_frame(index, animating, deferred);
+        self.request_paint_frame(index, animating, fading, deferred);
         let Some(egl) = self.egl.as_ref() else { return };
         let timing = crate::layout::scene::timing_on();
         if let Some(surface) = self.surfaces[index].role.wl_surface() {
@@ -617,9 +621,10 @@ impl App {
 
     /// Request before the swap commits. An already-due retry needs a compositor frame to pace it
     /// (ADR-0185). A future image deadline wakes the poll loop on its own (ADR-0233).
-    fn request_paint_frame(&mut self, index: usize, animating: bool, deferred: Option<Instant>) {
-        if animating || deferred.is_some_and(|due| due <= Instant::now()) {
-            self.surfaces[index].request_frame(&self.queue_handle);
+    fn request_paint_frame(&mut self, index: usize, animating: bool, fading: bool, deferred: Option<Instant>) {
+        let ticks = animating || deferred.is_some_and(|due| due <= Instant::now());
+        if ticks || fading {
+            self.surfaces[index].request_frame(&self.queue_handle, ticks);
         }
     }
 
@@ -688,11 +693,14 @@ impl App {
         self.repaint_mapped_surfaces_where(|s| turn::narrowed_repaint_covers(named, &s.surface_id, s.due_a_repaint()));
     }
 
-    /// Whether `surface_id`'s tree needs frame callbacks; a tree that only holds arms its wake instead.
-    fn frames_wanted(&mut self, index: usize, surface_id: &str) -> bool {
+    /// Whether this surface's tree needs frame callbacks; a tree that only holds arms its wake instead.
+    fn frames_wanted(&mut self, index: usize) -> bool {
         let mut hold = None;
+        let surface_id = &self.surfaces[index].surface_id;
+        let typing = self.masked_field(surface_id);
         let now = std::time::Instant::now();
-        let wanted = self.client.scene().surface(surface_id).is_some_and(|tree| tree.needs_frames(now, &mut hold));
+        let wanted =
+            self.client.scene().surface(surface_id).is_some_and(|tree| tree.needs_frames(now, &mut hold, typing));
         self.surfaces[index].hold_until = if wanted { None } else { hold };
         wanted
     }
@@ -752,6 +760,10 @@ impl App {
             // Painted at the callback instead; the compositor still shows this surface's last frame.
             if self.surfaces[index].frame_pending {
                 self.surfaces[index].paint_deferred = true;
+                // A tween that began moving under a fade's callback ticks on it, as on its own.
+                if !self.surfaces[index].frame_ticks {
+                    self.surfaces[index].frame_ticks = self.frames_wanted(index);
+                }
                 continue;
             }
             if self.reload_removals.is_some() {
@@ -810,6 +822,90 @@ mod tests {
         app.finish_reload();
         queue.roundtrip(&mut app).unwrap();
         assert!(destroyed() && app.surfaces.len() == 1);
+    }
+
+    /// See [`TrackedSurface::frame_ticks`].
+    #[test]
+    fn a_frame_only_a_mask_fade_asked_for_never_ticks() {
+        let (mut app, _dir) = App::test_app(
+            r##"return panel { id = "prompt", layer = "top", output = "active", width = 200, height = 80, child = textfield {
+                width = 200, height = 40, secure_submit = { capability = "lock", action = "authenticate" },
+                mask_slots = {
+                    max = 2, fade = { duration = 100, delay = 900 },
+                    empty = function() return rect { width = 20, height = 20, background = "#111111" } end,
+                    filled = function() return rect { width = 20, height = 20, background = "#ffffff" } end,
+                },
+            } }"##,
+        );
+        app.focus.keyboard = Some("prompt".into());
+        app.arm_secure_focus_if_the_scope_now_declares_one(&["prompt".to_string()]);
+        app.push_secure_text("a");
+        app.step_mask_slots("prompt", Instant::now());
+        let focus: Vec<_> = app.field_focus_for("prompt").into_iter().collect();
+        let tree = app.client.scene().surface("prompt").unwrap();
+        let list = layout::paint::build_with_control(tree, 1.0, &focus, None, &app.shaping);
+        let fonts = app.shaping.font_generation();
+        let key = PaintKey { physical: (200, 80), scale_120: 120, logical: (200, 80), fonts };
+        let surface = &mut app.surfaces[0];
+        (surface.map_state, surface.configured_size) = (MapState::Mapped, (200, 80));
+        (surface.last_painted, surface.frame_pending) = (Some((key, list)), false);
+        app.paint_surface(0);
+        assert!(app.egl.is_none(), "nothing changed, so nothing is drawn");
+        assert!(app.surfaces[0].frame_pending && !app.surfaces[0].frame_ticks);
+    }
+
+    /// Only the masked field with the keyboard draws a `filled` or `cursor`, and an unmasked one draws no
+    /// slot, so a loop there asks for no frames. Where it does, every count asks alike.
+    #[test]
+    fn a_slots_loop_asks_for_frames_only_while_its_field_can_show_it() {
+        // Whether a loop in the template asks for frames without the keyboard; with it, each does.
+        for (looping, unfocused) in [("empty", true), ("filled", false), ("cursor", false)] {
+            let (mut app, _dir) = App::test_app(&format!(
+                r##"masked = state("masked", true)
+                local function box(name) return function() return rect {{ width = 20, height = 20,
+                    animate = name == "{looping}" and {{ opacity = {{
+                        duration = 60000, keyframes = {{ 1, 0 }}, loops = "infinite" }} }} or nil }} end end
+                return panel {{ id = "prompt", layer = "top", output = "active", width = 200, height = 80,
+                    child = textfield {{ width = 200, height = 40, masked = masked,
+                        secure_submit = {{ capability = "lock", action = "authenticate" }},
+                        mask_slots = {{ max = 2, empty = box "empty", filled = box "filled", cursor = box "cursor" }},
+                    }} }}"##
+            ));
+            assert_eq!(app.frames_wanted(0), unfocused, "{looping} without the keyboard");
+            app.focus.keyboard = Some("prompt".into());
+            app.arm_secure_focus_if_the_scope_now_declares_one(&["prompt".to_string()]);
+            for typed in ["", "a", "aaaa"] {
+                app.push_secure_text(typed);
+                assert!(app.frames_wanted(0), "{looping} {typed}");
+            }
+            app.client.lua().load("masked:set(false)").exec().unwrap();
+            assert!(app.client.re_resolve_if_dirty());
+            app.prune_secure_focus_after_resolve();
+            assert!(!app.frames_wanted(0), "{looping} while the field shows its text");
+        }
+    }
+
+    /// Zero-size boxes draw nothing, so a panel whose first slot is still fading in can be one solid box.
+    /// The single-pixel path asks for no next frame and would leave the slot dark.
+    #[test]
+    fn a_fade_never_takes_the_single_pixel_path() {
+        let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(
+            r##"return { panel { id = "bg", layer = "background", output = "TEST", width = 1920, height = 1080,
+                background = "#202030ff", keyboard_interactivity = "exclusive", child = textfield { width = 0, height = 0,
+                    secure_submit = { capability = "lock", action = "authenticate" },
+                    mask_slots = { max = 1, fade = { duration = 100, delay = 900 },
+                        layout = rect { width = 0, height = 0 }, empty = function() return rect { width = 0, height = 0 } end,
+                        filled = function() return rect { width = 20, height = 20, background = "#ffffff" } end } } } }"##,
+        );
+        let wl = app.surfaces[0].role.wl_surface().unwrap().id().protocol_id();
+        app.focus.keyboard = Some("bg@TEST".into());
+        app.arm_secure_focus_if_the_scope_now_declares_one(&["bg@TEST".to_string()]);
+        app.push_secure_text("a");
+        app.surfaces[0].map_state = MapState::AwaitingConfigure;
+        app.bind_and_clear(0, 1920, 1080);
+        queue.roundtrip(&mut app).unwrap();
+        let solid = mock.requests.lock().unwrap().iter().any(|&(id, op, _)| id == wl && op == 1);
+        assert!(!solid, "presented as a single pixel");
     }
 
     /// #209. An icon's display list names no file, so an applied reload repaints it to pick up icons

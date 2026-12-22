@@ -351,10 +351,11 @@ impl ResolvedNode {
         self.children.iter().find(|child| Some(child.id) == self.mask_target)
     }
 
-    /// Input and compositor regions exclude the mask, while lifetime walks retain all children.
+    /// Input, accessibility and compositor regions exclude the mask and a field's `mask_slots`, while
+    /// lifetime walks retain all children.
     pub(crate) fn content_children(&self) -> impl DoubleEndedIterator<Item = &ResolvedNode> {
         let mask = self.mask_target;
-        self.children.iter().filter(move |child| Some(child.id) != mask)
+        self.children.iter().filter(move |child| self.kind != "textfield" && Some(child.id) != mask)
     }
 
     /// Children bottom to top: ascending `z`, declaration order among equals (ADR-0259).
@@ -436,7 +437,27 @@ impl ResolvedNode {
     /// [`animating`](Self::animating) less the tweens that hold one value from `now`: only those
     /// ask for frame callbacks. `hold` takes the earliest instant a holding tween moves again, which
     /// is meaningful only when this answers `false`.
-    pub fn needs_frames(&self, now: std::time::Instant, hold: &mut Option<std::time::Instant>) -> bool {
+    ///
+    /// `typing` is the masked field with the keyboard. In any other a `mask_slots` `filled` or `cursor`
+    /// shows nothing, and in an unmasked one no slot does, so their tweens ask for none.
+    pub fn needs_frames(
+        &self,
+        now: std::time::Instant,
+        hold: &mut Option<std::time::Instant>,
+        typing: Option<NodeId>,
+    ) -> bool {
+        self.frames_wanted(now, hold, typing, (0, 0))
+    }
+
+    /// [`needs_frames`](Self::needs_frames) without the last `skip.1` children of each node `skip.0` levels
+    /// down.
+    fn frames_wanted(
+        &self,
+        now: std::time::Instant,
+        hold: &mut Option<std::time::Instant>,
+        typing: Option<NodeId>,
+        skip: (u32, usize),
+    ) -> bool {
         let mut wants = |until: Option<std::time::Instant>| match until {
             Some(at) => {
                 *hold = Some(hold.map_or(at, |held| held.min(at)));
@@ -444,11 +465,23 @@ impl ResolvedNode {
             }
             None => true,
         };
+        let (level, last) = match &self.paint {
+            Some(PaintStyle::TextField { slots: Some(slots), masked, .. }) if typing != Some(self.id) => {
+                // field > layout > `empty`, which ends in its `filled` and `cursor`.
+                if *masked { (2, 1 + usize::from(slots.cursor)) } else { (0, 1) }
+            }
+            _ => skip,
+        };
+        let (shown, below) = if level == 0 {
+            (self.children.len().saturating_sub(last), (0, 0))
+        } else {
+            (self.children.len(), (level - 1, last))
+        };
         self.visible
             && (self.movement.as_ref().is_some_and(|movement| wants(movement.holds_until(now)))
                 || self.dissolve.is_some()
                 || self.tweens.iter().filter(|tween| !tween.resting).any(|tween| wants(tween.holds_until(now)))
-                || self.children.iter().any(|child| child.needs_frames(now, hold)))
+                || self.children[..shown].iter().any(|child| child.frames_wanted(now, hold, typing, below)))
     }
 
     /// Whether every tween still running in this tree moves a paint-only property, which is what

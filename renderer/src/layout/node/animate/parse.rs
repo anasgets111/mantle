@@ -67,7 +67,7 @@ pub(super) fn parse_animate(
             continue;
         }
         if property == "move" {
-            movement = Some(parse_move(&entry)?);
+            movement = Some(parse_move("animate.move", &entry)?);
             continue;
         }
         let name = animatable_name(kind, &property, "animate")?;
@@ -112,16 +112,24 @@ impl LuaType for MoveSpec {
     }
 }
 
-fn parse_move(entry: &Value) -> Result<MoveSpec, LayoutError> {
+impl MoveSpec {
+    /// The eased progress `elapsed` into the run, 0 through its `delay`; `None` once it has arrived.
+    pub(crate) fn progress(&self, elapsed: Duration) -> Option<f32> {
+        let elapsed = elapsed.saturating_sub(self.delay);
+        (elapsed < self.duration).then(|| self.easing.apply(elapsed.as_secs_f32() / self.duration.as_secs_f32()))
+    }
+}
+
+/// `animate.move`'s timing form, in the property `field`.
+pub(crate) fn parse_move(field: &str, entry: &Value) -> Result<MoveSpec, LayoutError> {
     let Value::Table(table) = entry else {
-        let duration = parse_millis("animate.move", "duration", entry, 1)?.ok_or_else(|| {
-            invalid("animate.move", format!("expected a duration in ms, got {}", preview_for_error(entry)))
-        })?;
+        let duration = parse_millis(field, "duration", entry, 1)?
+            .ok_or_else(|| invalid(field, format!("expected a duration in ms, got {}", preview_for_error(entry))))?;
         return Ok(MoveSpec { duration, delay: Duration::ZERO, easing: Easing::default() });
     };
-    let MoveInput { duration, delay, easing } = MoveInput::read("animate.move", table)?;
+    let MoveInput { duration, delay, easing } = MoveInput::read(field, table)?;
     Ok(MoveSpec {
-        duration: required_duration("animate.move", Some(duration))?,
+        duration: required_duration(field, Some(duration))?,
         delay: delay.unwrap_or_default(),
         easing: easing.unwrap_or_default(),
     })

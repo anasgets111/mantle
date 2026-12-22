@@ -172,7 +172,8 @@ pub(crate) struct FontDatabase {
 enum Request {
     /// The `bool` keeps each line's glyphs ([`ShapingHandle::shape_glyphs`]).
     /// Replies with the result's [`Stamped`] stamp, so the handle reshapes it once a face changes it.
-    Shape(ShapeRequest, bool, mpsc::Sender<Stamped>),
+    /// The second is [`ShapingHandle::quiet`].
+    Shape(ShapeRequest, bool, bool, mpsc::Sender<Stamped>),
     /// Look uncovered codepoints up on a probe thread with this lookup rather than before replying,
     /// and wake this waker when one loads a face (#55). Weak, so the probe thread never keeps the
     /// worker alive after the last handle drops.
@@ -306,6 +307,7 @@ pub struct ShapingHandle {
     /// case costs a hash lookup instead of a channel round trip. Mirrors the worker's own memo
     /// rather than replacing it: the worker still has to answer a family this side never saw.
     ensured: Arc<Mutex<HashSet<Arc<str>>>>,
+    quiet: bool,
 }
 
 impl ShapingHandle {
@@ -349,12 +351,13 @@ impl ShapingHandle {
                 let mut inline_until: Option<Instant> = None;
                 for request in std::iter::once(first).chain(rx) {
                     match request {
-                        Request::Shape(req, glyphs, reply) => {
+                        Request::Shape(req, glyphs, quiet, reply) => {
                             let family = fonts.family_for(req.font.as_ref(), &generation, &worker_ensured);
                             let (mut result, mut missing, mut partial) = shape(&mut fonts, &family, &req, glyphs);
                             // Asked before each lookup, an `fc-match` of about 15 ms, so a spent
                             // deadline overruns by one at most.
-                            let inline = || probes.is_none() || inline_until.is_some_and(|at| Instant::now() < at);
+                            let inline =
+                                || !quiet && (probes.is_none() || inline_until.is_some_and(|at| Instant::now() < at));
                             // `any` is the whole loop control: it runs out of codepoints when
                             // none can be covered, and short-circuits on the first that can,
                             // which is exactly when shaping again is worth it. A codepoint
@@ -362,7 +365,7 @@ impl ShapingHandle {
                             while missing.iter().take_while(|_| inline()).any(|&ch| fonts.cover(ch, &generation)) {
                                 (result, missing, partial) = shape(&mut fonts, &family, &req, glyphs);
                             }
-                            if let Some((queue, _)) = &probes {
+                            if let Some((queue, _)) = probes.as_ref().filter(|_| !quiet) {
                                 // Answer with the faces loaded now; an `fc-match` per codepoint
                                 // here stalled the Wayland thread a second for 100 of them (#55).
                                 // A codepoint looked up above is skipped by `first_probe`.
@@ -449,7 +452,14 @@ impl ShapingHandle {
             generation: handle_generation,
             restyles: handle_restyles,
             ensured,
+            quiet: false,
         }
+    }
+
+    /// A handle that shapes with the faces loaded now and never looks one up, for painting what layout
+    /// has already shaped: a face landing resolves the scene, and a key may be what drew the text.
+    pub fn quiet(&self) -> Self {
+        Self { quiet: true, ..self.clone() }
     }
 
     /// Answers each shape at once and looks codepoints no loaded face covers up in the background,
@@ -558,7 +568,7 @@ impl ShapingHandle {
 
         let (reply_tx, reply_rx) = mpsc::channel();
         self.requests
-            .send(Request::Shape(key.0.clone(), key.1, reply_tx))
+            .send(Request::Shape(key.0.clone(), key.1, self.quiet, reply_tx))
             .expect("mantle-text-shaping worker thread died");
         let (result, boxed, at) = reply_rx.recv().expect("mantle-text-shaping worker thread died before replying");
 

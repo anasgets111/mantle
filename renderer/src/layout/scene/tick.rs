@@ -995,7 +995,7 @@ mod tests {
             r#"panel { id = "bar", child = column { visible = state("open", true), children = {
                     rect { width = state("w", 40), height = 10, animate = { width = 100 } } } } }"#,
         );
-        let idle = |scene: &Scene| !scene.surface("bar@TEST").unwrap().needs_frames(Instant::now(), &mut None);
+        let idle = |scene: &Scene| !scene.surface("bar@TEST").unwrap().needs_frames(Instant::now(), &mut None, None);
         assert!(idle(&scene), "a settled tree asks for no frames");
         lua.load(r#"state("w", 40):set(90)"#).exec().unwrap();
         apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
@@ -2103,19 +2103,21 @@ mod tests {
         step(&mut scene, "local k=state('kids',{}):get(); state('kids',{}):set({k[2],k[1]})");
         let started = moved(&scene).unwrap().started;
         let (root, mut hold, mut h2) = (scene.surface("bar@TEST").unwrap(), None, None);
-        assert!(root.animating() && !root.needs_frames(started + ms(49), &mut hold) && hold == Some(started + ms(50)));
-        assert!(root.needs_frames(started + ms(50), &mut h2) && h2.is_none());
+        assert!(
+            root.animating() && !root.needs_frames(started + ms(49), &mut hold, None) && hold == Some(started + ms(50))
+        );
+        assert!(root.needs_frames(started + ms(50), &mut h2, None) && h2.is_none());
         assert_eq!(scene.tick(&instances, &shaping, &lua, started + ms(50)), ["bar@TEST"]);
         assert_eq!(moved(&scene).unwrap().offset.0, 10.0);
-        assert!(scene.surface("bar@TEST").unwrap().needs_frames(started + ms(50), &mut None));
+        assert!(scene.surface("bar@TEST").unwrap().needs_frames(started + ms(50), &mut None, None));
         scene.tick(&instances, &shaping, &lua, started + ms(100));
         assert_eq!(moved(&scene).unwrap().offset.0, 5.0);
         scene.tick(&instances, &shaping, &lua, started + ms(150));
         let root = scene.surface("bar@TEST").unwrap();
-        assert!(moved(&scene).is_none() && !root.animating() && !root.needs_frames(started + ms(150), &mut None));
+        assert!(moved(&scene).is_none() && !root.animating() && !root.needs_frames(started + ms(150), &mut None, None));
         step(&mut scene, "local k=state('kids',{}):get(); state('kids',{}):set({k[2],k[1]})");
         step(&mut scene, "state('shown',true):set(false)");
         let (root, mut hold) = (scene.surface("bar@TEST").unwrap(), None);
-        assert!(!root.animating() && !root.needs_frames(Instant::now(), &mut hold) && hold.is_none());
+        assert!(!root.animating() && !root.needs_frames(Instant::now(), &mut hold, None) && hold.is_none());
     }
 }

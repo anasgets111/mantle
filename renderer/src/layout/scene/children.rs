@@ -11,17 +11,18 @@ use crate::lua::location::Site;
 use crate::lua::nodes::VirtualNode;
 
 /// Selects `child`, `children`, generated list children, or no children. Surface roles share one
-/// `child`; `textfield` is a leaf. Its callbacks and secure-submit fields remain in
+/// `child`. A `textfield`'s callbacks and secure-submit fields remain in
 /// `ResolvedNode.properties`; the keyboard path reads the latter from the scene while the secret
 /// buffer stays on `App` (ADR-0005).
 fn children_of(kind: &str, properties: &PropMap) -> Result<Vec<VirtualNode>, LayoutError> {
     match kind {
         "panel" | "lock" => Ok(fields::root::child.read(properties)?.into_iter().collect()),
         "window" | "popup" => Ok(fields::toplevel::child.read(properties)?.into_iter().collect()),
-        "rect" => fields::stack::children.read(properties),
+        // A field's are its `mask_slots`, which `node::mask_slots::expand` built; no config can declare any.
+        "rect" | "textfield" => fields::stack::children.read(properties),
         "row" | "column" => fields::flow::children.read(properties),
         "list" => unreachable!("`prepare` builds a list's items through `node::list_children`"),
-        "text" | "icon" | "image" | "capture" | "shader" | "path" | "textfield" => Ok(Vec::new()),
+        "text" | "icon" | "image" | "capture" | "shader" | "path" => Ok(Vec::new()),
         other => unreachable!("ensure_node_admissible already rejected `{other}`"),
     }
 }

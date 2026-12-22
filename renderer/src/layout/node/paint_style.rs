@@ -239,6 +239,8 @@ pub enum PaintStyle {
         mask: String,
         /// `false` draws the typed text of a `secure_submit` field (`textfield.masked`).
         masked: bool,
+        /// `mask_slots`: drawn in place of `mask` from the field's own child nodes.
+        slots: Option<SlotStyle>,
         face: Typeface,
         color: Rgba,
         /// `color` unless `placeholder_color` is set.
@@ -417,6 +419,7 @@ pub fn paint_style_with(
                 // Drawn once per typed character: `""` draws nothing, a longer string its first one.
                 mask: textfield::mask_character.read(properties)?.chars().next().map(String::from).unwrap_or_default(),
                 masked: textfield::masked.read(properties)?,
+                slots: textfield::mask_slots.read(properties)?.map(|slots| slots.style()).transpose()?,
                 face,
                 color,
                 placeholder_color: textfield::placeholder_color.read(properties)?.unwrap_or(color),

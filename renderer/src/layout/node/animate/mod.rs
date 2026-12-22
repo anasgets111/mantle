@@ -43,6 +43,7 @@ pub use typed::{TYPED, commit, step, sync};
 pub(crate) fn easing_names() -> impl Iterator<Item = &'static str> {
     Easing::NAMES.iter().map(|(name, _)| *name)
 }
+pub(super) use parse::parse_move;
 use sequence::Sequence;
 use spring::Spring;
 #[cfg(test)]

@@ -530,6 +530,7 @@ pub(crate) mod tests {
             placeholder: placeholder.to_string(),
             masked: true,
             mask: "*".to_string(),
+            slots: None,
             caret: crate::layout::node::CaretStyle::plain(face.font_size, white),
             face,
             color: white,

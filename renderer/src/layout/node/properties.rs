@@ -22,10 +22,10 @@ use crate::layout::node::prop::{
 use crate::layout::node::{
     Align, Anchor, AnchorRect, Animations, Axes, Background, Blend, Caret, Children, ClipShape, ColorOrEdges,
     ConstraintAdjustment, Content, CornerShape, Cursor, Dash, Decorations, Direction, Effects, Elide, Exclusive, Fill,
-    Font, FontVariations, Images, Items, KeyboardInteractivity, LayerKind, LayoutError, Limit, Live, Mask, MaxLines,
-    NumberOrCorners, NumberOrEdges, Params, PathCommands, PopupAnchor, PopupExtent, PopupOffset, Region, Ring, Root,
-    Scale, SecureSubmitTarget, Selection, ShadowMode, Shadows, Shape, SizeHint, SizeMode, StrokeCap, StrokeJoin,
-    TextAlign, TransitionSpec, TrimAxis, Wrap,
+    Font, FontVariations, Images, Items, KeyboardInteractivity, LayerKind, LayoutError, Limit, Live, Mask, MaskSlots,
+    MaxLines, NumberOrCorners, NumberOrEdges, Params, PathCommands, PopupAnchor, PopupExtent, PopupOffset, Region,
+    Ring, Root, Scale, SecureSubmitTarget, Selection, ShadowMode, Shadows, Shape, SizeHint, SizeMode, StrokeCap,
+    StrokeJoin, TextAlign, TransitionSpec, TrimAxis, Wrap,
 };
 use crate::lua::VirtualNode;
 use crate::lua::luacats::{LuaType, Modifiers, Spelling, fun, spelling};
@@ -659,6 +659,10 @@ props! {
         secure_submit: Bound<SecureSubmitTarget>;
         /// Drawn per typed character in a `secure_submit` field. Only the first character counts; `""` hides the length.
         mask_character: Bound<Text> = absent(Lua(r#""•""#));
+        /// Nodes drawn per typed character in a `secure_submit` field, instead of `mask_character` and `placeholder`, which it refuses: `{ max, layout, empty, filled, cursor, fade }`. `empty(index)`, `filled(index)` and `cursor(index)` run for every slot, typed into or not, so Lua never learns the length.
+        ///
+        /// Book: Nodes drawn per typed character instead of `mask_character`: `{ max, layout, empty, filled, cursor, fade }` ([mask slots](#mask-slots)). Never a signal
+        mask_slots: Structural<MaskSlots>;
         /// `false` draws a `secure_submit` field's typed text instead of the mask, for a prompt PAM shows (`prompt.echo`). Still no IME, caret or selection, and the text never reaches Lua. Turning it off scrubs what was typed under the mask. Ignored without `secure_submit`.
         masked: Bound<Flag> = absent(Bool(true));
     }

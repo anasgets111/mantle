@@ -270,6 +270,7 @@ fn run(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, commands: &[DrawCmd],
                     caret_on: *caret_on,
                     caret_style: *caret_style,
                     wrap: *wrap,
+                    laid_out: !*centered && wrap.is_none(),
                 };
                 draw_text(painter, walk, command, draw, rect, target);
             }
@@ -1745,6 +1746,43 @@ pub(crate) mod tests {
             .shaped[0]
             .glyphs[0]
             .face
+    }
+
+    /// Layout looks up what a text lacks. Painting it later looks up nothing more, not even what a full
+    /// queue (1024) turned away: a key is what first paints a `mask_slots` slot, and a face landing runs Lua.
+    #[test]
+    fn painting_a_text_looks_no_codepoint_up() {
+        let Some(instance) = init_headless_egl(400, 60) else { return };
+        let looked_up = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = std::sync::Arc::clone(&looked_up);
+        let Some((shaping, open)) = crate::text::shaping::tests::gated_shots_fixture(move |ch| {
+            seen.lock().unwrap().push(ch);
+            None
+        }) else {
+            return;
+        };
+        let text = |range: std::ops::Range<u32>| range.map(|ch| char::from_u32(ch).unwrap()).collect::<String>();
+        let src = format!(
+            r#"return panel {{ id = "bar", width = 400, height = 60, child = text {{ content = "{}" }} }}"#,
+            text(0x10_0000..0x10_0000 + 1124)
+        );
+        let root = resolved_surface(&Lua::new(), &src, LogicalSize { width: 400.0, height: 60.0 });
+        let Some(crate::layout::node::PaintStyle::Text { content, face, .. }) = &root.children[0].paint else {
+            panic!()
+        };
+        shaping.shape(face.request(content.to_string(), None, Vec::new()));
+        drop(open);
+        let looked = || looked_up.lock().unwrap().clone();
+        crate::lua::calls::poll_until(|| (), || looked().len() >= 1024);
+        let laid_out = looked().len();
+        let mut painter = text_painter(&instance, &shaping, 400, 60).unwrap();
+        paint_tree(&mut painter, &mut ImageCache::inline(), &root, 1.0);
+        // A field's text is typed after its layout, so its paint does look it up.
+        let src = r#"return panel { id = "bar", width = 400, height = 60, child = textfield { width = 400, placeholder = "\u{10FFFD}" } }"#;
+        let field = resolved_surface(&Lua::new(), src, LogicalSize { width: 400.0, height: 60.0 });
+        paint_tree(&mut painter, &mut ImageCache::inline(), &field, 1.0);
+        crate::lua::calls::poll_until(|| (), || looked().last() == Some(&'\u{10_FFFD}'));
+        assert_eq!(looked().len(), laid_out + 1, "the paint looked codepoints up");
     }
 
     /// A family first named after the painter was built reaches femtovg through `sync`, and every

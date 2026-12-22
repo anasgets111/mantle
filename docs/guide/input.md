@@ -646,7 +646,7 @@ a press.
 | `initial_text` | Seeds the draft once, when the field enters the tree (a new node: a changed `id` or `key` counts as new, and a field that leaves and returns is seeded again from the value then). Plain fields only; `secure_submit` refuses it. Like `set_text`: cut at `max_length`, caret at the end, no undo history, no `on_change`; hidden and disabled fields are seeded too. Later changes to the value are ignored and an emptied field stays empty: use `set_text` to push new text. Read without subscribing: writing the signal alone does not re-resolve the field |
 | `disabled` | `true`: the field draws as usual but takes no focus. Tab skips it, a press and `autofocus` pass over it, `:request()` finds nothing, and no caret shows. A focused field that becomes disabled loses focus and keeps its draft. A disabled `secure_submit` field is not a destination. `set_text` still reaches it. Dim it by binding colours to the same signal |
 | `max_length` | Most grapheme clusters the field holds; `0` is unlimited. Typing, paste, IME commits and `set_text` cut the insert at the limit, secure fields included. Lowering it below the current text keeps that text: only the insert is limited, so edits can then only shorten it. The cut is silent: a limit below a password's length truncates it, on a lock field too |
-| `secure_submit`, `mask_character` | See [secure fields](#secure-fields) |
+| `secure_submit`, `mask_character`, `mask_slots` | See [secure fields](#secure-fields) |
 | `placeholder`, `placeholder_color`, `font_size`, `foreground`, `text_align` | Appearance; see [textfield](../nodes/textfield.md) |
 
 | Key | Plain field | Secure field |
@@ -857,6 +857,7 @@ secret or its length.
 | Priority | While a secure field is armed, plain fields in the same focus take no keys |
 | `on_escape` | A surface's `on_escape` fires when the buffer is empty and the field has no `on_cancel`, so it reveals that one bit (ADR-0320) |
 | `mask_character` | Drawn once per typed character. Default `"•"`; only the first character counts; `""` draws nothing and hides the length. Only secure fields draw it. An empty field shows its `placeholder` |
+| `mask_slots` | Your own nodes per typed character, with a fade and a cursor, instead of `mask_character` ([mask slots](../nodes/textfield.md#mask-slots)) |
 | `masked` | `false` draws the typed text instead of the mask, for a PAM prompt meant to be seen (`prompt.echo`). Keys, sending and the no-IME rule stay the same, and the text still never reaches Lua. Turning it off wipes what was typed under the mask, so a password typed early is never shown |
 
 ```lua

@@ -331,6 +331,10 @@ impl CompositorHandler for App {
         let Some(index) = self.index_of_surface(surface) else { return };
         let tracked = &mut self.surfaces[index];
         tracked.frame_pending = false;
+        if !tracked.frame_ticks {
+            tracked.paint_deferred = true;
+            return;
+        }
         if !self.animation_frames_due.contains(&tracked.surface_id) {
             self.animation_frames_due.push(tracked.surface_id.clone());
         }

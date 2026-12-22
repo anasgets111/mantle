@@ -45,6 +45,26 @@ pub(in crate::wayland) struct SecureFocus {
     pub(super) buffer: shared::SecureBuffer,
     /// The field is `masked = false`, so paint may draw `buffer` (see [`follow_mask`]).
     pub(super) revealed: bool,
+    /// How much of each `mask_slots` slot shows.
+    pub(super) slots: node::SlotLevels,
+}
+
+impl SecureFocus {
+    pub(super) fn new(field: FocusedField) -> Self {
+        Self { field, buffer: shared::SecureBuffer::new(), revealed: false, slots: Default::default() }
+    }
+
+    /// Scrubs what was typed and the slots that count it. Dropping does too.
+    fn wipe(&mut self) {
+        self.buffer.zeroize();
+        self.slots.wipe();
+    }
+}
+
+impl Drop for SecureFocus {
+    fn drop(&mut self) {
+        self.wipe();
+    }
 }
 
 impl std::ops::Deref for SecureFocus {
@@ -78,7 +98,7 @@ impl std::ops::Deref for SecureSlot {
 /// Free for unit-testing without Wayland, as with [`secure_submit_frame`].
 pub(super) fn retarget_secure_submit(focused: &mut Option<SecureFocus>, next: Option<FocusedField>) {
     if focused.as_deref() != next.as_ref() {
-        *focused = next.map(|field| SecureFocus { field, buffer: shared::SecureBuffer::new(), revealed: false });
+        *focused = next.map(SecureFocus::new);
     }
 }
 
@@ -89,7 +109,7 @@ fn follow_mask(focus: &mut SecureFocus, masked: bool) -> bool {
         return false;
     }
     if !masked {
-        focus.buffer.zeroize();
+        focus.wipe();
     }
     focus.revealed = !masked;
     true
@@ -281,8 +301,29 @@ impl App {
         }
     }
 
+    /// The masked field on `surface_id` that takes the keys.
+    pub(in crate::wayland) fn masked_field(&self, surface_id: &str) -> Option<layout::NodeId> {
+        self.focus.secure.as_ref().filter(|f| f.field.surface_id == surface_id && !f.revealed).map(|f| f.field.id)
+    }
+
+    /// Moves the `mask_slots` of the focused field on `surface_id` toward what is typed. Returns whether
+    /// one is still fading, which only paint may act on.
+    pub(in crate::wayland) fn step_mask_slots(&mut self, surface_id: &str, now: std::time::Instant) -> bool {
+        let Some(focus) = self.focus.secure.0.as_mut().filter(|f| f.field.surface_id == surface_id && !f.revealed)
+        else {
+            return false;
+        };
+        let tree = self.client.scene().surface(surface_id);
+        let field = tree.and_then(|tree| layout::hit::path_to_node(tree, focus.field.id)?.last().copied());
+        let Some(node::PaintStyle::TextField { slots: Some(style), .. }) = field.and_then(|field| field.paint.as_ref())
+        else {
+            return false;
+        };
+        focus.slots.step(focus.buffer.grapheme_count(), style, now)
+    }
+
     /// Appends typed or pasted text, cut to the focused field's `max_length`.
-    pub(in crate::wayland::input) fn push_secure_text(&mut self, text: &str) {
+    pub(in crate::wayland) fn push_secure_text(&mut self, text: &str) {
         let max = self.focus.secure.as_ref().and_then(|f| self.field_max_length(&f.surface_id, f.id));
         if let Some(focus) = self.focus.secure.0.as_mut() {
             push_limited(&mut focus.buffer, text, max);
@@ -358,7 +399,9 @@ impl App {
         };
         let nothing_typed = focus.buffer.is_empty();
         let target = focus.field.target.clone();
-        let Some(frame) = submit_frame_for(self.generation_id, &target, &mut focus.buffer) else {
+        let frame = submit_frame_for(self.generation_id, &target, &mut focus.buffer);
+        focus.wipe();
+        let Some(frame) = frame else {
             if nothing_typed {
                 debug!(2; "secure_submit to {} dropped: nothing had been typed", target.action)
             } else {
@@ -390,9 +433,9 @@ mod tests {
     }
 
     fn typed_into(field: FocusedField, text: &str) -> Option<SecureFocus> {
-        let mut buffer = shared::SecureBuffer::new();
-        buffer.push_str(text);
-        Some(SecureFocus { field, buffer, revealed: false })
+        let mut focus = SecureFocus::new(field);
+        focus.buffer.push_str(text);
+        Some(focus)
     }
 
     /// A password typed under the mask before an echo-on prompt arrived must not be drawn when that
@@ -858,5 +901,270 @@ mod tests {
         app.drop_secure_focus_if_its_surface_is_gone();
         assert!(app.focus.secure.is_none());
         assert!(app.repeating.is_none());
+    }
+
+    use crate::layout::paint::{DisplayList, build_with_control};
+    use crate::layout::scene::ResolvedNode;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::time::{Duration, Instant};
+
+    /// A field of 4 slots whose every signal a config could bind is bound, and whose looping cursor
+    /// holds, jumps and tweens.
+    const SLOTS: &str = r##"textfield {
+        id = "field", width = 200, height = 40, masked = masked,
+        geometry = geometry("field"), settled = settled("field"), focused = focused("field"),
+        secure_submit = { capability = "lock", action = "authenticate" },
+        mask_slots = {
+            max = 4, fade = FADE,
+            empty = function(i) runs = (runs or 0) + 1; return rect { width = 20, height = 20, background = "#111111" } end,
+            filled = function(i) runs = runs + 1; return text { content = "*" .. i } end,
+            cursor = function(i)
+                runs = runs + 1
+                return rect { width = 8, height = 8, background = "#ff0000", animate = { opacity = { duration = 100,
+                    keyframes = { 1, 1, 0.2, { value = 1, duration = 0 } },
+                    loops = "infinite",
+                } } }
+            end,
+        },
+    }"##;
+
+    fn slots_app(fade: &str) -> (App, tempfile::TempDir) {
+        let (mut app, dir) = prompt_app(&SLOTS.replace("FADE", fade));
+        arm(&mut app);
+        while app.client.re_resolve_if_dirty() {}
+        (app, dir)
+    }
+
+    /// The prompt as the next frame would paint it at `now`, and whether a fade wants another.
+    fn painted(app: &mut App, now: Instant) -> (DisplayList, bool) {
+        let fading = app.step_mask_slots("prompt", now);
+        let focus: Vec<_> = app.field_focus_for("prompt").into_iter().collect();
+        let tree = app.client.scene().surface("prompt").unwrap();
+        (build_with_control(tree, 1.0, &focus, None, &app.shaping), fading)
+    }
+
+    /// The text painted at `now` with its opacity, and whether the red cursor is over slot `n`.
+    fn shows(app: &mut App, now: Instant) -> (Vec<(String, f32)>, Option<usize>) {
+        use crate::layout::paint::Draw;
+        let (list, _) = painted(app, now);
+        let (mut text, mut cursor, mut slot) = (Vec::new(), None, 0);
+        for cmd in &list.commands {
+            match &cmd.draw {
+                Draw::Text { content, color, .. } => text.push((content.to_string(), color.a)),
+                Draw::Box { .. } if cmd.rect.width == 20.0 => slot += 1,
+                Draw::Box { .. } if cmd.rect.width == 8.0 => cursor = Some(slot),
+                _ => {}
+            }
+        }
+        (text, cursor)
+    }
+
+    fn type_text(app: &mut App, text: &str) {
+        for _ in text.chars() {
+            press(app, Keysym::a, "a");
+        }
+    }
+
+    /// ADR-0064 with `mask_slots`. Typing, deleting, every frame of a fade, submitting and clearing
+    /// run no Lua instruction, leave the VM's heap byte-identical, owe no pass, and change nothing but
+    /// the display list.
+    #[test]
+    fn typing_into_mask_slots_reaches_neither_lua_nor_the_scene() {
+        static INSTRUCTIONS: AtomicU32 = AtomicU32::new(0);
+        let (mut app, _dir) = slots_app("100");
+        let runs = app.client.lua().load("return runs").eval::<u32>().unwrap();
+        app.client
+            .lua()
+            .set_global_hook(
+                mlua::HookTriggers { every_nth_instruction: Some(1), ..mlua::HookTriggers::new() },
+                |_, _| {
+                    INSTRUCTIONS.fetch_add(1, Ordering::Relaxed);
+                    Ok(mlua::VmState::Continue)
+                },
+            )
+            .unwrap();
+        app.client.lua().load("local a = 1; return a + 1").eval::<u32>().unwrap();
+        assert!(INSTRUCTIONS.swap(0, Ordering::Relaxed) > 0, "the hook counts");
+        let start = Instant::now();
+        let state = |app: &App| {
+            (
+                app.client.lua().used_memory(),
+                format!("{:?}", app.client.scene().surface("prompt").unwrap()),
+                app.shaping.font_generation(),
+            )
+        };
+        let before = state(&app);
+        let mut lists = vec![painted(&mut app, start).0];
+        let mut now = start;
+        let keys: [(Keysym, &str); 11] = [
+            (Keysym::a, "a"),
+            (Keysym::a, "b"),
+            (Keysym::a, "\u{1f469}\u{200d}\u{1f680}"),
+            (Keysym::BackSpace, "\u{8}"),
+            (Keysym::a, "c"),
+            (Keysym::a, "d"),
+            (Keysym::a, "e"),
+            (Keysym::a, "f"),
+            (Keysym::Return, "\r"),
+            (Keysym::a, "g"),
+            (Keysym::Escape, "\u{1b}"),
+        ];
+        for (key, text) in keys {
+            press(&mut app, key, text);
+            let mut fading = true;
+            // A 100 ms fade is 8 frames at 60 Hz.
+            for _ in 0..8 {
+                let list;
+                (list, fading) = painted(&mut app, now);
+                lists.push(list);
+                assert!(!app.client.re_resolve_if_dirty(), "{key:?} owed a pass");
+                assert!(app.animation_frames_due.is_empty(), "{key:?} owed a tick");
+                assert!(state(&app) == before, "{key:?} changed the heap, the scene or the fonts");
+                now += Duration::from_millis(16);
+                if !fading {
+                    break;
+                }
+            }
+            assert!(!fading, "{key:?} fades past its duration");
+        }
+        assert_eq!(INSTRUCTIONS.load(Ordering::Relaxed), 0, "Lua ran");
+        lists.dedup();
+        assert!(lists.len() > 20, "the fades were painted: {}", lists.len());
+        assert_eq!(app.client.lua().load("return runs").eval::<u32>().unwrap(), runs);
+        assert_eq!(runs % 12, 0, "three templates, four slots, on every resolve: {runs}");
+    }
+
+    /// A looping cursor's ticks, what they lay out and allocate and every signal Lua reads are the same
+    /// whatever is typed. One app over whole loops, so each text meets the same phases.
+    #[test]
+    fn a_looping_cursor_ticks_the_same_whatever_is_typed() {
+        fn cells(tree: &ResolvedNode) -> String {
+            let below: String = tree.children.iter().map(cells).collect();
+            format!("({} {:?} {}{below})", tree.kind, tree.rect, tree.tweens.len())
+        }
+        let (mut app, _dir) = slots_app("60");
+        let (due, typing) = (["prompt".to_string()], app.masked_field("prompt"));
+        let mut now = Instant::now() + Duration::from_secs(60);
+        app.client.tick_animations(&due, now);
+        let mut traces = Vec::new();
+        for typed in ["", "", "a", "aaaa", "aaaaaaaaa", ""] {
+            let mut trace = Vec::new();
+            // The cursor's loop is 200 ms.
+            for step in 0..20 {
+                now += Duration::from_millis(10);
+                type_text(&mut app, typed.get(step..step + 1).unwrap_or_default());
+                painted(&mut app, now);
+                let heap = app.client.lua().used_memory() as i64;
+                let ticked = app.client.tick_animations(&due, now);
+                let grown = app.client.lua().used_memory() as i64 - heap;
+                let tree = app.client.scene().surface("prompt").unwrap();
+                let mut hold = None;
+                let frames = tree.needs_frames(now, &mut hold, typing);
+                let seen = (cells(tree), layout::region::overlay_input_regions(tree));
+                trace.push((ticked, grown, frames, hold.is_some(), seen, app.client.re_resolve_if_dirty()));
+            }
+            let read = r#"local g = geometry("field"):get()
+                return table.concat({ g.x, g.y, g.width, g.height, tostring(settled("field"):get()), runs }, " ")"#;
+            traces.push((trace, app.client.lua().load(read).eval::<String>().unwrap()));
+            press(&mut app, Keysym::Escape, "\u{1b}");
+        }
+        assert!(traces[0].0.iter().any(|step| step.2) && traces[0].0.iter().any(|step| step.3), "it moves and holds");
+        assert!(traces.iter().all(|trace| *trace == traces[0]), "what was typed changed the trace");
+    }
+
+    /// `filled` fades in and out, the cursor sits on the slot the next grapheme fills, and every wipe
+    /// clears the slots at once.
+    #[test]
+    fn mask_slots_follow_the_typed_text() {
+        let (mut app, _dir) = slots_app("{ duration = 100, easing = 'linear' }");
+        let mut now = Instant::now();
+        let shown =
+            |shows: &(Vec<(String, f32)>, Option<usize>)| shows.0.iter().map(|t| t.0.clone()).collect::<String>();
+        assert_eq!(shows(&mut app, now), (vec![], Some(1)), "nothing typed: the cursor waits on the first slot");
+
+        type_text(&mut app, "aa");
+        assert_eq!(shows(&mut app, now), (vec![], Some(3)), "the cursor moves at once, the fade has not begun");
+        now += Duration::from_millis(50);
+        let half = shows(&mut app, now);
+        assert_eq!(shown(&half), "*1*2");
+        now += Duration::from_millis(50);
+        let whole = shows(&mut app, now);
+        assert!((half.0[0].1 * 2.0 - whole.0[0].1).abs() < 0.01, "{half:?} is half of {whole:?}");
+        assert!(!painted(&mut app, now).1, "a finished fade asks for no frame");
+
+        press(&mut app, Keysym::BackSpace, "\u{8}");
+        assert_eq!(shows(&mut app, now).1, Some(2));
+        now += Duration::from_millis(50);
+        assert_eq!(shown(&shows(&mut app, now)), "*1*2", "still fading out");
+        // Typed again half way out: it turns round from the level on screen.
+        type_text(&mut app, "a");
+        assert_eq!(shows(&mut app, now).0[1].1, half.0[1].1);
+        now += Duration::from_millis(100);
+        type_text(&mut app, "aaaaa");
+        shows(&mut app, now);
+        now += Duration::from_millis(100);
+        assert_eq!(shows(&mut app, now), ((1..=4).map(|i| (format!("*{i}"), whole.0[0].1)).collect(), None), "full");
+
+        press(&mut app, Keysym::Return, "\r");
+        assert_eq!(shows(&mut app, now), (vec![], Some(1)), "submitting clears every slot at once");
+        type_text(&mut app, "a");
+        now += Duration::from_millis(100);
+        press(&mut app, Keysym::Escape, "\u{1b}");
+        assert_eq!(shows(&mut app, now), (vec![], Some(1)), "so does Escape");
+
+        type_text(&mut app, "a");
+        assert!(!app.step_mask_slots("elsewhere", now), "another surface moves nothing");
+        app.focus_secure_submit(None);
+        assert_eq!(
+            shows(&mut app, now + Duration::from_millis(200)),
+            (vec![], None),
+            "without the keyboard, only `empty`"
+        );
+    }
+
+    #[test]
+    fn an_unmasked_field_shows_its_text_and_no_slot() {
+        let (mut app, _dir) = slots_app("nil");
+        type_text(&mut app, "aa");
+        assert_eq!(shows(&mut app, Instant::now()).0.len(), 2, "no `fade` lights a slot at once");
+        app.client.lua().load("masked:set(false)").exec().unwrap();
+        assert!(app.client.re_resolve_if_dirty());
+        app.prune_secure_focus_after_resolve();
+        type_text(&mut app, "aaa");
+        assert_eq!(shows(&mut app, Instant::now()), (vec![("aaa".into(), 1.0)], None));
+        assert!(app.focus.secure.as_ref().unwrap().slots.0.is_empty(), "a revealed field keeps no levels");
+    }
+
+    /// A fade's own frame callback only repaints.
+    #[test]
+    fn a_fades_frame_callback_repaints_without_a_tick() {
+        use smithay_client_toolkit::compositor::CompositorHandler;
+        let (mut app, _dir) = slots_app("100");
+        let (conn, qh) = (app.conn.clone(), app.queue_handle.clone());
+        let surface = app.surfaces[0].role.wl_surface().unwrap().clone();
+        for (ticks, due) in [(false, 0), (true, 1)] {
+            (app.surfaces[0].frame_pending, app.surfaces[0].frame_ticks) = (true, ticks);
+            app.surfaces[0].paint_deferred = false;
+            app.frame(&conn, &qh, &surface, 0);
+            assert!(!app.surfaces[0].frame_pending);
+            assert_eq!((app.animation_frames_due.len(), app.surfaces[0].paint_deferred), (due, !ticks));
+        }
+    }
+
+    /// A cursor that holds while a fade's callback is pending still owes no tick; one that moves does.
+    #[test]
+    fn a_tween_that_moves_under_a_fades_callback_ticks_on_it() {
+        for (to, moves) in [("1", false), ("0.2", true)] {
+            let frames = format!("keyframes = {{ 1, {{ value = {to}, duration = 60000 }} }}");
+            let i = SLOTS.find("keyframes = {").unwrap();
+            let end = i + SLOTS[i..].find('\n').unwrap();
+            let field = format!("{}{frames},{}", &SLOTS[..i], &SLOTS[end..]).replace("FADE", "100");
+            let (mut app, _dir) = prompt_app(&field);
+            arm(&mut app);
+            app.surfaces[0].map_state = crate::wayland::surface::MapState::Mapped;
+            (app.surfaces[0].frame_pending, app.surfaces[0].frame_ticks) = (true, false);
+            app.repaint_mapped_surfaces_where(|_| true);
+            assert_eq!((app.surfaces[0].frame_ticks, app.surfaces[0].paint_deferred), (moves, true), "to {to}");
+        }
     }
 }

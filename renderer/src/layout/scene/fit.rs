@@ -194,16 +194,14 @@ fn elide_cut(
     shaping: &ShapingHandle,
 ) -> usize {
     let slice = &text[region.clone()];
-    if slice.is_empty() {
-        return region.start;
-    }
     let fits = |cut: usize| {
         let mut candidate = Fitted::new(text, runs);
         candidate.push_source(region.start..cut);
         candidate.push_ellipsis(cut, region.end);
         measured_width(&candidate.text, &candidate.runs, face, shaping) <= width + FIT_SLACK
     };
-    if fits(region.end) {
+    // Asked of an empty line too: it shapes the ellipsis, which paint would not look up.
+    if fits(region.end) || slice.is_empty() {
         return region.end;
     }
     let cuts: Vec<usize> = slice.grapheme_indices(true).map(|(index, _)| region.start + index).collect();
@@ -664,5 +662,25 @@ mod tests {
         ] {
             assert_eq!(elided(&format!(r#"panel {{ id = "bar", child = text {{ {props} }} }}"#)), expected, "{what}");
         }
+    }
+
+    /// Painting looks no glyph up, so fitting shapes the ellipsis even when the line it ends is empty.
+    #[test]
+    fn the_ellipsis_of_an_empty_line_is_shaped_at_layout() {
+        let (lua, surface) = surface_from(
+            r#"return panel { id = "bar", child = text { content = "\nfoo", wrap = "word", elide = "end" } }"#,
+        );
+        let mut scene = Scene::new();
+        apply_at(&mut scene, &[surface], full(), &ShapingHandle::spawn(), &lua).unwrap();
+        let mut paint = scene.surface("bar@TEST").unwrap().children[0].paint.clone();
+        let shaping = ShapingHandle::spawn();
+        let Some(PaintStyle::Text { max_lines, face, .. }) = &mut paint else { panic!() };
+        *max_lines = Some(1);
+        let ellipsis = face.request("\u{2026}".into(), None, Vec::new());
+        fit_text_to_box(&mut paint, 100.0, None, &shaping);
+        assert!(matches!(&paint, Some(PaintStyle::Text { content, .. }) if &**content == "\u{2026}"));
+        let laid_out = shaping.census();
+        shaping.shape(ellipsis);
+        assert_eq!(shaping.census(), laid_out);
     }
 }

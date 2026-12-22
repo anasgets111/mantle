@@ -164,6 +164,8 @@ pub struct TextDraw<'a> {
     pub caret_style: CaretStyle,
     /// A `multiline` field's wrap width and row scroll, logical px.
     pub wrap: Option<(f32, f32)>,
+    /// A `text`'s, which layout has shaped; a field's is typed since.
+    pub laid_out: bool,
 }
 
 /// Composites a run at the text's opacity, given its ink bounds and the draw at full opacity (#216).
@@ -727,7 +729,7 @@ impl TextPainter {
     /// one shaper (ADR-0211); `runs` (ADR-0104) colour and decorate by the byte each glyph came from.
     /// A run holding a colour glyph in a faded text goes to `layer` instead.
     pub fn draw_text(&mut self, line: TextDraw<'_>, rect: LogicalRect, scale: f32, layer: FadeLayer<'_>) {
-        let TextDraw { text, runs, face, color, opacity, align, caret, caret_on, caret_style, wrap } = line;
+        let TextDraw { text, runs, face, color, opacity, align, caret, caret_on, caret_style, wrap, laid_out } = line;
         let Typeface { font_size, line_height, ref font, .. } = *face;
         let physical = snap_to_physical(rect, 1.0);
         let step = line_height * scale;
@@ -735,7 +737,8 @@ impl TextPainter {
         let bar_width = caret_style.width * scale;
 
         let width = wrap.map(|(width, _)| width);
-        let shaped_lines = self.shaping.shape_lines(text, &font_runs(runs), face.shaping_style(), font.as_ref(), width);
+        let shaping = if laid_out { &self.shaping.quiet() } else { &self.shaping };
+        let shaped_lines = shaping.shape_lines(text, &font_runs(runs), face.shaping_style(), font.as_ref(), width);
 
         // A multiline field's rows: which one the caret is on, and how far they scroll up.
         let (caret_row, top) = match wrap {

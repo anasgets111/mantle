@@ -344,7 +344,10 @@ pub(super) fn prepare(
         let item = node.list_memo.is_some().then(|| ComputedFrame::enter(lua));
         let dropped_before = DroppedValues::count(lua);
         let child = (|| {
-            let resolved = resolve(child_kind, child_raw, reusable.as_mut(), now, lua, reentry, Ok)?;
+            let raw = Rc::clone(&child_raw);
+            let resolved = resolve(child_kind, child_raw, reusable.as_mut(), now, lua, reentry, |properties| {
+                node::mask_slots::expand(&raw, properties, lua)
+            })?;
             let flags = (thawing, reentry, same_child_flow);
             prepare(scene, tree, reusable, child_kind, resolved, (own_flow, old_scroll), flags, lua, now, depth + 1)
         })();

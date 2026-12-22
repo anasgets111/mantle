@@ -988,9 +988,8 @@ mod tests {
         assert!(secure_key_reaches_field(Some(&button_control), Some(&field), true), "Escape still cancels");
         assert!(!secure_key_reaches_field(Some(&button_control), None, true));
         assert!(secure_focus_accepts_keys(None, Some(&field)), "sole secure field auto-arms");
-        let mut buffer = shared::SecureBuffer::new();
-        buffer.push_str("secret");
-        let mut held = Some(super::secure::SecureFocus { field: field.clone(), buffer, revealed: false });
+        let mut held = Some(super::secure::SecureFocus::new(field.clone()));
+        held.as_mut().unwrap().buffer.push_str("secret");
         super::secure::retarget_secure_submit(&mut held, Some(field));
         assert_eq!(held.as_ref().unwrap().buffer.expose_secret(), b"secret", "button focus keeps the pending submit");
         super::secure::retarget_secure_submit(&mut held, Some(second_field));

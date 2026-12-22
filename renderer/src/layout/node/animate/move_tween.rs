@@ -29,11 +29,7 @@ impl MoveTween {
     }
 
     pub(crate) fn advance(&mut self, now: Instant) -> bool {
-        let elapsed = now.saturating_duration_since(self.started).saturating_sub(self.spec.delay);
-        if elapsed >= self.spec.duration {
-            return false;
-        }
-        let progress = self.spec.easing.apply(elapsed.as_secs_f32() / self.spec.duration.as_secs_f32());
+        let Some(progress) = self.spec.progress(now.saturating_duration_since(self.started)) else { return false };
         self.offset = (self.from.0 * (1.0 - progress), self.from.1 * (1.0 - progress));
         true
     }

@@ -37,7 +37,7 @@ pub struct VirtualNode {
 /// The key a constructor records its [`Site`] under. Beside `kind` in the props table
 /// rather than in a Rust map keyed by table: a table outlives no record of it, and a copied table
 /// passed to a constructor again gets that call's line.
-const SITE: &str = "__site";
+pub(crate) const SITE: &str = "__site";
 
 /// The line that built `table`, if it was built by a constructor.
 pub(crate) fn site_of(table: &Table) -> Option<Site> {
@@ -548,6 +548,11 @@ mod meta_stub_tests {
             ("secure_submit", _) => {
                 return Some("{ capability = \"lock\", action = \"authenticate\" }".to_string());
             }
+            ("mask_slots", _) => {
+                return Some(
+                    "{ max = 2, empty = function() return rect {} end, filled = function() return rect {} end }".into(),
+                );
+            }
             // Parsers check callbacks only as functions, except `list`'s two layout calls, which
             // use the return value. These bare `Bound` fields take the handle itself.
             ("hover", _) => return Some("hover(\"probe\")".to_string()),
@@ -612,6 +617,7 @@ mod meta_stub_tests {
     fn companions(field: &str) -> &'static [(&'static str, &'static str)] {
         match field {
             "on_hover" => &[("hover", "hover(\"probe\")")],
+            "mask_slots" => &[("secure_submit", "{ capability = \"lock\", action = \"authenticate\" }")],
             _ => &[],
         }
     }

@@ -312,6 +312,10 @@ pub(super) struct TrackedSurface {
     /// A frame callback requested and not answered yet. A repaint waits for it rather than drawing
     /// a second frame into the same refresh, which the compositor would never show.
     pub(super) frame_pending: bool,
+    /// The pending callback advances tweens. Off when only a `mask_slots` fade asked for it: a tick can
+    /// reach Lua (a table's `__index`, the VM's heap), so one per keystroke frame would tell it when
+    /// a key was pressed.
+    pub(super) frame_ticks: bool,
     /// When a tree that only holds (a `delay`, a keyframe segment that ends where it began) moves
     /// again; it asks for no frame callback until then.
     pub(super) hold_until: Option<std::time::Instant>,
@@ -347,6 +351,7 @@ impl TrackedSurface {
             stale: None,
             landed: Vec::new(),
             frame_pending: false,
+            frame_ticks: true,
             hold_until: None,
             paint_deferred: false,
             blur_effect: None,
@@ -374,11 +379,11 @@ impl TrackedSurface {
     }
 
     /// Asks for the next frame callback, carried by the caller's commit; see
-    /// [`TrackedSurface::frame_pending`].
-    fn request_frame(&mut self, qh: &QueueHandle<App>) -> Option<&wl_surface::WlSurface> {
+    /// [`TrackedSurface::frame_pending`] and [`TrackedSurface::frame_ticks`].
+    fn request_frame(&mut self, qh: &QueueHandle<App>, ticks: bool) -> Option<&wl_surface::WlSurface> {
         let surface = self.role.wl_surface()?;
         surface.frame(qh, FrameCallbackData(surface.clone()));
-        self.frame_pending = true;
+        (self.frame_pending, self.frame_ticks) = (true, ticks);
         Some(surface)
     }
 
