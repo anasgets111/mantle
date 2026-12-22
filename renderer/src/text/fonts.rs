@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 
 use fontdb::{Database, FaceInfo, Family, Query, Source};
 use shared::{debug, error, warn};
@@ -208,11 +208,14 @@ pub(crate) fn load_chain(
 ) -> Option<String> {
     let mut primary_family: Option<String> = None;
 
-    for &name in chain {
+    // All asked at once, answered in order: each `fc-match` takes about 13 ms.
+    let asked: Vec<_> =
+        chain.iter().map(|name| registered_family(registered, name).is_none().then(|| ask(name)).flatten()).collect();
+    for (&name, asked) in chain.iter().zip(asked) {
         let (resolved_family, path) = match registered_family(registered, name) {
             Some(family) => (family.to_string(), None),
             None => {
-                let Some((path, resolved)) = fc_match(name) else {
+                let Some((path, resolved)) = fc_match(name, asked) else {
                     debug!(2; "font chain: {name:?} -> no installed match, skipped");
                     continue;
                 };
@@ -287,10 +290,10 @@ fn load_variants(
     loaded_paths: &mut HashSet<PathBuf>,
     registered: &[FaceInfo],
 ) {
-    for (variant, pattern) in
-        [("bold", "weight=bold"), ("italic", "slant=italic"), ("bold italic", "weight=bold:slant=italic")]
-    {
-        let Some((path, family)) = fc_match(&format!("{name}:{pattern}")) else {
+    let variants = [("bold", "weight=bold"), ("italic", "slant=italic"), ("bold italic", "weight=bold:slant=italic")];
+    let asked = variants.map(|(_, pattern)| ask(&format!("{name}:{pattern}")));
+    for ((variant, _), asked) in variants.into_iter().zip(asked) {
+        let Some((path, family)) = fc_match(name, asked) else {
             continue;
         };
         if !family.eq_ignore_ascii_case(resolved_family) || loaded_paths.contains(&path) {
@@ -342,7 +345,7 @@ fn system_primary(db: &Database) -> Option<String> {
     Some(db.face(id)?.families.first()?.0.clone())
 }
 
-/// Runs `fc-match` for `name` and returns the file it resolved to plus the family fontconfig
+/// Reads `asked`, the `fc-match` started for `name`, and returns the file it resolved to plus the family fontconfig
 /// actually gave back, or `None` if that doesn't count as a hit.
 ///
 /// fontconfig substitutes rather than failing: `fc-match "ZZ No Such Family"` still exits 0 and
@@ -351,17 +354,16 @@ fn system_primary(db: &Database) -> Option<String> {
 /// asked for, case-insensitively -- except `GENERIC_ALIASES`, where substitution is intended and
 /// any result counts.
 ///
-/// ponytail: one `fc-match` subprocess per chain entry, roughly three at startup, a few
-/// milliseconds total. Linking libfontconfig directly (the `fontconfig-parser` crate fontdb's
+/// ponytail: one `fc-match` subprocess per chain entry, roughly three at startup, run side by side. Linking libfontconfig directly (the `fontconfig-parser` crate fontdb's
 /// own `fontconfig` feature already pulls in) is the fix if that ever shows up in a profile.
 /// A subprocess is preferred today for two reasons: it adds no new crate to this workspace, and
 /// fontconfig's own configuration file is the system's declared font policy -- a better default
 /// than "first face in scan order", which is what this whole module replaces.
-fn fc_match(name: &str) -> Option<(PathBuf, String)> {
-    let (path, families) = fc_match_raw(name)?;
+fn fc_match(name: &str, asked: Option<Child>) -> Option<(PathBuf, String)> {
+    let (path, families) = answer(asked)?;
 
-    // `Family:weight=bold` is fontconfig's own pattern syntax and the family is the part before
-    // the colon; a bare family name has no colon and is itself.
+    // A chain entry may be a whole fontconfig pattern, `Family:weight=bold`: the family is the part
+    // before the colon.
     let family_asked = name.split(':').next().unwrap_or(name);
     let is_generic = GENERIC_ALIASES.iter().any(|generic| generic.eq_ignore_ascii_case(family_asked));
     let resolved = if is_generic {
@@ -376,11 +378,21 @@ fn fc_match(name: &str) -> Option<(PathBuf, String)> {
 /// that the answer is a hit rather than fontconfig's substitution -- which [`covering_file`],
 /// asking by codepoint, has no family name to make.
 fn fc_match_raw(pattern: &str) -> Option<(PathBuf, String)> {
+    answer(ask(pattern))
+}
+
+/// Starts `fc-match` for `pattern`; [`answer`] waits for it.
+fn ask(pattern: &str) -> Option<Child> {
     let mut command = Command::new("fc-match");
     if let Some(file) = FONTCONFIG_FILE.with_borrow(Clone::clone) {
         command.env("FONTCONFIG_FILE", file);
     }
-    let output = command.args(["-f", "%{file}\t%{family}\n", pattern]).output().ok()?;
+    let command = command.args(["-f", "%{file}\t%{family}\n", pattern]);
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()
+}
+
+fn answer(asked: Option<Child>) -> Option<(PathBuf, String)> {
+    let output = asked?.wait_with_output().ok()?;
     if !output.status.success() {
         return None;
     }
