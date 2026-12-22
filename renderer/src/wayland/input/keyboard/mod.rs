@@ -333,8 +333,13 @@ impl KeyboardHandler for App {
         _qh: &QueueHandle<Self>,
         _keyboard: &wl_keyboard::WlKeyboard,
         serial: u32,
-        event: KeyEvent,
+        mut event: KeyEvent,
     ) {
+        // xkb still gives a chord its character. Dropped here, not read from the modifiers later, so a
+        // held chord's repeats stay silent once the modifier is let go, and typing goes on under a new one.
+        if self.held.chords() {
+            event.utf8 = None;
+        }
         on_key::take_press(&mut self.pressed_keys, event.raw_code);
         if self.held.ctrl {
             self.prune_secure_focus();

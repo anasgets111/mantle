@@ -319,6 +319,95 @@ mod tests {
         assert_eq!(app.lua_log(), ["a:", "a:ze"], "closing arms nothing, not even `b`; reopening keeps the draft");
     }
 
+    /// A key's text and modifiers as xkb gives them, with Alt, Super or AltGr held.
+    #[test]
+    fn alt_and_super_type_nothing_while_altgr_still_types() {
+        const KEYMAP: &str = r#"xkb_keymap {
+            xkb_keycodes { <Q> = 24; <ALT> = 64; <ALTGR> = 108; <SUPER> = 133; };
+            xkb_types { virtual_modifiers LevelThree;
+                type "ONE_LEVEL" { modifiers = none; };
+                type "ALTGR" { modifiers = LevelThree; map[LevelThree] = Level2; }; };
+            xkb_compatibility { virtual_modifiers LevelThree;
+                interpret ISO_Level3_Shift { virtualModifier = LevelThree; action = SetMods(modifiers = LevelThree); };
+                interpret Any + AnyOf(all) { action = SetMods(modifiers = modMapMods); }; };
+            xkb_symbols { key <Q> { type = "ALTGR", [q, at] }; key <ALT> { [Alt_L] }; key <SUPER> { [Super_L] };
+                key <ALTGR> { [ISO_Level3_Shift] };
+                modifier_map Mod1 { <ALT> }; modifier_map Mod4 { <SUPER> }; modifier_map Mod5 { <ALTGR> }; };
+        };"#;
+        let keymap = xkb::Keymap::new_from_string(&xkb::Context::new(0), KEYMAP.into(), 1, 0).unwrap();
+        for (field, secure) in [
+            ("on_change = function(t) log[#log + 1] = t end", false),
+            (r#"secure_submit = { capability = "lock", action = "authenticate" }"#, true),
+        ] {
+            let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(&field_with_on_key(field));
+            enter(&mut app, &mut queue, &mock, "bar@TEST");
+            for held in [64u32, 133, 108] {
+                let mut state = xkb::State::new(&keymap);
+                state.update_key(held.into(), xkb::KeyDirection::Down);
+                let on = |name| state.mod_name_is_active(name, xkb::STATE_MODS_EFFECTIVE);
+                app.held = Held { alt: on(xkb::MOD_NAME_ALT), logo: on(xkb::MOD_NAME_LOGO), ..Held::default() };
+                let utf8 = state.key_get_utf8(24u32.into());
+                let event =
+                    KeyEvent { time: 0, raw_code: 16, keysym: state.key_get_one_sym(24u32.into()), utf8: Some(utf8) };
+                press(&mut app, &queue, event);
+            }
+            if secure {
+                let drawn = app.field_focus_for("bar@TEST");
+                assert!(matches!(drawn, Some(layout::paint::FieldFocus::Masked { filled: 1, .. })), "only `@`");
+                assert_eq!(app.lua_log(), [""; 0], "a secure field's keys never reach Lua");
+            } else {
+                assert_eq!(app.lua_log(), ["", "q:nil", "q:nil", "@"]);
+            }
+        }
+    }
+
+    /// The compositor's `wl_keyboard.key`, pressed.
+    fn press(app: &mut App, queue: &EventQueue<App>, event: KeyEvent) {
+        let (conn, qh, keyboard) = (app.conn.clone(), queue.handle(), app.keyboard.clone().unwrap());
+        KeyboardHandler::press_key(app, &conn, &qh, &keyboard, 0, event);
+    }
+
+    /// `1` keeps its text under every modifier, unlike a letter under Ctrl.
+    #[test]
+    fn a_held_key_repeats_as_it_was_pressed_whatever_modifier_changes() {
+        let [none, ctrl, alt, logo] =
+            [(false, false, false), (true, false, false), (false, true, false), (false, false, true)]
+                .map(|(ctrl, alt, logo)| Held { ctrl, alt, logo, ..Held::default() });
+        for (field, secure) in [
+            ("on_change = function(t) log[#log + 1] = t end", false),
+            (r#"secure_submit = { capability = "lock", action = "authenticate" }"#, true),
+        ] {
+            let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(&field_with_on_key(field));
+            enter(&mut app, &mut queue, &mock, "bar@TEST");
+            app.repeat_info = Some(Default::default());
+            for (pressed, then) in [(ctrl, none), (alt, none), (logo, none), (none, logo)] {
+                app.held = pressed;
+                press(&mut app, &queue, parse_combo("1").unwrap().0);
+                app.held = then;
+                app.fire_due_repeat();
+            }
+            if secure {
+                let drawn = app.field_focus_for("bar@TEST");
+                assert!(
+                    matches!(drawn, Some(layout::paint::FieldFocus::Masked { filled: 2, .. })),
+                    "only the typed `1`"
+                );
+            } else {
+                assert_eq!(app.lua_log(), ["", "1:nil", "1:nil", "1:nil", "1:nil", "1:nil", "1:nil", "1", "11"]);
+            }
+        }
+    }
+
+    /// A `bar` with one `autofocus` field, logging what its `on_key` hears.
+    fn field_with_on_key(field: &str) -> String {
+        format!(
+            r#"log = {{}}
+            return panel {{ id = "bar", layer = "top", output = "TEST", width = 200, height = 40, keyboard_interactivity = "on_demand",
+                on_key = function(key) log[#log + 1] = key.name .. ":" .. tostring(key.text) end,
+                child = textfield {{ width = 100, height = 20, autofocus = true, {field} }} }}"#
+        )
+    }
+
     /// An `on_demand` `bar` holding the keyboard, its `autofocus` field armed: in a column shown by
     /// `open`, or in a `grab = false` popup shown by `open`.
     fn bar_with_field(in_popup: bool) -> (App, tempfile::TempDir, EventQueue<App>, MockWayland) {

@@ -361,7 +361,7 @@ return panel {
 | Field | Meaning |
 | :--- | :--- |
 | `name` | The xkb keysym name for the key under the active layout: `"a"` (`"A"` with Shift), `"Return"`, `"Escape"`, `"space"`, `"Down"`, `"Page_Down"`, `"F5"`, `"KP_Enter"`. `on_key` names are case-sensitive. `mantle input key` takes the same names in any case |
-| `text` | What the key types, `nil` when it types nothing: Return, arrows, F-keys and every Ctrl chord |
+| `text` | What the key types, `nil` when it types nothing: Return, arrows, F-keys and every chord with Ctrl, Alt or Super (AltGr still types) |
 | `modifiers` | Which of Ctrl, Shift, Alt and Super are held. `mantle input key` sets Ctrl and Shift only |
 | `repeat` | `true` for an auto-repeat while the key is held, `false` for the press |
 
@@ -378,7 +378,8 @@ what its descendants pass up. That is how a container sees the keys of the field
 A focused plain `textfield` takes the keys it edits with (characters, Backspace, Delete, Enter, caret
 motion, Ctrl+A/Z/Y, and Escape, unless `escape = "pass"` or there is nothing to clear and no `on_cancel`) and passes the rest up:
 Up, Down, paging, Tab when the field is the only control, an arrow at the caret's edge, F-keys and other
-Ctrl chords (Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste while a field takes them, and reach `on_key` otherwise). Tab moves control focus when it can, so
+Ctrl chords (Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste while a field takes them, and reach `on_key` otherwise), and any character key held
+with Alt or Super (AltGr still types). Tab moves control focus when it can, so
 `on_key` hears Tab only where nothing moves. Repeats arrive with `repeat = true`.
 
 A key typed into a `secure_submit` field never reaches `on_key`, and while one is armed no `on_key` on
@@ -514,7 +515,7 @@ a press.
 | `on_change(text)` | Every edit that changes the text, with the whole draft. Caret moves call nothing |
 | `on_submit(text)` | Enter, with the whole draft (possibly `""`). The draft then clears and `on_change("")` follows; the field keeps focus. A held Enter does not repeat |
 | `on_cancel(cleared)` | Escape. The draft clears, the field drops focus, `on_change("")` fires if there was text, then `on_cancel` gets whether text was removed. Without `on_cancel`, Escape clears and the field keeps focus |
-| `on_key(key)` | The keys the field does not edit with, from its own `on_key` up ([key handlers](#key-handlers)): Up, Down, paging, Left, Right, Home and End when the caret cannot move that way, nothing is selected and Shift is up, and Tab when the field is the only control. The draft is untouched |
+| `on_key(key)` | The keys the field does not edit with, from its own `on_key` up ([key handlers](#key-handlers)): Up, Down, paging, Left, Right, Home and End when the caret cannot move that way, nothing is selected and Shift is up, Tab when the field is the only control, and any character key held with Alt or Super. The draft is untouched |
 | `escape` | What Escape does: `"clear"` (the default) as under `on_cancel`; `"blur"` keeps the draft and drops focus, then calls `on_cancel(false)`; `"pass"` keeps the draft and focus and does not take the key, which goes up through `on_key` and then to the surface's `on_escape`. A `secure_submit` field ignores it |
 | `autofocus` | `true`: take the keys, with the draft reset to `initial_text` (`""` when unset) and a call to `on_change` with it, when the surface gains keyboard focus or the field appears under it, or when its panel's `keyboard_interactivity` turns on from `"none"` and no control holds focus. The first visible such field or [focusable control](#keyboard-controls-and-accessibility) in document order wins. A field never takes over from one already typing, nor re-takes one the user just clicked away from or left with Escape under `on_cancel`; that one waits until the surface next gains keyboard focus, its panel's `keyboard_interactivity` turns on, or it hides and shows again. A control arms only while no control holds focus, once per appearance or keyboard enter |
 | `focus_target` | A `focus_target(name)` handle. `:request()` from an `on_click`, `on_key`, or an edit typed or committed into the field (`on_change`, `on_submit`, `on_cancel`) focuses the first visible plain field with that name on the same keyboard-focused surface or a popup under it, after the callback's state changes appear. It keeps that field's draft and caret and does not call `on_change`. A key callback's request shows the focus outline |

@@ -92,6 +92,14 @@ pub(in crate::wayland) struct Held {
     logo: bool,
 }
 
+impl Held {
+    /// Whether a key pressed now is a chord and types nothing. AltGr sets none of these: it types
+    /// through ISO_Level3 (Mod5), and no xkeyboard-config layout picks a character by Alt or Super.
+    fn chords(self) -> bool {
+        self.ctrl || self.alt || self.logo
+    }
+}
+
 pub struct App {
     registry_state: RegistryState,
     output_state: OutputState,

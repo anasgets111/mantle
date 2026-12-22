@@ -8,8 +8,7 @@ use crate::layout::node::fields::common;
 
 impl KeyPress {
     pub(super) fn new(event: &KeyEvent, modifiers: [bool; 4], repeat: Option<bool>) -> Self {
-        // Text a key types, never a control character: Return and Escape carry C0 text, and so does
-        // any Ctrl chord.
+        // Text a key types, never a control character: Return and Escape carry C0 text.
         let text = event.utf8.as_deref().filter(|text| !text.is_empty() && !text.chars().any(char::is_control));
         // xkb's canonical names for these four are the X11 `Prior`/`Next`; the usual spelling is kept.
         let name = match event.keysym {

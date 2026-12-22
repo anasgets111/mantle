@@ -21,6 +21,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 - Added: `mantle.windows:set_floating(id, floating)` floats or tiles a window on niri, Hyprland, sway and mango.
 - Added: `mantle.workspaces:move_to_index(id, index)` moves a niri workspace to a position on its output, counted from 1; past the end means last.
 - Added: `mantle.workspaces:set_overview(open)` opens or closes the overview on niri and mango.
+- Fixed: Alt or Super with a character key no longer types the character into a focused `textfield`, `secure_submit` ones included, nor does a held Ctrl, Alt or Super chord start typing when the modifier is let go first. A plain field passes the key up to `on_key`. AltGr and compose sequences still type.
+- Breaking: `text` is `nil` in `on_key` and `on_key_release` for a key pressed with Alt or Super, and for Ctrl with a digit or punctuation, as for every other Ctrl chord. A handler that matched such a chord on `key.text` reads `key.name`.
 
 ## 0.17.2 - 2026-12-20
 
