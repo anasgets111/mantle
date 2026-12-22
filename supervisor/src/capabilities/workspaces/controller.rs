@@ -64,7 +64,7 @@ pub fn derive_state(workspaces: &[WorkspaceRow], focused: Option<&FocusedWindow>
     let mut outputs: Vec<OutputWorkspaces> = by_output
         .into_iter()
         .filter_map(|(name, mut group)| {
-            group.sort_by_key(|workspace| (workspace.number.is_none(), workspace.number, workspace.name.clone()));
+            group.sort_by(|a, b| (a.number.is_none(), a.number, &a.name).cmp(&(b.number.is_none(), b.number, &b.name)));
             let active_workspace = group.iter().find(|workspace| workspace.is_active)?.id.clone();
             let focused_workspace =
                 group.iter().find(|workspace| workspace.is_focused).map(|workspace| workspace.id.clone());
