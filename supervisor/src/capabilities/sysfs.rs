@@ -1,4 +1,4 @@
-//! sysfs attribute reads and udev watches.
+//! sysfs and procfs reads, and udev watches.
 
 use std::path::Path;
 
@@ -10,6 +10,11 @@ pub fn read_attr(entry_dir: &Path, name: &str) -> Option<String> {
 /// [`read_attr`] parsed as `T`; absent and unparsable both mean `None`.
 pub fn read_parsed<T: std::str::FromStr>(entry_dir: &Path, name: &str) -> Option<T> {
     read_attr(entry_dir, name)?.parse().ok()
+}
+
+/// Reads `<proc_root>/<pid>/comm`, a process's name (ADR-0034).
+pub fn read_comm(proc_root: &Path, pid: u32) -> Option<String> {
+    std::fs::read_to_string(proc_root.join(pid.to_string()).join("comm")).ok().map(|text| text.trim_end().to_string())
 }
 
 /// A udev watch on `subsystem`, readable on its uevents.

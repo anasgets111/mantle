@@ -15,7 +15,8 @@ use tokio::sync::watch;
 
 use crate::capabilities::audio::mixer::{CaptureApp, PrivacySources};
 
-use super::video::{enumerate_video_devices, find_device_openers, holds_device, is_video_name, read_comm};
+use super::video::{enumerate_video_devices, find_device_openers, holds_device, is_video_name};
+use crate::capabilities::sysfs::read_comm;
 
 /// `/proc/{pid}/comm`, else `pid {n}`.
 fn process_name(proc_root: &Path, pid: u32) -> String {

@@ -131,9 +131,9 @@ fn parse_stream_props(
 ///
 /// Takes the root rather than hard-coding `/proc`, which is the repository rule for every procfs
 /// reader in `capabilities/` -- it is what lets the tests below point at a tempdir. Shares
-/// `privacy::video::read_comm`, which was already built that way.
+/// `sysfs::read_comm`, which was already built that way.
 fn resolve_process_name(proc_root: &Path, pid: i32) -> Option<String> {
-    crate::capabilities::privacy::video::read_comm(proc_root, pid.try_into().ok()?)
+    crate::capabilities::sysfs::read_comm(proc_root, pid.try_into().ok()?)
 }
 
 /// Applies a bound node's `info`. Gate upsert/remove on `NodeChangeMask::PROPS`: state-only events
