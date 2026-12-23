@@ -238,7 +238,7 @@ fn uses_current_color(data: &[u8]) -> bool {
     data.windows(KEYWORD.len()).any(|w| w.eq_ignore_ascii_case(KEYWORD))
 }
 
-/// Replace `currentColor` with `tint`, or leave data untouched without one (ADR-0072). Symbolic
+/// `data`, which uses `currentColor`, with `tint` in its place (ADR-0072). Symbolic
 /// icons use two shapes. Breeze/Adwaita ship `<style id="current-color-scheme">` with
 /// `color:#232629` on each path's class; Plasma rewrites it at load, and so does this, avoiding
 /// near-black icons on dark bars. The other shape has `fill="currentColor"` and no `color`, whose
@@ -249,9 +249,6 @@ fn tinted_svg(data: &[u8], tint: Rgba) -> Vec<u8> {
     let Ok(text) = std::str::from_utf8(data) else {
         return data.to_vec();
     };
-    if !uses_current_color(data) {
-        return data.to_vec();
-    }
     let hex = format!("#{:06x}", packed_rgb(tint));
     let rewritten = rewrite_color_declarations(text, &hex);
     let Some(at) = rewritten.find("<svg") else { return rewritten.into_bytes() };
