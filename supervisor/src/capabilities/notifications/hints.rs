@@ -47,7 +47,7 @@ pub(super) struct Hints {
     pub(super) suppress_sound: Option<bool>,
     pub(super) sound_file: Option<String>,
     pub(super) sound_name: Option<String>,
-    // The picture hints carry all three spellings the spec accumulated; `resolve_image_input`
+    // The picture hints carry all three spellings the spec accumulated; `resolve_and_spool_image`
     // ranks them.
     pub(super) image_data: Option<RawImageData>,
     pub(super) image_data_deprecated: Option<RawImageData>,

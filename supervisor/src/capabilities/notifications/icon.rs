@@ -113,36 +113,6 @@ pub(super) fn delete_icon_file(path: &str) {
     shm_icons::remove_png("notifications", path);
 }
 
-/// Attached-picture precedence: `image-data`/`image_data` > `image-path`/`image_path` >
-/// `icon_data`.
-///
-/// The three spellings accumulated across spec versions. [`resolve_app_icon`] owns the
-/// application's icon, outside this picture chain (ADR-0091).
-#[derive(Debug, Clone, PartialEq)]
-pub(super) enum ImageInput {
-    ImageData(RawImageData),
-    ImagePath(String),
-    IconData(RawImageData),
-    None,
-}
-
-pub(super) fn resolve_image_input(
-    image_data: Option<RawImageData>,
-    image_path: Option<String>,
-    icon_data: Option<RawImageData>,
-) -> ImageInput {
-    if let Some(data) = image_data {
-        return ImageInput::ImageData(data);
-    }
-    if let Some(path) = image_path.filter(|p| !p.is_empty()) {
-        return ImageInput::ImagePath(path);
-    }
-    if let Some(data) = icon_data {
-        return ImageInput::IconData(data);
-    }
-    ImageInput::None
-}
-
 /// Splits `image-path`/`image_path` into `(picture, theme name)` (ADR-0096).
 ///
 /// A `file://` URI or a freedesktop theme name is allowed; `file://` is the only URI schema

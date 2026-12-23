@@ -15,9 +15,8 @@ use zbus::fdo::RequestNameFlags;
 use super::actions::{declares_action, parse_actions};
 use super::hints::{Hints, desktop_entry_from_hint, reply_placeholder_from_hint, urgency_from_hint_byte};
 use super::icon::{
-    ImageInput, RawImageData, default_trusted_icon_roots, delete_icon_file, encode_image_data_to_png, hint_path,
-    image_data_is_valid, resolve_app_icon, resolve_image_input, sanitize_body, split_image_path_hint,
-    validate_trusted_path, write_icon_png,
+    RawImageData, default_trusted_icon_roots, delete_icon_file, encode_image_data_to_png, hint_path,
+    image_data_is_valid, resolve_app_icon, sanitize_body, split_image_path_hint, validate_trusted_path, write_icon_png,
 };
 use super::queue::{
     Expiry, QueueCleanup, expire_entry, feed_view, find_expiring_entry, remove_by_id, replace_or_push, resolve_expiry,
@@ -181,24 +180,24 @@ impl NotificationsController {
         }
     }
 
-    /// Resolves `Notify`'s attached-picture precedence ([`resolve_image_input`]) into a final path.
+    /// `Notify`'s attached picture as a final path: `image-data`, else `image-path`, else `icon_data`.
     /// Raw image data is checked, PNG encoded, and spooled to SHM; `image-path` uses the body-image
     /// trust boundary. The positional application icon is separate and handled by
     /// [`resolve_app_icon`] (ADR-0091).
-    async fn resolve_and_spool_image(
+    fn resolve_and_spool_image(
         &self,
         id: u32,
         image_data: Option<RawImageData>,
         image_path: Option<String>,
         icon_data: Option<RawImageData>,
     ) -> Option<String> {
-        match resolve_image_input(image_data, image_path, icon_data) {
-            ImageInput::ImageData(raw) | ImageInput::IconData(raw) => spool_raw_image(id, &raw),
-            ImageInput::ImagePath(path) => {
-                validate_trusted_path(hint_path(&path), &self.trusted_roots).map(|p| p.to_string_lossy().into_owned())
-            }
-            ImageInput::None => None,
+        if image_data.is_none()
+            && let Some(path) = image_path.filter(|path| !path.is_empty())
+        {
+            return validate_trusted_path(hint_path(&path), &self.trusted_roots)
+                .map(|path| path.to_string_lossy().into_owned());
         }
+        spool_raw_image(id, &image_data.or(icon_data)?)
     }
 
     /// Fires after a scheduled duration. `id` plus `incarnation` identifies the `Notify` content;
@@ -488,7 +487,7 @@ impl NotificationsController {
             state.next_incarnation = state.next_incarnation.wrapping_add(1);
             (id, incarnation)
         };
-        let image_path = self.resolve_and_spool_image(id, image_data, image_path, hints.icon_data).await;
+        let image_path = self.resolve_and_spool_image(id, image_data, image_path, hints.icon_data);
         let app_icon = resolve_app_icon(app_icon, &self.trusted_roots);
         debug!(2; "notification id={id} from {app_name:?} ({summary:?}) queued");
 
@@ -1065,32 +1064,28 @@ mod tests {
         let canonical = trusted_file.canonicalize().unwrap().to_string_lossy().into_owned();
 
         assert_eq!(
-            controller.resolve_and_spool_image(9_101, None, Some(trusted_file.display().to_string()), None).await,
+            controller.resolve_and_spool_image(9_101, None, Some(trusted_file.display().to_string()), None),
             Some(canonical.clone())
         );
         assert_eq!(
-            controller
-                .resolve_and_spool_image(9_102, None, Some(format!("file://{}", trusted_file.display())), None)
-                .await,
+            controller.resolve_and_spool_image(9_102, None, Some(format!("file://{}", trusted_file.display())), None),
             Some(canonical.clone())
         );
         for untrusted in [outside_file.display().to_string(), "/etc/passwd".into(), "file:///etc/passwd".into()] {
             assert_eq!(
-                controller.resolve_and_spool_image(9_103, None, Some(untrusted.clone()), None).await,
+                controller.resolve_and_spool_image(9_103, None, Some(untrusted.clone()), None),
                 None,
                 "{untrusted}"
             );
         }
-        assert_eq!(controller.resolve_and_spool_image(9_104, None, None, None).await, None);
+        assert_eq!(controller.resolve_and_spool_image(9_104, None, None, None), None);
 
         let from_data = controller
             .resolve_and_spool_image(9_105, Some(valid_rgba_image(2, 2)), None, None)
-            .await
             .expect("image_data spools");
         assert!(std::path::Path::new(&from_data).exists());
         let from_icon_data = controller
             .resolve_and_spool_image(9_106, None, None, Some(valid_rgba_image(2, 2)))
-            .await
             .expect("icon_data spools");
         assert!(std::path::Path::new(&from_icon_data).exists());
         assert_eq!(spool_raw_image(9_107, &valid_rgba_image(129, 1)), None, "an out-of-bounds image is dropped");

@@ -66,34 +66,14 @@ fn push_new(queue: &mut VecDeque<Notification>, notification: Notification) -> O
     }
 }
 
-/// Resolves replacement images: no fresh image clears and deletes the old path rather than leaving
-/// a stale image attached to new text (ADR-0033); a different path also deletes old; reusing the
-/// same path deletes nothing.
-fn resolve_replacement_image(
-    previous_image_path: Option<String>,
-    fresh_image_path: Option<String>,
-) -> (Option<String>, Option<String>) {
-    match (&previous_image_path, &fresh_image_path) {
-        (Some(old), Some(new)) if old != new => (fresh_image_path, previous_image_path),
-        (Some(_), Some(_)) => (fresh_image_path, None),
-        (Some(_), None) => (None, previous_image_path),
-        (None, _) => (fresh_image_path, None),
-    }
-}
-
 /// Replaces a present id in place, preserving order; otherwise falls back to [`push_new`]. Returns
 /// the old icon cleanup or the fallback eviction (including its close signal).
-pub(super) fn replace_or_push(
-    queue: &mut VecDeque<Notification>,
-    mut notification: Notification,
-) -> Option<QueueCleanup> {
+pub(super) fn replace_or_push(queue: &mut VecDeque<Notification>, notification: Notification) -> Option<QueueCleanup> {
     let target_id = notification.id;
     if let Some(existing) = queue.iter_mut().find(|entry| entry.id == target_id) {
-        let previous_icon = existing.image_path.clone();
-        let (resolved_icon, to_delete) = resolve_replacement_image(previous_icon, notification.image_path.take());
-        notification.image_path = resolved_icon;
-        *existing = notification;
-        to_delete.map(QueueCleanup::ReplacedImage)
+        let replaced = std::mem::replace(existing, notification).image_path;
+        // The same path again is the new picture's file, already overwritten.
+        replaced.filter(|old| existing.image_path.as_ref() != Some(old)).map(QueueCleanup::ReplacedImage)
     } else {
         push_new(queue, notification)
     }
@@ -247,24 +227,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_replacement_icon_deletes_the_old_icon_unless_the_same_path_is_reused() {
-        let path = |p: &str| Some(p.to_string());
-        // (old, fresh, resolved, to delete)
-        for (old, fresh, resolved, to_delete) in [
-            (path("/tmp/old.png"), None, None, path("/tmp/old.png")),
-            (path("/tmp/old.png"), path("/tmp/new.png"), path("/tmp/new.png"), path("/tmp/old.png")),
-            (path("/tmp/same.png"), path("/tmp/same.png"), path("/tmp/same.png"), None),
-            (None, path("/tmp/new.png"), path("/tmp/new.png"), None),
-        ] {
-            assert_eq!(
-                resolve_replacement_image(old.clone(), fresh.clone()),
-                (resolved, to_delete),
-                "{old:?} {fresh:?}"
-            );
-        }
-    }
-
-    #[test]
     fn replace_or_push_replaces_in_place_and_clears_the_old_icon() {
         let mut queue = VecDeque::new();
         push_new(&mut queue, sample_notification(1, Some("/tmp/old.png")));
@@ -283,6 +245,10 @@ mod tests {
         assert_eq!(queue[0].summary, "updated");
         assert_eq!(queue[0].image_path, None);
         assert_eq!(queue[1].id, 2, "the replace must not reorder other entries");
+
+        replace_or_push(&mut queue, sample_notification(1, Some("/tmp/new.png")));
+        let same_path = replace_or_push(&mut queue, sample_notification(1, Some("/tmp/new.png")));
+        assert_eq!(same_path, None, "the new picture already overwrote that file");
     }
 
     #[test]
