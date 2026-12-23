@@ -128,8 +128,8 @@ impl App {
             None => {}
         }
         match popup {
-            // Store, do not diff: `get_popup` consumes every positioner field and no
-            // `xdg_popup.reposition` exists. The next open uses this pass's `anchor_rect`
+            // Store, do not diff: `get_popup` consumes every positioner field, and an open popup is
+            // repositioned later in the pass. The next open uses this pass's `anchor_rect`
             // (ADR-0049 amendment), including a click-written state signal.
             Some(Ok(fresh)) => {
                 let size = popup_requested_size(&fresh, tree_rect);

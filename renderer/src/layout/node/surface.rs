@@ -148,9 +148,8 @@ pub struct PanelSpec {
     pub topology: SurfaceTopology,
     pub keyboard_interactivity: KeyboardInteractivity,
     pub exclusive: Exclusive,
-    /// The root anchor offset, not spacing between root and child. `Scene::apply_one_surface`
-    /// passes `None` for both parent-margin arguments when resolving a root. Below a root it
-    /// remains ordinary layout margin.
+    /// The root anchor offset, not spacing between root and child. Below a root `margin` is
+    /// ordinary layout margin.
     pub margin: EdgeInsets,
     /// The layer-shell `set_size` request. `SizeMode::Fill` is protocol `0`; percentages resolve
     /// against the output at the call site that knows it.

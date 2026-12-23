@@ -79,7 +79,7 @@ const MAX_REPLY_PLACEHOLDER_BYTES: usize = MAX_ACTION_LABEL_BYTES;
 const NOTIFICATION_QUEUE_CAP: usize = 1000;
 const NOTIFICATION_FEED_VIEW: usize = 200;
 
-/// Raw image-data dimension cap, shared with `tray`.
+/// Raw image-data dimension cap.
 const MAX_IMAGE_DIMENSION: i32 = 128;
 
 /// Server default for `expire_timeout == -1`, matching mako/dunst (ADR-0033).

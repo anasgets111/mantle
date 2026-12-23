@@ -172,8 +172,8 @@ pub(super) fn resolve_album_art_path(art_url: Option<&str>) -> String {
     if canonical.is_file() { canonical.to_string_lossy().into_owned() } else { String::new() }
 }
 
-/// Absolute target for `mpris:seek`/`seek_relative`, clamped to `[0, length]` before
-/// `SetPosition`/`Seek` (ADR-0036). Without a cached length, only the lower bound applies.
+/// Absolute target for `mpris:seek`, clamped to `[0, length]` before `SetPosition` or `Seek`
+/// (ADR-0036). Without a cached length, only the lower bound applies.
 pub(super) fn clamp_seek_target(target_us: i64, length_us: Option<i64>) -> i64 {
     let lower = target_us.max(0);
     length_us.map_or(lower, |length| lower.min(length))

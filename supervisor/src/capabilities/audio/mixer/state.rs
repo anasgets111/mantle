@@ -51,9 +51,7 @@ pub enum AudioCommand {
     SetLevelMeters(Vec<u32>),
 }
 
-/// Listener-owned state and snapshot channels. Held for the thread lifetime. `sink_*`/`metadata*`
-/// fields track master volume (ADR-0053 decision 3); sink proxies stay separate because
-/// they use `param`, while `nodes` handles stream/video `info`.
+/// Listener-owned state and snapshot channels. Held for the thread lifetime.
 pub(super) struct MixerState {
     /// False until PipeWire has answered for everything the listener asked for at startup, which
     /// `registry::run_inner` decides with a `core.sync` barrier re-armed behind each new global. Both publishers build their

@@ -179,7 +179,7 @@ pub struct ResolvedNode {
     /// The solver node. `Some` only for a node of the instance's cached tree.
     pub(crate) taffy: Option<taffy::NodeId>,
     /// The identity its retained counterpart was reconciled under, carried so a later reader can
-    /// say "this node, again" across passes. Stable by construction: `reconcile_node` keeps the
+    /// say "this node, again" across passes. Stable by construction: a pass keeps the
     /// retained node's id and only allocates when there was nothing to match, so an id survives
     /// the node moving, resizing, or gaining siblings ahead of it (ADR-0099).
     ///

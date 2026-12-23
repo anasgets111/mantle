@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Format Lua with lua-language-server's own formatter, the one an editor already runs.
 
-`just fmt` writes; `just fmt-check` reports and fails. Both go through here.
+`just fmt` writes; `just lua` reports and fails. Both go through here.
 
 ## Why a script rather than a formatter binary
 

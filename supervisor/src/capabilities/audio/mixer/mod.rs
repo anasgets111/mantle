@@ -29,7 +29,7 @@
 //! Master/source tracking (ADR-0053 decision 3) is a second, mostly independent tracking
 //! job on the same registry listener. It reads `Audio/Sink`/`Audio/Source` `Props` in `param`
 //! events and resolves them through `default.audio.sink`/`source` metadata names.
-//! This file wires events; [`super::master`] owns parsing, resolution, and linear/cubic conversion.
+//! [`registry`] wires events; [`super::master`] owns parsing, resolution, and linear/cubic conversion.
 
 mod devices;
 mod graph;
@@ -45,7 +45,7 @@ mod write;
 pub use registry::{AudioCommandSender, command_channel, run};
 pub use state::{AudioCommand, PrivacySources};
 pub use streams::CaptureApp;
-// `main.rs` names this for `ensure_mixer_thread`'s sender, which lazy start (ADR-0070) keeps
+// `lifecycle` names this for `ensure_mixer_thread`'s sender, which lazy start (ADR-0070) keeps
 // alive beyond thread construction.
 pub use state::AudioState;
 

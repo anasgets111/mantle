@@ -160,8 +160,7 @@ pub struct App {
     /// Process-wide image cache keyed by file path and pixel size, so repeated icons upload once
     /// (`CONTEXT.md`, **Image cache**).
     image_cache: ImageCache,
-    /// One texture per live `capture` node, sized by `image_cache`'s budget but counted apart
-    /// (ADR-0248 decision 6).
+    /// One texture per live `capture` node, with no budget (ADR-0248).
     capture_cache: CaptureCache,
     /// Protocol objects and pacing for every live `capture` node (ADR-0248).
     captures: CaptureRegistry,
@@ -377,8 +376,6 @@ impl ProvidesRegistryState for App {
     registry_handlers![OutputState, SeatState];
 }
 
-// SCTK 0.21 has only `delegate_registry!` and `delegate_dispatch2!`; the latter covers every
-// pointer, keyboard, xdg and session-lock `*Data` through blanket `Dispatch2` impls.
 /// `ext_background_effect_manager_v1` (ADR-0195). The manager's one event is `capabilities`, a
 /// bitfield the compositor sends on bind and again whenever it changes; the `blur` bit going away
 /// means the compositor has stopped applying blur even for regions already set, so this tracks the
@@ -411,6 +408,7 @@ impl BackgroundEffectHandler for App {
     }
 }
 
+// `delegate_dispatch2!` covers every pointer, keyboard, xdg and session-lock `*Data`.
 delegate_registry!(App);
 smithay_client_toolkit::delegate_dispatch2!(App);
 

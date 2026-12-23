@@ -714,7 +714,6 @@ fn paint_border_edge(
     canvas.fill_path(&path, &paint);
 }
 
-/// One closed subpath, reversed if need be so its area is negative for a hole, positive otherwise.
 /// A voided `outline` at `rect` cut by `op` with the band `by` px in from every edge: the band
 /// (`Intersection`) or the shape inside it (`Difference`). A band wider than the gap beside a void
 /// reaches into the void and past the box, and the cut keeps it to the shape.
@@ -732,6 +731,7 @@ pub(super) fn cut_band(
     boolean(&shape, &wound, op)
 }
 
+/// One closed subpath, reversed if need be so its area is negative for a hole, positive otherwise.
 fn wound(subpath: &[PathEl], hole: bool) -> BezPath {
     let path = BezPath::from_vec(subpath.to_vec());
     if (path.area() < 0.0) == hole { path } else { path.reverse_subpaths() }

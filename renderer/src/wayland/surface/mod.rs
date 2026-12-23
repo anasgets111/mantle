@@ -490,10 +490,9 @@ impl App {
         }
     }
 
-    /// Track each evaluated instance (ADR-0038 decision 1, ADR-0049 decision 1). Panels create
-    /// their layer object regardless of `visible`; windows/popups create only when visible, through
-    /// the same show paths used later. `specs` supplies roster/role, while resolved properties
-    /// supply fields; signal-bound roster placeholders are unsafe for popup positioners, so later
+    /// Track each evaluated instance (ADR-0038 decision 1, ADR-0049 decision 1). Its Wayland object
+    /// is created only while visible, through the same show paths used later. `specs` supplies
+    /// roster/role, while resolved properties supply fields; signal-bound roster placeholders are unsafe for popup positioners, so later
     /// passes re-derive them. Neither declarations nor roles change on a re-resolve (ADR-0049
     /// decision 3). Missing declarations log and skip. Startup passes all instances;
     /// hotplug passes only additions.
@@ -510,9 +509,8 @@ impl App {
             };
             let tree = self.client.scene().surface(&instance.instance_id);
             let visible = starting_visible(tree.map(|tree| tree.visible), roster);
-            // Use resolved properties, not the raw roster. For popups this is permanent: each
-            // `PopupSpec` field is consumed by `get_popup`, and no `xdg_popup.reposition` exists,
-            // so a raw signal placeholder (`DEFERRED_POPUP_EXTENT`, 1x1 at 0,0) lasts its life.
+            // Use resolved properties, not the raw roster: `get_popup` consumes each `PopupSpec` field,
+            // so a raw signal placeholder (`DEFERRED_POPUP_EXTENT`, 1x1 at 0,0) would show.
             let spec = match tree.map(|tree| roster.resolved(&tree.properties)) {
                 Some(Ok(fresh)) => fresh,
                 Some(Err(err)) => {

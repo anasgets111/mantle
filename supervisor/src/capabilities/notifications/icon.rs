@@ -1,6 +1,6 @@
 //! Path-trust validator for `<img src>`, `image-path`, action-icon paths, and registered sound
 //! files; validates, encodes and spools the decoded image-data hints, and safely deletes spooled
-//! icons. `Hints` in the parent module is what decodes them off the wire.
+//! icons. [`super::hints`] is what decodes them off the wire.
 
 use std::path::{Path, PathBuf};
 

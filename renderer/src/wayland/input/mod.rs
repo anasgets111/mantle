@@ -62,8 +62,7 @@ impl SeatHandler for App {
                     }
                 }
             }
-            // Use the compositor keymap (`None` rmlvo); there is no `on_key` for this shell to
-            // interpret, so imposing a layout would serve no policy.
+            // Use the compositor keymap (`None` rmlvo): the layout is the user's, not the shell's.
             Capability::Keyboard if self.keyboard.is_none() => match self.seat_state.get_keyboard(qh, &seat, None) {
                 Ok(keyboard) => {
                     debug!("keyboard capability acquired");

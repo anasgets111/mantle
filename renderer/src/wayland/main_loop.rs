@@ -208,8 +208,7 @@ pub fn run(
             break;
         }
         // Once after the drain, `DirtyFlag::take` coalesces snapshot bursts into one `Scene::apply`
-        // (ADR-0044 decision 2). Do not use `wl_surface::frame()`: it would block idle instead of
-        // waking on the 15 ms poll, while ADR-0124 makes the push itself the wakeup. Staging and
+        // (ADR-0044 decision 2). The push itself is the wakeup (ADR-0124). Staging and
         // repainting are one commit: the latter's `swap_buffers` carries layer/input/map changes;
         // per-field commits would show the compositor a half-updated surface.
         let mut phases = idle_profile::Phases::start(profile.is_some());

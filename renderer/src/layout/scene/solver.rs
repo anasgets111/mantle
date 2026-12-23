@@ -751,7 +751,7 @@ fn write_slot(
 /// geometry.
 ///
 /// The measure callback is the one place this crate is still asked a geometry question, only for
-/// the two kinds whose size is their content: a `text`'s shaped extent and an `icon`'s square.
+/// what [`Measure`] lists, chiefly a `text`'s shaped extent.
 /// taffy asks each `text` about ten times a pass at one `max_width`, always so for a bar's
 /// non-wrapping labels, so `Measure::Text` answers a repeat from its last `(max_width, size)`.
 /// `ShapingHandle`'s memo answers one only after hashing a `ShapeRequest` that owns a copy of the

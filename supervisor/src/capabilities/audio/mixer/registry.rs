@@ -39,10 +39,9 @@ use super::{meters, null_sinks};
 /// `Rc` state are single-threaded and non-`Send`: call from
 /// `std::thread::spawn`, never async.
 ///
-/// `updates` currently reaches only a `main()` log (ADR-0017); `privacy_updates` feeds
-/// `privacy::PrivacyController`, describing cameras (ADR-0034), microphones and screencasts
-/// (ADR-0137). ponytail: no shutdown path; `main_loop.run()` ends at process exit
-/// until Phase 7/8's reload orchestrator needs a `quit()` trigger.
+/// `updates` feeds `mantle.audio`; `privacy_updates` feeds `privacy::PrivacyController`, describing
+/// cameras (ADR-0034), microphones and screencasts (ADR-0137). No shutdown path: `main_loop.run()`
+/// ends at process exit.
 ///
 /// An unreachable or lost PipeWire is retried, so a restart or a late start at login recovers. A
 /// lost connection first publishes empty state, the snapshot of a machine with no audio hardware.

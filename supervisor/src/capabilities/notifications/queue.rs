@@ -219,7 +219,7 @@ mod tests {
             push_new(&mut queue, sample_notification(i, None));
         }
         let evicted = push_new(&mut queue, sample_notification(9999, None));
-        // The 101st insert evicts id 0 and returns its id and icon, so the caller can delete the file and
+        // The insert past the cap evicts id 0 and returns its id and icon, so the caller can delete the file and
         // emit NotificationClosed(0, reason=Evicted).
         assert_eq!(evicted, Some(QueueCleanup::Evicted { id: 0, image_path: Some("/tmp/oldest.png".to_string()) }));
         assert_eq!(queue.len(), NOTIFICATION_QUEUE_CAP);

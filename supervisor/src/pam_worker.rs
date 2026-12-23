@@ -640,7 +640,7 @@ mod tests {
     }
 
     /// The bug end to end: unlink a running process's binary, then have it spawn itself the way
-    /// `spawn_worker_and_exchange` does. Before [`SELF_EXE`] this was `current_exe()`, which hands
+    /// [`spawn_worker`] does. Before [`SELF_EXE`] this was `current_exe()`, which hands
     /// back a pathname with " (deleted)" on it, and the spawn failed with `ENOENT` while a locked
     /// session waited on it.
     ///

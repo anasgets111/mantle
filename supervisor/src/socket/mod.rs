@@ -3,8 +3,8 @@
 //! Binds at `shared::control_socket_path`, not world-writable `/tmp`, because it carries
 //! secure textfield submissions (ADR-0005). Connections register by `generation_id`.
 //!
-//! Command-dispatch routing remains deferred (ADR-0020), including the ~30 write commands.
-//! Decode inbound frames as `shared::RendererFrame` (ADR-0024) and forward them unchanged.
+//! Decodes inbound frames as `shared::RendererFrame` (ADR-0024) and forwards them unchanged; `main.rs`
+//! dispatches the commands.
 //!
 //! The handshake's `generation_id` is a claim, checked against the pid Supervisor recorded when it
 //! spawned that generation ([`GenerationRegistry::expect_generation`]). `$XDG_RUNTIME_DIR` is

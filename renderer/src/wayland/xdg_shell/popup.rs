@@ -578,8 +578,7 @@ impl App {
 /// `xdg_popup` handler for `popup`.
 impl PopupHandler for App {
     /// SCTK has acked the configure. Ignore compositor placement because config has no
-    /// binding for it. Only `Initial` is built; `Reactive` needs `set_reactive` and `Reposition`
-    /// needs `xdg_popup.reposition`, while a fresh popup per open handles changing anchors.
+    /// binding for it.
     fn configure(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, popup: &Popup, configure: PopupConfigure) {
         let Some(index) = self.index_of_surface(popup.wl_surface()) else {
             return;
