@@ -60,6 +60,8 @@ pub(in crate::wayland) struct DragOut {
     taken: bool,
     /// Set by the drop: when to stop waiting for the receiver.
     deadline: Option<Instant>,
+    /// Hyprland said `finished` with no drop: a client discarded the offer.
+    let_go: bool,
 }
 
 /// What `on_end` hears.
@@ -197,6 +199,7 @@ impl App {
             handled,
             taken: false,
             deadline: None,
+            let_go: false,
         });
         self.pointer_taken(&surface_id, position);
         true
@@ -313,8 +316,18 @@ impl App {
         // A refusal's `cancelled` comes before the sync's answer.
         drag.taken |= drag.handled.load(Ordering::Relaxed);
         match end {
+            // Hyprland says this too when a client under a drag that goes on discards its offer, as Zed does
+            // with a link or text. A receiver that finishes a drop is announced by the drop first.
+            Some(DragResult::Dropped) if drag.deadline.is_none() => drag.let_go = true,
             Some(result) => self.end_drag_out(result),
             None => drag.deadline = Some(Instant::now() + FINISH_TIMEOUT),
+        }
+    }
+
+    /// The pointer is back on the shell, so no drag runs: the client that let go did so after the drop.
+    pub(super) fn drag_out_returned(&mut self) {
+        if self.transfer.drag_out.as_ref().is_some_and(|drag| drag.let_go && drag.deadline.is_none()) {
+            self.end_drag_out(DragResult::Dropped);
         }
     }
 
@@ -598,6 +611,7 @@ mod tests {
         wire.log();
         wire.drag(menu);
         assert_eq!(wire.log(), "menu start, menu cancelled, menu out, menu end", "the popup dragged from stays");
+        wire.event(DROP_PERFORMED);
         wire.event(FINISHED);
         assert_eq!(wire.log(), "dismissed, menu dropped");
 
@@ -620,6 +634,7 @@ mod tests {
         };
         // niri answers the sync before a taken drag's leave.
         refuse(&mut wire, 0);
+        wire.event(DROP_PERFORMED);
         wire.event(FINISHED);
         assert_eq!((wire.log().as_str(), wire.started()), ("bar start, bar out, bar end, bar dropped", 1));
 
@@ -638,6 +653,27 @@ mod tests {
         assert!(wire.app.drag_out_deadline().is_some(), "had the first try been taken after all, it still counts");
         wire.event(FINISHED);
         assert_eq!(wire.log(), "menu start, menu out, menu end, dismissed, menu dropped", "the retry was taken");
+    }
+
+    /// Hyprland's `finished` for a discarded offer, from a client the drag only passed over.
+    #[test]
+    fn a_finish_without_a_drop_leaves_the_drag_running() {
+        let mut wire = wire();
+        wire.drag(0);
+        wire.event(FINISHED);
+        assert_eq!(wire.log(), "bar start, bar out, bar end");
+        wire.event(DROP_PERFORMED);
+        wire.event(FINISHED);
+        assert_eq!(wire.log(), "bar dropped", "the drop after it counts");
+
+        // Discarded after the release: only the pointer's return tells.
+        wire.drag(0);
+        wire.at(0, 50.0, PointerEventKind::Enter { serial: 10 });
+        assert!(wire.app.transfer.drag_out.is_some(), "a slow receiver keeps its source");
+        wire.event(FINISHED);
+        wire.log();
+        wire.at(0, 50.0, PointerEventKind::Enter { serial: 11 });
+        assert_eq!(wire.log(), "bar dropped");
     }
 
     #[test]
@@ -680,6 +716,7 @@ mod tests {
         wire.drag(0);
         click(&mut wire);
         assert!(wire.app.transfer.drag_out.is_some());
+        wire.event(DROP_PERFORMED);
         wire.event(FINISHED);
         assert!(wire.log().ends_with("bar dropped"));
 

@@ -295,7 +295,7 @@ what to offer. Released sooner, the press is a click.
 | Not offered | On a `lock` surface, on a `textfield`, and by `mantle input`, whose press the compositor does not know |
 
 `"dropped"` is the receiver's word, not proof that it kept the data. On Hyprland it also comes from an
-app that let go of the drop without finishing it. A receiver that never answers is given 10 s after
+app that let go of the drop without finishing it, once the pointer is back on the shell. A receiver that never answers is given 10 s after
 the drop, then the drag ends as `"cancelled"`. Hyprland does not announce the drop, so there such a
 drag has no time limit, and the pointer stays in it until the app answers or exits.
 A Flatpak app gets the path, but may lack the permission to open it.
