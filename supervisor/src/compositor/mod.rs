@@ -194,13 +194,16 @@ fn client_pid(pid: i64) -> Option<u32> {
 /// compositor in the order they were sent. Each job blocks for a few IPC round trips at most.
 fn run_in_order(job: impl FnOnce() + Send + 'static) {
     type Job = Box<dyn FnOnce() + Send>;
-    static QUEUE: std::sync::OnceLock<std::sync::mpsc::Sender<Job>> = std::sync::OnceLock::new();
-    let queue = QUEUE.get_or_init(|| {
-        let (queue, jobs) = std::sync::mpsc::channel::<Job>();
-        std::thread::spawn(move || jobs.into_iter().for_each(|job| job()));
-        queue
-    });
-    let _ = queue.send(Box::new(job));
+    /// Not generic: inlined, each caller's `job` type compiles the queue and its thread again.
+    fn queue() -> &'static std::sync::mpsc::Sender<Job> {
+        static QUEUE: std::sync::OnceLock<std::sync::mpsc::Sender<Job>> = std::sync::OnceLock::new();
+        QUEUE.get_or_init(|| {
+            let (queue, jobs) = std::sync::mpsc::channel::<Job>();
+            std::thread::spawn(move || jobs.into_iter().for_each(|job| job()));
+            queue
+        })
+    }
+    let _ = queue().send(Box::new(job));
 }
 
 /// Why a compositor reader's `follow` stopped.
