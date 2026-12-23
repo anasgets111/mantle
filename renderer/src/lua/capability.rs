@@ -336,7 +336,7 @@ impl UserData for Capability {
             let Some(&action) = actions.iter().find(|action| **action == key) else {
                 let name = &this.name;
                 // The generated samples hold every top-level `*State` field, so they name `:get()` paths.
-                let samples = crate::check::samples("first");
+                let samples = samples("first");
                 let fields = samples.get(name.as_str()).and_then(|state| state.as_object()).into_iter().flatten();
                 let hint = match closest(&key, actions.iter().copied().chain(fields.map(|(field, _)| field.as_str()))) {
                     Some(near) if actions.contains(&near) => format!("did you mean `mantle.{name}:{near}(...)`?"),
@@ -457,6 +457,18 @@ fn in_lua_words(err: &serde_json::Error) -> String {
     };
     let note = if kind == "invalid value: " && matches!(got, "integer" | "number") { " (out of range)" } else { "" };
     format!("bad argument #{slot}: expected {}, got {got}{note}", rust_type_in_lua(want))
+}
+
+/// One sample `StateSnapshot` payload per capability from `set` (`first`, `alternate` or
+/// `empty`), generated at build time from shared schemas.
+pub(crate) fn samples(set: &str) -> serde_json::Map<String, serde_json::Value> {
+    let mut sets: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/check_samples.json")))
+            .expect("the generated samples are a JSON object");
+    match sets.remove(set) {
+        Some(serde_json::Value::Object(samples)) => samples,
+        _ => panic!("no `{set}` sample set"),
+    }
 }
 
 #[cfg(test)]

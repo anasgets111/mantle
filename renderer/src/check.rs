@@ -323,24 +323,12 @@ fn lay_out(
     Ok((scene, instances))
 }
 
-/// One sample `StateSnapshot` payload per capability from `set` (`first`, `alternate` or
-/// `empty`), generated at build time from shared schemas.
-pub(crate) fn samples(set: &str) -> serde_json::Map<String, serde_json::Value> {
-    let mut sets: serde_json::Map<String, serde_json::Value> =
-        serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/check_samples.json")))
-            .expect("the generated samples are a JSON object");
-    match sets.remove(set) {
-        Some(serde_json::Value::Object(samples)) => samples,
-        _ => panic!("no `{set}` sample set"),
-    }
-}
-
-/// One `StateSnapshot`-shaped push per capability from [`samples`] of `set`, each payload
+/// One `StateSnapshot`-shaped push per capability from [`samples`](crate::lua::capability::samples) of `set`, each payload
 /// [`strict`]. An `on_change` handler's raise fails the pass, where a running shell only logs it.
 /// ponytail: each set takes one value per field, so boolean combinations and enum variants between
 /// the first and last never run; a pass per combination or variant is the upgrade.
 fn push_samples(namespace: &Namespace, loader: &Loader, set: &str, shape: &serde_json::Value) -> mlua::Result<()> {
-    for (capability, payload) in &samples(set) {
+    for (capability, payload) in &crate::lua::capability::samples(set) {
         let Some(handle) = namespace.capabilities.get(capability) else { continue };
         let value = crate::lua::json::to_lua(loader.lua(), payload)?;
         strict(loader.lua(), &value, &shape[capability], &format!("mantle.{capability}:get()"))?;
@@ -378,7 +366,7 @@ fn sample_shape() -> serde_json::Value {
     }
     let mut shape = serde_json::Value::Null;
     for set in ["first", "alternate", "empty"] {
-        merge(&mut shape, &serde_json::Value::Object(samples(set)));
+        merge(&mut shape, &serde_json::Value::Object(crate::lua::capability::samples(set)));
     }
     shape
 }
