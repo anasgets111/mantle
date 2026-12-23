@@ -43,7 +43,7 @@ pub struct Shrink {
 
 /// [`SHRINK`] linked, and its uniforms.
 pub(super) struct Shrinking {
-    program: glow::Program,
+    pub(super) program: glow::Program,
     size: Option<glow::UniformLocation>,
     ratio: Option<glow::UniformLocation>,
 }

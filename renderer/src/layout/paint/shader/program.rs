@@ -204,6 +204,9 @@ impl ShaderStage {
             if let Some(Some(blending)) = self.blending.take() {
                 gl.delete_program(blending.program);
             }
+            if let Some(Some(shrinking)) = self.shrinking.take() {
+                gl.delete_program(shrinking.program);
+            }
             if let Some(framebuffer) = self.framebuffer.take() {
                 gl.delete_framebuffer(framebuffer);
             }
