@@ -491,10 +491,7 @@ fn bind_device_node(
 
     let mut state_mut = state.borrow_mut();
     state_mut.device_entries_mut(kind).insert(node_id, DeviceEntry { names, ..DeviceEntry::default() });
-    match kind {
-        DefaultDevice::Sink => state_mut.sink_nodes.insert(node_id, (node, listener)),
-        DefaultDevice::Source => state_mut.source_nodes.insert(node_id, (node, listener)),
-    };
+    state_mut.nodes.insert(node_id, (node, listener));
     state_mut.publish_audio();
 }
 

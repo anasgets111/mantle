@@ -114,8 +114,8 @@ impl DeviceNames {
     }
 }
 
-/// Tracked `Audio/Sink` or `Audio/Source` data. PipeWire handles live in `sink_nodes`/
-/// `source_nodes`, keeping this test-constructible. Both directions share the same `Props` and
+/// Tracked `Audio/Sink` or `Audio/Source` data. PipeWire handles live in
+/// `MixerState::nodes`, keeping this test-constructible. Both directions share the same `Props` and
 /// `device.id`/`card.profile.device` shape; this machine's mic is `51`/`0`, speaker `51`/`7`.
 #[derive(Debug, Clone, Default)]
 pub(super) struct DeviceEntry {

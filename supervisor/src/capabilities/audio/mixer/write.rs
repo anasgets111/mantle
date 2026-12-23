@@ -235,12 +235,7 @@ fn write_node_props(
     let object = master::props_object(channel_volumes, muted);
     with_pod(&object, format_args!("a Props object for node {node_id}"), |pod| {
         let state = state.borrow();
-        let Some((node, _listener)) = state
-            .sink_nodes
-            .get(&node_id)
-            .or_else(|| state.source_nodes.get(&node_id))
-            .or_else(|| state.nodes.get(&node_id))
-        else {
+        let Some((node, _listener)) = state.nodes.get(&node_id) else {
             debug!("no bound node {node_id} to write Props to; ignored");
             return;
         };

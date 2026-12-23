@@ -73,16 +73,15 @@ pub(super) struct MixerState {
     pub(super) microphones: BTreeMap<u32, CaptureApp>,
     /// `Stream/Output/Video` nodes, idle ones included (ADR-0137).
     pub(super) screencasts: BTreeMap<u32, CaptureApp>,
+    /// Bound stream, sink and source proxies and listeners, separate from `apps`, `sinks` and
+    /// `sources` so those stay plain test data.
     pub(super) nodes: HashMap<u32, (pw::node::Node, pw::node::NodeListener)>,
     pub(super) updates: UnboundedSender<AudioState>,
     pub(super) privacy_updates: watch::Sender<PrivacySources>,
     /// `Audio/Sink` id -> tracked sink data; its `param` listener replaces stream `info`.
     pub(super) sinks: HashMap<u32, DeviceEntry>,
-    /// Bound sink proxies/listeners, separate from `sinks` so state stays plain test data.
-    pub(super) sink_nodes: HashMap<u32, (pw::node::Node, pw::node::NodeListener)>,
     /// `Audio/Source` id -> the same `Props`-backed entry used for master volume.
     pub(super) sources: HashMap<u32, DeviceEntry>,
-    pub(super) source_nodes: HashMap<u32, (pw::node::Node, pw::node::NodeListener)>,
     /// Bound ALSA and BlueZ `Device` proxies/listeners for writes.
     pub(super) devices: HashMap<u32, (Rc<pw::device::Device>, pw::device::DeviceListener)>,
     /// `(device global id, card.profile.device)` -> active ALSA or BlueZ `Route`.
@@ -123,9 +122,7 @@ impl MixerState {
             updates,
             privacy_updates,
             sinks: HashMap::new(),
-            sink_nodes: HashMap::new(),
             sources: HashMap::new(),
-            source_nodes: HashMap::new(),
             devices: HashMap::new(),
             device_routes: HashMap::new(),
             cards: HashMap::new(),
@@ -145,8 +142,6 @@ impl MixerState {
     /// them would leak itself, sockets included.
     pub(super) fn release_proxies(&mut self) {
         self.nodes.clear();
-        self.sink_nodes.clear();
-        self.source_nodes.clear();
         self.devices.clear();
         self.metadata = None;
         self.null_sinks.clear();
@@ -195,8 +190,6 @@ impl MixerState {
     /// it lost an entry or a link went (ports are most removals); privacy only for camera links and sources and its capture streams.
     pub(super) fn remove_global(&mut self, id: u32) {
         self.nodes.remove(&id);
-        self.sink_nodes.remove(&id);
-        self.source_nodes.remove(&id);
         // Evaluate every removal: `||` would leave a later map's entry behind.
         let mut audio = self.sinks.remove(&id).is_some();
         audio |= self.sources.remove(&id).is_some();
