@@ -11,9 +11,8 @@ use shared::warn;
 
 use tokio::sync::mpsc::UnboundedSender;
 
-use tokio::task::JoinHandle;
-
-use crate::capabilities::{replace, update};
+use crate::capabilities::{replace, session_bus, update};
+use crate::task::AbortOnDrop;
 
 use super::badges;
 use super::scan::{LaunchTarget, scan};
@@ -80,17 +79,8 @@ pub struct ApplicationsController {
     rescan: Arc<dyn Fn() + Send + Sync>,
     /// Injected for tests so `open_url` never invokes a real `xdg-open`.
     spawn_url: fn(&str, &[String]) -> std::io::Result<()>,
-    watch: JoinHandle<()>,
-    badges: Option<JoinHandle<()>>,
-}
-
-impl Drop for ApplicationsController {
-    fn drop(&mut self) {
-        self.watch.abort();
-        if let Some(badges) = &self.badges {
-            badges.abort();
-        }
-    }
+    /// The directory watch and the badge listener.
+    _tasks: [AbortOnDrop; 2],
 }
 
 /// The argv `launch` spawns for an entry and `$TERMINAL`.
@@ -108,18 +98,6 @@ fn command_line(terminal: Option<String>, target: LaunchTarget) -> Result<(Strin
     Ok((terminal, args))
 }
 
-enum BadgeBus {
-    /// Production: open a dedicated session bus inside the abortable badge task so startup and the
-    /// filesystem scan never wait on a D-Bus handshake.
-    Session,
-    /// Unit tests that exercise only the filesystem scanner without touching the host's bus.
-    #[cfg(test)]
-    None,
-    /// Integration tests running against a `private_bus()`.
-    #[cfg(test)]
-    Provided(zbus::Connection),
-}
-
 impl ApplicationsController {
     /// Builds an empty controller, starts the directory watch (which runs the first scan), and
     /// spawns the Unity `LauncherEntry` session-bus listener.
@@ -129,10 +107,16 @@ impl ApplicationsController {
     /// milliseconds before the first surface. Lua reads `nil` until a push lands, as every
     /// capability does (`shared::Capability::ALL`), so no extra branch is needed.
     pub fn new(dirs: Vec<PathBuf>, locale: Option<String>, events: UnboundedSender<()>) -> Self {
-        Self::build(dirs, locale, BadgeBus::Session, events)
+        Self::build(dirs, locale, session_bus("application badges stay unavailable"), events)
     }
 
-    fn build(dirs: Vec<PathBuf>, locale: Option<String>, badge_bus: BadgeBus, events: UnboundedSender<()>) -> Self {
+    /// `bus` is awaited inside the badge task, so startup and the scan never wait on its handshake.
+    fn build(
+        dirs: Vec<PathBuf>,
+        locale: Option<String>,
+        bus: impl Future<Output = Option<zbus::Connection>> + Send + 'static,
+        events: UnboundedSender<()>,
+    ) -> Self {
         let state = Arc::new(Mutex::new(ApplicationsState::default()));
         let launch_targets = Arc::new(Mutex::new(LaunchTargets::default()));
         let dirs: Arc<[PathBuf]> = dirs.into();
@@ -151,16 +135,10 @@ impl ApplicationsController {
                 });
             })
         };
-        let watch = crate::task::spawn(watch::run(dirs, Arc::clone(&rescan)));
-        let badges = match badge_bus {
-            BadgeBus::Session => Some(badges::spawn_session(Arc::clone(&state), events)),
-            #[cfg(test)]
-            BadgeBus::None => None,
-            #[cfg(test)]
-            BadgeBus::Provided(bus) => Some(badges::spawn_on(bus, Arc::clone(&state), events)),
-        };
+        let watch = AbortOnDrop(crate::task::spawn(watch::run(dirs, Arc::clone(&rescan))));
+        let badges = AbortOnDrop(crate::task::spawn(badges::run(bus, Arc::clone(&state), events)));
         let spawn_url = |cmd: &str, args: &[String]| crate::process::spawn_detached(cmd, args, &[], None);
-        ApplicationsController { state, launch_targets, rescan, spawn_url, watch, badges }
+        ApplicationsController { state, launch_targets, rescan, spawn_url, _tasks: [watch, badges] }
     }
 
     /// The state under its lock: a push serializes it in place instead of cloning it.
@@ -290,7 +268,8 @@ mod tests {
             std::fs::write(dir.path().join(file), body).unwrap();
         }
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = ApplicationsController::build(vec![dir.path().to_path_buf()], None, BadgeBus::None, tx);
+        let controller =
+            ApplicationsController::build(vec![dir.path().to_path_buf()], None, std::future::ready(None), tx);
         within(rx.recv()).await.unwrap();
         (controller, dir)
     }
@@ -383,7 +362,7 @@ mod tests {
             acted.display()
         );
         let (mut controller, dir) = controller_over(&[("t.desktop", &desktop)]).await;
-        controller.watch.abort(); // only `refresh` may rescan
+        controller._tasks[0].0.abort(); // only `refresh` may rescan
         controller.spawn_url = |_, args| {
             OPENED.lock().unwrap().extend_from_slice(args);
             Ok(())
@@ -414,7 +393,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.desktop"), runnable("A", "/bin/true")).unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = ApplicationsController::build(vec![dir.path().to_path_buf()], None, BadgeBus::None, tx);
+        let controller =
+            ApplicationsController::build(vec![dir.path().to_path_buf()], None, std::future::ready(None), tx);
         wait_for_entry(&controller, &mut rx, "A").await;
 
         std::fs::create_dir(dir.path().join("sub")).unwrap();
@@ -432,7 +412,7 @@ mod tests {
         std::fs::create_dir(&early).unwrap();
         std::fs::write(early.join("a.desktop"), runnable("A", "/bin/true")).unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = ApplicationsController::build(vec![late.clone(), early], None, BadgeBus::None, tx);
+        let controller = ApplicationsController::build(vec![late.clone(), early], None, std::future::ready(None), tx);
         wait_for_entry(&controller, &mut rx, "A").await; // the watches are in place before this scan.
 
         std::fs::create_dir_all(&late).unwrap();
@@ -464,7 +444,7 @@ mod tests {
         let controller = ApplicationsController::build(
             vec![dir.path().to_path_buf()],
             None,
-            BadgeBus::Provided(bus.connection().await),
+            std::future::ready(Some(bus.connection().await)),
             tx,
         );
         wait_for_entry(&controller, &mut rx, "Telegram").await;

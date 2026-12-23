@@ -16,11 +16,10 @@ use serde::de::{IgnoredAny, MapAccess};
 use shared::state::applications::{AppBadge, ApplicationsState};
 use shared::{debug, error, warn};
 use tokio::sync::mpsc::UnboundedSender;
-use tokio::task::JoinHandle;
 use zbus::fdo::RequestNameFlags;
 use zbus::zvariant::Signature;
 
-use crate::capabilities::{Dict, DictFields, Hint, replace, session_bus, update};
+use crate::capabilities::{Dict, DictFields, Hint, replace, update};
 
 const BUS_NAME: &str = "com.canonical.Unity";
 const DBUS_NAME: &str = "org.freedesktop.DBus";
@@ -347,27 +346,15 @@ pub(super) async fn run_subscription(
     }
 }
 
-/// Opens a dedicated session bus connection and listens for `LauncherEntry` signals without
-/// blocking controller construction or the filesystem scan.
-pub(super) fn spawn_session(state: Arc<Mutex<ApplicationsState>>, events: UnboundedSender<()>) -> JoinHandle<()> {
-    crate::task::spawn(async move {
-        let Some(bus) = session_bus("application badges stay unavailable").await else { return };
-        let Some(subscription) = subscribe(bus, &state, &events).await else { return };
-        run_subscription(subscription, state, events).await;
-    })
-}
-
-/// Spawns the `LauncherEntry` subscriber on a caller-supplied bus (used by tests on `private_bus`).
-#[cfg(test)]
-pub(super) fn spawn_on(
-    bus: zbus::Connection,
+/// Listens for `LauncherEntry` signals on `bus`, a connection of its own; without one, badges stay empty.
+pub(super) async fn run(
+    bus: impl Future<Output = Option<zbus::Connection>>,
     state: Arc<Mutex<ApplicationsState>>,
     events: UnboundedSender<()>,
-) -> JoinHandle<()> {
-    crate::task::spawn(async move {
-        let Some(subscription) = subscribe(bus, &state, &events).await else { return };
-        run_subscription(subscription, state, events).await;
-    })
+) {
+    let Some(bus) = bus.await else { return };
+    let Some(subscription) = subscribe(bus, &state, &events).await else { return };
+    run_subscription(subscription, state, events).await;
 }
 
 #[cfg(test)]
