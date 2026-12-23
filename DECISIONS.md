@@ -9743,3 +9743,19 @@ repaint draws it again. Holds go with their node after a pass, the capacity boun
 closed surface's decodes are cancelled at teardown. Cost: a first draw is blank for the length of its decode. Rejected:
 blank on every switch, which trades the stall for a flash; an `async` option, which leaves the
 default freezing.
+
+## 0432. A drag out offers copies within the pipe's size, and retries niri's silent popup refusal
+
+`on_drag_out` returns the payload once the press has moved 8 px (#18), rather than being a bound
+property (rebuilt every pass, for a drag that rarely comes) or a call inside `on_drag` (each config
+writes its own threshold). `on_end` says `"dropped"`, not `"copied"`: Hyprland 0.57 reports success
+for a receiver that never finished. Copy is the only action: offered copy and move, Hyprland tells the
+receiver "move" and the source nothing. Payloads over 64 KiB are refused, since the clipboard writer
+gives up after 3 s: a receiver that waited 4 s got 64 KiB of 8 MiB and still finished.
+
+`start_drag` wants the press's serial on wlroots and, inside a grabbing popup, the serial that opened
+it on smithay (smithay#1845), which refuses without `cancelled`. So the press's goes first, and motion
+or a leave after a `wl_display.sync` answers means a second try with the other. Neither compositor
+sends `popup_done` after a drag, so the engine closes a grabbing popup itself. The picture is the node
+drawn without its transform: a buffer sized to the transformed box would still cut shadows and blurs.
+Not built: the FileTransfer portal for sandboxed receivers, move, touch and tablet drags.
