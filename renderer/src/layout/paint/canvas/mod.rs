@@ -17,8 +17,8 @@ use femtovg::{Canvas, Color, ImageId, Paint, Path, RenderTarget};
 use crate::geometry::{LogicalRect, PhysicalRect};
 use crate::image::capture::CaptureCache;
 use crate::image::{self, Fit, ImageCache, ImageRequest, Load};
-use crate::layout::image_shader;
 use crate::layout::node;
+use crate::layout::paint::shader;
 use crate::layout::scene::NodeId;
 #[cfg(test)]
 use crate::layout::scene::ResolvedNode;
@@ -75,7 +75,7 @@ pub struct DrawnImage {
 /// draws through `stage` are `unsafe` on that, and their SAFETY comments rest on it.
 pub struct Shaders<'a> {
     pub gl: &'a glow::Context,
-    pub stage: &'a mut image_shader::ShaderStage,
+    pub stage: &'a mut shader::ShaderStage,
 }
 
 /// Everything a paint walk carries besides the commands and the target it is drawing into: the
@@ -462,8 +462,8 @@ fn dissolve_image(
                 width: seen.width / scale,
                 height: seen.height / scale,
             };
-            let run = image_shader::Run {
-                cross: Some(image_shader::Cross { from, to, from_rect, to_rect, tiled }),
+            let run = shader::Run {
+                cross: Some(shader::Cross { from, to, from_rect, to_rect, tiled }),
                 radii: (radius.clone() * (1.0 / scale)).fit(round.width, round.height),
                 round,
                 ..shader_run(rect, scale, (scissor, frame), (alpha, progress), params, &images)
@@ -493,7 +493,7 @@ fn dissolve_image(
     }
 }
 
-/// The [`image_shader::Run`] fields a `shader` node and a cross-dissolve share; a node's rounds its whole box.
+/// The [`shader::Run`] fields a `shader` node and a cross-dissolve share; a node's rounds its whole box.
 fn shader_run<'a>(
     rect: LogicalRect,
     scale: f32,
@@ -501,8 +501,8 @@ fn shader_run<'a>(
     (opacity, progress): (f32, f32),
     params: &'a [node::ShaderParam],
     images: &'a [(&'a str, Option<femtovg::ImageId>)],
-) -> image_shader::Run<'a> {
-    image_shader::Run {
+) -> shader::Run<'a> {
+    shader::Run {
         cross: None,
         rect,
         logical_size: (rect.width / scale, rect.height / scale),
@@ -1325,7 +1325,7 @@ pub(crate) mod tests {
             }
         }
         let gl = test_gl(&instance);
-        let mut stage = image_shader::ShaderStage::default();
+        let mut stage = shader::ShaderStage::default();
         let whole = PhysicalRect { x0: 0, y0: 0, x1: 64, y1: 32 };
         for staged in [true, false] {
             let shaders = staged.then_some(Shaders { gl: &gl, stage: &mut stage });
@@ -1376,7 +1376,7 @@ pub(crate) mod tests {
                 }
             }
             let gl = test_gl(&instance);
-            let mut stage = image_shader::ShaderStage::default();
+            let mut stage = shader::ShaderStage::default();
             let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
             let (images, captures) = (&mut ImageCache::inline(), &mut CaptureCache::default());
             let whole = PhysicalRect { x0: 0, y0: 0, x1: 64, y1: 32 };
@@ -1923,7 +1923,7 @@ pub(crate) mod tests {
         cap.into_iter().for_each(|cap| painter.cap_texture(cap));
         let root = resolved_surface(&Lua::new(), src, LogicalSize { width: size.0 as f32, height: size.1 as f32 });
         let gl = test_gl(&instance);
-        let mut stage = image_shader::ShaderStage::default();
+        let mut stage = shader::ShaderStage::default();
         let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
         let focus = selected.map(|text| super::super::FieldFocus::Plain {
             id: root.children[0].id,
@@ -1946,7 +1946,7 @@ pub(crate) mod tests {
         let shaping = ShapingHandle::spawn();
         let Some(mut painter) = text_painter(&instance, &shaping, 96, 64) else { return };
         let gl = test_gl(&instance);
-        let mut stage = image_shader::ShaderStage::default();
+        let mut stage = shader::ShaderStage::default();
         let mut paint = |painter: &mut TextPainter, list: &DisplayList, regions: &[PhysicalRect]| {
             let (images, captures) = (&mut ImageCache::new(), &mut CaptureCache::default());
             let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
@@ -2080,7 +2080,7 @@ pub(crate) mod tests {
         root.children[0].movement = Some(Box::new(MoveTween::test((16.0, 0.0))));
         let Some((instance, mut painter)) = test_painter(64, 48) else { return };
         let gl = test_gl(&instance);
-        let mut stage = image_shader::ShaderStage::default();
+        let mut stage = shader::ShaderStage::default();
         let whole = PhysicalRect { x0: 0, y0: 0, x1: 64, y1: 48 };
         execute(
             "test",

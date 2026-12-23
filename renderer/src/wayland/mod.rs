@@ -151,7 +151,7 @@ pub struct App {
     gl: Option<std::rc::Rc<glow::Context>>,
     /// Config shaders compiled against `gl`, kept for the context's lifetime rather than a
     /// generation's: a reload replaces the scene, not the GL objects (ADR-0184).
-    shader_stage: crate::layout::image_shader::ShaderStage,
+    shader_stage: crate::layout::paint::shader::ShaderStage,
     conn: Connection,
     /// Process-wide shaping handle; `client` clones it, so content sizing and painting share one
     /// worker and font set (ADR-0039 decision 3).
@@ -320,7 +320,7 @@ impl App {
             resolved_for_lock: false,
             egl: None,
             gl: None,
-            shader_stage: crate::layout::image_shader::ShaderStage::default(),
+            shader_stage: crate::layout::paint::shader::ShaderStage::default(),
             conn,
             shaping: shaping.clone(),
             text_painter: None,

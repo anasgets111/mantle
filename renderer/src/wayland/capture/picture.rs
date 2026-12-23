@@ -5,8 +5,8 @@ use glow::HasContext;
 
 use super::*;
 use crate::image::capture::{covering, empty_image, shown_size, upload_plan};
-use crate::layout::image_shader::{ShaderStage, Shrink};
 use crate::layout::paint::DisplayList;
+use crate::layout::paint::shader::{ShaderStage, Shrink};
 use crate::wayland::dmabuf;
 
 /// Reads what landed for `list`'s captures, and what is shown at a new size, before `execute` draws them.
@@ -220,7 +220,7 @@ mod tests {
     struct Preview {
         w: Wire,
         gl: glow::Context,
-        stage: crate::layout::image_shader::ShaderStage,
+        stage: crate::layout::paint::shader::ShaderStage,
         painter: crate::wayland::TextPainter,
         node: NodeId,
         _egl: khronos_egl::Instance<khronos_egl::Static>,

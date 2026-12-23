@@ -23,7 +23,7 @@ lua_shape! {
         pub duration: Duration,
         /// Default `"in_out_quad"`; drives `u_progress`.
         pub easing: Option<Easing>,
-        // The config's own file: `layout::image_shader` compiles it and owns nothing about what it
+        // The config's own file: `layout::paint::shader` compiles it and owns nothing about what it
         // draws.
         /// Absolute, or `~/` under `$HOME`, `.frag` path replacing the built-in dissolve, e.g. `mantle.config_dir .. "/shaders/wipe.frag"` (ADR-0184). Recompiled when the file changes.
         ///

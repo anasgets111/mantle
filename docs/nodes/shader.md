@@ -138,5 +138,5 @@ void main() {
 See also: [image transitions](image.md#transition), [animation](../guide/animation.md), [paint](../guide/paint.md).
 
 Source: [vocabulary](../../renderer/src/layout/node/properties.rs), [content parsers](../../renderer/src/layout/node/content.rs),
-[params](../../renderer/src/layout/node/animate/transition.rs), [shader stage](../../renderer/src/layout/image_shader/mod.rs),
+[params](../../renderer/src/layout/node/animate/transition.rs), [shader stage](../../renderer/src/layout/paint/shader/mod.rs),
 [`.frag` reloads](../../supervisor/src/watcher.rs).

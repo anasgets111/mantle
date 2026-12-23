@@ -10,6 +10,7 @@
 
 mod build;
 mod canvas;
+pub mod shader;
 
 #[cfg(test)]
 pub(crate) use build::build;

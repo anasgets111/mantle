@@ -421,7 +421,7 @@ mod tests {
     use crate::geometry::PhysicalRect;
     use crate::image::ImageCache;
     use crate::image::capture::CaptureCache;
-    use crate::layout::image_shader;
+    use crate::layout::paint::shader;
     use crate::layout::paint::tests::resolved_surface;
     use crate::layout::scene::LogicalSize;
 
@@ -665,7 +665,7 @@ mod tests {
             );
             let Some((instance, mut painter)) = test_painter(96, 64) else { return };
             let gl = test_gl(&instance);
-            let mut stage = image_shader::ShaderStage::default();
+            let mut stage = shader::ShaderStage::default();
             let list = surface_96x64(&src);
             let whole = PhysicalRect { x0: 0, y0: 0, x1: 96, y1: 64 };
             let mut frames = Vec::new();

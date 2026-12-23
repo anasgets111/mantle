@@ -374,7 +374,7 @@ paths = ["renderer/src/layout/paint"]
 [[box]]
 name = "Image shaders"
 group = "ren_paint"
-paths = ["renderer/src/layout/image_shader"]
+paths = ["renderer/src/layout/paint/shader"]
 
 [[box]]
 name = "Images"

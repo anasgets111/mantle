@@ -6,8 +6,8 @@ use femtovg::{Canvas, Color, CompositeOperation, ImageId, Paint, Path, RenderTar
 use glow::HasContext;
 
 use crate::geometry::{LogicalRect, PhysicalRect};
-use crate::layout::image_shader;
 use crate::layout::node::{self, EdgeInsets, Radii, Rgba};
+use crate::layout::paint::shader;
 use crate::text::atlas::TextPainter;
 
 use super::super::{
@@ -431,7 +431,7 @@ fn composite(
             let ([x, y], [ux, uy], [vx, vy]) = (to_image(0.0, 0.0), to_image(1.0, 0.0), to_image(0.0, 1.0));
             let map = [ux - x, uy - y, 0.0, vx - x, vy - y, 0.0, x, y, 1.0];
             let (backdrop, sizes, mode) = (read.copy, [read.size, used], blend as i32);
-            let pass = image_shader::BlendPass { backdrop, source: image, target, sizes, map, mode };
+            let pass = shader::BlendPass { backdrop, source: image, target, sizes, map, mode };
             let Shaders { gl, stage } = walk.shaders.as_mut()?;
             // SAFETY: `Shaders` is built only with `gl` current on this thread and shared with the canvas.
             unsafe { stage.blend(gl, painter.canvas_mut(), &pass) }.then(|| read.paint(target, alpha))
@@ -464,7 +464,7 @@ fn shaded(
     let scale = walk.scale;
     let Shaders { gl, stage } = walk.shaders.as_mut()?;
     let images = super::sampler_images(painter.canvas_mut(), walk.images, &shader.images);
-    let run = image_shader::ContentRun {
+    let run = shader::ContentRun {
         input: content,
         blurred,
         target,
@@ -485,7 +485,7 @@ fn shaded(
     unsafe { stage.content(gl, painter.canvas_mut(), &shader.source, &run) }.then_some(target)
 }
 
-/// `image_shader`'s blur divides by `u_sigma`.
+/// `shader`'s blur divides by `u_sigma`.
 const MIN_SIGMA: f32 = 0.01;
 
 /// `source` (covering `source_clip`) blurred by `sigma` into `target_clip`, then recoloured by
@@ -543,7 +543,7 @@ fn gaussian(
     pad_slack: bool,
     flush: bool,
 ) -> bool {
-    use image_shader::BlurPass;
+    use shader::BlurPass;
     if walk.shaders.is_none() {
         return false;
     }
@@ -764,8 +764,7 @@ fn present(
     // The capture is top-down and a scratch is bottom-up, as `composite` maps its image.
     let map = [1.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 1.0, 1.0];
     let sizes = [read.size, painter.canvas_mut().image_size(desktop).ok()?];
-    let pass =
-        image_shader::BlendPass { backdrop: out, source: desktop, target, sizes, map, mode: image_shader::PRESENT };
+    let pass = shader::BlendPass { backdrop: out, source: desktop, target, sizes, map, mode: shader::PRESENT };
     let Shaders { gl, stage } = walk.shaders.as_mut()?;
     // SAFETY: `Shaders` is built only with `gl` current on this thread and shared with the canvas.
     unsafe { stage.blend(gl, painter.canvas_mut(), &pass) }.then_some(target)
@@ -1145,7 +1144,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let Some((instance, mut painter)) = test_painter(64, 32) else { return };
         let gl = test_gl(&instance);
-        let mut stage = image_shader::ShaderStage::default();
+        let mut stage = shader::ShaderStage::default();
         let frosted = "backdrop = { blur = 4 },";
         // The capture is grey (100) over black, top then bottom: a half that differs and one that does not.
         let grey = |level: u32| format!("vec4(vec3({level}.0 / 255.0), 1.0)");
@@ -1332,7 +1331,7 @@ mod tests {
                 r##"return panel {{ id = "bar", width = 96, height = 64, padding = 16, child = {child} }}"##
             ))
         };
-        let (gl, mut stage) = (test_gl(&instance), image_shader::ShaderStage::default());
+        let (gl, mut stage) = (test_gl(&instance), shader::ShaderStage::default());
         let mut paint = |painter: &mut TextPainter, surface: &str, list: &DisplayList, region: PhysicalRect| {
             let (images, captures) = (&mut ImageCache::new(), &mut CaptureCache::default());
             let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
@@ -1454,7 +1453,7 @@ mod tests {
     fn the_engines_blur_matches_the_reference_gaussian() {
         let Some((instance, mut painter)) = test_painter(250, 250) else { return };
         let gl = test_gl(&instance);
-        let mut stage = image_shader::ShaderStage::default();
+        let mut stage = shader::ShaderStage::default();
         let (images, captures) = (&mut ImageCache::new(), &mut CaptureCache::default());
         let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
         let (drawn, split) = (Vec::new(), PaintSplit::default());
@@ -1614,7 +1613,7 @@ mod tests {
             );
             build(&resolved_surface(&Lua::new(), &src, LogicalSize { width: 64.0, height: 96.0 }), 1.0, None)
         };
-        let (gl, mut stage) = (test_gl(&instance), image_shader::ShaderStage::default());
+        let (gl, mut stage) = (test_gl(&instance), shader::ShaderStage::default());
         let whole = PhysicalRect { x0: 0, y0: 0, x1: 64, y1: 96 };
         let mut paint = |painter: &mut TextPainter, list: &DisplayList| {
             let (images, captures) = (&mut ImageCache::new(), &mut CaptureCache::default());
@@ -1659,7 +1658,7 @@ mod tests {
         };
         let node = format!("children = {{ shader {{ width = 32, height = 32, {source} }} }}");
         let blurred = |blur| list(format!("effect = {{ blur = {blur} }}, {node}"));
-        let (gl, mut stage) = (test_gl(&instance), image_shader::ShaderStage::default());
+        let (gl, mut stage) = (test_gl(&instance), shader::ShaderStage::default());
         let captures = &mut CaptureCache::default();
         let whole = PhysicalRect { x0: 0, y0: 0, x1: 64, y1: 96 };
         let mut paint = |painter: &mut TextPainter, images: &mut ImageCache, list: &DisplayList| {
