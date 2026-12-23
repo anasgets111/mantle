@@ -107,7 +107,7 @@ paths = ["supervisor/src/task.rs"]
 name = "Generations"
 group = "sup_runtime"
 note = "Spawns and respawns the Renderer; the instance directory"
-paths = ["supervisor/src/generation.rs", "supervisor/src/instance.rs"]
+paths = ["supervisor/src/generation.rs", "supervisor/src/instance.rs", "supervisor/src/launch.rs"]
 
 [[box]]
 name = "Config watcher"
