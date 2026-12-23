@@ -7,7 +7,7 @@ pub mod install;
 use std::path::Path;
 use std::process::Command;
 
-use super::backend::{Backend, CheckReport, InstallCommand, InstallStep, nonzero, run};
+use super::backend::{Backend, CheckReport, InstallCommand, InstallStep, nonzero, private_lists, run};
 
 /// The full upgrade both the check simulates and the install runs: new dependencies, such as a
 /// kernel ABI package, come in, and nothing is removed.
@@ -26,10 +26,10 @@ impl Backend for AptBackend {
         "apt"
     }
 
-    /// Like `checkupdates`: lists refresh into `$XDG_RUNTIME_DIR/mantle/apt` as the user, and the
+    /// Like `checkupdates`: lists refresh into `~/.cache/mantle/apt` as the user, and the
     /// upgrade is simulated against them and the real dpkg status.
     fn check(&self) -> Result<CheckReport, String> {
-        let root = shared::runtime_root().map_err(|err| format!("no directory to sync into: {err}"))?.join("apt");
+        let root = private_lists("apt")?;
         let lists = root.join("lists");
         let cache = root.join("cache");
         let conf = root.join("apt.conf");

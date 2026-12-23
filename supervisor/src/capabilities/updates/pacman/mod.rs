@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use shared::warn;
 
-use super::backend::{Backend, CheckReport, InstallCommand, InstallStep};
+use super::backend::{Backend, CheckReport, InstallCommand, InstallStep, private_lists};
 
 /// The programs a check runs, looked up in `PATH`; tests point them at fakes.
 pub struct Programs<'a> {
@@ -47,9 +47,7 @@ impl Backend for PacmanBackend {
     }
 
     fn check(&self) -> Result<CheckReport, String> {
-        // Per login like `checkupdates`' `/tmp/checkup-db-$UID`, but in the 0700 runtime dir.
-        let sync_root =
-            shared::runtime_root().map_err(|err| format!("no directory to sync into: {err}"))?.join("pacman");
+        let sync_root = private_lists("pacman")?;
         let mut report = check_against_the_sync_root(&PROGRAMS, &sync_root, self.active_helper())?;
         report.aur_error = report.aur_error.or_else(|| self.missing_helper());
         Ok(report)
@@ -96,7 +94,7 @@ fn check_against_the_sync_root(
     aur_helper: Option<&str>,
 ) -> Result<CheckReport, String> {
     std::fs::create_dir_all(sync_root).map_err(|err| format!("failed to create {}: {err}", sync_root.display()))?;
-    // Every shell in the login shares `sync_root`; each `checkupdates` holds this too.
+    // Every shell of the user shares `sync_root`; each `checkupdates` holds this too.
     // ponytail: a busy lock fails the check, retried on the failed-check backoff. Upgrade: block with
     // `F_OFD_SETLKW` (the check already runs on a blocking thread).
     let path = sync_root.join("check.lock");

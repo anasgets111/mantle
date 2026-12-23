@@ -143,6 +143,13 @@ pub(super) fn run_for(
     Ok(String::from_utf8_lossy_owned(output.stdout))
 }
 
+/// Where a check syncs `manager`'s lists: `~/.cache/mantle/<manager>`. On disk because Arch's are
+/// 10 MB, and kept across logins so an unchanged list is not downloaded again.
+pub fn private_lists(manager: &str) -> Result<PathBuf, String> {
+    let cache = shared::xdg_dir("XDG_CACHE_HOME", ".cache");
+    Ok(cache.ok_or("neither XDG_CACHE_HOME nor HOME is set")?.join("mantle").join(manager))
+}
+
 /// [`run`]'s `failed` for a manager whose every non-zero exit is a failure.
 pub(super) fn nonzero(code: Option<i32>, _stderr: &str) -> bool {
     code != Some(0)

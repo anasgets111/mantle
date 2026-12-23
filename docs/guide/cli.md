@@ -132,6 +132,7 @@ name `MANTLE_LOG` filters on (`renderer/wayland: ...` is `wayland`).
 | `MANTLE_CONFIG_DIR` | Every command | The config directory, below `-c` in [precedence](#which-config-and-which-shell) |
 | `XDG_CONFIG_HOME`, `HOME` | Every command | The default config directory, `$XDG_CONFIG_HOME/mantle` or `~/.config/mantle` |
 | `XDG_RUNTIME_DIR` | Run, `list`, `log`, `set`, `toggle`, `call`, `stop` | Required. Instance directories live under `$XDG_RUNTIME_DIR/mantle/` |
+| `XDG_CACHE_HOME` | Run | Holds the package lists [`updates`](../capabilities/updates.md#backend) checks against, and shared thumbnails. Default `~/.cache` |
 | `XDG_DATA_HOME` | `init` | Where stubs go when no package provides them. Default `~/.local/share` |
 | `MANTLE_LOG` | Run | Log filter, as above. Overrides the `-v` level |
 | `MANTLE_DUMP_LAYOUT=<instance>` | Run, with `-vvv` | Logs every visible node's kind, rect and text on that surface instance (`bar@eDP-1`) after each layout pass |

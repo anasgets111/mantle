@@ -34,6 +34,7 @@ Touchscreens work, files can be dragged out of the shell, and window previews re
 ### Changed
 
 - **Memory (Mesa drivers).** The `mantle-renderer` process settles 5.8 MB lower: from 39.9 to 34.1 MB on a heavy test config, and from 25.6 to 19.8 MB with one panel. A still wallpaper on a `background` panel also gives back GPU memory five seconds after it last painted.
+- **`mantle.updates` package lists (pacman, apt)** are kept in `~/.cache/mantle` instead of `$XDG_RUNTIME_DIR`, which is memory: about 10 MB on Arch. The first check after a login no longer downloads them all again.
 - **Tab with Alt or Super** held, with or without Shift, no longer moves control focus. It reaches `on_key`, as Ctrl+Tab does.
 - **`on_drop` and `drop_hover`** work on a seat with a pointer and no keyboard.
 - **`palette.quantize`** uses any cached thumbnail that covers `rescale` instead of decoding the whole image. Its colours can shift slightly.
