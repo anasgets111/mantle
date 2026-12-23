@@ -268,8 +268,6 @@ pub struct App {
     /// Something freed memory in bulk (startup, a reload, a surface's EGL buffers, a shed tree);
     /// the loop collects Lua garbage and trims glibc once things settle (`trim::Trim`).
     trim: trim::Trim,
-    /// When the last painted wallpaper counts as still ([`App::release_still_backgrounds`]).
-    still_due: Option<std::time::Instant>,
 }
 
 impl App {
@@ -368,7 +366,6 @@ impl App {
             current_egl_surface: None,
             reload_removals: None,
             trim: trim::Trim::default(),
-            still_due: None,
         }
     }
 }

@@ -319,6 +319,8 @@ pub(super) struct TrackedSurface {
     /// When a tree that only holds (a `delay`, a keyframe segment that ends where it began) moves
     /// again; it asks for no frame callback until then.
     pub(super) hold_until: Option<std::time::Instant>,
+    /// When this wallpaper counts as still ([`App::release_still_backgrounds`]).
+    pub(super) still_due: Option<std::time::Instant>,
     /// A repaint passed over for `frame_pending`, owed once the callback lands even if no tween
     /// ticks then.
     pub(super) paint_deferred: bool,
@@ -353,6 +355,7 @@ impl TrackedSurface {
             frame_pending: false,
             frame_ticks: true,
             hold_until: None,
+            still_due: None,
             paint_deferred: false,
             blur_effect: None,
             last_blur_region: Vec::new(),

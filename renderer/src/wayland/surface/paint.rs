@@ -592,17 +592,18 @@ impl App {
         self.surfaces[index].dirty = false;
         self.surfaces_drawn += 1;
         if self.surfaces[index].is_background() {
-            self.still_due = Some(Instant::now() + STILL_AFTER);
+            self.surfaces[index].still_due = Some(Instant::now() + STILL_AFTER);
         }
     }
 
-    /// Shrinks each wallpaper's window buffers to a pixel once none has painted for [`STILL_AFTER`].
+    /// Shrinks each wallpaper's window buffers to a pixel once it has not painted for [`STILL_AFTER`].
     /// Mesa frees spare buffers only on a later swap, and a still surface makes none. The compositor
     /// keeps the one on screen, and the next paint binds a new EGL surface and repaints whole.
     pub(in crate::wayland) fn release_still_backgrounds(&mut self) {
+        let now = Instant::now();
         for index in 0..self.surfaces.len() {
             let tracked = &mut self.surfaces[index];
-            if !tracked.is_background() {
+            if tracked.still_due.take_if(|due| *due <= now).is_none() {
                 continue;
             }
             let surface_id = tracked.surface_id.clone();
@@ -624,6 +625,10 @@ impl App {
                 gl.flush();
             }
         }
+    }
+
+    pub(in crate::wayland) fn next_still_deadline(&self) -> Option<Instant> {
+        self.surfaces.iter().filter_map(|surface| surface.still_due).min()
     }
 
     /// Request before the swap commits. An already-due retry needs a compositor frame to pace it
