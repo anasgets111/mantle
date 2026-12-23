@@ -211,7 +211,10 @@ pub(crate) fn load_chain(
     // All asked at once, answered in order: each `fc-match` takes about 13 ms.
     let asked: Vec<_> =
         chain.iter().map(|name| registered_family(registered, name).is_none().then(|| ask(name)).flatten()).collect();
-    for (&name, asked) in chain.iter().zip(asked) {
+    // The first family is nearly always the primary, whose variants load too: ask for them now.
+    let mut ahead =
+        chain.first().filter(|name| registered_family(registered, name).is_none()).map(|name| ask_variants(name));
+    for (index, (&name, asked)) in chain.iter().zip(asked).enumerate() {
         let (resolved_family, path) = match registered_family(registered, name) {
             Some(family) => (family.to_string(), None),
             None => {
@@ -252,11 +255,16 @@ pub(crate) fn load_chain(
 
         set_generic(db, name, &resolved_family);
         if primary_family.is_none() {
-            load_variants(db, name, &resolved_family, loaded_paths, registered);
+            let asked = if index == 0 { ahead.take() } else { None }.unwrap_or_else(|| ask_variants(name));
+            load_variants(db, name, asked, &resolved_family, loaded_paths, registered);
             primary_family = Some(resolved_family);
         }
     }
 
+    // Unused when the first family missed or was registered; an unwaited child stays a zombie.
+    for asked in ahead.into_iter().flatten() {
+        answer(asked);
+    }
     primary_family
 }
 
@@ -270,6 +278,13 @@ fn set_generic(db: &mut Database, name: &str, family: &str) {
         "fantasy" => db.set_fantasy_family(family),
         _ => {}
     }
+}
+
+const VARIANTS: [(&str, &str); 3] =
+    [("bold", "weight=bold"), ("italic", "slant=italic"), ("bold italic", "weight=bold:slant=italic")];
+
+fn ask_variants(name: &str) -> [Option<Child>; 3] {
+    VARIANTS.map(|(_, pattern)| ask(&format!("{name}:{pattern}")))
 }
 
 /// Loads the primary family's bold, italic and bold-italic files, when fontconfig has them, so a
@@ -286,13 +301,12 @@ fn set_generic(db: &mut Database, name: &str, family: &str) {
 fn load_variants(
     db: &mut Database,
     name: &str,
+    asked: [Option<Child>; 3],
     resolved_family: &str,
     loaded_paths: &mut HashSet<PathBuf>,
     registered: &[FaceInfo],
 ) {
-    let variants = [("bold", "weight=bold"), ("italic", "slant=italic"), ("bold italic", "weight=bold:slant=italic")];
-    let asked = variants.map(|(_, pattern)| ask(&format!("{name}:{pattern}")));
-    for ((variant, _), asked) in variants.into_iter().zip(asked) {
+    for ((variant, _), asked) in VARIANTS.into_iter().zip(asked) {
         let Some((path, family)) = fc_match(name, asked) else {
             continue;
         };
