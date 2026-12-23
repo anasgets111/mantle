@@ -6,7 +6,6 @@ use femtovg::rgb::FromSlice;
 use femtovg::{Canvas, ImageFlags, ImageId, ImageSource};
 use shared::warn;
 
-use super::decode::premultiply;
 use super::{CacheKey, Decoded, Delta, ImageCache, Slot};
 use crate::layout::scene::NodeId;
 
@@ -114,7 +113,7 @@ fn replay_steps(current: usize, target: usize) -> (bool, std::ops::Range<usize>)
 /// Canvas-dependent half of a load: one texture, from the base frame, plus the later frames' rects
 /// kept on the CPU for [`ImageCache::showing`] to replay (ADR-0235).
 ///
-/// Uploads premultiplied, whatever the decoder produced (ADR-0184). `image` and `gif` hand back
+/// `decode` premultiplies whatever the decoder produced (ADR-0184). `image` and `gif` hand back
 /// straight alpha and `resvg` hands back premultiplied, and passing that difference on as a femtovg
 /// flag was enough while femtovg was the only thing sampling these textures. A config shader
 /// samples them directly, and cannot be handed two conventions: it would have to know which decoder
@@ -122,8 +121,7 @@ fn replay_steps(current: usize, target: usize) -> (bool, std::ops::Range<usize>)
 ///
 /// Multiplying after the sample would not do instead. A texture lookup filters between texels
 /// first, so a straight-alpha edge interpolates colour the alpha was meant to hide, and no later
-/// multiply recovers it. Premultiplying the buffer is one pass over pixels that are about to be
-/// copied to the GPU anyway.
+/// multiply recovers it.
 ///
 /// An animation's texture waits for a draw without a node: each `image` node draws its own.
 fn upload(
@@ -131,11 +129,7 @@ fn upload(
     decoded: Decoded,
     flags: ImageFlags,
 ) -> Result<(Option<ImageId>, Option<Animation>), String> {
-    let Decoded { mut base, delays, mut deltas, width, height, premultiplied, .. } = decoded;
-    if !premultiplied {
-        premultiply(&mut base);
-        deltas.iter_mut().for_each(Delta::premultiply);
-    }
+    let Decoded { base, delays, deltas, width, height, .. } = decoded;
     if !deltas.is_empty() {
         return Ok((None, Some(Animation { base, width, height, delays, deltas, current: 0, flags })));
     }

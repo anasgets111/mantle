@@ -238,9 +238,11 @@ fn assemble(
         deltas.clear();
         delays.truncate(1);
     }
-    let Some(base) = base else { return Err("no frames".to_string()) };
+    let Some(mut base) = base else { return Err("no frames".to_string()) };
+    super::decode::premultiply(&mut base);
+    deltas.iter_mut().for_each(Delta::premultiply);
     let natural = Some((source_width, source_height));
-    Ok(Decoded { base, delays, deltas, width, height, natural, premultiplied: false, text: false })
+    Ok(Decoded { base, delays, deltas, width, height, natural, text: false })
 }
 
 impl Delta {
@@ -279,7 +281,7 @@ impl Delta {
     }
 
     /// Premultiplies the colours: the palette's, when there is one, expands to the premultiplied pixels.
-    pub(super) fn premultiply(&mut self) {
+    fn premultiply(&mut self) {
         super::decode::premultiply(if self.palette.is_empty() {
             &mut self.pixels
         } else {
@@ -562,7 +564,9 @@ pub(in crate::image) mod tests {
             for delta in &decoded.deltas[..index] {
                 write_rect(&mut replayed, width, delta.rect, delta.rgba(&mut scratch));
             }
-            assert_eq!(replayed, stored(frame.buffer()), "frame {index} diverged from the full recomposite");
+            let mut whole = stored(frame.buffer());
+            crate::image::decode::premultiply(&mut whole);
+            assert_eq!(replayed, whole, "frame {index} diverged from the full recomposite");
         }
     }
 
@@ -899,11 +903,11 @@ pub(in crate::image) mod tests {
         for path in &animated {
             let (sharp, blurred) = (run(path, 0), run(path, 50));
             assert_eq!(sharp.deltas.len(), 2, "{}", path.display());
-            assert_eq!((blurred.base, blurred.premultiplied), (sharp.base, false), "{}", path.display());
+            assert_eq!(blurred.base, sharp.base, "{}", path.display());
         }
         for path in &stills {
             let blurred = run(path, 50);
-            assert!(blurred.deltas.is_empty() && blurred.premultiplied, "{} is a still, so it blurs", path.display());
+            assert!(blurred.deltas.is_empty(), "{} is a still, so it blurs", path.display());
         }
         let others = [garbage, dir.path().join("missing.png"), dir.path().join("a.jpg")];
         for path in stills.iter().chain(&others) {

@@ -255,7 +255,7 @@ pub enum Load {
 pub type Natural = (u32, u32);
 
 /// Decoder output awaiting texture upload: a still's one frame, or an animation's base frame plus its
-/// later frames' changed rects (ADR-0235). `deltas` and `delays` are empty and length-1
+/// later frames' changed rects (ADR-0235), premultiplied. `deltas` and `delays` are empty and length-1
 /// respectively for anything that is not an animation.
 struct Decoded {
     /// Frame 0, full `width`x`height`.
@@ -268,22 +268,13 @@ struct Decoded {
     height: u32,
     /// The source's own size, before any downscale for the box: what `image_status` reports.
     natural: Option<Natural>,
-    /// tiny-skia `Pixmap` is premultiplied RGBA8; `image` is straight. The wrong femtovg flag gives
-    /// every anti-aliased icon edge a dark halo, not an outright failure.
-    premultiplied: bool,
     /// An SVG that asked for a font, which a font change must redraw.
     text: bool,
 }
 
 impl Decoded {
-    fn still(
-        base: Vec<u8>,
-        (width, height): (u32, u32),
-        natural: Option<Natural>,
-        premultiplied: bool,
-        text: bool,
-    ) -> Self {
-        Self { base, delays: vec![Duration::ZERO], deltas: Vec::new(), width, height, natural, premultiplied, text }
+    fn still(base: Vec<u8>, (width, height): (u32, u32), natural: Option<Natural>, text: bool) -> Self {
+        Self { base, delays: vec![Duration::ZERO], deltas: Vec::new(), width, height, natural, text }
     }
 }
 

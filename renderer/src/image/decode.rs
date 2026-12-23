@@ -120,7 +120,7 @@ impl Pool {
                         continue;
                     }
                     let mut result = if job.size_only {
-                        Ok(Decoded { delays: Vec::new(), ..Decoded::still(Vec::new(), (0, 0), None, false, false) })
+                        Ok(Decoded { delays: Vec::new(), ..Decoded::still(Vec::new(), (0, 0), None, false) })
                     } else {
                         decode(
                             &job.key,
@@ -196,10 +196,10 @@ pub(super) fn decode(
         let (pixels, width, height, text, natural) = rasterize_svg(path, edge, tint, fonts)?;
         let natural = plausible(natural);
         let pixels = match *tiled {
-            true => blur_tile(pixels, width, height, *blur_px, true),
-            false => blur_rgba(pixels, width, height, *blur_px, true)?,
+            true => blur_tile(pixels, width, height, *blur_px),
+            false => blur_rgba(pixels, width, height, *blur_px)?,
         };
-        return Ok(Decoded::still(pixels, (width, height), natural, true, text));
+        return Ok(Decoded::still(pixels, (width, height), natural, text));
     }
     // `blur_px` is never passed on to an animation (ADR-0240): the delta replay `decode_gif` stores keeps
     // only each frame's changed rect, and a blur samples past that rect's edge, so blurring
@@ -225,12 +225,12 @@ pub(super) fn decode(
     if *cropped && let Some(kept) = crop_to_box(&pixels, width, height, *box_px) {
         (pixels, width, height) = kept; // drops the uncropped source before the blur
     }
-    let premultiplied = *blur_px > 0;
+    premultiply(&mut pixels);
     let pixels = match *tiled {
-        true => blur_tile(pixels, width, height, *blur_px, false),
-        false => blur_rgba(pixels, width, height, *blur_px, false)?,
+        true => blur_tile(pixels, width, height, *blur_px),
+        false => blur_rgba(pixels, width, height, *blur_px)?,
     };
-    Ok(Decoded::still(pixels, (width, height), natural, premultiplied, false))
+    Ok(Decoded::still(pixels, (width, height), natural, false))
 }
 
 /// Centered crop of RGBA8 `pixels` to `box_px`, for the [`Fit::Cover`](super::Fit::Cover) rasters [`stored_size`]
@@ -272,18 +272,13 @@ pub(super) fn premultiply(pixels: &mut [u8]) {
 /// large `source_blur` on a wallpaper-sized image into a multi-second stall on the thread that
 /// called `decode` (the dispatch/config-VM thread itself, under the default `async = false`).
 /// `fast_blur`'s three box passes cost the same regardless of sigma and peak at a small multiple
-/// of the raster instead. Both assume premultiplied input for a non-constant alpha; a
-/// straight-alpha raster is premultiplied first, and the result is handed back already in that
-/// state so `upload` does not premultiply it a second time. A no-op for `blur_px == 0`; no
+/// of the raster instead. Both need premultiplied
+/// input for a non-constant alpha. A no-op for `blur_px == 0`; no
 /// dimension guard beside it; `box_px` is never zero (`physical_edge` floors at 1), and
 /// `fast_blur` itself tolerates a zero-sized buffer.
-fn blur_rgba(pixels: Vec<u8>, width: u32, height: u32, blur_px: u32, premultiplied: bool) -> Result<Vec<u8>, String> {
+fn blur_rgba(pixels: Vec<u8>, width: u32, height: u32, blur_px: u32) -> Result<Vec<u8>, String> {
     if blur_px == 0 {
         return Ok(pixels);
-    }
-    let mut pixels = pixels;
-    if !premultiplied {
-        premultiply(&mut pixels);
     }
     let image = ::image::RgbaImage::from_raw(width, height, pixels).ok_or("blurred image pixel count is off")?;
     Ok(::image::imageops::fast_blur(&image, blur_px as f32).into_raw())
@@ -292,12 +287,9 @@ fn blur_rgba(pixels: Vec<u8>, width: u32, height: u32, blur_px: u32, premultipli
 /// [`blur_rgba`] for a tile, which repeats: the same three box passes, reading each row and column
 /// modulo the tile, so the blur sees the tiles around it at any width and holds one tile and one
 /// line. Box widths are `fast_blur`'s (Kovesi's), so a tile blurs as much as a fitted picture.
-fn blur_tile(mut pixels: Vec<u8>, width: u32, height: u32, blur_px: u32, premultiplied: bool) -> Vec<u8> {
+fn blur_tile(mut pixels: Vec<u8>, width: u32, height: u32, blur_px: u32) -> Vec<u8> {
     if blur_px == 0 || width == 0 || height == 0 {
         return pixels;
-    }
-    if !premultiplied {
-        premultiply(&mut pixels);
     }
     let (width, height) = (width as usize, height as usize);
     for radius in box_radii(blur_px as f32) {
@@ -849,10 +841,34 @@ mod tests {
                 .collect()
         };
         for blur in [1, 3, 20] {
-            let tile = blur_tile(plane(1), w, h, blur, false);
-            let mosaic = blur_tile(plane(2), 2 * w, 2 * h, blur, false);
+            let tile = blur_tile(plane(1), w, h, blur);
+            let mosaic = blur_tile(plane(2), 2 * w, 2 * h, blur);
             assert_eq!(tile, super::super::animation::read_rect(&mosaic, 2 * w, (0, 0, w, h)), "blur {blur}");
             assert_ne!(tile, plane(1), "blur {blur} changes the tile");
+        }
+    }
+
+    #[test]
+    fn a_translucent_raster_or_animation_decodes_premultiplied() {
+        let dir = tempfile::tempdir().unwrap();
+        let clear = ::image::RgbaImage::from_pixel(4, 4, ::image::Rgba([200, 100, 0, 128]));
+        let still = dir.path().join("still.png");
+        clear.save(&still).unwrap();
+        let red = ::image::RgbaImage::from_pixel(4, 4, ::image::Rgba([255, 0, 0, 128]));
+        let moving = super::super::animation::tests::apng_fixture(
+            dir.path(),
+            "moving.png",
+            &[clear.into_raw(), red.into_raw()],
+            &[50; 2],
+        );
+        for path in [still, moving] {
+            let key = CacheKey { plays: true, ..key(&path, 4, FileVersion::read(&path)) };
+            let run = || decode(&key, None, None, Charge::Free, &|| true, STARTING_TEXTURE_BUDGET, &Default::default());
+            let decoded = run().unwrap();
+            assert_eq!(decoded.base[..4], [100, 50, 0, 128], "{}", path.display());
+            for delta in &decoded.deltas {
+                assert_eq!(delta.rgba(&mut Vec::new())[..4], [128, 0, 0, 128]);
+            }
         }
     }
 
@@ -884,7 +900,5 @@ mod tests {
         let at = ((h / 2 * w + w / 2 - 1) * 4) as usize;
         assert_eq!(a.base[at], 0, "source_blur = 0 leaves the hard edge untouched");
         assert!(b.base[at] > 0 && b.base[at] < 255, "source_blur = 3 softens across it, got {}", b.base[at]);
-        assert!(!a.premultiplied, "an untouched raster stays straight alpha");
-        assert!(b.premultiplied, "blurring premultiplies so upload does not do it twice");
     }
 }
