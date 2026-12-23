@@ -96,10 +96,7 @@ pub(super) fn resolve(
         let properties = Rc::clone(&r.properties);
         let style =
             if moving || injected { Rc::new(LayoutStyle::parse(&properties)?) } else { Rc::clone(&r.layout_style) };
-        let refit = matches!(
-            &r.paint,
-            Some(PaintStyle::Text { wrap: node::Wrap::Word, .. } | PaintStyle::Text { elided: true, .. })
-        );
+        let refit = r.paint.as_ref().is_some_and(PaintStyle::text_was_fitted);
         let paint = if moving || refit { node::paint_style(kind, &properties)? } else { r.paint.take() };
         return Ok(Resolved { properties, style, paint, tweens, movement: r.move_spec.take(), memo });
     }

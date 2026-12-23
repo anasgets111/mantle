@@ -246,6 +246,14 @@ pub enum PaintStyle {
     },
 }
 
+impl PaintStyle {
+    /// Whether `fit_text_to_box` may have rewritten this text's content, which it does only to wrap
+    /// or cut it: such a paint is parsed again rather than kept.
+    pub(crate) fn text_was_fitted(&self) -> bool {
+        matches!(self, Self::Text { wrap: Wrap::Word, .. } | Self::Text { elided: true, .. })
+    }
+}
+
 /// Parses an already-resolved kind. `Ok(None)` means the kind draws nothing; an error fails apply.
 pub fn paint_style(kind: &str, properties: &PropMap) -> Result<Option<PaintStyle>, LayoutError> {
     paint_style_with(kind, properties, None)

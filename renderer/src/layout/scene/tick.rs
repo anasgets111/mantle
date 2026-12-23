@@ -329,11 +329,7 @@ pub(super) fn prepare_retained(
     let injected =
         move_on_solve && node.resolve_memo.as_ref().is_some_and(|memo| drop_injected_sizes(&mut node.properties, memo));
     let relayout = injected || (changed && !paint_only);
-    // `fit_text_to_box` rewrites a text's content only to wrap or cut it; such a paint is read fresh below.
-    let refit = matches!(
-        &node.paint,
-        Some(PaintStyle::Text { wrap: node::Wrap::Word, .. } | PaintStyle::Text { elided: true, .. })
-    );
+    let refit = node.paint.as_ref().is_some_and(PaintStyle::text_was_fitted);
     let changed = changed || injected;
     let geometry = geometry && !injected;
     let style = if relayout {
