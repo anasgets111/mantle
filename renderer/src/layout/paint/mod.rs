@@ -281,19 +281,6 @@ impl Draw {
     }
 }
 
-/// Calls `f` with every [`Draw::Capture`] and the matrix around it.
-fn each_capture(commands: &[DrawCmd], matrix: node::Affine, f: &mut impl FnMut(&DrawCmd, node::Affine)) {
-    for command in commands {
-        match &command.draw {
-            Draw::Capture { .. } => f(command, matrix),
-            Draw::Transformed { matrix: inner, commands } => {
-                each_capture(commands, node::compose_affine(matrix, *inner), f)
-            }
-            draw => draw.nested().into_iter().for_each(|nested| each_capture(nested, matrix, f)),
-        }
-    }
-}
-
 /// Walks `commands` for a draw `matches`, a group before its subtree.
 /// Shared by [`DisplayList::draws_any_of`] and [`DisplayList::captures_any_of`], which differ only
 /// in which `Draw` variant and field they compare.
@@ -301,6 +288,20 @@ fn any_draw_matches(commands: &[DrawCmd], matches: impl Fn(&Draw) -> bool + Copy
     commands.iter().any(|command| {
         matches(&command.draw) || command.draw.nested().is_some_and(|nested| any_draw_matches(nested, matches))
     })
+}
+
+/// Visits every command with the matrix enclosing it, a group before its subtree.
+fn walk<'a>(commands: &'a [DrawCmd], matrix: node::Affine, visit: &mut dyn FnMut(&'a DrawCmd, node::Affine)) {
+    for command in commands {
+        visit(command, matrix);
+        let inner = match &command.draw {
+            Draw::Transformed { matrix: inner, .. } => node::compose_affine(matrix, *inner),
+            _ => matrix,
+        };
+        if let Some(nested) = command.draw.nested() {
+            walk(nested, inner, visit);
+        }
+    }
 }
 
 /// Whether `draw`'s pixels can change under an unchanged command: a decode or capture landing, a
@@ -377,7 +378,7 @@ impl DisplayList {
     /// Every `capture` node in this list, for `wayland::App::sync_captures` (ADR-0248):
     /// which sources to keep requesting, which to stop, and by what pacing and output.
     pub fn capture_nodes(&self, out: &mut Vec<CaptureNode>) {
-        each_capture(&self.commands, node::IDENTITY_AFFINE, &mut |command, _| {
+        walk(&self.commands, node::IDENTITY_AFFINE, &mut |command, _| {
             if let Draw::Capture { node, target, live, paint_cursor, region, .. } = &command.draw {
                 let (target, live, paint_cursor, region) = (target.clone(), *live, *paint_cursor, *region);
                 out.push(CaptureNode { node: *node, target, live, paint_cursor, region });
@@ -388,7 +389,7 @@ impl DisplayList {
     /// Every `capture` in this list with its box, `fit` and enclosing matrix: the size its picture is read at.
     pub fn capture_boxes(&self) -> Vec<(NodeId, LogicalRect, Fit, node::Affine)> {
         let mut out = Vec::new();
-        each_capture(&self.commands, node::IDENTITY_AFFINE, &mut |command, matrix| {
+        walk(&self.commands, node::IDENTITY_AFFINE, &mut |command, matrix| {
             if let Draw::Capture { node, fit, .. } = &command.draw {
                 out.push((*node, command.rect, *fit, matrix));
             }
@@ -409,65 +410,44 @@ impl DisplayList {
         if !DESKTOP_READS.load(std::sync::atomic::Ordering::Relaxed) {
             return;
         }
-        fn walk(
-            commands: &[DrawCmd],
-            matrix: node::Affine,
-            surface: PhysicalRect,
-            out: &mut Vec<(NodeId, PhysicalRect)>,
-        ) {
-            for command in commands {
-                match &command.draw {
-                    Draw::Backdrop { desktop: Some(node), .. } => {
-                        let read = transformed(matrix, command.clip).intersect(surface);
-                        if !read.is_empty() {
-                            out.push((*node, read));
-                        }
-                    }
-                    Draw::Transformed { matrix: inner, commands } => {
-                        walk(commands, node::compose_affine(matrix, *inner), surface, out)
-                    }
-                    draw => draw.nested().into_iter().for_each(|nested| walk(nested, matrix, surface, out)),
+        walk(&self.commands, node::IDENTITY_AFFINE, &mut |command, matrix| {
+            if let Draw::Backdrop { desktop: Some(node), .. } = &command.draw {
+                let read = transformed(matrix, command.clip).intersect(surface);
+                if !read.is_empty() {
+                    out.push((*node, read));
                 }
             }
-        }
-        walk(&self.commands, node::IDENTITY_AFFINE, surface, out)
+        })
     }
 
     /// Requests whose textures the next paint would select, including an async stand-in if the
     /// exact physical size is still pending. `ImageCache::trim` resolves current file versions.
     pub(crate) fn image_requests<'a>(&'a self, out: &mut Vec<image::ImageRequest<'a>>) {
-        fn walk<'a>(commands: &'a [DrawCmd], out: &mut Vec<image::ImageRequest<'a>>) {
-            for command in commands {
-                for (_, path, ..) in sampler_images(&command.draw) {
-                    out.push(image::ImageRequest::sampler(std::path::Path::new(path)));
-                }
-                match &command.draw {
-                    Draw::Image { node, source, box_px, fit, blur_px, retained, playing, .. } => {
-                        for path in std::iter::once(source).chain(retained.iter()) {
-                            out.push(image::ImageRequest {
-                                path: std::path::Path::new(path),
-                                box_px: *box_px,
-                                tint: None,
-                                fit: *fit,
-                                blur_px: *blur_px,
-                                wants_size: false,
-                                clock: Some((*node, *playing)),
-                                fit_inside: false,
-                            });
-                        }
-                    }
-                    draw => {
-                        if let Draw::Clipped { mask, .. } | Draw::Backdrop { mask, .. } = draw
-                            && let (Some(file), Some((_, box_px))) = (mask_file(draw), mask)
-                        {
-                            out.push(image::ImageRequest::mask(std::path::Path::new(file), *box_px));
-                        }
-                        draw.nested().into_iter().for_each(|nested| walk(nested, out));
-                    }
+        walk(&self.commands, node::IDENTITY_AFFINE, &mut |command, _| {
+            let draw = &command.draw;
+            for (_, path, ..) in sampler_images(draw) {
+                out.push(image::ImageRequest::sampler(std::path::Path::new(path)));
+            }
+            if let Draw::Image { node, source, box_px, fit, blur_px, retained, playing, .. } = draw {
+                for path in std::iter::once(source).chain(retained.iter()) {
+                    out.push(image::ImageRequest {
+                        path: std::path::Path::new(path),
+                        box_px: *box_px,
+                        tint: None,
+                        fit: *fit,
+                        blur_px: *blur_px,
+                        wants_size: false,
+                        clock: Some((*node, *playing)),
+                        fit_inside: false,
+                    });
                 }
             }
-        }
-        walk(&self.commands, out);
+            if let Draw::Clipped { mask, .. } | Draw::Backdrop { mask, .. } = draw
+                && let (Some(file), Some((_, box_px))) = (mask_file(draw), mask)
+            {
+                out.push(image::ImageRequest::mask(std::path::Path::new(file), *box_px));
+            }
+        });
     }
 
     /// The pixels that can differ from `previous`, empty if none can. Commands outside the common
