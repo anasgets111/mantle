@@ -236,8 +236,7 @@ fn victims<'a>(
 }
 
 fn compatible_stand_in(wanted: &CacheKey, candidate: &CacheKey) -> bool {
-    if wanted.path != candidate.path
-        || wanted.version != candidate.version
+    if wanted.version != candidate.version
         || wanted.tint != candidate.tint
         || wanted.cropped != candidate.cropped
         || wanted.blur_px != candidate.blur_px
@@ -246,6 +245,8 @@ fn compatible_stand_in(wanted: &CacheKey, candidate: &CacheKey) -> bool {
         || wanted.fit_inside != candidate.fit_inside
         || wanted.font_generation != candidate.font_generation
         || wanted.box_px == candidate.box_px
+        // Last: comparing paths costs more than the rest together.
+        || wanted.path != candidate.path
     {
         return false;
     }
