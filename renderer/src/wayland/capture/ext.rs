@@ -80,32 +80,22 @@ impl Dispatch<ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1, NodeI
         _: &QueueHandle<Self>,
     ) {
         use ext_image_copy_capture_frame_v1::{Event, FailureReason};
-        let current = state.captures.sources.get(id).is_some_and(|source| source.owns(proxy));
-        if !current {
-            return;
-        }
+        let source = state.captures.sources.get_mut(id).filter(|source| source.owns(proxy));
+        let Some(CaptureSource { proto: Some(Proto::Ext(ext)), .. }) = source else { return };
         match event {
             Event::Damage { x, y, width, height } => {
-                if let Some(CaptureSource { proto: Some(Proto::Ext(ext)), .. }) = state.captures.sources.get_mut(id) {
-                    ext.damage.push(DamageRect {
-                        x: x.max(0) as u32,
-                        y: y.max(0) as u32,
-                        width: width.max(0) as u32,
-                        height: height.max(0) as u32,
-                    });
-                }
+                ext.damage.push(DamageRect {
+                    x: x.max(0) as u32,
+                    y: y.max(0) as u32,
+                    width: width.max(0) as u32,
+                    height: height.max(0) as u32,
+                });
             }
-            Event::Transform { transform: WEnum::Value(transform) } => {
-                if let Some(CaptureSource { proto: Some(Proto::Ext(ext)), .. }) = state.captures.sources.get_mut(id) {
-                    ext.transform = Some(transform);
-                }
-            }
+            Event::Transform { transform: WEnum::Value(transform) } => ext.transform = Some(transform),
             Event::Ready => {
                 proxy.destroy();
-                if let Some(CaptureSource { proto: Some(Proto::Ext(ext)), .. }) = state.captures.sources.get_mut(id) {
-                    let transform = ext.transform.take().unwrap_or(wl_output::Transform::Normal);
-                    state.capture_cache.set_transform(*id, transform);
-                }
+                let transform = ext.transform.take().unwrap_or(wl_output::Transform::Normal);
+                state.capture_cache.set_transform(*id, transform);
                 land_ready_frame(&mut state.captures, &mut state.capture_cache, id);
                 state.request_next_if_live(*id);
             }

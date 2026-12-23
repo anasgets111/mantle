@@ -69,27 +69,17 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, NodeId> for App {
         _: &QueueHandle<Self>,
     ) {
         use zwlr_screencopy_frame_v1::Event;
-        let current = state.captures.sources.get(id).is_some_and(|source| source.owns(proxy));
-        if !current {
-            return;
-        }
+        let source = state.captures.sources.get_mut(id).filter(|source| source.owns(proxy));
+        let Some(CaptureSource { proto: Some(Proto::Wlr(wlr)), .. }) = source else { return };
         match event {
             Event::Buffer { format: WEnum::Value(format), width, height, stride } => {
                 let valid = wlr_buffer_valid(format, width, stride);
-                if let Some(CaptureSource { proto: Some(Proto::Wlr(wlr)), .. }) = state.captures.sources.get_mut(id) {
-                    wlr.negotiating = valid.then_some((width, height, stride, format));
-                }
+                wlr.negotiating = valid.then_some((width, height, stride, format));
             }
             Event::LinuxDmabuf { format, width, height } => {
-                if let Some(CaptureSource { proto: Some(Proto::Wlr(wlr)), .. }) = state.captures.sources.get_mut(id) {
-                    wlr.dmabuf_format = Some((width, height, format));
-                }
+                wlr.dmabuf_format = Some((width, height, format));
             }
             Event::BufferDone => {
-                let Some(CaptureSource { proto: Some(Proto::Wlr(wlr)), .. }) = state.captures.sources.get_mut(id)
-                else {
-                    return;
-                };
                 let shm_negotiating = wlr.negotiating.take();
                 let dmabuf_offer = wlr.dmabuf_format.take();
                 let qh = state.queue_handle.clone();
@@ -150,21 +140,15 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, NodeId> for App {
                 proxy.copy_with_damage(negotiated.buffer.wl_buffer());
             }
             Event::Damage { x, y, width, height } => {
-                if let Some(CaptureSource { proto: Some(Proto::Wlr(wlr)), .. }) = state.captures.sources.get_mut(id) {
-                    wlr.damage.push(DamageRect { x, y, width, height });
-                }
+                wlr.damage.push(DamageRect { x, y, width, height });
             }
             Event::Flags { flags } => {
-                if let Some(CaptureSource { proto: Some(Proto::Wlr(wlr)), .. }) = state.captures.sources.get_mut(id) {
-                    wlr.y_invert =
-                        matches!(flags, WEnum::Value(f) if f.contains(zwlr_screencopy_frame_v1::Flags::YInvert));
-                }
+                wlr.y_invert = matches!(flags, WEnum::Value(f) if f.contains(zwlr_screencopy_frame_v1::Flags::YInvert));
             }
             Event::Ready { .. } => {
                 proxy.destroy();
                 // ponytail: a y-inverted dma-buf copy stays flipped; compositors that set it are expected to offer shm too.
-                if let Some(CaptureSource { proto: Some(Proto::Wlr(wlr)), .. }) = state.captures.sources.get_mut(id)
-                    && wlr.y_invert
+                if wlr.y_invert
                     && !wlr.dmabuf_active
                     && let Some(buffer) = wlr.buffer.as_mut()
                 {
