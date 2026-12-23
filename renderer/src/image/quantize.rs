@@ -70,15 +70,23 @@ fn distance(a: Rgb, b: Rgb) -> i32 {
 
 /// Prefers a thumbnail already on disk that covers `rescale_size`.
 fn load_rgba(path: &Path, rescale_size: u32, cache_root: Option<&Path>) -> Result<::image::RgbaImage, String> {
-    if rescale_size > 0
-        && let Some(cache_root) = cache_root
-        && let Some((raw, width, height)) = thumbnails::Slot::for_file(cache_root, path, (rescale_size, rescale_size))
-            .and_then(|slot| slot.read_valid())
-        && let Some(image) = ::image::RgbaImage::from_raw(width, height, raw)
+    // Each slot is past the last one's edge, so at most four.
+    let mut edge = rescale_size;
+    while rescale_size > 0
+        && let Some(slot) = cache_root.and_then(|root| thumbnails::Slot::for_file(root, path, (edge, edge)))
     {
-        return Ok(image);
+        edge = slot.px + 1;
+        if let Some((raw, width, height)) = slot.read_valid()
+            && let Some(image) = ::image::RgbaImage::from_raw(width, height, raw)
+        {
+            return rescaled(image.into(), rescale_size);
+        }
     }
     let (decoded, _permit) = decode_within_limits(path, MAX_DECODE_EDGE, Charge::Free, &|| true)?;
+    rescaled(decoded, rescale_size)
+}
+
+fn rescaled(decoded: ::image::DynamicImage, rescale_size: u32) -> Result<::image::RgbaImage, String> {
     if rescale_size > 0 && decoded.width().max(decoded.height()) > rescale_size {
         return downscale(&decoded, fit_inside(decoded.width(), decoded.height(), rescale_size));
     }
@@ -98,6 +106,17 @@ mod tests {
         let path = dir.path().join(name);
         image.save(&path).unwrap();
         (dir, path)
+    }
+
+    #[test]
+    fn a_larger_thumbnail_is_used_and_rescaled_when_the_smallest_is_missing() {
+        let (dir, path) = save("source.png", ::image::RgbaImage::from_pixel(600, 300, ::image::Rgba([0, 0, 255, 255])));
+        let slot = thumbnails::Slot::for_file(dir.path(), &path, (512, 512)).unwrap();
+        slot.write(&[255, 0, 0, 255].repeat(512 * 256), 512, 256).unwrap();
+        let colors = |rescale| quantize_file(&path, 3, Method::Wu, rescale, Some(dir.path())).unwrap();
+        assert_eq!(colors(128), vec![(128 * 64, rgb(0xFF0000))]);
+        assert_eq!(colors(600), vec![(600 * 300, rgb(0x0000FF))], "no thumbnail covers it");
+        assert_eq!(colors(0), vec![(600 * 300, rgb(0x0000FF))]);
     }
 
     #[test]

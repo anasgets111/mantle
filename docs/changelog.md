@@ -41,6 +41,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 - Fixed: an update check that times out no longer leaves partial downloads in the runtime directory or a stray `faked` process. The next check removes downloads left by earlier ones.
 - Fixed: `mantle.updates` counts install steps when `pacman.conf` sets `VerbosePkgLists`, instead of staying at 0 of 0.
 - Fixed: a `capture` stops when the surface showing it closes. Before, it kept capturing until another surface repainted.
+- Changed: `palette.quantize` also uses a cached thumbnail larger than the smallest that covers `rescale`, scaled down, instead of decoding the whole image. Its colours can shift slightly.
 
 ## 0.17.2 - 2026-12-20
 
