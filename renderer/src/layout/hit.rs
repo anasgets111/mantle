@@ -7,11 +7,10 @@ use crate::geometry::{LogicalPoint, LogicalRect};
 use crate::layout::field_rows;
 use crate::layout::node::Typeface;
 use crate::layout::node::{
-    Affine, ClipShape, IDENTITY_AFFINE, PaintStyle, TextAlign, apply_affine, compose_affine, fields, font_runs,
-    invert_affine,
+    Affine, ClipShape, IDENTITY_AFFINE, PaintStyle, apply_affine, compose_affine, fields, font_runs, invert_affine,
 };
 use crate::layout::scene::ResolvedNode;
-use crate::text::shaping::{self, ShapeResult, ShapedLine, ShapingHandle, x_spans};
+use crate::text::shaping::{self, ShapeResult, ShapingHandle, x_spans};
 use cursor_icon::CursorIcon;
 
 /// Every node containing `point`, root-first and deepest-last; empty if the point misses `root`.
@@ -113,34 +112,13 @@ pub fn caret_at(
     let shaped = field_line(text, face, shaping)?;
     let laid = shaped.shaped.first()?;
     // The same slide paint applies, or a scrolled draft answers every press with the wrong byte.
-    let left = field_line_left(text, Some(laid), *align, rect.x, rect.x + rect.width, caret, bar.width, 1.0);
+    let left =
+        field_rows::field_line_left(text, Some(laid), *align, rect.x, rect.x + rect.width, caret, bar.width, 1.0);
     Some((shaping::caret_at(text, laid, x - left, text.len()), false))
 }
 
 pub(crate) fn field_line(text: &str, face: &Typeface, shaping: &ShapingHandle) -> Option<ShapeResult> {
     shaping.shape_lines(text, &[], face, None).into_iter().next().map(|(_, shaped)| shaped)
-}
-
-/// `x0`/`x1` are in the output's units, the line and `thickness` logical, `scale` taking them there.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn field_line_left(
-    text: &str,
-    line: Option<&ShapedLine>,
-    align: TextAlign,
-    x0: f32,
-    x1: f32,
-    caret: usize,
-    thickness: f32,
-    scale: f32,
-) -> f32 {
-    let left = align.line_left(line.is_some_and(|line| line.rtl), x0, x1, line.map_or(0.0, |line| line.width * scale));
-    shaping::caret_visible_left(
-        left,
-        x0,
-        x1,
-        line.map_or(0.0, |line| shaping::caret_x(text, line, caret) * scale),
-        thickness * scale,
-    )
 }
 
 /// The shape the pointer should take over `path`'s deepest node (ADR-0107). Innermost wins, and
@@ -574,18 +552,6 @@ pub(crate) mod tests {
             name: None,
         });
         assert_eq!(caret_at(&[&field], LogicalPoint { x: 12.0, y: 5.0 }, text, 0, &shaping), None);
-    }
-
-    /// A draft wider than its field slides to keep the caret bar inside it, scaling the bar's width with the line.
-    #[test]
-    fn a_long_draft_keeps_its_caret_bar_inside_the_field_at_scale_2() {
-        let shaping = ShapingHandle::spawn();
-        let text = "a draft much wider than the field";
-        let shaped = field_line(text, &face(14.0, 0.0), &shaping).unwrap();
-        let line = shaped.shaped.first();
-        let left = field_line_left(text, line, TextAlign::Start, 0.0, 40.0, text.len(), 3.0, 2.0);
-        let bar = left + shaping::caret_x(text, line.unwrap(), text.len()) * 2.0;
-        assert!((bar + 3.0 * 2.0 - 40.0).abs() < 0.01, "the bar's right edge meets the field's: {bar}");
     }
 
     #[test]

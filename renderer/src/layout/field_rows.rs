@@ -1,4 +1,4 @@
-//! A `multiline` `textfield`'s visual rows: its draft wrapped where paint wraps it, and the caret
+//! Where a `textfield`'s line sits, and a `multiline` one's visual rows: its draft wrapped where paint wraps it, and the caret
 //! geometry that keys, presses, the wheel and the input method read from those same rows.
 
 use crate::layout::node::{TextAlign, Typeface};
@@ -106,6 +106,28 @@ pub(crate) fn wheeled(scroll: f32, delta: f32, rows: usize, line_height: f32, he
     (next != scroll).then_some(next)
 }
 
+/// `x0`/`x1` are in the output's units, the line and `thickness` logical, `scale` taking them there.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn field_line_left(
+    text: &str,
+    line: Option<&ShapedLine>,
+    align: TextAlign,
+    x0: f32,
+    x1: f32,
+    caret: usize,
+    thickness: f32,
+    scale: f32,
+) -> f32 {
+    let left = align.line_left(line.is_some_and(|line| line.rtl), x0, x1, line.map_or(0.0, |line| line.width * scale));
+    shaping::caret_visible_left(
+        left,
+        x0,
+        x1,
+        line.map_or(0.0, |line| shaping::caret_x(text, line, caret) * scale),
+        thickness * scale,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,5 +159,18 @@ mod tests {
         assert_eq!(fitted(20.0, Some(1), 5, 10.0, 30.0), 10.0, "row 1 at the top");
         assert_eq!(fitted(50.0, None, 4, 10.0, 30.0), 10.0, "held inside the overflow");
         assert_eq!(fitted(20.0, None, 2, 10.0, 30.0), 0.0, "rows that fit again do not scroll");
+    }
+
+    /// A draft wider than its field slides to keep the caret bar inside it, scaling the bar's width with the line.
+    #[test]
+    fn a_long_draft_keeps_its_caret_bar_inside_the_field_at_scale_2() {
+        let shaping = ShapingHandle::spawn();
+        let text = "a draft much wider than the field";
+        let shaped =
+            crate::layout::hit::field_line(text, &crate::layout::hit::tests::face(14.0, 0.0), &shaping).unwrap();
+        let line = shaped.shaped.first();
+        let left = field_line_left(text, line, TextAlign::Start, 0.0, 40.0, text.len(), 3.0, 2.0);
+        let bar = left + shaping::caret_x(text, line.unwrap(), text.len()) * 2.0;
+        assert!((bar + 3.0 * 2.0 - 40.0).abs() < 0.01, "the bar's right edge meets the field's: {bar}");
     }
 }

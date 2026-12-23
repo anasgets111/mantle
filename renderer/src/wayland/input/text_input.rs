@@ -179,7 +179,8 @@ fn cursor_rect(
     } else {
         let shaped = layout::hit::field_line(text, face, shaping);
         let line = shaped.as_ref().and_then(|shaped| shaped.shaped.first());
-        let left = layout::hit::field_line_left(text, line, *align, rect.x, rect.x + rect.width, caret, bar.width, 1.0);
+        let left =
+            layout::field_rows::field_line_left(text, line, *align, rect.x, rect.x + rect.width, caret, bar.width, 1.0);
         let cx = line.map_or(0.0, |line| shaping::caret_x(text, line, caret));
         (left + cx, rect.y + ((rect.height - face.line_height) / 2.0).max(0.0))
     };

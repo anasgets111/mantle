@@ -346,7 +346,7 @@ impl TextPainter {
                 // Past the width that fits, the line follows the caret rather than its alignment,
                 // or the end of a long draft is drawn outside the field it belongs to (ADR-0236).
                 let left = match selection.filter(|_| wrap.is_none()) {
-                    Some((_, at)) => crate::layout::hit::field_line_left(
+                    Some((_, at)) => field_rows::field_line_left(
                         paragraph,
                         Some(laid),
                         align,
