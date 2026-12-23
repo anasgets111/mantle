@@ -26,6 +26,7 @@ use census::{census_walk, close, open_span};
 pub use resolved::ResolvedNode;
 pub(crate) use resolved::{LayoutStyle, SubtreeMemo};
 pub use scroll::WheelScroll;
+pub(crate) use scroll::room_of;
 pub use tick::TickSplit;
 
 use std::collections::HashMap;

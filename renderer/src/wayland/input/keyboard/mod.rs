@@ -94,7 +94,7 @@ pub(in crate::wayland) struct FocusedTextField {
     /// What a drag or Shift+press grows by, and the span it keeps selected.
     pub(super) span: Span,
     /// The left press that last selected here, which the next may continue as a double or triple click.
-    pub(super) click: Option<(std::time::Instant, (f64, f64))>,
+    pub(super) click: Option<super::pointer::Click>,
     /// The x a run of Up and Down in a `multiline` field keeps to, field-local, and the font
     /// generation it was taken under.
     pub(super) goal_x: Option<(f32, u64)>,

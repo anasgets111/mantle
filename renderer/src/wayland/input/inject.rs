@@ -151,7 +151,7 @@ impl App {
             PointerEventKind::Release { time: 0, button, serial }
         };
         let surface_id = surface_id.clone();
-        self.keeping_foreign_focus(&surface_id, |app| app.pointer_event(index, position, &kind, true));
+        self.keeping_foreign_focus(&surface_id, |app| app.mouse_event(index, position, &kind, true));
         Ok(())
     }
 

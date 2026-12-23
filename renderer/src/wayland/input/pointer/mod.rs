@@ -18,7 +18,9 @@ mod drop;
 mod position;
 mod press;
 mod target;
+mod touch;
 mod wheel;
+pub(in crate::wayland) use touch::Finger;
 pub(in crate::wayland) use wheel::Fingers;
 
 pub(crate) use callbacks::apply_hover_write;
@@ -28,7 +30,7 @@ use drag::Motion;
 pub(in crate::wayland::input) use drag_out::DragResult;
 pub(in crate::wayland) use drag_out::{ArmedDragOut, DragOut};
 pub(in crate::wayland) use drop::{DragOver, PendingDrop};
-pub(in crate::wayland) use press::{ArmedClick, ArmedSerial, ClickedNode, LastClick};
+pub(in crate::wayland) use press::{ArmedClick, ArmedSerial, Click, ClickedNode, LastClick};
 use press::{double_click, press_chooses_focus, release_completes_click, release_ends_press};
 use target::{PressTarget, drag_local, wheel_target};
 
@@ -72,7 +74,7 @@ impl PointerHandler for App {
             let Some(index) = self.index_of_surface(&event.surface) else {
                 continue;
             };
-            self.pointer_event(index, event.position, &event.kind, false);
+            self.mouse_event(index, event.position, &event.kind, false);
             let moves = |kind: &PointerEventKind| {
                 !matches!(
                     kind,
@@ -91,7 +93,24 @@ impl PointerHandler for App {
 }
 
 impl App {
-    /// One pointer event on surface `index`: the path real `wl_pointer` events and `mantle input`
+    /// A mouse's event, or `mantle input`'s: a press ends what a finger holds.
+    pub(in crate::wayland::input) fn mouse_event(
+        &mut self,
+        index: usize,
+        position: (f64, f64),
+        kind: &PointerEventKind,
+        injected: bool,
+    ) {
+        match kind {
+            PointerEventKind::Press { .. } => self.finger_cancel(),
+            // Of a press that landed before the finger, which ended it.
+            PointerEventKind::Release { .. } if self.finger_presses() => return,
+            _ => {}
+        }
+        self.pointer_event(index, position, kind, injected);
+    }
+
+    /// One pointer event on surface `index`: the path real `wl_pointer` events, fingers and `mantle input`
     /// share. An `injected` press carries no compositor serial, so it arms none and a popup grab or
     /// window move that wants one is refused.
     pub(in crate::wayland::input) fn pointer_event(
@@ -127,6 +146,9 @@ impl App {
                 if dismissed.iter().any(|(parent, anchor)| *parent == instance_id && anchor.contains(point)) {
                     self.armed = None;
                     self.armed_double = None;
+                    if let Some(finger) = &mut self.finger {
+                        finger.still = false;
+                    }
                     return;
                 }
                 self.cancel_text_input_composition();
@@ -147,7 +169,7 @@ impl App {
                     &instance_id,
                     hit.caret,
                     self.held.shift,
-                    (button == BTN_LEFT).then(|| (std::time::Instant::now(), position)),
+                    (button == BTN_LEFT).then(|| self.click_at(position)),
                     self.focus.secure.as_deref(),
                     self.focus.text_field.as_ref(),
                 );
@@ -209,7 +231,7 @@ impl App {
                     });
                 }
                 if self.send_toplevel_requests() {
-                    self.pointer_taken(&instance_id, position);
+                    self.pointer_taken(position);
                 }
             }
             PointerEventKind::Release { button, serial, time } => {
@@ -247,9 +269,7 @@ impl App {
                     self.armed_double = None;
                 }
                 let (doubles, last) = match completed {
-                    Some(clicked) => {
-                        double_click(self.last_click.as_ref(), (clicked, (std::time::Instant::now(), position)))
-                    }
+                    Some(clicked) => double_click(self.last_click.as_ref(), (clicked, self.click_at(position))),
                     None => (false, None),
                 };
                 self.last_click = last;
@@ -292,7 +312,7 @@ impl App {
                     self.drag_out_left();
                 }
                 // End held drag at the last position; no release reaches this surface.
-                if let Some(&(_, position)) = self.pointer_at.as_ref() {
+                if let Some(&(_, position)) = self.pointer_at.as_ref().filter(|_| !self.finger_presses()) {
                     let instance_id = self.surfaces[index].surface_id.clone();
                     self.fire_on_drag(&instance_id, position, DragPhase::End, None);
                 }
@@ -309,15 +329,13 @@ impl App {
                 };
                 let instance_id = self.surfaces[index].surface_id.clone();
                 // Fires before the write: no `on_drag` handler can read `pointer_at`.
-                if moved.is_some() {
+                if let Some(time) = moved.filter(|_| !self.finger_presses()) {
                     if !injected {
                         self.retry_refused_drag_out();
                     }
-                    if !injected && self.try_drag_out(index, position) {
+                    if self.press_moved(index, position, time, injected) {
                         return;
                     }
-                    self.fire_on_drag(&instance_id, position, DragPhase::Move, moved);
-                    self.drag_selection(index, &instance_id, position);
                 }
                 self.pointer_at = Some((instance_id, position));
                 // One lookup and one hit path serve both; `Scene::surface` lends its tree.
@@ -345,6 +363,21 @@ impl App {
                 self.coast_after_fingers(time, source, moved, horizontal.stop || vertical.stop);
             }
         }
+    }
+
+    /// What is pressed moved; `true` once it became a drag out.
+    fn press_moved(&mut self, index: usize, position: (f64, f64), time: u32, injected: bool) -> bool {
+        if !injected && self.try_drag_out(index, position) {
+            return true;
+        }
+        let instance_id = self.surfaces[index].surface_id.clone();
+        self.fire_on_drag(&instance_id, position, DragPhase::Move, Some(time));
+        self.drag_selection(index, &instance_id, position);
+        false
+    }
+
+    fn click_at(&self, at: (f64, f64)) -> Click {
+        Click { when: std::time::Instant::now(), at, touch: self.finger_presses() }
     }
 
     /// Grow the focused field's selection to the pointer, keeping its anchor: a press inside a
@@ -432,24 +465,37 @@ impl App {
         self.sync_pointer(index);
     }
 
-    /// The compositor owns the pointer after a move, a resize or a drag out and may send no release, so
-    /// a held drag ends here and nothing stays armed for one.
-    fn pointer_taken(&mut self, instance_id: &str, position: (f64, f64)) {
-        self.fire_on_drag(instance_id, position, DragPhase::End, None);
+    /// The compositor owns the pointer after a move, a resize or a drag out and may send no release, a
+    /// finger is gone without one, or another device pressed: a held drag ends here and nothing stays
+    /// armed. A finger's drag ends at rest, since nobody flicked it.
+    fn pointer_taken(&mut self, position: (f64, f64)) {
+        let finger = self.finger.take();
+        if let Some(drag) = &mut self.drag {
+            if finger.is_some() {
+                drag.motion = Motion::default();
+            }
+            let instance_id = drag.instance_id.clone();
+            self.fire_on_drag(&instance_id, position, DragPhase::End, None);
+        }
         self.armed = None;
         self.armed_double = None;
         self.transfer.drag_out_armed = None;
+        if let Some(field) = &mut self.focus.text_field {
+            field.selecting = false;
+        }
     }
 
     /// The pointer is gone from its surface: no release, no cached cursor, no position.
     pub(in crate::wayland) fn forget_pointer(&mut self) {
-        self.transfer.drag_out_armed = None;
-        self.armed = None;
-        self.armed_double = None;
-        self.last_click = None;
         self.cursor_shown = None;
         self.pointer_at = None;
         self.finger_scroll = None;
+        if !self.finger_presses() {
+            self.transfer.drag_out_armed = None;
+            self.armed = None;
+            self.armed_double = None;
+            self.last_click = None;
+        }
     }
 
     /// The pointer half of `App::drop_role_object`'s scrub, for the one leave the compositor never
@@ -467,7 +513,9 @@ impl App {
     pub(in crate::wayland) fn pointer_left_destroyed_surface(&mut self, index: usize) {
         let surface_id = self.surfaces[index].surface_id.clone();
         if let Some(&(_, position)) = self.pointer_at.as_ref().filter(|(at, _)| *at == surface_id) {
-            self.fire_on_drag(&surface_id, position, DragPhase::End, None);
+            if !self.finger_presses() {
+                self.fire_on_drag(&surface_id, position, DragPhase::End, None);
+            }
             self.forget_pointer();
         } else if self.surfaces[index].last_hover.is_empty() {
             return;

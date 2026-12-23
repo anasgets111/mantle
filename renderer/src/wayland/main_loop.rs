@@ -223,6 +223,7 @@ pub fn run(
         // arrives with a push is answered by this repaint, not repeated next turn.
         let now = std::time::Instant::now();
         app.wake_holds(now);
+        let dispatched = app.wake_finger(now) || dispatched;
         let due = std::mem::take(&mut app.animation_frames_due);
         // Before the pass, so a reader of a smooth scroll lays out from the offset this frame draws.
         let scrolled = app.client.advance_scrolls(&due, now);
@@ -421,6 +422,7 @@ pub fn run(
                 .chain(app.next_stale_deadline())
                 .chain(app.image_cache.next_recheck())
                 .chain(app.next_hold_deadline())
+                .chain(app.next_finger_deadline())
                 .chain(app.next_repeat_deadline())
                 .chain(app.next_caret_deadline())
                 .chain(app.drag_out_deadline())

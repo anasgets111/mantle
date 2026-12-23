@@ -2,6 +2,7 @@
 //! focus with `secure_submit` typing in `keyboard`.
 
 use shared::{debug, error};
+use smithay_client_toolkit::seat::touch::TouchData;
 
 use super::*;
 mod clipboard;
@@ -17,7 +18,8 @@ pub(super) use keyboard::{FocusedField, FocusedTextField};
 #[cfg(test)]
 pub(crate) use pointer::apply_hover_write;
 pub(super) use pointer::{
-    ActiveDrag, ArmedClick, ArmedDragOut, ArmedSerial, ClickedNode, DragOut, DragOver, Fingers, LastClick, PendingDrop,
+    ActiveDrag, ArmedClick, ArmedDragOut, ArmedSerial, ClickedNode, DragOut, DragOver, Finger, Fingers, LastClick,
+    PendingDrop,
 };
 
 impl SeatHandler for App {
@@ -27,7 +29,7 @@ impl SeatHandler for App {
 
     fn new_seat(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, _seat: wl_seat::WlSeat) {}
 
-    /// Pointer and keyboard only; there is no touch property. `is_none` guards are required:
+    /// `is_none` guards are required:
     /// `wl_seat::capabilities` restates the full set: gaining a keyboard re-announces the pointer,
     /// and duplicate SCTK objects would duplicate events into one armed/focus state.
     fn new_capability(
@@ -74,12 +76,21 @@ impl SeatHandler for App {
                 // outlive the user.
                 Err(e) => error!("wl_seat::get_keyboard failed; keyboard focus will never be tracked: {e}"),
             },
+            // While it is bound, sway and mango no longer send this shell a finger as a mouse.
+            Capability::Touch if self.touch.is_none() => match self.seat_state.get_touch(qh, &seat) {
+                Ok(touch) => {
+                    debug!("touch capability acquired");
+                    self.touch = Some(touch);
+                    self.sync_data_device();
+                }
+                Err(e) => error!("wl_seat::get_touch failed; the touchscreen will do nothing: {e}"),
+            },
             _ => {}
         }
     }
 
-    /// ponytail: `App` holds one pointer and one keyboard, not a map per seat, so `new_capability`
-    /// is first-seat-wins. Ceiling: one seat. Upgrade by keying `pointer`, `keyboard` and
+    /// ponytail: `App` holds one pointer, one keyboard and one touchscreen, not a map per seat, so `new_capability`
+    /// is first-seat-wins. Ceiling: one seat. Upgrade by keying `pointer`, `touch`, `keyboard` and
     /// `focus.keyboard` on the `wl_seat`.
     ///
     /// Removal is not on that ceiling: it answers only for the seat that owns the object, because
@@ -97,9 +108,10 @@ impl SeatHandler for App {
             Capability::Pointer if self.pointer_seat().as_ref() == Some(&seat) => {
                 // No pointer means no release; clear the press like `leave` (ADR-0050 decision 2).
                 self.forget_pointer();
+                let finger = self.finger_presses();
                 // A held drag has no other end: `fire_on_drag(.., "move")` asks for no button, so
                 // a replacement pointer's first Motion would keep dragging.
-                self.drag = None;
+                self.drag.take_if(|_| !finger);
                 // `ThemedPointer::drop` releases `wl_pointer` (`since="3"`), shape device, and
                 // cursor surface (src/seat/pointer/mod.rs:567).
                 self.pointer = None;
@@ -123,6 +135,12 @@ impl SeatHandler for App {
                 }
                 self.sync_shortcuts_inhibitors();
             }
+            Capability::Touch if self.touch_seat().as_ref() == Some(&seat) => {
+                self.finger_cancel();
+                if let Some(touch) = self.touch.take().filter(|touch| touch.version() >= 3) {
+                    touch.release();
+                }
+            }
             _ => {}
         }
         self.sync_data_device();
@@ -133,7 +151,8 @@ impl SeatHandler for App {
     /// replacement seat's, leaving input dead and a focused field holding a half-typed secret.
     fn remove_seat(&mut self, conn: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
         self.remove_capability(conn, qh, seat.clone(), Capability::Pointer);
-        self.remove_capability(conn, qh, seat, Capability::Keyboard);
+        self.remove_capability(conn, qh, seat.clone(), Capability::Keyboard);
+        self.remove_capability(conn, qh, seat, Capability::Touch);
     }
 }
 
@@ -154,6 +173,10 @@ pub(in crate::wayland) fn caret_blink() -> Option<(std::time::Duration, std::tim
 impl App {
     pub(in crate::wayland) fn pointer_seat(&self) -> Option<wl_seat::WlSeat> {
         Some(self.pointer.as_ref()?.pointer().data::<PointerData<()>>()?.seat().clone())
+    }
+
+    pub(in crate::wayland) fn touch_seat(&self) -> Option<wl_seat::WlSeat> {
+        Some(self.touch.as_ref()?.data::<TouchData<()>>()?.seat().clone())
     }
 
     pub(in crate::wayland) fn keyboard_seat(&self) -> Option<wl_seat::WlSeat> {

@@ -59,7 +59,8 @@ impl Scene {
             return WheelScroll::Eased(eased);
         }
         // A pass would clamp too, but after a getter read the unclamped offset (ADR-0069 decision 4).
-        WheelScroll::Write((shown + delta).min(room.unwrap_or(f32::INFINITY)).max(0.0))
+        // With no container left, a finger still down moves nothing.
+        WheelScroll::Write(room.map_or(shown, |room| (shown + delta).min(room).max(0.0)))
     }
 
     /// Fingers lifted from `signal`'s container at `velocity` px/s: an eased run to where the
@@ -72,6 +73,7 @@ impl Scene {
             return Vec::new();
         }
         let velocity = velocity.clamp(-8000.0, 8000.0);
+        let shown = signal.scroll_offset().unwrap_or(0.0);
         let Some(cell) = signal.cell_id() else { return Vec::new() };
         let motion =
             node::Motion::Eased { duration: Duration::from_secs_f32(3.0 * FLING_SECS), easing: node::Easing::OutCubic };
@@ -79,9 +81,12 @@ impl Scene {
         for (key, tree) in &mut self.surfaces {
             let mut moves = false;
             each_holder(tree, cell, false, &mut |node, axis| {
-                let target = (node.scrolled + velocity * FLING_SECS).clamp(0.0, room_of(node, axis));
+                let room = room_of(node, axis);
+                // `node.scrolled` waits for a pass when Lua reads the offset; the last move wrote `shown`.
+                let from = shown.clamp(0.0, room);
+                let target = (from + velocity * FLING_SECS).clamp(0.0, room);
                 let spec = node::AnimationSpec { motion: motion.clone(), delay: Duration::ZERO, from: None };
-                node::retarget_scroll(spec, &mut node.tweens, node.scrolled, target, now);
+                node::retarget_scroll(spec, &mut node.tweens, from, target, now);
                 moves |= node::scroll_target(&node.tweens).is_some();
             });
             if moves {
@@ -289,7 +294,7 @@ fn room(
 }
 
 /// How far `node` can scroll along `axis` with the children it laid out last.
-fn room_of(node: &ResolvedNode, axis: MainAxis) -> f32 {
+pub(crate) fn room_of(node: &ResolvedNode, axis: MainAxis) -> f32 {
     let size = LogicalSize { width: node.rect.width, height: node.rect.height };
     let (content_main, padding_start) = viewport(&node.layout_style, size, axis);
     room(&node.layout_style, &node.children, axis, (padding_start, content_main), node.scrolled)

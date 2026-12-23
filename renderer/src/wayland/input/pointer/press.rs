@@ -57,17 +57,24 @@ pub(super) fn release_completes_click(
 
 /// A left press's time and position, which the next one may continue; for `on_double_click`, a
 /// click's release.
-pub(super) type Click = (std::time::Instant, (f64, f64));
-// ponytail: fixed 400 ms and 4 px for field multi-clicks and `on_double_click`: Wayland has no
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::wayland) struct Click {
+    pub(super) when: std::time::Instant,
+    pub(super) at: (f64, f64),
+    /// A finger's, which lands less precisely.
+    pub(super) touch: bool,
+}
+// ponytail: fixed 400 ms and 4 px (a finger's own 8) for field multi-clicks and `on_double_click`: Wayland has no
 // portable double-click setting. Upgrade: a config knob, or the desktop's setting where one exists.
 const MULTI_CLICK_INTERVAL: std::time::Duration = std::time::Duration::from_millis(400);
 const MULTI_CLICK_SLOP: f64 = 4.0;
 
 /// Whether `now` continues the series that `last` began.
 pub(super) fn continues(last: Click, now: Click) -> bool {
-    now.0.saturating_duration_since(last.0) <= MULTI_CLICK_INTERVAL
-        && (last.1.0 - now.1.0).abs() <= MULTI_CLICK_SLOP
-        && (last.1.1 - now.1.1).abs() <= MULTI_CLICK_SLOP
+    let slop = if last.touch && now.touch { super::drag_out::THRESHOLD } else { MULTI_CLICK_SLOP };
+    now.when.saturating_duration_since(last.when) <= MULTI_CLICK_INTERVAL
+        && (last.at.0 - now.at.0).abs() <= slop
+        && (last.at.1 - now.at.1).abs() <= slop
 }
 
 /// An `on_double_click` press or click: the node, not its rect, so a node its first click moves or
@@ -80,7 +87,7 @@ pub(in crate::wayland) struct ClickedNode {
 }
 
 /// A click and its release time and position, which `on_double_click` may continue.
-pub(in crate::wayland) type LastClick = (ClickedNode, (std::time::Instant, (f64, f64)));
+pub(in crate::wayland) type LastClick = (ClickedNode, Click);
 
 /// Whether the click `now` completes a double click on the node and button of the previous click
 /// `last`, and the click the next one may continue: none after a double, so a third starts over.
@@ -181,7 +188,7 @@ mod tests {
     use crate::wayland::input::tests::hit_node;
 
     fn left() -> Option<Click> {
-        Some((std::time::Instant::now(), (0.0, 0.0)))
+        Some(Click { when: std::time::Instant::now(), at: (0.0, 0.0), touch: false })
     }
 
     /// A plain field as [`focused_field`] hands one back: a callback is what makes it plain. Each
@@ -271,7 +278,9 @@ mod tests {
             id: layout::scene::NodeId::test(id),
             button,
         };
-        let click = |node: ClickedNode, ms, x| (node, (t0 + Duration::from_millis(ms), (x, 10.0)));
+        let click = |node: ClickedNode, ms, x| {
+            (node, Click { when: t0 + Duration::from_millis(ms), at: (x, 10.0), touch: false })
+        };
         let (double, first) = double_click(None, click(node(7, BTN_LEFT), 0, 20.0));
         assert!(!double);
         let (double, after) = double_click(first.as_ref(), click(node(7, BTN_LEFT), 300, 23.0));
@@ -279,6 +288,8 @@ mod tests {
         assert!(!double_click(after.as_ref(), click(node(7, BTN_LEFT), 500, 23.0)).0, "a third click starts over");
         assert!(!double_click(first.as_ref(), click(node(7, BTN_LEFT), 401, 20.0)).0, "too slow");
         assert!(!double_click(first.as_ref(), click(node(7, BTN_LEFT), 100, 25.0)).0, "too far");
+        let (tile, tap) = click(node(7, BTN_LEFT), 100, 25.0);
+        assert!(!double_click(first.as_ref(), (tile, Click { touch: true, ..tap })).0, "a mouse's, then a finger's");
         assert!(!double_click(first.as_ref(), click(node(7, BTN_RIGHT), 100, 20.0)).0, "another button");
         assert!(
             !double_click(first.as_ref(), click(node(8, BTN_LEFT), 100, 20.0)).0,
@@ -404,7 +415,7 @@ mod tests {
         use std::time::{Duration, Instant};
         let (lua, t0) = (Lua::new(), Instant::now());
         let press = |held: Option<FocusedTextField>, id, at, extend, button: Option<Click>| {
-            let click = button.map(|(_, p)| (t0 + Duration::from_millis(at), p));
+            let click = button.map(|click| Click { when: t0 + Duration::from_millis(at), ..click });
             press_chooses_focus(
                 Some(plain_field(&lua, id)),
                 "bar@eDP-1",
@@ -416,7 +427,7 @@ mod tests {
             )
             .1
         };
-        let at = |x| Some((t0, (x, 10.0)));
+        let at = |x| Some(Click { when: t0, at: (x, 10.0), touch: false });
         let first = press(Some(draft(7, "one two three")), 7, 0, false, at(10.0)).unwrap();
         let second = press(Some(first.clone()), 7, 300, false, at(12.0)).unwrap();
         let third = press(Some(second.clone()), 7, 600, false, at(12.0)).unwrap();

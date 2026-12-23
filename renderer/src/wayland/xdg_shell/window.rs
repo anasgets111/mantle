@@ -148,21 +148,22 @@ impl App {
     /// the press state it will never see released. A refused request warns and sends nothing.
     pub(in crate::wayland) fn send_toplevel_requests(&mut self) -> bool {
         let mut sent = false;
+        let seat = if self.finger_presses() { self.touch_seat() } else { self.pointer_seat() };
         for Request { window: id, action } in crate::lua::toplevel::end_press(self.client.lua()) {
             let window = self.surfaces.iter().find_map(|tracked| match &tracked.role {
                 TrackedRole::Window { window: Some(window), .. } if tracked.surface_id == id => Some(window),
                 _ => None,
             });
             let serial = frame_serial(window.is_some(), self.input_serial.as_ref(), &id);
-            let (Some(window), Ok(serial), Some(seat)) = (window, &serial, self.pointer_seat()) else {
+            let (Some(window), Ok(serial), Some(seat)) = (window, &serial, &seat) else {
                 let why = serial.err().unwrap_or("has no seat");
                 warn!("toplevel({id:?}): {why}, so the frame request was not sent");
                 continue;
             };
             match action {
-                Action::Move => window.move_(&seat, *serial),
-                Action::Resize(edge) => window.resize(&seat, *serial, resize_edge(edge)),
-                Action::Menu(at) => window.show_window_menu(&seat, *serial, at),
+                Action::Move => window.move_(seat, *serial),
+                Action::Resize(edge) => window.resize(seat, *serial, resize_edge(edge)),
+                Action::Menu(at) => window.show_window_menu(seat, *serial, at),
                 _ => continue, // `end_press` hands over only serial-bound requests
             }
             sent = true;

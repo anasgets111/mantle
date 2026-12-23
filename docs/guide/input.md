@@ -117,6 +117,34 @@ surface closing, a compositor move) reports the last motion's velocity, so a fli
 keeps its speed. The velocity on `"end"` is what a flick scroll keeps going with. `mantle input
 drag` reports zero.
 
+**Touch.** A finger on a touchscreen is the left button, with nothing to turn on in Lua:
+
+| Finger | Does |
+| :--- | :--- |
+| Tap | A left click. Two within 400 ms and 8 px are a double click |
+| Still for 500 ms, then up | A right click: `on_press("right")`, then `on_click("right")`. `on_press("left")` and `on_drag` `"start"` and `"end"` come first. A left click instead if that `on_press` opened a popup with a `grab` |
+| Moves 8 px along a [scroll container](#scroll) that has room to scroll | Scrolls it, and coasts once up. Nothing is pressed. The innermost one on the finger's axis wins. A finger on a coasting container stops and holds it |
+| Moves 8 px any other way | Drags, for `on_drag`, `on_drag_out` and text selection. Lifting never clicks, even back on the node |
+| Still for 500 ms over a scroll container, then moves | Drags, along its axis too. A vertical slider in a scrolling `column` needs this |
+
+Over a scroll container that can scroll, `on_press` and `on_drag` wait until the finger lifts, drags
+or has been still for 500 ms. One finger acts at a time, and others do nothing until it lifts. A drag
+that ends without a lift gets `"end"` at zero velocity and nothing clicks: when the compositor takes
+the finger for a gesture or a drag out, the touchscreen is unplugged, the surface closes, the session
+locks, or a mouse button or `mantle input` presses.
+
+Hyprland does not say that it took a finger, so there the drag stays held until the next press or
+touch. A touch by another finger counts once the first has not moved for a second, so a second finger
+can end a drag that rests that long.
+
+A finger never hovers: `hover`, `on_hover`, `pointer(name)`, `on_wheel` and `cursor` do
+not see it, so give anything shown on hover a click too.
+
+Limits of the compositors: on niri a tap outside the shell does not close a popup with a `grab`; a tap
+on one of the shell's own surfaces does. sway 1.12 cannot drop what a finger drags to another app: an
+`on_drag_out` there ends as `"cancelled"` at the next touch, and that touch does nothing else. Hyprland
+drops what a finger drags when any finger lifts.
+
 **Wheel.** `steps` is positive away from the user (scroll up) and negative toward. One notch is
 `1`; high-resolution wheels send fractions of a notch, and touchpads send distance divided by one
 notch's 39 px. Horizontal motion never reaches `on_wheel`. The innermost `on_wheel` node or
@@ -337,7 +365,7 @@ which resets the offset to `0`. For a reset you can rely on, list it in
 | Distance | One wheel notch is 39 px; a touchpad scrolls the distance it reports |
 | Bound | The offset stays within `[0, content − viewport]`: the wheel stops at the ends the last layout measured, and layout clamps again and writes the clamped value back. A `map` of it that read an offset layout then moved (content that shrank, or a `:reveal` or `:scroll_to`) lays out again before the frame is drawn. The container needs a bounded size on its axis (fixed, `"fill"` or `max_*`); one sized by its content has nothing to scroll |
 | Cost | While only `scroll` properties read the signal, the wheel moves the laid-out children without a layout pass. A `map` or `:get()` of it, or a `scroll` inside a `list` item, costs a pass per wheel event, or per frame while an eased notch runs |
-| Inertia | Fingers lifting from a touchpad coast to a stop in 0.75 s; no `animate` needed. Wheel notches don't |
+| Inertia | Fingers lifting from a touchpad or touchscreen coast to a stop in 0.75 s; no `animate` needed. Wheel notches don't |
 | Smooth | `animate = { scroll = 160 }` on the container eases each wheel notch: notches add to a target that stops at the ends, and the offset follows it frame by frame. The signal holds the offset on screen, so a `map` of it lays out each frame from what that frame draws. `:reveal`, `:scroll_to` and `:scroll_by` ease too; a touchpad, a high-resolution wheel and `reset_on_close` move it at once. See [animation](animation.md#scroll) |
 | `:reveal(index)` | On the next pass, scrolls the least distance that shows the `index`-th visible child (1-based; a `list`'s items in source order). An index past the end does nothing; below 1 raises. Only a `scroll` signal has it |
 | `:scroll_to(offset)` | On the next pass, moves to `offset` px, clamped to the bound. NaN and infinity raise. Only a `scroll` signal has it |
@@ -1052,7 +1080,7 @@ See also: [nodes](../nodes/index.md) ([`textfield`](../nodes/textfield.md), [`li
 [animation](animation.md) (press and hover motion), [capabilities](../capabilities/index.md) ([`lock`](../capabilities/lock.md),
 [`polkit`](../capabilities/polkit.md), [`network`](../capabilities/network.md)).
 
-Source: [pointer](../../renderer/src/wayland/input/pointer/mod.rs), [press and click](../../renderer/src/wayland/input/pointer/press.rs), [callbacks](../../renderer/src/wayland/input/pointer/callbacks.rs), [wheel](../../renderer/src/wayland/input/pointer/wheel.rs),
+Source: [pointer](../../renderer/src/wayland/input/pointer/mod.rs), [press and click](../../renderer/src/wayland/input/pointer/press.rs), [callbacks](../../renderer/src/wayland/input/pointer/callbacks.rs), [wheel](../../renderer/src/wayland/input/pointer/wheel.rs), [touch](../../renderer/src/wayland/input/pointer/touch.rs),
 [keyboard](../../renderer/src/wayland/input/keyboard/mod.rs), [compositor shortcuts](../../renderer/src/wayland/shortcuts.rs), [text fields](../../renderer/src/wayland/input/keyboard/plain.rs),
 [secure fields](../../renderer/src/wayland/input/keyboard/secure.rs), [hit testing](../../renderer/src/layout/hit.rs),
 [hover](../../renderer/src/layout/hover.rs), [scroll](../../renderer/src/layout/scene/scroll.rs).

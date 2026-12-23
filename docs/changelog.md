@@ -34,6 +34,9 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 - Added: `capture { window = id }` previews windows on sway from 1.12, on mango from 0.17, and on niri from the release after 26.04, hidden workspaces included. Before, only Hyprland could.
 - Breaking: on sway and mango a window's `id` in `mantle.windows` (and `window_id` in `mantle.workspaces`) is now `"12:<capture id>"` instead of `"12"`, or `"12:"` when the compositor gives the window no capture id, and such a window cannot be previewed. On compositors without their own backend (labwc, river) it is `"wlr3:"` instead of `"3"`. Every `mantle.windows` action takes it unchanged. A config that passes it to `swaymsg` or `mmsg` itself must cut it first: `window.id:match("^%d+")`.
 - Breaking: `capture { window = id }` draws nothing while this shell holds the session lock, or is asking for it, on the lock screen and elsewhere, Hyprland included, and warns once. It starts again after the unlock. No setting restores it; take window previews off your `lock`.
+- Added: touchscreens work. A tap is a left click, a finger held still for 500 ms and lifted is a right click, and one that moves 8 px scrolls the `scroll` container under it, or else drags for `on_drag`, `on_drag_out` and text selection. Before, a finger did nothing on Hyprland and niri. See [touch](guide/input.md#pointer).
+- Breaking: on sway and mango a finger no longer moves the pointer, so `hover`, `on_hover` and `pointer(name)` do not see it. Those compositors passed a finger off as a mouse until the shell took touch itself. Give whatever only shows on hover an `on_click` too.
+- Fixed: a scroll that Lua reads no longer jumps back before it coasts when the fingers lift from a touchpad together with their last move.
 
 ## 0.17.2 - 2026-12-20
 

@@ -137,9 +137,9 @@ impl App {
     }
 
     /// Keeps the one data device on the keyboard's seat, whose serials copy and paste use, or with no
-    /// keyboard on the pointer's, for drags.
+    /// keyboard on the pointer's or touchscreen's, for drags.
     pub(in crate::wayland::input) fn sync_data_device(&mut self) {
-        let seat = self.keyboard_seat().or_else(|| self.pointer_seat());
+        let seat = self.keyboard_seat().or_else(|| self.pointer_seat()).or_else(|| self.touch_seat());
         if seat == self.transfer.device_seat {
             return;
         }

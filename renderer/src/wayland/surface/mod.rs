@@ -675,6 +675,9 @@ impl App {
             self.set_control_focus(None);
         }
         self.focus.awaiting_keyboard.take_if(|armed| *armed == self.surfaces[index].surface_id);
+        if self.finger_index() == Some(index) {
+            self.finger_cancel();
+        }
         // More than tint: `on_hover(false)` is how a config releases what hovering took.
         self.pointer_left_destroyed_surface(index);
         self.drag_surface_destroyed(&self.surfaces[index].surface_id.clone());

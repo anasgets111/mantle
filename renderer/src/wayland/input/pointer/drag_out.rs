@@ -22,8 +22,9 @@ use super::target::PressTarget;
 use super::*;
 use crate::wayland::surface::{DragPicture, TrackedRole};
 
-/// How far, in logical px, a press moves before it is a drag and no click: GTK's default.
-const THRESHOLD: f64 = 8.0;
+/// How far, in logical px, a press moves before it is a drag out and no click, and a finger before it
+/// scrolls or drags: GTK's default.
+pub(super) const THRESHOLD: f64 = 8.0;
 /// How long a receiver may take to finish after the drop.
 const FINISH_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the picture's next frame may take while the button is held: 18 refreshes at 60 Hz.
@@ -56,6 +57,8 @@ pub(in crate::wayland) struct DragOut {
     origin: wl_surface::WlSurface,
     /// The untried serial that opened the grabbing popup this drag leaves.
     popup_serial: Option<u32>,
+    /// The finger that drags. The compositor may go on reporting its motion.
+    finger: Option<i32>,
     /// The compositor has handled `start_drag`; motion before this may only be in flight.
     handled: Arc<AtomicBool>,
     /// The pointer left the surface, so the compositor took the drag.
@@ -167,6 +170,10 @@ impl App {
         if self.session_lock.is_some() || !self.transfer.drag_out_armed.as_mut().is_some_and(far) {
             return false;
         }
+        // The other device's still runs, and a seat has one.
+        if self.transfer.drag_out.as_ref().is_some_and(|drag| drag.deadline.is_none()) {
+            return false;
+        }
         // An earlier drop its receiver never finished. Still armed, this press keeps its popup open.
         self.end_drag_out(DragResult::Cancelled);
         let Some(ArmedDragOut { surface_id, serial, target, .. }) = self.transfer.drag_out_armed.take() else {
@@ -210,12 +217,13 @@ impl App {
             surface_id: surface_id.clone(),
             origin,
             popup_serial: self.transfer.popup_grab_serial.filter(|_| in_grab),
+            finger: self.finger.as_ref().map(|finger| finger.id),
             handled,
             taken: false,
             deadline: None,
             let_go: None,
         });
-        self.pointer_taken(&surface_id, position);
+        self.pointer_taken(position);
         true
     }
 
@@ -253,7 +261,7 @@ impl App {
     /// (smithay#1845) where wlroots wants the press's, so that one gets a second try.
     pub(super) fn retry_refused_drag_out(&mut self) {
         let Some(drag) = &mut self.transfer.drag_out else { return };
-        if drag.taken || drag.deadline.is_some() || !drag.handled.load(Ordering::Relaxed) {
+        if drag.finger.is_some() || drag.taken || drag.deadline.is_some() || !drag.handled.load(Ordering::Relaxed) {
             return;
         }
         let serial = drag.popup_serial.take().filter(|_| drag.origin.is_alive());
@@ -277,12 +285,29 @@ impl App {
     }
 
     /// The button is up, or down again. A drag the compositor took sends neither here, so one that still
-    /// waits for a drop was refused, or started after the release and would hang on the pointer.
+    /// waits for a drop was refused, or started after the release and would hang on the pointer. Of a
+    /// finger's drag the mouse says nothing, nor the other way round.
     pub(super) fn release_drag_out(&mut self) {
         self.transfer.drag_out_armed = None;
-        if let Some(drag) = self.transfer.drag_out.as_mut().filter(|drag| drag.deadline.is_none()) {
+        let finger = self.finger_presses();
+        let own = |drag: &&mut DragOut| drag.deadline.is_none() && drag.finger.is_some() == finger;
+        if let Some(drag) = self.transfer.drag_out.as_mut().filter(own) {
             drag.taken = false;
             self.end_drag_out(DragResult::Cancelled);
+        }
+    }
+
+    /// Whether a finger other than `id` still drags out. The compositor may go on sending the others here.
+    pub(super) fn another_finger_drags_out(&self, id: i32) -> bool {
+        let drag = self.transfer.drag_out.as_ref().filter(|drag| drag.deadline.is_none());
+        drag.and_then(|drag| drag.finger).is_some_and(|finger| finger != id)
+    }
+
+    /// The finger that dragged lifted. Hyprland sends that before the receiver has answered the drop, and
+    /// niri only for a drag it refused in silence, so it starts the receiver's clock. wlroots never does.
+    pub(super) fn finger_left_drag_out(&mut self, id: i32) {
+        if let Some(drag) = self.transfer.drag_out.as_mut().filter(|drag| drag.finger == Some(id)) {
+            drag.deadline.get_or_insert(Instant::now() + FINISH_TIMEOUT);
         }
     }
 
@@ -346,8 +371,9 @@ impl App {
     }
 
     /// For the session lock, from its request on: niri draws a drag's picture over the lock surfaces, and
-    /// it can show a window preview.
+    /// it can show a window preview. A finger still down would press what the lock hides.
     pub(in crate::wayland) fn cancel_drag_out(&mut self) {
+        self.finger_cancel();
         self.end_drag_out(DragResult::Cancelled);
     }
 

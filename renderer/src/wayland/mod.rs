@@ -194,6 +194,9 @@ pub struct App {
     pointer_at: Option<(String, (f64, f64))>,
     /// The scroll under a touchpad's fingers, for the fling on lift.
     finger_scroll: Option<input::Fingers>,
+    touch: Option<wayland_client::protocol::wl_touch::WlTouch>,
+    /// The touchscreen's finger, while it is down.
+    finger: Option<input::Finger>,
     /// `wl_shm` only for SCTK's XCursor fallback when `wp_cursor_shape_v1` is absent; all other
     /// rendering uses EGL.
     shm: Shm,
@@ -337,6 +340,8 @@ impl App {
             cursor_shown: None,
             pointer_at: None,
             finger_scroll: None,
+            touch: None,
+            finger: None,
             keyboard: None,
             focus: input::keyboard::Focus::new(),
             armed: None,

@@ -37,17 +37,22 @@ fn wheel_steps(pixels: f64, value120: i32) -> f32 {
     -(pixels as f32) / WHEEL_STEP_PIXELS
 }
 
+/// The signal and axis `node` scrolls by.
+pub(super) fn scroll_of(node: &layout::ResolvedNode) -> Option<(Signal, layout::scene::MainAxis)> {
+    let signal = layout::node::signal_at(&node.properties, "scroll")?;
+    Some((signal, layout::scene::main_axis_of(node.kind, &node.properties).ok()??))
+}
+
 /// Deepest scrollable node in a hit path: its depth, signal and axis.
 fn scroll_holder(path: &[&layout::ResolvedNode]) -> Option<(usize, Signal, layout::scene::MainAxis)> {
     path.iter().enumerate().rev().find_map(|(depth, node)| {
-        let signal = layout::node::signal_at(&node.properties, "scroll")?;
-        let axis = layout::scene::main_axis_of(node.kind, &node.properties).ok()??;
+        let (signal, axis) = scroll_of(node)?;
         Some((depth, signal, axis))
     })
 }
 
-/// A touchpad scroll under way: the signal and the fingers' cumulative travel, sampled by the
-/// `on_drag` velocity sampler.
+/// A touchpad scroll under way: the signal and the fingers' cumulative travel, sampled by the `on_drag`
+/// velocity sampler. A touchscreen's finger keeps its own.
 pub(in crate::wayland) struct Fingers {
     signal: Signal,
     travel: f64,
@@ -96,7 +101,13 @@ impl App {
         let Some((signal, velocity)) = Fingers::feed(&mut self.finger_scroll, time, source, moved, stop) else {
             return;
         };
-        let flung = self.client.fling(&signal, velocity, std::time::Instant::now());
+        if !self.finger_scrolls(&signal) {
+            self.coast(&signal, velocity);
+        }
+    }
+
+    pub(super) fn coast(&mut self, signal: &Signal, velocity: f32) {
+        let flung = self.client.fling(signal, velocity, std::time::Instant::now());
         if !flung.is_empty() {
             self.mark_surfaces_stale(&flung);
         }
@@ -172,14 +183,18 @@ impl App {
         if delta == 0.0 {
             return None;
         }
-        let moved = self.client.wheel(&signal, delta, is_notch(steps), std::time::Instant::now());
+        self.move_scroll(&signal, delta, is_notch(steps));
+        Some((signal, delta))
+    }
+
+    pub(super) fn move_scroll(&mut self, signal: &Signal, delta: f32, notch: bool) {
+        let moved = self.client.wheel(signal, delta, notch, std::time::Instant::now());
         // A pass would re-resolve nothing a scroll changes; the tree's own rects are enough.
         if !moved.is_empty() {
             self.mark_surfaces_stale(&moved);
             self.apply_resolved_surface_state_for(&[&moved]);
             self.refresh_hover_after_layout();
         }
-        Some((signal, delta))
     }
 }
 
