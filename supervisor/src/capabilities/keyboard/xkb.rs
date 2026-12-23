@@ -6,13 +6,18 @@ use std::sync::OnceLock;
 use shared::state::keyboard::KeyboardLayout;
 use shared::warn;
 
+const FIELD: &str = "\x1f";
+const ROW: &str = "\x1e";
+
 /// Where xkeyboard-config installs its registry.
 pub const RULES: &str = "/usr/share/X11/xkb/rules/evdev.xml";
 
 /// Read once, on the first lookup. That is the compositor reader's thread, never the main task.
 pub struct Registry {
     path: PathBuf,
-    layouts: OnceLock<Vec<KeyboardLayout>>,
+    /// `name`, `code` and `short` a row: 600 rows live for the session, and strings of their own
+    /// take five times the room. XML allows neither separator in a name.
+    layouts: OnceLock<Box<str>>,
 }
 
 impl Registry {
@@ -20,32 +25,42 @@ impl Registry {
         Self { path: path.to_path_buf(), layouts: OnceLock::new() }
     }
 
-    fn layouts(&self) -> &[KeyboardLayout] {
-        self.layouts.get_or_init(|| {
+    /// Every layout as `[name, code, short]`, an unknown short name empty.
+    fn layouts(&self) -> impl Iterator<Item = [&str; 3]> {
+        let rows = self.layouts.get_or_init(|| {
             let xml = std::fs::read_to_string(&self.path).map_err(|err| err.to_string());
             xml.and_then(|xml| parse(&xml).map_err(|err| err.to_string())).unwrap_or_else(|err| {
                 warn!("cannot read {:?}; layout codes and short names may be missing: {err}", self.path);
-                Vec::new()
+                Box::default()
             })
+        });
+        rows.split_terminator(ROW).filter_map(|row| {
+            let mut fields = row.splitn(3, FIELD);
+            Some([fields.next()?, fields.next()?, fields.next()?])
         })
     }
 
     /// The layout a compositor calls `name`. Two layouts can share a name ("Mara" is both
     /// `mm(mara)` and `in(mara)`), which leaves the code unknown.
     pub fn named(&self, name: &str) -> KeyboardLayout {
-        let mut hits = self.layouts().iter().filter(|layout| layout.name == name);
+        let mut hits = self.layouts().filter(|[known, ..]| *known == name);
         match (hits.next(), hits.next()) {
-            (Some(layout), None) => layout.clone(),
+            (Some(row), None) => layout(row),
             _ => KeyboardLayout { name: name.to_string(), ..KeyboardLayout::default() },
         }
     }
 
     /// The layout a compositor configured as `layout` and `variant`; an empty `variant` is none.
     pub fn coded(&self, layout: &str, variant: &str) -> KeyboardLayout {
-        let code = Some(code(layout, variant));
-        let known = self.layouts().iter().find(|layout| layout.code == code).cloned();
-        known.unwrap_or_else(|| KeyboardLayout { code, ..KeyboardLayout::default() })
+        let code = code(layout, variant);
+        let known = self.layouts().find(|[_, known, _]| *known == code).map(self::layout);
+        known.unwrap_or_else(|| KeyboardLayout { code: Some(code), ..KeyboardLayout::default() })
     }
+}
+
+fn layout([name, code, short]: [&str; 3]) -> KeyboardLayout {
+    let short = (!short.is_empty()).then(|| short.to_string());
+    KeyboardLayout { name: name.to_string(), code: Some(code.to_string()), short }
 }
 
 /// xkb's own spelling, as `xkb_symbols` includes write it.
@@ -53,25 +68,23 @@ fn code(layout: &str, variant: &str) -> String {
     if variant.is_empty() { layout.to_string() } else { format!("{layout}({variant})") }
 }
 
-fn parse(xml: &str) -> Result<Vec<KeyboardLayout>, roxmltree::Error> {
+fn parse(xml: &str) -> Result<Box<str>, roxmltree::Error> {
     // The file opens with a DOCTYPE, which roxmltree refuses by default.
     let options = roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() };
     let document = roxmltree::Document::parse_with_options(xml, options)?;
-    let mut layouts = Vec::new();
+    let mut layouts = String::new();
     for layout in document.descendants().filter(|node| node.has_tag_name("layout")) {
         let Some(name) = field(layout, "name") else { continue };
         let short = field(layout, "shortDescription");
         let variants = layout.descendants().filter(|node| node.has_tag_name("variant"));
         let variants = variants.filter_map(|variant| Some((variant, field(variant, "name")?)));
         for (item, variant) in std::iter::once((layout, "")).chain(variants) {
-            layouts.push(KeyboardLayout {
-                name: field(item, "description").unwrap_or_default().to_string(),
-                code: Some(code(name, variant)),
-                short: field(item, "shortDescription").or(short).map(str::to_string),
-            });
+            let description = field(item, "description").unwrap_or_default();
+            let short = field(item, "shortDescription").or(short).unwrap_or_default();
+            layouts.extend([description, FIELD, &code(name, variant), FIELD, short, ROW]);
         }
     }
-    Ok(layouts)
+    Ok(layouts.into_boxed_str())
 }
 
 /// Text of `tag` in the `configItem` of a `layout` or `variant`.
