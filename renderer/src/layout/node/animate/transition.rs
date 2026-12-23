@@ -100,14 +100,15 @@ impl Prop for Params {
 }
 
 /// Reads a table of names to values, sorted by name so the list is a value two runs can compare.
-fn parse_named(
+fn parse_named<T>(
     what: &str,
     value: &Value,
     expected: &str,
-    mut read: impl FnMut(&str, &str, &Value) -> Result<(), LayoutError>,
-) -> Result<(), LayoutError> {
+    read: impl Fn(&str, &str, &Value) -> Result<T, LayoutError>,
+) -> Result<Vec<(String, T)>, LayoutError> {
+    let mut out = Vec::new();
     let table = match value {
-        Value::Nil => return Ok(()),
+        Value::Nil => return Ok(out),
         Value::Table(table) => table,
         other => {
             return Err(invalid(what, format!("expected a table of {expected}, got {}", preview_for_error(other))));
@@ -119,9 +120,11 @@ fn parse_named(
             return Err(invalid(what, format!("keys are names, got {}", preview_for_error(&key))));
         };
         let name = key.to_str().map_err(|e| invalid(what, e.to_string()))?.to_string();
-        read(&name, &format!("{what}.{name}"), &value)?;
+        let read = read(&name, &format!("{what}.{name}"), &value)?;
+        out.push((name, read));
     }
-    Ok(())
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
 }
 
 /// A shader file at `path`, which must be absolute.
@@ -133,14 +136,14 @@ pub(in crate::layout::node) fn absolute_shader(field: &str, path: &std::path::Pa
 /// `params = { softness = 0.1, tint = { 1, 0.5, 0, 1 } }`: uniform names to a number or a list of
 /// up to [`MAX_PARAM_NUMBERS`] (ADR-0184, vectors ADR-0253, arrays ADR-0300).
 pub(in crate::layout::node) fn parse_shader_params(what: &str, value: &Value) -> Result<Vec<ShaderParam>, LayoutError> {
-    let mut out = Vec::new();
-    parse_named(what, value, "uniform names to a number or a list of numbers", |name, field, value| {
+    // The shader ignores names it lacks.
+    parse_named(what, value, "uniform names to a number or a list of numbers", |_, field, value| {
         let finite = |value: &Value| {
             value_as_f32(field, value)?
                 .filter(|number| number.is_finite())
                 .ok_or_else(|| expected(field, "a finite number", value))
         };
-        let numbers = match value {
+        match value {
             Value::Table(list) => {
                 let len = list.raw_len();
                 if !(1..=MAX_PARAM_NUMBERS).contains(&len) {
@@ -153,16 +156,11 @@ pub(in crate::layout::node) fn parse_shader_params(what: &str, value: &Value) ->
                 for index in 1..=len {
                     numbers.push(finite(&list.raw_get(index).map_err(|e| invalid(field, e.to_string()))?)?);
                 }
-                numbers
+                Ok(numbers)
             }
-            scalar => vec![finite(scalar)?],
-        };
-        out.push((name.to_string(), numbers));
-        Ok(())
-    })?;
-    // The shader ignores names it lacks.
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(out)
+            scalar => Ok(vec![finite(scalar)?]),
+        }
+    })
 }
 
 /// A sampler name and the absolute path of the image behind it.
@@ -185,8 +183,7 @@ impl Prop for Images {
 
 /// `images = { normal = "/abs/normal.png" }`: names become GLSL identifiers, so they are checked here.
 pub(in crate::layout::node) fn parse_shader_images(what: &str, value: &Value) -> Result<Vec<ShaderImage>, LayoutError> {
-    let mut out = Vec::new();
-    parse_named(what, value, "sampler names to absolute paths", |name, field, value| {
+    let out = parse_named(what, value, "sampler names to absolute paths", |name, field, value| {
         let Value::String(path) = value else {
             return Err(expected(field, "an absolute path", value));
         };
@@ -206,13 +203,11 @@ pub(in crate::layout::node) fn parse_shader_images(what: &str, value: &Value) ->
         if !raster {
             return Err(invalid(field, "expected a `.png`, `.jpg`, `.jpeg` or `.webp` file"));
         }
-        out.push((name.to_string(), path));
-        Ok(())
+        Ok(path)
     })?;
     if out.len() > MAX_SHADER_IMAGES {
         return Err(invalid(what, format!("expected at most {MAX_SHADER_IMAGES} images")));
     }
-    out.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(out)
 }
 
