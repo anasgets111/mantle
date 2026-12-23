@@ -798,6 +798,19 @@ installing helper...
                 (1, 1, "helper"),
                 0,
             ),
+            // `VerbosePkgLists` in pacman.conf.
+            (
+                "Package (2)    New Version  Net Change  Download Size
+
+core/iana-etc  20260617-1     4.02 MiB       0.39 MiB
+core/tzdata    2026b-1        1.71 MiB       0.42 MiB
+
+installing iana-etc...
+installing tzdata...
+",
+                (2, 2, "tzdata"),
+                0,
+            ),
             ("", (0, 0, ""), 1),
             (
                 "upgrading orphan...

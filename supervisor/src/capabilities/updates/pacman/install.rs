@@ -10,7 +10,8 @@ pub fn parse_install_step(progress: &mut InstallStep, line: &str) -> bool {
 
 fn parse(progress: &mut InstallStep, line: &str) -> Option<()> {
     let line = line.trim();
-    if let Some(rest) = line.strip_prefix("Packages (") {
+    // `Package (` heads the table `VerbosePkgLists` prints instead of the `Packages (` list.
+    if let Some(rest) = line.strip_prefix("Packages (").or_else(|| line.strip_prefix("Package (")) {
         *progress = InstallStep::default();
         let (total, rest) = rest.split_once(')')?;
         if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
