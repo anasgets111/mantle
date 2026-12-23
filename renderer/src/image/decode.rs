@@ -357,6 +357,10 @@ pub(super) fn downscale_kept(
     use fast_image_resize::{
         FilterType, IntoImageView, IntoImageViewMut, PixelType, ResizeAlg, ResizeError, ResizeOptions, Resizer, pixels,
     };
+    // A kernel of their own for these rare files costs 0.5 MB of binary, and the texture is RGBA8 anyway.
+    if matches!(image, ::image::DynamicImage::ImageLumaA16(_) | ::image::DynamicImage::ImageRgba16(_)) {
+        *image = image.to_rgba8().into();
+    }
     let (width, height) = (kept.0.min(size.0), kept.1.min(size.1));
     // Multiplied before dividing, so an uncropped axis spans the source exactly.
     let source = |stored: u32, of: u32, edge: u32| f64::from(stored) * f64::from(edge) / f64::from(of);
@@ -387,7 +391,7 @@ pub(super) fn downscale_kept(
     }
     // `image` as a mutable view: the resizer uses that type inside, and a shared one compiles it all twice.
     // Not `Resizer::resize`, which also compiles the float and `i32` types no enabled decoder returns.
-    resize!(U8 U8x2 U8x3 U8x4 U16 U16x2 U16x3 U16x4).map_err(|err| err.to_string())?;
+    resize!(U8 U8x2 U8x3 U8x4 U16 U16x3).map_err(|err| err.to_string())?;
     Ok(scaled.into_rgba8())
 }
 
@@ -678,6 +682,26 @@ mod tests {
                 assert!(pixel.0[3].abs_diff(128) <= 2, "alpha is the area's mean: {pixel:?}");
             }
         }
+    }
+
+    /// 16-bit alpha scales as RGBA8: within a level, as drawn, of scaling at full depth.
+    #[test]
+    fn a_16_bit_alpha_downscale_stays_close_to_one_at_full_depth() {
+        use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
+        let noise = |x: u32, y: u32| ((x * 7919) ^ (y * 104_729)) as u16;
+        let deep = ::image::ImageBuffer::from_fn(301, 97, |x, y| {
+            ::image::Rgba([noise(x, y), noise(y, x), (x * 200) as u16, (y * 670) as u16])
+        });
+        let deep = ::image::DynamicImage::ImageRgba16(deep);
+        let mut full = ::image::DynamicImage::new(61, 20, deep.color());
+        let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Bilinear));
+        Resizer::new().resize(&deep, &mut full, &options).unwrap();
+        let mut full = full.into_rgba8().into_raw();
+        let mut ours = downscale(&mut deep.clone(), (61, 20)).unwrap().into_raw();
+        premultiply(&mut full);
+        premultiply(&mut ours);
+        let off = full.iter().zip(&ours).map(|(a, b)| a.abs_diff(*b)).max();
+        assert!(off <= Some(1), "off by {off:?}");
     }
 
     /// A JPEG decodes to RGB8 and scales in it; the RGBA it comes back as is opaque.
