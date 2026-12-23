@@ -2,7 +2,7 @@
 
 pub use shared::state::secrets::{SecretStatus, SecretsState};
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
@@ -12,14 +12,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use zbus::zvariant::{Dict, ObjectPath, OwnedObjectPath, OwnedValue, Type, Value};
 
 pub struct SecretsController {
-    inner: Arc<Mutex<SecretsInner>>,
+    state: Arc<Mutex<SecretsState>>,
     events: UnboundedSender<SecretsState>,
-}
-
-#[derive(Default)]
-struct SecretsInner {
-    state: SecretsState,
-    in_flight: HashSet<String>,
 }
 
 const SCHEMA: &str = "io.github.anasgets111.mantle.Secret";
@@ -144,13 +138,13 @@ async fn store_on(connection: &zbus::Connection, name: &str, secret: &[u8]) -> z
 
 impl SecretsController {
     pub fn new(events: UnboundedSender<SecretsState>) -> Self {
-        let controller = Self { inner: Arc::new(Mutex::new(SecretsInner::default())), events };
+        let controller = Self { state: Arc::default(), events };
         controller.publish();
         controller
     }
 
     fn publish(&self) {
-        let _ = self.events.send(self.inner.lock().expect("mutex poisoned").state.clone());
+        let _ = self.events.send(self.state.lock().expect("mutex poisoned").clone());
     }
 
     /// The only entry from `SecureSubmit`. A second write to a pending name is refused.
@@ -170,14 +164,13 @@ impl SecretsController {
             return;
         }
         {
-            let mut inner = self.inner.lock().expect("mutex poisoned");
-            if !inner.in_flight.insert(name.clone()) {
+            let mut state = self.state.lock().expect("mutex poisoned");
+            if let Some(SecretStatus::Pending) = state.entries.insert(name.clone(), SecretStatus::Pending) {
                 return;
             }
-            inner.state.entries.insert(name.clone(), SecretStatus::Pending);
         }
         self.publish();
-        let inner = Arc::clone(&self.inner);
+        let state = Arc::clone(&self.state);
         let events = self.events.clone();
         crate::task::spawn(async move {
             let status = match backend(name.clone(), secret).await {
@@ -187,10 +180,9 @@ impl SecretsController {
                     if timed_out(&err) { SecretStatus::TimedOut } else { SecretStatus::Unavailable }
                 }
             };
-            let mut inner = inner.lock().expect("mutex poisoned");
-            inner.in_flight.remove(&name);
-            inner.state.entries.insert(name, status);
-            let _ = events.send(inner.state.clone());
+            let mut state = state.lock().expect("mutex poisoned");
+            state.entries.insert(name, status);
+            let _ = events.send(state.clone());
         });
     }
 }
