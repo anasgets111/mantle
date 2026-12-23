@@ -164,9 +164,8 @@ fn embedded_image(
     pixels: &AtomicU64,
     depth: &AtomicU32,
 ) -> Option<ImageKind> {
-    use ::image::ImageFormat;
-    let header = ::image::ImageReader::new(std::io::Cursor::new(data.as_slice())).with_guessed_format().ok()?;
-    let Some(format) = header.format() else {
+    use ::image::{ImageDecoder, ImageFormat, codecs};
+    let Ok(format) = ::image::guess_format(&data) else {
         if !matches!(mime, "image/svg+xml" | "text/plain") || depth.load(Ordering::Relaxed) == MAX_SVG_NESTING {
             return None;
         }
@@ -195,14 +194,17 @@ fn embedded_image(
         depth.fetch_sub(1, Ordering::Relaxed);
         return tree.ok().map(ImageKind::SVG);
     };
-    let kind = match format {
-        ImageFormat::Png => ImageKind::PNG,
-        ImageFormat::Jpeg => ImageKind::JPEG,
-        ImageFormat::Gif => ImageKind::GIF,
-        ImageFormat::WebP => ImageKind::WEBP,
+    // Each decoder by name: `ImageReader` would link every enabled one's pixel code for this header.
+    let bytes = std::io::Cursor::new(data.as_slice());
+    let (kind, (mut width, mut height)): (fn(_) -> _, _) = match format {
+        ImageFormat::Png => {
+            (ImageKind::PNG, codecs::png::PngDecoder::with_limits(bytes, ::image::Limits::default()).ok()?.dimensions())
+        }
+        ImageFormat::Jpeg => (ImageKind::JPEG, codecs::jpeg::JpegDecoder::new(bytes).ok()?.dimensions()),
+        ImageFormat::Gif => (ImageKind::GIF, codecs::gif::GifDecoder::new(bytes).ok()?.dimensions()),
+        ImageFormat::WebP => (ImageKind::WEBP, codecs::webp::WebPDecoder::new(bytes).ok()?.dimensions()),
         _ => return None,
     };
-    let (mut width, mut height) = header.into_dimensions().ok()?;
     if format == ImageFormat::Gif {
         // resvg allocates the first frame at its own size, which the gif crate never fits to the
         // screen `image` reports.
