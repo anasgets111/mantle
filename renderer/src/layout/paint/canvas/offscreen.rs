@@ -413,7 +413,9 @@ pub(super) fn apply_mask(
 mod tests {
     use mlua::Lua;
 
-    use super::super::tests::{paint_points, paint_with_selection, painted, pixel_at, surface_96x64, test_gl, test_painter};
+    use super::super::tests::{
+        paint_points, paint_with_selection, painted, pixel_at, surface_96x64, test_gl, test_painter,
+    };
     use super::super::{Shaders, execute, paint_tree};
     use super::{Draw, DrawCmd};
     use crate::geometry::PhysicalRect;

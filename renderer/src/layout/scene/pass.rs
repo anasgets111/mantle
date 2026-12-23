@@ -666,9 +666,7 @@ pub(super) mod tests {
     fn a_hidden_subtree_is_frozen_rather_than_rebuilt_and_thaws_with_its_ids() {
         // The closed picker case (ADR-0124): while `visible` is false no item function runs and
         // the retained children stay, ids included, so showing it again pairs against them.
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
+        let (mut scene, lua, shaping, surface) = applied(
             r#"
                 built = 0
                 return panel { id = "bar", child = column { visible = state("open", true),
@@ -679,7 +677,6 @@ pub(super) mod tests {
         );
         let built = || lua.globals().get::<i64>("built").unwrap();
 
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
         let shown = scene.surface("bar@TEST").unwrap();
         let ids_before: Vec<NodeId> = shown.children[0].children[0].children.iter().map(|c| c.id).collect();
         assert_eq!(ids_before.len(), 2);
@@ -1237,9 +1234,7 @@ pub(super) mod tests {
 
     #[test]
     fn writing_a_seed_signal_alone_does_not_re_resolve_the_field_but_a_new_field_seeds_it() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
+        let (mut scene, lua, shaping, surface) = applied(
             r#"seed = state("seed", "a")
             return panel { id = "bar", child = row { children = {
                 textfield { id = "old", initial_text = seed, on_change = function() end } } } }"#,
@@ -1248,7 +1243,6 @@ pub(super) mod tests {
             let field = &scene.surface("bar@TEST").unwrap().children[0].children[0];
             node::fields::textfield::initial_text.read(&field.properties).unwrap()
         };
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
         assert_eq!(held(&scene), "a");
         lua.load(r#"seed:set("b")"#).exec().unwrap();
         apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();

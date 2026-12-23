@@ -710,9 +710,7 @@ mod tests {
     fn a_content_sized_width_and_height_ease_between_measured_sizes_and_move_their_parent() {
         // The pill resolves nothing: its content change reaches it only through layout. The
         // explicit-width rect inside it must keep its own `width`.
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
+        let (mut scene, lua, shaping, surface) = applied(
             r#"panel { id = "bar", child = column {
                 animate = { width = { duration = 100, easing = "linear" },
                             height = { duration = 100, easing = "linear" } },
@@ -728,7 +726,6 @@ mod tests {
             (pill.rect.width, pill.rect.height, root.rect.width, pill.children[1].rect.width)
         };
         let ms = std::time::Duration::from_millis;
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
         assert_eq!(layout(&scene), (40.0, 25.0, 40.0, 30.0));
         assert!(!scene.surface("bar@TEST").unwrap().animating(), "a first layout is taken as it is");
 
@@ -861,16 +858,13 @@ mod tests {
 
     #[test]
     fn a_layout_tween_tick_does_not_start_a_siblings_move() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
+        let (mut scene, lua, shaping, surface) = applied(
             r#"return panel { id = "bar", child = row { width = 100, children = {
                 rect { width = state("w", 10), height = 10,
                        animate = { width = { duration = 100, easing = "linear" } } },
                 rect { width = 10, height = 10, animate = { move = 100 } } } } }"#,
         );
         let instances = [instance_at(&surface, full())];
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
         lua.load(r#"state("w", 10):set(20)"#).exec().unwrap();
         apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
         let row = &scene.surface("bar@TEST").unwrap().children[0];

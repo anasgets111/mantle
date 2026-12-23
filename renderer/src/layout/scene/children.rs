@@ -232,15 +232,12 @@ mod tests {
     /// A `children` table is read once per table: an edit in place is not seen, a new table is.
     #[test]
     fn a_children_table_is_read_again_only_once_the_node_holds_a_new_one() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
+        let (mut scene, lua, shaping, surface) = applied(
             r#"first = { rect { width = 4, height = 4 } }
             kids = state("kids", first)
             return panel { id = "bar", child = row { children = kids } }"#,
         );
         let count = |scene: &Scene| scene.surface("bar@TEST").unwrap().children[0].children.len();
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
 
         lua.load("first[2] = rect { width = 4, height = 4 }").exec().unwrap();
         apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
