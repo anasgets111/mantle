@@ -307,9 +307,6 @@ impl App {
                     PointerEventKind::Motion { time } => Some(time),
                     _ => None,
                 };
-                if moved.is_none() && !injected {
-                    self.drag_out_returned();
-                }
                 let instance_id = self.surfaces[index].surface_id.clone();
                 // Fires before the write: no `on_drag` handler can read `pointer_at`.
                 if moved.is_some() {

@@ -26,6 +26,8 @@ use crate::wayland::surface::{DragPicture, TrackedRole};
 const THRESHOLD: f64 = 8.0;
 /// How long a receiver may take to finish after the drop.
 const FINISH_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the picture's next frame may take while the button is held: 18 refreshes at 60 Hz.
+const HELD_TIMEOUT: Duration = Duration::from_millis(300);
 
 /// A left press on an `on_drag_out` node, until it moves far enough or ends.
 pub(in crate::wayland) struct ArmedDragOut {
@@ -60,8 +62,9 @@ pub(in crate::wayland) struct DragOut {
     taken: bool,
     /// Set by the drop: when to stop waiting for the receiver.
     deadline: Option<Instant>,
-    /// Hyprland said `finished` with no drop: a client discarded the offer.
-    let_go: bool,
+    /// Hyprland said `finished` with no drop, as it does whenever a client discards the offer: when to
+    /// take the button for released.
+    let_go: Option<Instant>,
 }
 
 /// What `on_end` hears.
@@ -76,6 +79,17 @@ struct Handled(Arc<AtomicBool>);
 impl Dispatch2<WlCallback, App> for Handled {
     fn event(&self, _: &mut App, _: &WlCallback, _: wl_callback::Event, _: &Connection, _: &QueueHandle<App>) {
         self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// The picture's frame came: Hyprland draws it only while the button is held.
+struct StillHeld;
+
+impl Dispatch2<WlCallback, App> for StillHeld {
+    fn event(&self, app: &mut App, _: &WlCallback, _: wl_callback::Event, _: &Connection, _: &QueueHandle<App>) {
+        if let Some(drag) = &mut app.transfer.drag_out {
+            drag.let_go = None;
+        }
     }
 }
 
@@ -199,7 +213,7 @@ impl App {
             handled,
             taken: false,
             deadline: None,
-            let_go: false,
+            let_go: None,
         });
         self.pointer_taken(&surface_id, position);
         true
@@ -316,29 +330,32 @@ impl App {
         // A refusal's `cancelled` comes before the sync's answer.
         drag.taken |= drag.handled.load(Ordering::Relaxed);
         match end {
-            // Hyprland says this too when a client under a drag that goes on discards its offer, as Zed does
-            // with a link or text. A receiver that finishes a drop is announced by the drop first.
-            Some(DragResult::Dropped) if drag.deadline.is_none() => drag.let_go = true,
+            // Zed discards a link or text that only passes over it, and Chromium one it has taken: the first
+            // drag goes on, and Hyprland keeps the pointer in the second until its source goes.
+            // ponytail: without a picture there is nothing to ask, so passing over Zed ends the drag.
+            Some(DragResult::Dropped) if drag.deadline.is_none() && drag.picture.is_some() => {
+                drag.let_go = Some(Instant::now() + HELD_TIMEOUT);
+                if let Some(picture) = &drag.picture {
+                    picture.surface.frame(&self.queue_handle, StillHeld);
+                    picture.surface.commit();
+                }
+            }
             Some(result) => self.end_drag_out(result),
             None => drag.deadline = Some(Instant::now() + FINISH_TIMEOUT),
         }
     }
 
-    /// The pointer is back on the shell, so no drag runs: the client that let go did so after the drop.
-    pub(super) fn drag_out_returned(&mut self) {
-        if self.transfer.drag_out.as_ref().is_some_and(|drag| drag.let_go && drag.deadline.is_none()) {
-            self.end_drag_out(DragResult::Dropped);
-        }
-    }
-
     pub(in crate::wayland) fn drag_out_deadline(&self) -> Option<Instant> {
-        self.transfer.drag_out.as_ref()?.deadline
+        let drag = self.transfer.drag_out.as_ref()?;
+        drag.deadline.or(drag.let_go)
     }
 
-    /// Gives up on a receiver that took the drop and never finished it.
+    /// Gives up on a receiver that took the drop and never finished it, and ends a drag whose receiver
+    /// discarded it after the release.
     pub(in crate::wayland) fn expire_drag_out(&mut self, now: Instant) {
         if self.drag_out_deadline().is_some_and(|due| due <= now) {
-            self.end_drag_out(DragResult::Cancelled);
+            let dropped = self.transfer.drag_out.as_ref().is_some_and(|drag| drag.deadline.is_none());
+            self.end_drag_out(if dropped { DragResult::Dropped } else { DragResult::Cancelled });
         }
     }
 
@@ -655,25 +672,34 @@ mod tests {
         assert_eq!(wire.log(), "menu start, menu out, menu end, dismissed, menu dropped", "the retry was taken");
     }
 
-    /// Hyprland's `finished` for a discarded offer, from a client the drag only passed over.
+    /// Hyprland's `finished` for a discarded offer comes with the button still held or already up; only
+    /// the picture's next frame tells.
     #[test]
-    fn a_finish_without_a_drop_leaves_the_drag_running() {
+    fn a_finish_without_a_drop_ends_the_drag_once_its_picture_gets_no_frame() {
         let mut wire = wire();
         wire.drag(0);
+        let icon = wire.app.transfer.drag_out.as_ref().unwrap().picture.as_ref().unwrap().surface.id().protocol_id();
         wire.event(FINISHED);
+        assert!(wire.app.drag_out_deadline().is_some());
+        // `wl_surface.frame`, once the server has read it, then its `wl_callback.done`.
+        wire.roundtrip();
+        let callback = wire.requests(icon, 3)[0];
+        wire.mock.send(callback, 0, &0u32.to_ne_bytes());
+        wire.roundtrip();
+        assert_eq!(wire.app.drag_out_deadline(), None, "still held");
         assert_eq!(wire.log(), "bar start, bar out, bar end");
-        wire.event(DROP_PERFORMED);
-        wire.event(FINISHED);
-        assert_eq!(wire.log(), "bar dropped", "the drop after it counts");
 
-        // Discarded after the release: only the pointer's return tells.
-        wire.drag(0);
-        wire.at(0, 50.0, PointerEventKind::Enter { serial: 10 });
-        assert!(wire.app.transfer.drag_out.is_some(), "a slow receiver keeps its source");
         wire.event(FINISHED);
-        wire.log();
-        wire.at(0, 50.0, PointerEventKind::Enter { serial: 11 });
+        let due = wire.app.drag_out_deadline().unwrap();
+        wire.app.expire_drag_out(due - Duration::from_millis(1));
+        assert!(wire.app.transfer.drag_out.is_some());
+        wire.app.expire_drag_out(due);
         assert_eq!(wire.log(), "bar dropped");
+
+        wire.lua("offer = { text = 'x', picture = false, on_end = function(what) log[#log + 1] = what end }");
+        wire.drag(0);
+        wire.event(FINISHED);
+        assert_eq!(wire.log(), "bar start, bar out, bar end, dropped", "no picture to ask");
     }
 
     #[test]
