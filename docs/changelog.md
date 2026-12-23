@@ -8,6 +8,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 ## Unreleased
 
 - Fixed: a suspend locks the screen again after an update that touched other surfaces only, such as a workspace switch on the bar. Before, the shell could take the config to have no lock screen until the lock surface next updated, and the suspend went ahead unlocked. `mantle.lock:lock()`, idle locks and `loginctl lock-session` were not affected.
+- Fixed: `mantle.sysinfo.gpu` reads `nvtop` 4. Its new output format left `gpu` at `nil` on machines without `nvidia-smi`, with nothing in the log.
 
 ## 0.17.2 - 2026-12-20
 

@@ -3,8 +3,11 @@
 pub use shared::state::sysinfo::GpuTelemetry;
 
 use std::path::Path;
+use std::sync::Once;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
+
+use shared::warn;
 
 use super::super::{read_attr, read_parsed};
 use super::run_logged;
@@ -19,6 +22,16 @@ struct NvtopDevice {
     temp: Option<serde_json::Value>,
     mem_used: Option<serde_json::Value>,
     mem_total: Option<serde_json::Value>,
+    #[serde(default)]
+    integrated_graphics: bool,
+}
+
+/// `nvtop -s` output: 4.0 wraps the device list in an object and reports `temp` in millikelvin.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Nvtop {
+    V4 { devices: Vec<NvtopDevice> },
+    V3(Vec<NvtopDevice>),
 }
 
 pub(super) fn parse_json_u64(val: Option<&serde_json::Value>) -> Option<u64> {
@@ -40,11 +53,21 @@ fn parse_json_i64(val: Option<&serde_json::Value>) -> Option<i64> {
     }
 }
 
-/// Parses `nvtop -s` JSON output. With several devices the first reporting VRAM use wins (a
-/// discrete card; an iGPU has none), else the first.
+/// Parses `nvtop -s` JSON output. With several devices the first discrete card reporting VRAM use
+/// wins (nvtop 4 reports shared memory for an iGPU, nvtop 3 none), else the first.
 pub fn parse_nvtop(json_text: &str) -> Option<GpuTelemetry> {
-    let list: Vec<NvtopDevice> = serde_json::from_str(json_text).ok()?;
-    let first = list.into_iter().min_by_key(|d| parse_json_u64(d.mem_used.as_ref()).is_none_or(|b| b == 0))?;
+    let (list, millikelvin) = match serde_json::from_str(json_text) {
+        Ok(Nvtop::V4 { devices }) => (devices, true),
+        Ok(Nvtop::V3(devices)) => (devices, false),
+        Err(err) => {
+            static WARNED: Once = Once::new();
+            WARNED.call_once(|| warn!("cannot read `nvtop -s` output: {err}"));
+            return None;
+        }
+    };
+    let first = list
+        .into_iter()
+        .min_by_key(|d| d.integrated_graphics || parse_json_u64(d.mem_used.as_ref()).is_none_or(|b| b == 0))?;
     let name = first.device_name.unwrap_or_else(|| "GPU".to_string());
 
     let util_percent = match first.gpu_util.as_ref() {
@@ -56,7 +79,9 @@ pub fn parse_nvtop(json_text: &str) -> Option<GpuTelemetry> {
         _ => None,
     };
 
-    let temp = parse_json_i64(first.temp.as_ref()).filter(|t| *t > 0);
+    let temp = parse_json_i64(first.temp.as_ref())
+        .map(|t| if millikelvin { (t as f64 / 1000.0 - 273.15).round() as i64 } else { t })
+        .filter(|t| *t > 0);
     let mem_used = parse_json_u64(first.mem_used.as_ref()).filter(|b| *b > 0);
     let mem_total = mem_used.and_then(|_| parse_json_u64(first.mem_total.as_ref()).filter(|b| *b > 0));
 
@@ -184,6 +209,24 @@ mod tests {
             "NVIDIA GeForce RTX 3060",
             "a leading iGPU loses to the discrete card"
         );
+    }
+
+    #[test]
+    fn parse_nvtop_4_reads_the_device_object_in_millikelvin_and_prefers_the_discrete_card() {
+        let intel = r#"{"device_name":"Raptor Lake-P (Iris Xe Graphics)","integrated_graphics":true,
+            "gpu_util":24,"mem_total":21990440960,"mem_used":293261312}"#;
+        let nvidia = r#"{"device_name":"NVIDIA GeForce RTX 3080","integrated_graphics":false,
+            "temp":305150,"gpu_util":6,"mem_total":10737418240,"mem_used":2111569920}"#;
+        let snapshot = |devices: &str| format!(r#"{{"nvtop_snapshot_format_version":1,"devices":[{devices}]}}"#);
+
+        let gpu = parse_nvtop(&snapshot(intel)).unwrap();
+        assert_eq!((gpu.util_percent, gpu.temp, gpu.mem_used), (Some(24), None, Some(293261312)));
+
+        let gpu = parse_nvtop(&snapshot(&format!("{intel},{nvidia}"))).unwrap();
+        assert_eq!(gpu.name, "NVIDIA GeForce RTX 3080", "an iGPU's shared memory does not make it the main card");
+        assert_eq!((gpu.util_percent, gpu.temp, gpu.mem_total), (Some(6), Some(32), Some(10737418240)));
+
+        assert_eq!(parse_nvtop("{}"), None);
     }
 
     #[test]
