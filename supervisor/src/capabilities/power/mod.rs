@@ -23,7 +23,7 @@ pub fn dispatch(controller: &PowerController, envelope: &shared::CommandEnvelope
     match action {
         PowerAction::SetProfile { name } => {
             let controller = controller.clone();
-            tokio::spawn(async move { controller.set_profile(&name).await });
+            crate::task::spawn(async move { controller.set_profile(&name).await });
         }
     }
 }

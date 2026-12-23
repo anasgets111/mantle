@@ -143,7 +143,7 @@ pub fn spawn_watcher(dir: &Path, debounce: Duration) -> io::Result<mpsc::Unbound
     let root = dir.to_path_buf();
 
     let (tx, rx) = mpsc::unbounded_channel();
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         // Last-seen path hash (ADR-0047 decision 3); empty so every first event counts.
         let mut hashes: HashMap<PathBuf, u64> = HashMap::new();
 

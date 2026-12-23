@@ -76,19 +76,19 @@ pub fn dispatch(controller: &NetworkController, envelope: &shared::CommandEnvelo
     let controller = controller.clone();
     match action {
         NetworkAction::SetNetworkingEnabled { enabled } => {
-            tokio::spawn(async move { controller.set_networking_enabled(enabled).await });
+            crate::task::spawn(async move { controller.set_networking_enabled(enabled).await });
         }
         NetworkAction::SetWifiEnabled { enabled } => {
-            tokio::spawn(async move { controller.set_wifi_enabled(enabled).await });
+            crate::task::spawn(async move { controller.set_wifi_enabled(enabled).await });
         }
         NetworkAction::SetEthernetEnabled { enabled } => {
-            tokio::spawn(async move { controller.set_ethernet_enabled(enabled).await });
+            crate::task::spawn(async move { controller.set_ethernet_enabled(enabled).await });
         }
         NetworkAction::Scan => {
-            tokio::spawn(async move { controller.scan_device(None).await });
+            crate::task::spawn(async move { controller.scan_device(None).await });
         }
         NetworkAction::ScanDevice { id } => {
-            tokio::spawn(async move { controller.scan_device(Some(&id)).await });
+            crate::task::spawn(async move { controller.scan_device(Some(&id)).await });
         }
         NetworkAction::Connect { ssid, hidden } => controller.stash_connect_intent(ssid, hidden, None),
         NetworkAction::ConnectDevice { ssid, hidden, id } => controller.stash_connect_intent(ssid, hidden, Some(&id)),
@@ -96,19 +96,19 @@ pub fn dispatch(controller: &NetworkController, envelope: &shared::CommandEnvelo
         NetworkAction::CancelConnect => controller.cancel_connect(),
         NetworkAction::AbortConnect => controller.abort_connect(),
         NetworkAction::Forget { ssid } => {
-            tokio::spawn(async move { controller.forget(&ssid).await });
+            crate::task::spawn(async move { controller.forget(&ssid).await });
         }
         NetworkAction::DisconnectWifi => {
-            tokio::spawn(async move { controller.disconnect_wifi_device(None).await });
+            crate::task::spawn(async move { controller.disconnect_wifi_device(None).await });
         }
         NetworkAction::DisconnectWifiDevice { id } => {
-            tokio::spawn(async move { controller.disconnect_wifi_device(Some(&id)).await });
+            crate::task::spawn(async move { controller.disconnect_wifi_device(Some(&id)).await });
         }
         NetworkAction::ConnectVpn { uuid } => {
-            tokio::spawn(async move { controller.connect_vpn(&uuid, tokio::sync::oneshot::channel().0).await });
+            crate::task::spawn(async move { controller.connect_vpn(&uuid, tokio::sync::oneshot::channel().0).await });
         }
         NetworkAction::DisconnectVpn { uuid } => {
-            tokio::spawn(async move {
+            crate::task::spawn(async move {
                 if let Err(err) = controller.disconnect_vpn(&uuid).await {
                     warn!("failed to deactivate VPN {uuid}: {err}");
                 }

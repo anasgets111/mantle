@@ -63,7 +63,7 @@ impl FoldersController {
                 existing.task.abort();
             }
             self.state.lock().expect("folders state mutex poisoned").watched.insert(key.clone(), Folder::default());
-            let task = tokio::spawn(follow_folder(
+            let task = crate::task::spawn(follow_folder(
                 PathBuf::from(&key),
                 key.clone(),
                 extensions.clone(),

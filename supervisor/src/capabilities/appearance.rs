@@ -64,7 +64,7 @@ impl AppearanceController {
         let state = Arc::new(Mutex::new(AppearanceState::default()));
         match session_bus {
             Some(bus) => {
-                tokio::spawn(run(bus, Arc::clone(&state), events));
+                crate::task::spawn(run(bus, Arc::clone(&state), events));
             }
             None => {
                 let _ = events.send(());
@@ -161,7 +161,7 @@ async fn run(bus: zbus::Connection, state: Arc<Mutex<AppearanceState>>, events: 
 /// Follows the portal's icon theme for the Renderer's icon lookup, outside the lazy capability:
 /// icons resolve for every config, not only one that reads `mantle.appearance`.
 pub fn spawn_icon_theme(themes: UnboundedSender<Option<String>>) {
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         if let Some(bus) = super::session_bus("icons follow only GTK's settings.ini").await {
             follow_icon_theme(bus, themes).await;
         }

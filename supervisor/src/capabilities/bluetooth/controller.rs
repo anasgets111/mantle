@@ -339,7 +339,7 @@ impl BluetoothController {
 
     fn spawn_reconcile_discovery(&self) {
         let controller = self.clone();
-        tokio::spawn(async move { controller.reconcile_discovery().await });
+        crate::task::spawn(async move { controller.reconcile_discovery().await });
     }
 
     /// Starts or stops discovery so BlueZ's `Discovering` matches

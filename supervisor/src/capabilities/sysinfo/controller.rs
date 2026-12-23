@@ -29,13 +29,18 @@ impl SysinfoController {
         let intervals = std::array::from_fn(|_| tokio::sync::watch::Sender::new(Duration::ZERO));
         let [cpu_rx, ram_rx, temp_rx, disk_rx, gpu_rx, net_rx, io_rx] = intervals.each_ref().map(|tx| tx.subscribe());
 
-        tokio::spawn(run_cpu_task(proc_root.clone(), cpu_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
-        tokio::spawn(run_ram_task(proc_root.clone(), ram_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
-        tokio::spawn(run_temp_task(hwmon_root.clone(), temp_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
-        tokio::spawn(run_disk_task(disk_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
-        tokio::spawn(run_gpu_task(hwmon_root, gpu_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
-        tokio::spawn(run_net_task(proc_root.clone(), net_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
-        tokio::spawn(run_io_task(proc_root, io_rx, std::sync::Arc::clone(&state), signal_tx));
+        crate::task::spawn(run_cpu_task(proc_root.clone(), cpu_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
+        crate::task::spawn(run_ram_task(proc_root.clone(), ram_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
+        crate::task::spawn(run_temp_task(
+            hwmon_root.clone(),
+            temp_rx,
+            std::sync::Arc::clone(&state),
+            signal_tx.clone(),
+        ));
+        crate::task::spawn(run_disk_task(disk_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
+        crate::task::spawn(run_gpu_task(hwmon_root, gpu_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
+        crate::task::spawn(run_net_task(proc_root.clone(), net_rx, std::sync::Arc::clone(&state), signal_tx.clone()));
+        crate::task::spawn(run_io_task(proc_root, io_rx, std::sync::Arc::clone(&state), signal_tx));
 
         Self { state, intervals }
     }

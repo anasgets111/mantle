@@ -21,6 +21,7 @@ mod socket;
 #[cfg(test)]
 mod stubs;
 mod supervisor;
+mod task;
 mod termination;
 mod watcher;
 
@@ -377,7 +378,7 @@ async fn run_supervisor(
 
     // Hand freed chunks back; PSS, not peak, is what stays.
     #[cfg(target_env = "gnu")]
-    tokio::spawn(async {
+    crate::task::spawn(async {
         let mut tick = tokio::time::interval(Duration::from_secs(30));
         loop {
             tick.tick().await;
@@ -424,7 +425,7 @@ async fn run_supervisor(
     // lock. One that cannot answers at once (ADR-0385).
     let (sleep_events_tx, mut sleep_events) = tokio::sync::mpsc::unbounded_channel();
     let bound = lock::sleep::LOCK_BEFORE_SLEEP;
-    tokio::spawn(lock::sleep::delay_sleep_until_locked(connection.clone(), sleep_events_tx, bound));
+    crate::task::spawn(lock::sleep::delay_sleep_until_locked(connection.clone(), sleep_events_tx, bound));
     let (pam_events_tx, mut pam_events) = tokio::sync::mpsc::unbounded_channel::<(u64, shared::PamMessage)>();
     let (process_done_tx, mut process_done) = tokio::sync::mpsc::unbounded_channel::<(u32, u64)>();
 

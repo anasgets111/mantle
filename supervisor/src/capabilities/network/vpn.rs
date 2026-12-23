@@ -88,7 +88,7 @@ pub(super) async fn forward_nm_signal(
         let message = message.ok().filter(|message| sent_by_nm(&nm_owner, message));
         std::future::ready(message.and_then(|message| signal(&message)))
     }));
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         while let Some(signal) = signals.next().await
             && events.send(signal).is_ok()
         {}

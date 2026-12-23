@@ -265,7 +265,7 @@ fn spawn_item_signal_forwarder(
     registry: ItemRegistry,
     events: UnboundedSender<()>,
 ) -> JoinHandle<()> {
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         let Ok(mut signals) = signals else { return };
         while let Some(icon) = next_burst(&mut signals).await {
             let Some(previous) = registry.lock().expect("mutex poisoned").items.get(&key).map(|e| e.last_known.clone())
@@ -357,7 +357,7 @@ fn spawn_menu_signal_forwarder(
     events: UnboundedSender<()>,
 ) -> JoinHandle<()> {
     let item = item.clone();
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         let Ok(mut new_menu) = new_menu else { return };
         let item_stem = icon_filename_stem(&item_id(key.0.as_str(), key.1.as_str()));
         loop {
@@ -414,7 +414,7 @@ pub(super) fn spawn_name_owner_changed_forwarder(
     registry: ItemRegistry,
     events: UnboundedSender<()>,
 ) {
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         while let Some(signal) = stream.next().await {
             let Ok(args) = signal.args() else { continue };
             let dropped_name = args.name.as_str();

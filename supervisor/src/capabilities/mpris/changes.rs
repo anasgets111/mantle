@@ -203,7 +203,7 @@ pub(super) async fn drain(connection: &zbus::Connection, bus_name: &str) -> zbus
     let mut signals = zbus::MessageStream::for_match_rule(rule.build(), connection, None).await?;
     let changes = Arc::new(Changes::new());
     let taken = Arc::clone(&changes);
-    let task = tokio::spawn(async move {
+    let task = crate::task::spawn(async move {
         while let Some(signal) = signals.next().await {
             if let Ok(signal) = signal {
                 taken.take(&signal);

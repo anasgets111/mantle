@@ -74,7 +74,7 @@ impl PowerController {
     /// round trip that would serialize `main.rs` startup.
     pub fn new(system_bus: zbus::Connection, events: UnboundedSender<()>) -> Self {
         let state = Arc::new(Mutex::new(PowerState::default()));
-        tokio::spawn(run_power_task(system_bus.clone(), Arc::clone(&state), events));
+        crate::task::spawn(run_power_task(system_bus.clone(), Arc::clone(&state), events));
         Self { state, system_bus }
     }
 

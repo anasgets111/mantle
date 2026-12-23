@@ -313,7 +313,7 @@ pub(super) fn watch_locks(leds_root: &Path, state: Arc<Mutex<KeyboardState>>, ev
     if let (None, Some(leds)) = (&stream, resolve_lock_leds(&leds_root)) {
         store_leds(&state, read_leds(&leds));
     }
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         let mut watch = udev_watch("input")
             .inspect_err(|err| {
                 error!(

@@ -185,7 +185,7 @@ impl PolkitAgent {
             return;
         };
         let connection = connection.clone();
-        tokio::spawn(async move {
+        crate::task::spawn(async move {
             let session_id = match resolve_session_id(&connection, env_session_id.as_deref()).await {
                 Ok(id) => id,
                 Err(why) => {

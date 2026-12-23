@@ -147,7 +147,7 @@ fn spawn_wifi_forwarder(
     wireless: WirelessProxy<'static>,
     events: UnboundedSender<NetworkSignal>,
 ) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         let ap_set = tokio::try_join!(wireless.receive_access_point_added(), wireless.receive_access_point_removed());
         let mut ap_set_changed = match ap_set {
             Ok((added, removed)) => stream::select(added.map(drop), removed.map(drop)),
@@ -246,7 +246,7 @@ fn spawn_device_state_forwarder(
     device: DeviceProxy<'static>,
     events: UnboundedSender<NetworkSignal>,
 ) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         forward_until_closed(device.receive_state_changed().await, events, NetworkSignal::Changed).await;
     })
 }
@@ -260,7 +260,7 @@ pub(super) fn spawn_manager_forwarder(
     events: UnboundedSender<NetworkSignal>,
     activity: Arc<AtomicBool>,
 ) {
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         let activations = nm.receive_active_connections_changed().await;
         // `stream_select!` can re-poll a stream that already ended, so each input is fused.
         let changes = stream_select!(
@@ -290,7 +290,7 @@ pub(super) fn forward<A, B>(
             return error!("failed to subscribe for {signal:?}; those changes need a restart: {err}");
         }
     };
-    tokio::spawn(forward_until_closed(stream::select(added.map(drop), removed.map(drop)), events, signal));
+    crate::task::spawn(forward_until_closed(stream::select(added.map(drop), removed.map(drop)), events, signal));
 }
 
 impl NetworkController {

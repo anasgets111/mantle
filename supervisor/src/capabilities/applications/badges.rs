@@ -386,7 +386,7 @@ pub(super) async fn run_subscription(
 /// Opens a dedicated session bus connection and listens for `LauncherEntry` signals without
 /// blocking controller construction or the filesystem scan.
 pub(super) fn spawn_session(state: Arc<Mutex<ApplicationsState>>, events: UnboundedSender<()>) -> JoinHandle<()> {
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         let Some(bus) = session_bus("application badges stay unavailable").await else { return };
         let Some(subscription) = subscribe(bus, &state, &events).await else { return };
         run_subscription(subscription, state, events).await;
@@ -400,7 +400,7 @@ pub(super) fn spawn_on(
     state: Arc<Mutex<ApplicationsState>>,
     events: UnboundedSender<()>,
 ) -> JoinHandle<()> {
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         let Some(subscription) = subscribe(bus, &state, &events).await else { return };
         run_subscription(subscription, state, events).await;
     })

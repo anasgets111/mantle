@@ -51,7 +51,7 @@ impl AndroidConnectController {
     ) -> Self {
         let state = Arc::new(Mutex::new(AndroidConnectState::default()));
         if let Some(bus) = &session_bus {
-            tokio::spawn(run_watcher(bus.clone(), Arc::clone(&state), events.clone(), config_dir.clone()));
+            crate::task::spawn(run_watcher(bus.clone(), Arc::clone(&state), events.clone(), config_dir.clone()));
         }
         Self { state, events, bus: session_bus, config_dir, edit_lock: Arc::default() }
     }
@@ -226,7 +226,7 @@ fn edit(
 // from before a daemon restart can clear a fresh flag for the same id; a per-request token would
 // fix both.
 fn expire(state: Arc<Mutex<AndroidConnectState>>, events: UnboundedSender<()>, id: String, f: fn(&mut AndroidDevice)) {
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         tokio::time::sleep(PAIR_TIMEOUT).await;
         edit(&state, &events, &id, f);
     });
@@ -282,8 +282,12 @@ async fn run_watcher(
         match owned {
             None => return,
             Some(true) => {
-                session =
-                    Some(tokio::spawn(run_session(bus.clone(), Arc::clone(&state), events.clone(), config_dir.clone())))
+                session = Some(crate::task::spawn(run_session(
+                    bus.clone(),
+                    Arc::clone(&state),
+                    events.clone(),
+                    config_dir.clone(),
+                )))
             }
             Some(false) => {}
         }

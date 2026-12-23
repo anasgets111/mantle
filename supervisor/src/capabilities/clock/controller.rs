@@ -53,7 +53,7 @@ impl ClockController {
 
         let (interval, interval_rx) = watch::channel(1);
 
-        tokio::spawn(run_clock_task(Arc::clone(&state), signal_tx, interval_rx));
+        crate::task::spawn(run_clock_task(Arc::clone(&state), signal_tx, interval_rx));
 
         Self { state, interval }
     }

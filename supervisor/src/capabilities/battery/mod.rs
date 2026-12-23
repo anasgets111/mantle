@@ -17,7 +17,7 @@ pub fn dispatch(controller: &BatteryController, envelope: &shared::CommandEnvelo
     match action {
         BatteryAction::EnableChargeThreshold { enabled } => {
             let controller = controller.clone();
-            tokio::spawn(async move { controller.enable_charge_threshold(enabled).await });
+            crate::task::spawn(async move { controller.enable_charge_threshold(enabled).await });
         }
     }
 }

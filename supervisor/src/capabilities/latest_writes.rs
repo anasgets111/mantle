@@ -27,7 +27,7 @@ impl LatestWrites {
         };
         if start {
             let (slot, writer) = (Arc::clone(&self.0), writer.clone());
-            tokio::spawn(async move {
+            crate::task::spawn(async move {
                 loop {
                     let next = {
                         let mut slot = slot.lock().expect("mutex poisoned");

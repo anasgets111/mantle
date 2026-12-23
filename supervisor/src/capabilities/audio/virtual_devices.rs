@@ -35,7 +35,7 @@ pub fn conf_path() -> Option<PathBuf> {
 pub fn spawn(commands: AudioCommandSender) -> UnboundedSender<Request> {
     let (requests, receiver) = unbounded_channel();
     let conf = conf_path();
-    tokio::spawn(run(receiver, commands, move |modules| start(conf.as_deref(), modules, &[])));
+    crate::task::spawn(run(receiver, commands, move |modules| start(conf.as_deref(), modules, &[])));
     requests
 }
 

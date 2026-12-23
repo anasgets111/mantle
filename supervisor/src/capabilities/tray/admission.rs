@@ -55,7 +55,7 @@ pub(super) fn record_at_cap(guard: &mut Registry, resolved: &ResolvedRegistratio
 /// Admits queued registrations and deferred startup adoptions after a departure frees slot(s).
 /// Runs in its own task so a slow or silent waiting item never stalls `NameOwnerChanged`.
 pub(super) fn admit_waiting(connection: zbus::Connection, registry: ItemRegistry, events: UnboundedSender<()>) {
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         loop {
             loop {
                 let next = {

@@ -23,7 +23,7 @@ pub fn dispatch(controller: &UpdatesController, envelope: &shared::CommandEnvelo
         UpdatesAction::Configure { config } => controller.configure(config),
         UpdatesAction::Install => {
             let controller = controller.clone();
-            tokio::spawn(async move {
+            crate::task::spawn(async move {
                 controller.install().await;
             });
         }

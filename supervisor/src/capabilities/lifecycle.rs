@@ -193,7 +193,7 @@ impl Capabilities {
         let connect = move |network: &NetworkController| match network.take_prompted_intent() {
             Some(pending) => {
                 let network = network.clone();
-                tokio::spawn(async move { network.connect(pending, secret).await });
+                crate::task::spawn(async move { network.connect(pending, secret).await });
             }
             None => debug!(
                 "generation {generation_id}'s secure_submit(network, connect) arrived with no intent for the network the prompt names; dropping"

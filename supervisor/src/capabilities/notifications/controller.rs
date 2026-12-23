@@ -380,7 +380,7 @@ const ICON_DELETE_GRACE: Duration = Duration::from_secs(5);
 /// place and deleting then would take the live icon. A moved mtime or length means back off.
 fn schedule_icon_deletion(path: String) {
     let before = icon_stamp(&path);
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         tokio::time::sleep(ICON_DELETE_GRACE).await;
         if icon_stamp(&path) == before {
             delete_icon_file(&path);
@@ -540,7 +540,7 @@ impl NotificationsController {
                 if let Some(duration) = resolve_expiry(urgency, expire_timeout) {
                     let controller = self.clone();
                     let holds = self.expiry_hold.subscribe();
-                    let task = tokio::spawn(async move {
+                    let task = crate::task::spawn(async move {
                         sleep_past_holds(holds, duration).await;
                         controller.expire(id, incarnation).await;
                     });

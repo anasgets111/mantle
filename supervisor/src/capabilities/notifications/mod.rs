@@ -36,13 +36,13 @@ pub fn dispatch(controller: &NotificationsController, envelope: &shared::Command
     let spawned = controller.clone();
     match action {
         NotificationsAction::Dismiss { id } => {
-            tokio::spawn(async move { spawned.dismiss(id).await });
+            crate::task::spawn(async move { spawned.dismiss(id).await });
         }
         NotificationsAction::InvokeAction { id, key } => {
-            tokio::spawn(async move { spawned.invoke_action(id, key).await });
+            crate::task::spawn(async move { spawned.invoke_action(id, key).await });
         }
         NotificationsAction::Reply { id, text } => {
-            tokio::spawn(async move { spawned.reply(id, text).await });
+            crate::task::spawn(async move { spawned.reply(id, text).await });
         }
         NotificationsAction::SetSound { urgency, path } => controller.set_sound(urgency, &path),
         NotificationsAction::SetDnd { enabled } => controller.set_dnd(enabled),

@@ -112,13 +112,13 @@ pub(super) async fn spawn_discovery(
     // owns; 8 that never answer stall the rest until they time out or leave, as 8 names held by one
     // client do. A waiting name is never refused for the ones in flight. Upgrade: a per-owner limit.
     let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(super::MAX_PLAYERS));
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         loop {
             drop_finished(&mut pending);
             for name in found.drain(..) {
                 let (connection, registry, events) = (connection.clone(), registry.clone(), events.clone());
                 let (bus_name, permits) = (name.clone(), permits.clone());
-                let task = tokio::spawn(async move {
+                let task = crate::task::spawn(async move {
                     let _permit = permits.acquire().await;
                     register_player(&connection, &registry, &events, bus_name).await
                 });

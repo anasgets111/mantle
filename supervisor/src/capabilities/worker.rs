@@ -23,7 +23,7 @@ where
     Fut: Future<Output = T> + Send,
 {
     let (worker, mut requests) = unbounded_channel::<Box<dyn FnOnce(&C) + Send>>();
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         let Some(controller) = build.await else { return };
         loop {
             tokio::select! {

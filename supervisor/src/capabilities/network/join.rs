@@ -173,7 +173,7 @@ impl NetworkController {
         };
         let _ = self.events.send(NetworkSignal::Changed);
         let controller = self.clone();
-        tokio::spawn(async move {
+        crate::task::spawn(async move {
             if let Some(old) = old {
                 controller.stop(&old).await;
             }

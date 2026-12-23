@@ -160,7 +160,7 @@ fn spawn_device_signal_forwarder(
     battery: Option<Battery1Proxy<'static>>,
     events: UnboundedSender<BluetoothSignal>,
 ) -> JoinHandle<()> {
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         let percentage = match &battery {
             Some(battery) => Some(battery.receive_percentage_changed().await.map(drop)),
             None => None,
@@ -225,7 +225,7 @@ pub(super) fn spawn_object_manager_forwarder(
     prompts: PromptSlot,
     events: UnboundedSender<BluetoothSignal>,
 ) {
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         let connection = object_manager.inner().connection().clone();
         loop {
             tokio::select! {
@@ -304,7 +304,7 @@ fn spawn_adapter_signal_forwarder(
     adapter: Adapter1Proxy<'static>,
     events: UnboundedSender<BluetoothSignal>,
 ) -> JoinHandle<()> {
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         let changes = stream_select!(
             adapter.receive_powered_changed().await.map(drop).fuse(),
             adapter.receive_discovering_changed().await.map(drop).fuse(),

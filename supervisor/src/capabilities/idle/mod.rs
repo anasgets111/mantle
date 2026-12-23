@@ -65,11 +65,11 @@ pub fn dispatch(controller: &IdleController, envelope: &shared::CommandEnvelope)
         IdleAction::ForgetThresholds => controller.reset_thresholds(generation_id),
         IdleAction::Inhibit { reason } => {
             let controller = controller.clone();
-            tokio::spawn(async move { controller.inhibit(generation_id, &reason).await });
+            crate::task::spawn(async move { controller.inhibit(generation_id, &reason).await });
         }
         IdleAction::ReleaseInhibit => {
             let controller = controller.clone();
-            tokio::spawn(async move { controller.release_inhibit(generation_id).await });
+            crate::task::spawn(async move { controller.release_inhibit(generation_id).await });
         }
     }
 }

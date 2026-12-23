@@ -96,7 +96,7 @@ impl RadioController {
                 if !writable {
                     debug!("{path:?} is read-only for this session; radio actions are ignored");
                 }
-                tokio::spawn(run(Arc::clone(&fd), Arc::clone(&state), events));
+                crate::task::spawn(run(Arc::clone(&fd), Arc::clone(&state), events));
                 Some((fd, writable))
             }
             Err(err) => {

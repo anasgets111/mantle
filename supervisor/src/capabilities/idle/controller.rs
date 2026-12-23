@@ -164,7 +164,7 @@ impl IdleController {
         // Wayland notify degraded to inert (ADR-0139).
         let gate = Arc::new(std::sync::Mutex::new(IdleGate::default()));
         let published = Arc::new(std::sync::Mutex::new(PublishedIdle::default()));
-        tokio::spawn(watch_idle_inhibitors(
+        crate::task::spawn(watch_idle_inhibitors(
             system_bus.clone(),
             gate.clone(),
             events_tx.clone(),
@@ -188,7 +188,7 @@ impl IdleController {
             controller.export_session_services(session_bus).await;
         }
 
-        tokio::spawn(async move {
+        crate::task::spawn(async move {
             let outcome =
                 tokio::time::timeout(IDLE_NOTIFY_SETUP_TIMEOUT, tokio::task::spawn_blocking(connect_wayland_idle))
                     .await;

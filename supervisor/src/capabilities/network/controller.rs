@@ -172,7 +172,7 @@ impl NetworkController {
             dbus.get_name_owner(settings.inner().destination().clone()).await.ok();
         let (owner_events, owner_vpn, owner_name) = (events.clone(), Arc::clone(&vpn), Arc::clone(&nm_owner));
         let owner_connection = connection.clone();
-        tokio::spawn(async move {
+        crate::task::spawn(async move {
             use futures_util::StreamExt;
             super::secret_agent::register(&owner_connection).await;
             // ponytail: `nm`'s cached manager properties outlive a restart until NM changes them; upgrade: rebuild `nm`.

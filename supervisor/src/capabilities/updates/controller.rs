@@ -69,8 +69,8 @@ impl UpdatesController {
         let (interval_tx, interval_rx) = watch::channel(Duration::ZERO);
         let (check_now_tx, check_now_rx) = tokio::sync::mpsc::channel(1);
         if let Some(backend) = backend.clone() {
-            tokio::spawn(run_check_task(backend, interval_rx, check_now_rx, Arc::clone(&state), events.clone()));
-            tokio::spawn(run_reboot_marker_task(reboot_marker, Arc::clone(&state), events.clone()));
+            crate::task::spawn(run_check_task(backend, interval_rx, check_now_rx, Arc::clone(&state), events.clone()));
+            crate::task::spawn(run_reboot_marker_task(reboot_marker, Arc::clone(&state), events.clone()));
         }
         let _ = events.send(());
         Self { backend, state, interval_tx, check_now_tx, events }

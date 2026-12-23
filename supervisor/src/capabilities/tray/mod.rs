@@ -82,7 +82,7 @@ pub use controller::TrayController;
 pub fn dispatch(controller: &TrayController, envelope: &shared::CommandEnvelope) {
     let Some(action) = crate::parse_action::<TrayAction>(&envelope.params) else { return };
     let controller = controller.clone();
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         match action {
             TrayAction::Activate { id, x, y } => controller.activate(&id, x, y).await,
             TrayAction::ContextMenu { id, x, y } => controller.context_menu(&id, x, y).await,

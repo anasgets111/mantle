@@ -346,7 +346,7 @@ pub(super) async fn register_player(
         events.clone(),
         refresh_tx,
     );
-    let collections_forwarder = tokio::spawn(collections_forwarder);
+    let collections_forwarder = crate::task::spawn(collections_forwarder);
     match registry.lock().expect("mutex poisoned").get_mut(&bus_name) {
         Some(entry) => entry.forwarder = Some(forwarder),
         // A real NameOwnerChanged departure raced insertion; abort the new forwarder rather than
@@ -379,7 +379,7 @@ fn spawn_player_forwarder(
     events: UnboundedSender<()>,
     collections_refresh: UnboundedSender<()>,
 ) -> JoinHandle<()> {
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         // Owned by this task, so the drain ends with it however it ends.
         let _drain = drain;
 

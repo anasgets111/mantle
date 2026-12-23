@@ -91,7 +91,7 @@ impl BrightnessController {
     /// exists nothing is published (see `brightness/mod.rs`); the watch picks up one added later.
     pub fn new(backlight_root: PathBuf, system_bus: zbus::Connection, events: UnboundedSender<()>) -> Self {
         let controller = Self { state: Arc::default(), device: Arc::default(), system_bus, writes: Default::default() };
-        tokio::spawn(run_brightness_task(backlight_root, controller.clone(), events));
+        crate::task::spawn(run_brightness_task(backlight_root, controller.clone(), events));
         controller
     }
 

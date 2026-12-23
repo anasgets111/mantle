@@ -262,7 +262,7 @@ pub(crate) fn spawn_idle_event_forwarder(
     events_tx: UnboundedSender<shared::IdleEvent>,
     state_tx: UnboundedSender<super::IdleState>,
 ) {
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         let mut input_idle: HashSet<Duration> = HashSet::new();
         let mut gated_idle: HashSet<Duration> = HashSet::new();
         let mut carried = None;

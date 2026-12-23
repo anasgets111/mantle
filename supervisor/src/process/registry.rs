@@ -54,7 +54,7 @@ pub(crate) fn dispatch(
                     let task_registry = registry.clone();
                     let task_done_tx = process_done_tx.clone();
                     let capture = action == "capture";
-                    tokio::spawn(async move {
+                    crate::task::spawn(async move {
                         if capture {
                             capture_process_output(&task_registry, generation_id, id, stdout, stderr).await;
                         } else {

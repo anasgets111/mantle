@@ -63,7 +63,7 @@ impl NetworkController {
     /// once NetworkManager takes the request, not at the verdict.
     pub(super) fn queue_profile_action(&self, command: NetworkAction) {
         let (turn, controller) = (self.profile_turn(), self.clone());
-        tokio::spawn(async move {
+        crate::task::spawn(async move {
             let written = turn.await;
             let (action, result, uuid) = match command {
                 NetworkAction::UpdateProfile { uuid, edit } => {

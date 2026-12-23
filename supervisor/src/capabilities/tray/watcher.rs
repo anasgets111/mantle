@@ -31,7 +31,7 @@ impl StatusNotifierWatcher {
         })?;
         // Reply before asking the item anything (ADR-0031 amendment).
         let (connection, registry, events) = (self.connection.clone(), self.registry.clone(), self.events.clone());
-        tokio::spawn(async move {
+        crate::task::spawn(async move {
             if let (_, RegisterOutcome::Failed(err)) =
                 register_and_announce(&connection, &registry, &events, resolved).await
             {

@@ -97,9 +97,9 @@ impl SessionBridge {
             }
         };
 
-        tokio::spawn(forward_lock_signals(session.clone(), lock_requests));
+        crate::task::spawn(forward_lock_signals(session.clone(), lock_requests));
         let (hints_tx, hints_rx) = tokio::sync::mpsc::unbounded_channel();
-        tokio::spawn(publish_locked_hints(session, hints_rx));
+        crate::task::spawn(publish_locked_hints(session, hints_rx));
         Self { hints: Some(hints_tx) }
     }
 

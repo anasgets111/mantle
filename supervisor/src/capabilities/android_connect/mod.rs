@@ -13,7 +13,7 @@ pub fn dispatch(controller: &AndroidConnectController, envelope: &shared::Comman
     let Some(action) = crate::parse_action::<AndroidConnectAction>(&envelope.params) else { return };
     let controller = controller.clone();
     let name = envelope.params.action.clone();
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         let Some(proxy) = controller.proxy().await else { return };
         let result = match &action {
             AndroidConnectAction::Broadcast => proxy.broadcast_identity().await,

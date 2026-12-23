@@ -159,7 +159,7 @@ impl ApplicationsController {
                 }
             })
         };
-        let watch = tokio::spawn(watch::run(dirs, Arc::clone(&rescan)));
+        let watch = crate::task::spawn(watch::run(dirs, Arc::clone(&rescan)));
         let badges = match badge_bus {
             BadgeBus::Session => Some(badges::spawn_session(Arc::clone(&state), events)),
             #[cfg(test)]

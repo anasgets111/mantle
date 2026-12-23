@@ -259,7 +259,7 @@ pub type Events = UnboundedSender<(u64, shared::PamMessage)>;
 /// prompt is on screen before anything is typed.
 pub fn start_lock_conversation(uid: u32, mode: &'static str, serial: u64, events: Events) -> Conversation {
     let (answers, received) = tokio::sync::mpsc::unbounded_channel();
-    tokio::spawn(lock_conversation(uid, mode, serial, events, received));
+    crate::task::spawn(lock_conversation(uid, mode, serial, events, received));
     Conversation { answers }
 }
 
@@ -268,7 +268,7 @@ pub fn start_lock_conversation(uid: u32, mode: &'static str, serial: u64, events
 /// and `pam_faillock` would count every cancel.
 pub fn start_polkit_conversation(uid: u32, cookie: String, serial: u64, events: Events) -> Conversation {
     let (answers, received) = tokio::sync::mpsc::unbounded_channel();
-    tokio::spawn(polkit_conversation(uid, cookie, serial, events, received));
+    crate::task::spawn(polkit_conversation(uid, cookie, serial, events, received));
     Conversation { answers }
 }
 
@@ -289,7 +289,7 @@ async fn polkit_conversation(uid: u32, cookie: String, serial: u64, events: Even
         Err(reason) => Exchange::Verdict(shared::PamOutcome::StartFailed(reason)),
         Ok((reader, mut writer)) => {
             let (frames_tx, frames) = tokio::sync::mpsc::unbounded_channel();
-            let lines = tokio::spawn(read_helper_lines(reader, frames_tx));
+            let lines = crate::task::spawn(read_helper_lines(reader, frames_tx));
             let ended = converse(frames, &mut writer, Wire::Lines, serial, &events, answers, PAM_REPLY_TIMEOUT).await;
             lines.abort();
             ended
@@ -500,7 +500,7 @@ async fn converse_with_worker(
     let mut stdin = child.stdin.take().expect("spawn_group_leader_stdio_piped always pipes stdin");
     let mut stdout = child.stdout.take().expect("spawn_group_leader_stdio_piped always pipes stdout");
     let (frames_tx, frames) = tokio::sync::mpsc::unbounded_channel();
-    let reader = tokio::spawn(async move {
+    let reader = crate::task::spawn(async move {
         loop {
             let frame = shared::framing::read_json_frame(&mut stdout).await.map_err(std::io::Error::other);
             let last = !matches!(frame, Ok(shared::PamMessage::Prompt { .. } | shared::PamMessage::Message { .. }));

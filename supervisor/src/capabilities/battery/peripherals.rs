@@ -148,7 +148,7 @@ async fn watch(
 ) -> zbus::Result<Watch> {
     let properties = properties_proxy(connection, "org.freedesktop.UPower", path.clone()).await?;
     let stream = properties.receive_properties_changed().await?;
-    let forwarder = tokio::spawn(forward_until_closed(stream, changed, ()));
+    let forwarder = crate::task::spawn(forward_until_closed(stream, changed, ()));
     Ok(Watch { properties, forwarder })
 }
 

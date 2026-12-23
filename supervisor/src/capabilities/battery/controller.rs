@@ -50,8 +50,8 @@ impl BatteryController {
         let state = Arc::new(Mutex::new(BatteryState::default()));
         let threshold_device = Arc::new(Mutex::new(None));
         let (peripherals, updates) = mpsc::unbounded_channel();
-        tokio::spawn(super::peripherals::run(system_bus.clone(), peripherals));
-        tokio::spawn(run_battery_task(
+        crate::task::spawn(super::peripherals::run(system_bus.clone(), peripherals));
+        crate::task::spawn(run_battery_task(
             system_bus.clone(),
             Arc::clone(&state),
             Arc::clone(&threshold_device),

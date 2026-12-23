@@ -36,7 +36,7 @@ impl MprisController {
     /// immediately; discovery fills the registry in background tasks.
     pub fn new(connection: zbus::Connection, events: UnboundedSender<()>) -> Self {
         let registry: super::player::PlayerRegistry = Arc::new(Mutex::new(HashMap::new()));
-        tokio::spawn(spawn_discovery(connection, registry.clone(), events.clone()));
+        crate::task::spawn(spawn_discovery(connection, registry.clone(), events.clone()));
         Self { registry, events }
     }
 
@@ -57,7 +57,7 @@ impl MprisController {
         };
         let (queue, _) = entry.commands.get_or_insert_with(|| {
             let (queue, mut commands) = tokio::sync::mpsc::channel::<super::player::Command>(32);
-            (queue, tokio::spawn(futures_util::stream::poll_fn(move |cx| commands.poll_recv(cx)).for_each(|c| c)))
+            (queue, crate::task::spawn(futures_util::stream::poll_fn(move |cx| commands.poll_recv(cx)).for_each(|c| c)))
         });
         if queue.try_send(command).is_err() && shared::log::first_failure(&format!("mpris-queue-{id}")) {
             shared::warn!("{id:?} has 32 commands waiting on it; refusing more until it answers");

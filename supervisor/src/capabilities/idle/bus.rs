@@ -179,7 +179,7 @@ impl IdleController {
         // Start draining `departures` before claiming names so a burst of bus exits cannot fill
         // zbus's 64-message socket-reader queue while `claim_service` awaits `RequestName`.
         let watcher = departures.map(|names| {
-            tokio::spawn(watch_bus_peers(names, controller.clone(), session_bus.clone(), DEPARTURE_QUEUE_CAP))
+            crate::task::spawn(watch_bus_peers(names, controller.clone(), session_bus.clone(), DEPARTURE_QUEUE_CAP))
                 .abort_handle()
         });
         let lease = BusLease { _connection: session_bus.clone(), watcher };

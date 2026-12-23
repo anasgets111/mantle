@@ -71,7 +71,7 @@ impl PrivacyController {
         events: UnboundedSender<()>,
     ) -> Self {
         let state = Arc::new(Mutex::new(PrivacyState::default()));
-        tokio::spawn(run_privacy_task(proc_root, dev_root.to_path_buf(), Arc::clone(&state), sources, events));
+        crate::task::spawn(run_privacy_task(proc_root, dev_root.to_path_buf(), Arc::clone(&state), sources, events));
         Self { state }
     }
 

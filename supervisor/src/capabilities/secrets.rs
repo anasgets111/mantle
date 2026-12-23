@@ -179,7 +179,7 @@ impl SecretsController {
         self.publish();
         let inner = Arc::clone(&self.inner);
         let events = self.events.clone();
-        tokio::spawn(async move {
+        crate::task::spawn(async move {
             let status = match backend(name.clone(), secret).await {
                 Ok(()) => SecretStatus::Stored,
                 Err(err) => {

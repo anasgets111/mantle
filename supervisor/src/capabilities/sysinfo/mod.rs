@@ -89,7 +89,7 @@ pub(super) async fn run_limited(
         }
         Err(_) => {
             let _ = child.start_kill();
-            tokio::spawn(async move {
+            crate::task::spawn(async move {
                 let _ = child.wait().await;
                 busy.store(false, Ordering::Release);
             });

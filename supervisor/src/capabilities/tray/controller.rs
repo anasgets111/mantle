@@ -69,7 +69,7 @@ impl TrayController {
         }
         if let Some(mut acquired) = acquired {
             let connection = connection.clone();
-            tokio::spawn(async move {
+            crate::task::spawn(async move {
                 while let Some(signal) = acquired.next().await {
                     if signal.args().is_ok_and(|args| args.name.as_str() == WATCHER_BUS_NAME)
                         && let Ok(emitter) = SignalEmitter::new(&connection, WATCHER_OBJECT_PATH)
@@ -81,7 +81,7 @@ impl TrayController {
         }
 
         let task = (connection, registry.clone(), events.clone());
-        tokio::spawn(async move {
+        crate::task::spawn(async move {
             let (connection, registry, events) = task;
             match StatusNotifierWatcherClientProxy::new(&connection).await {
                 Ok(watcher_client) => {

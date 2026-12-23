@@ -128,7 +128,7 @@ impl ProcessesController {
                 entry.public.pid = pid;
                 entry.public.started_at = Some(epoch_seconds(SystemTime::now()));
                 let (requests_tx, requests_rx) = unbounded_channel();
-                let task = tokio::spawn(supervise(
+                let task = crate::task::spawn(supervise(
                     name.to_string(),
                     child,
                     requests_rx,

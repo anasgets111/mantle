@@ -99,7 +99,7 @@ impl NetworkController {
         let _ = self.events.send(NetworkSignal::Changed);
         if let Some(in_flight) = in_flight {
             let controller = self.clone();
-            tokio::spawn(async move { controller.stop(&in_flight).await });
+            crate::task::spawn(async move { controller.stop(&in_flight).await });
         }
     }
 
@@ -160,7 +160,7 @@ impl NetworkController {
         pending: PendingNetworkConnect,
     ) -> tokio::task::JoinHandle<()> {
         let controller = self.clone();
-        tokio::spawn(async move {
+        crate::task::spawn(async move {
             let wifi = controller.pending_wifi(&pending);
             // ponytail: subscribed after `ActivateConnection`, so a failure before it loses its reason.
             // Upgrade path: subscribe in `connect_inner`, as `activate_profile` does.

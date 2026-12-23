@@ -58,7 +58,7 @@ impl StorageController {
             Ok((watches, mut events)) => {
                 stores.lock().expect("storage state mutex poisoned").watches = Some(watches);
                 let (stores, signal_tx) = (Arc::clone(&stores), signal_tx.clone());
-                tokio::spawn(async move {
+                crate::task::spawn(async move {
                     while let Some(event) = events.next().await {
                         let event = match event {
                             Ok(event) => event,
@@ -213,7 +213,7 @@ impl StorageController {
     /// shutdown flush shared by controllers.
     fn schedule_save(&self, path: PathBuf) {
         let (stores, signal_tx, target) = (Arc::clone(&self.stores), self.signal_tx.clone(), path.clone());
-        let handle = tokio::spawn(async move {
+        let handle = crate::task::spawn(async move {
             tokio::time::sleep(SAVE_DEBOUNCE).await;
             // Off the Supervisor loop: a read, directory creation, write, and rename, potentially on
             // a spun-down disk or NFS mount.

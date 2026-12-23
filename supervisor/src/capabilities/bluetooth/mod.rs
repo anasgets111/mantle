@@ -74,10 +74,10 @@ pub fn dispatch(controller: &BluetoothController, envelope: &shared::CommandEnve
     let controller = controller.clone();
     match action {
         BluetoothAction::SetEnabled { enabled } => {
-            tokio::spawn(async move { controller.set_enabled(enabled).await });
+            crate::task::spawn(async move { controller.set_enabled(enabled).await });
         }
         BluetoothAction::SetDiscoverable { discoverable } => {
-            tokio::spawn(async move { controller.set_discoverable(discoverable).await });
+            crate::task::spawn(async move { controller.set_discoverable(discoverable).await });
         }
         // Not spawned: the intent is stored in dispatch order, so a quick start then stop ends
         // wanting none. The reconcile they trigger is spawned.
@@ -90,16 +90,16 @@ pub fn dispatch(controller: &BluetoothController, envelope: &shared::CommandEnve
         // next prompt.
         BluetoothAction::AnswerPairing { mac, accept } => controller.answer_pairing(&mac, accept),
         BluetoothAction::Pair { mac } => {
-            tokio::spawn(async move { controller.pair(&mac).await });
+            crate::task::spawn(async move { controller.pair(&mac).await });
         }
         BluetoothAction::Connect { mac } => {
-            tokio::spawn(async move { controller.connect(&mac).await });
+            crate::task::spawn(async move { controller.connect(&mac).await });
         }
         BluetoothAction::Disconnect { mac } => {
-            tokio::spawn(async move { controller.disconnect(&mac).await });
+            crate::task::spawn(async move { controller.disconnect(&mac).await });
         }
         BluetoothAction::Forget { mac } => {
-            tokio::spawn(async move { controller.forget(&mac).await });
+            crate::task::spawn(async move { controller.forget(&mac).await });
         }
     }
 }

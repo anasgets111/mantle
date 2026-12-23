@@ -142,7 +142,7 @@ impl GenerationRegistry {
     /// `child.wait()` would never fire. `Supervisor::kill_hung_up` says why the owner kills it.
     fn kill_after_hangup(&self, generation_id: u32) {
         let Some(requests) = self.kill_requests.lock().expect("mutex poisoned").clone() else { return };
-        tokio::spawn(async move {
+        crate::task::spawn(async move {
             tokio::time::sleep(WEDGED_KILL_AFTER).await;
             let _ = requests.send(generation_id);
         });
@@ -279,7 +279,7 @@ pub fn spawn_listener(
     // Counts connections being handled, so the accept loop can refuse rather than spawn without
     // limit. `Arc` because each connection task decrements it on the way out, however it exits.
     let live_connections = Arc::new(AtomicUsize::new(0));
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         loop {
             match listener.accept().await {
                 Ok((stream, _addr)) => {
@@ -304,7 +304,7 @@ pub fn spawn_listener(
                     let inbound_tx = inbound_tx.clone();
                     let connected_tx = connected_tx.clone();
                     let live = Arc::clone(&live_connections);
-                    tokio::spawn(async move {
+                    crate::task::spawn(async move {
                         if let Err(err) = handle_connection(stream, registry, routes, inbound_tx, connected_tx).await {
                             debug!("control-socket connection ended: {err}");
                         }
@@ -400,7 +400,7 @@ async fn handle_connection(
     }
 
     let writer_hangup = Arc::clone(&hangup);
-    let writer = tokio::spawn(async move {
+    let writer = crate::task::spawn(async move {
         while let Some(payload) = outbound_rx.recv().await {
             // Every frame passed `frame_fits` before it was queued (a `process.run` line is far
             // below the cap), so this is the socket failing. A dead writer must not stay

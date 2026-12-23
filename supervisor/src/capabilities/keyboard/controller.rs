@@ -117,7 +117,7 @@ fn watch_backlight(led: LedBacklight, state: Arc<Mutex<KeyboardState>>, events: 
             return;
         }
     };
-    tokio::spawn(async move {
+    crate::task::spawn(async move {
         loop {
             match watch.ready(Interest::PRIORITY).await {
                 Ok(mut guard) => guard.clear_ready(),

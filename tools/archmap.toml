@@ -98,6 +98,12 @@ note = "Coalesces bursts of file and bus events"
 paths = ["supervisor/src/debounce.rs"]
 
 [[box]]
+name = "Task spawn"
+group = "sup_runtime"
+note = "tokio::spawn with the future's type erased"
+paths = ["supervisor/src/task.rs"]
+
+[[box]]
 name = "Generations"
 group = "sup_runtime"
 note = "Spawns and respawns the Renderer; the instance directory"
