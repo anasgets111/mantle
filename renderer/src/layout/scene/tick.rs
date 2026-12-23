@@ -1093,8 +1093,7 @@ mod tests {
         // Grown past the size it was measured at, the line has no sideways ink room (#169). An elided
         // line's width is left to paint (#197), which measures it this way.
         let widest = widest_line.unwrap_or_else(|| {
-            let lines =
-                shaping.shape_lines(content, &node::font_runs(runs), face.shaping_style(), face.font.as_ref(), None);
+            let lines = shaping.shape_lines(content, &node::font_runs(runs), face, None);
             lines.iter().fold(0.0, |widest, (_, line)| line.width.max(widest))
         });
         assert!(widest > leaver.rect.width, "{widest} in {}", leaver.rect.width);

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::geometry::LogicalRect;
 use crate::image::{Fit, Load};
-use crate::text::shaping::{FontRun, ShapeRequest, ShapingStyle, Variations};
+use crate::text::shaping::{FontRun, ShapeRequest, Variations};
 
 use super::*;
 use fields::{capture, icon, image, paint, path, shader, text, text_flow, textfield, typeface};
@@ -73,17 +73,6 @@ impl Typeface {
             max_width,
             runs,
             font: self.font.clone(),
-        }
-    }
-
-    pub fn shaping_style(&self) -> ShapingStyle<'_> {
-        ShapingStyle {
-            font_size: self.font_size,
-            line_height: self.line_height,
-            letter_spacing: self.letter_spacing,
-            font_weight: self.font_weight,
-            italic: self.italic,
-            variations: &self.variations,
         }
     }
 }

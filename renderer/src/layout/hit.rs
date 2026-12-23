@@ -61,9 +61,7 @@ pub fn link_under(node: &ResolvedNode, point: LogicalPoint, shaping: &ShapingHan
         return None;
     }
     let mut row = (point.y / face.line_height) as usize;
-    for (line_start, shaped) in
-        shaping.shape_lines(content, &font_runs(runs), face.shaping_style(), face.font.as_ref(), None)
-    {
+    for (line_start, shaped) in shaping.shape_lines(content, &font_runs(runs), face, None) {
         let Some(laid) = shaped.shaped.get(row) else {
             row -= shaped.shaped.len();
             continue;
@@ -121,11 +119,7 @@ pub fn caret_at(
 }
 
 pub(crate) fn field_line(text: &str, face: &Typeface, shaping: &ShapingHandle) -> Option<ShapeResult> {
-    shaping
-        .shape_lines(text, &[], face.shaping_style(), face.font.as_ref(), None)
-        .into_iter()
-        .next()
-        .map(|(_, shaped)| shaped)
+    shaping.shape_lines(text, &[], face, None).into_iter().next().map(|(_, shaped)| shaped)
 }
 
 /// `x0`/`x1` are in the output's units, the line and `thickness` logical, `scale` taking them there.

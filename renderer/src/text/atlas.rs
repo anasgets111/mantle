@@ -739,7 +739,7 @@ impl TextPainter {
     /// A run holding a colour glyph in a faded text goes to `layer` instead.
     pub fn draw_text(&mut self, line: TextDraw<'_>, rect: LogicalRect, scale: f32, layer: FadeLayer<'_>) {
         let TextDraw { text, runs, face, color, opacity, align, caret, caret_on, caret_style, wrap, laid_out } = line;
-        let Typeface { font_size, line_height, ref font, .. } = *face;
+        let Typeface { font_size, line_height, .. } = *face;
         let physical = snap_to_physical(rect, 1.0);
         let step = line_height * scale;
         let thickness = caret_thickness(font_size) * scale;
@@ -747,7 +747,7 @@ impl TextPainter {
 
         let width = wrap.map(|(width, _)| width);
         let shaping = if laid_out { &self.shaping.quiet() } else { &self.shaping };
-        let shaped_lines = shaping.shape_lines(text, &font_runs(runs), face.shaping_style(), font.as_ref(), width);
+        let shaped_lines = shaping.shape_lines(text, &font_runs(runs), face, width);
 
         // A multiline field's rows: which one the caret is on, and how far they scroll up.
         let (caret_row, top) = match wrap {

@@ -13,6 +13,7 @@ use std::time::Instant;
 use shared::debug;
 
 use super::fonts;
+use crate::layout::node::Typeface;
 use crate::wake::Waker;
 
 mod caret;
@@ -56,17 +57,6 @@ pub struct ShapeRequest {
     /// declared chain, which is every node that says nothing. A measurement is only usable by the
     /// paint that draws the same family, which is why this is part of the cache key too.
     pub font: Option<Arc<str>>,
-}
-
-/// Styles shared by each separately painted paragraph of one text node.
-#[derive(Clone, Copy)]
-pub struct ShapingStyle<'a> {
-    pub font_size: f32,
-    pub line_height: f32,
-    pub letter_spacing: f32,
-    pub font_weight: f32,
-    pub italic: bool,
-    pub variations: &'a Variations,
 }
 
 /// The measured result of shaping a request: its tight bounding box in logical pixels, plus the
@@ -520,8 +510,7 @@ impl ShapingHandle {
         &self,
         text: &str,
         runs: &[FontRun],
-        style: ShapingStyle<'_>,
-        font: Option<&Arc<str>>,
+        face: &Typeface,
         max_width: Option<f32>,
     ) -> Vec<(usize, ShapeResult)> {
         paragraph_ranges(text)
@@ -538,19 +527,8 @@ impl ShapingHandle {
                         })
                     })
                     .collect();
-                let shaped = self.shape_glyphs(ShapeRequest {
-                    text: text[range.clone()].to_string(),
-                    font_size: style.font_size,
-                    line_height: style.line_height,
-                    letter_spacing: style.letter_spacing,
-                    font_weight: style.font_weight,
-                    italic: style.italic,
-                    variations: Arc::clone(style.variations),
-                    max_width,
-                    runs,
-                    font: font.cloned(),
-                });
-                (range.start, shaped)
+                let request = face.request(text[range.clone()].to_string(), max_width, runs);
+                (range.start, self.shape_glyphs(request))
             })
             .collect()
     }

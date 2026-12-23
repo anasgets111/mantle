@@ -161,13 +161,7 @@ fn build_node(
             let shows = wide != narrow && !(wide.is_empty() && narrow.is_empty());
             let widest = widest_line.or_else(|| {
                 (shows || node.layout_style.effect.layers()).then(|| {
-                    let lines = shaping.quiet().shape_lines(
-                        content,
-                        &node::font_runs(runs),
-                        face.shaping_style(),
-                        face.font.as_ref(),
-                        None,
-                    );
+                    let lines = shaping.quiet().shape_lines(content, &node::font_runs(runs), face, None);
                     lines.iter().fold(0.0, |widest, (_, line)| line.width.max(widest))
                 })
             });

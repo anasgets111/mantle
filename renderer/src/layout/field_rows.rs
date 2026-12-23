@@ -18,7 +18,7 @@ pub(crate) fn with_rows<T>(
     shaping: &ShapingHandle,
     f: impl FnOnce(&[Row<'_>]) -> T,
 ) -> T {
-    let paragraphs = shaping.shape_lines(text, &[], face.shaping_style(), face.font.as_ref(), Some(width));
+    let paragraphs = shaping.shape_lines(text, &[], face, Some(width));
     f(&rows(text, &paragraphs))
 }
 
@@ -115,7 +115,7 @@ mod tests {
         let shaping = ShapingHandle::spawn();
         let face = crate::layout::hit::tests::face(14.0, 0.0);
         let text = "hello world foo bar  \n\nend";
-        let paragraphs = shaping.shape_lines(text, &[], face.shaping_style(), None, Some(60.0));
+        let paragraphs = shaping.shape_lines(text, &[], &face, Some(60.0));
         let rows = rows(text, &paragraphs);
         let spans: Vec<_> = rows.iter().map(|row| &text[row.start..row.end]).collect();
         assert_eq!(spans, ["hello", "world", "foo bar  ", "", "end"]);
