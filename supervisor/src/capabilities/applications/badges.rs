@@ -87,7 +87,7 @@ impl<'de> serde::de::Visitor<'de> for CountVisitor {
 }
 
 /// Partial property delta from one `LauncherEntry.Update` `a{sv}` dict.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 struct BadgeUpdate {
     count: Option<i64>,
     count_visible: Option<bool>,
@@ -98,45 +98,23 @@ struct BadgeUpdate {
 
 impl BadgeUpdate {
     fn is_empty(&self) -> bool {
-        self.count.is_none()
-            && self.count_visible.is_none()
-            && self.progress.is_none()
-            && self.progress_visible.is_none()
-            && self.urgent.is_none()
+        *self == Self::default()
     }
 
     fn apply_to(self, badge: &mut AppBadge) {
-        if let Some(count) = self.count {
-            badge.count = count;
-        }
-        if let Some(count_visible) = self.count_visible {
-            badge.count_visible = count_visible;
-        }
-        if let Some(progress) = self.progress {
-            badge.progress = progress;
-        }
-        if let Some(progress_visible) = self.progress_visible {
-            badge.progress_visible = progress_visible;
-        }
-        if let Some(urgent) = self.urgent {
-            badge.urgent = urgent;
-        }
+        badge.count = self.count.unwrap_or(badge.count);
+        badge.count_visible = self.count_visible.unwrap_or(badge.count_visible);
+        badge.progress = self.progress.unwrap_or(badge.progress);
+        badge.progress_visible = self.progress_visible.unwrap_or(badge.progress_visible);
+        badge.urgent = self.urgent.unwrap_or(badge.urgent);
     }
 }
 
 impl DictFields for BadgeUpdate {
     fn read<'de, A: MapAccess<'de>>(&mut self, key: &str, map: &mut A) -> Result<bool, A::Error> {
         match key {
-            "count" => {
-                if let Some(value) = map.next_value_seed(CountHint)? {
-                    self.count = Some(value);
-                }
-            }
-            "count-visible" => {
-                if let Some(value) = map.next_value_seed(Hint::new())? {
-                    self.count_visible = Some(value);
-                }
-            }
+            "count" => self.count = map.next_value_seed(CountHint)?.or(self.count),
+            "count-visible" => self.count_visible = map.next_value_seed(Hint::new())?.or(self.count_visible),
             "progress" => {
                 if let Some(value) = map.next_value_seed(Hint::<f64>::new())?
                     && value.is_finite()
@@ -145,16 +123,8 @@ impl DictFields for BadgeUpdate {
                     self.progress = Some(if clamped == 0.0 { 0.0 } else { clamped });
                 }
             }
-            "progress-visible" => {
-                if let Some(value) = map.next_value_seed(Hint::new())? {
-                    self.progress_visible = Some(value);
-                }
-            }
-            "urgent" => {
-                if let Some(value) = map.next_value_seed(Hint::new())? {
-                    self.urgent = Some(value);
-                }
-            }
+            "progress-visible" => self.progress_visible = map.next_value_seed(Hint::new())?.or(self.progress_visible),
+            "urgent" => self.urgent = map.next_value_seed(Hint::new())?.or(self.urgent),
             _ => return Ok(false),
         }
         Ok(true)
