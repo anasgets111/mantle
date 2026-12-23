@@ -44,8 +44,25 @@ fn encode(lua: &Lua, value: Value) -> Result<String, String> {
 /// The one conversion of a config's value to JSON, behind [`Walk`]: capability arguments, states,
 /// `process.detach` options, `mantle call` answers and `json.encode`.
 pub fn to_json(lua: &Lua, value: Value, options: mlua::serde::de::Options) -> Result<serde_json::Value, String> {
-    Walk { array_mt: lua.array_metatable(), path: Vec::new(), left: MAX_VALUES }.reject_unencodable(&value)?;
+    to_json_within(lua, value, options, usize::MAX)
+}
+
+/// [`to_json`], refusing before it copies any a value whose strings pass `max_bytes`: one string held
+/// in a thousand slots is a thousand copies in JSON.
+pub fn to_json_within(
+    lua: &Lua,
+    value: Value,
+    options: mlua::serde::de::Options,
+    max_bytes: usize,
+) -> Result<serde_json::Value, String> {
+    let mut walk = Walk { array_mt: lua.array_metatable(), path: Vec::new(), left: MAX_VALUES, max_bytes, bytes: 0 };
+    walk.reject_unencodable(&value)?;
     lua.from_value_with(value, options).map_err(|err| err.to_string())
+}
+
+/// Why a value past `max_bytes` of JSON is refused.
+pub fn over_limit(max_bytes: usize) -> String {
+    format!("it is over the {max_bytes}-byte limit")
 }
 
 /// The deepest nesting `decode` reads back: serde_json's limit of 128 stops at the 128th container.
@@ -62,12 +79,19 @@ struct Walk {
     /// The tables from the root to the current value, so a repeat is a cycle, not a shared table.
     path: Vec<*const std::ffi::c_void>,
     left: usize,
+    max_bytes: usize,
+    /// What the strings seen so far hold.
+    bytes: usize,
 }
 
 impl Walk {
     fn reject_unencodable(&mut self, value: &Value) -> Result<(), String> {
         self.left = self.left.checked_sub(1).ok_or_else(|| format!("more than {MAX_VALUES} values"))?;
         match value {
+            Value::String(text) => {
+                self.bytes += text.as_bytes().len();
+                if self.bytes > self.max_bytes { Err(over_limit(self.max_bytes)) } else { Ok(()) }
+            }
             Value::Number(n) if !n.is_finite() => Err(format!("{n} has no JSON form")),
             Value::Table(table) => {
                 let at = table.to_pointer();

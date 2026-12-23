@@ -25,20 +25,11 @@ use super::signal::CpuBudget;
 /// megabyte is already past what `mantle call` can usefully print.
 const MAX_ANSWER_BYTES: usize = 1024 * 1024;
 
-/// Whether `value` serializes past [`MAX_ANSWER_BYTES`], counted off the Lua value: `to_json` caps
-/// values, not bytes, so a megabyte string held in a thousand slots would expand to a gigabyte first.
-fn over_the_limit(value: &Value) -> bool {
-    struct Count(usize);
-    impl std::io::Write for Count {
-        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0 += bytes.len();
-            if self.0 > MAX_ANSWER_BYTES { Err(std::io::Error::other("over")) } else { Ok(bytes.len()) }
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    serde_json::to_writer(Count(0), value).is_err_and(|err| err.is_io())
+/// `value` as the JSON an answer carries, refused past [`MAX_ANSWER_BYTES`].
+fn answer(lua: &Lua, value: Value) -> Result<serde_json::Value, String> {
+    let json = super::json::to_json_within(lua, value, Default::default(), MAX_ANSWER_BYTES)?;
+    // The walk counts only what strings hold; quotes, escapes and numbers show here.
+    if json.to_string().len() > MAX_ANSWER_BYTES { Err(super::json::over_limit(MAX_ANSWER_BYTES)) } else { Ok(json) }
 }
 
 /// Every `action(name, fn)` this evaluation declared. In `app_data` beside the other registries, so
@@ -96,10 +87,7 @@ pub fn dispatch(lua: &Lua, name: &str, arguments: &[serde_json::Value]) -> share
     // The cap a capability's `on_change` handler runs under: a spinning handler must not take the frame.
     match CpuBudget::call::<_, Value>(lua, &handler, MultiValue::from_vec(args)) {
         // `nil` and no return at all are the same value: Lua cannot tell them apart.
-        Ok(value) if over_the_limit(&value) => shared::CallOutcome::Failed(format!(
-            "what it returned is over the {MAX_ANSWER_BYTES}-byte limit for an answer"
-        )),
-        Ok(value) => match super::json::to_json(lua, value, Default::default()) {
+        Ok(value) => match answer(lua, value) {
             Ok(json) => shared::CallOutcome::Returned(json),
             Err(err) => shared::CallOutcome::Failed(format!("what it returned does not convert to JSON: {err}")),
         },
@@ -160,8 +148,22 @@ mod tests {
         ))
         .exec()
         .unwrap();
-        let why = failure(dispatch(&lua, "big", &[]));
-        assert!(why.contains("limit"), "{why}");
+        // One string in many slots, and one under the limit whose escapes take it past.
+        lua.load(
+            r#"
+            local shared, slots = string.rep("x", 4096), {}
+            for i = 1, 1000 do slots[i] = shared end
+            action("slots", function() return slots end)
+            local escaped = string.rep("\n", 700000)
+            action("escaped", function() return escaped end)
+            "#,
+        )
+        .exec()
+        .unwrap();
+        for name in ["big", "slots", "escaped"] {
+            let why = failure(dispatch(&lua, name, &[]));
+            assert!(why.contains("limit"), "{name}: {why}");
+        }
     }
 
     #[test]
