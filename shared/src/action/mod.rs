@@ -62,7 +62,7 @@ impl<'de> serde::de::VariantAccess<'de> for Arguments<'de> {
         let decoded = visitor.visit_seq(&mut seq)?;
         match seq.0.len() {
             0 => Ok(decoded),
-            left => Err(serde::de::Error::invalid_length(self.0.len(), &&*format!("{} elements", self.0.len() - left))),
+            left => Err(too_many(self.0.len(), left)),
         }
     }
     fn struct_variant<V: serde::de::Visitor<'de>>(
@@ -72,6 +72,13 @@ impl<'de> serde::de::VariantAccess<'de> for Arguments<'de> {
     ) -> Result<V::Value, Self::Error> {
         self.tuple_variant(0, visitor)
     }
+}
+
+/// Apart from `tuple_variant`, which every action enum compiles again.
+#[cold]
+#[inline(never)]
+fn too_many(given: usize, left: usize) -> serde_json::Error {
+    serde::de::Error::invalid_length(given, &&*format!("{} elements", given - left))
 }
 
 /// Decodes `action` and its positional `arguments` into `A`'s variant (ADR-0037). Serde owns the
