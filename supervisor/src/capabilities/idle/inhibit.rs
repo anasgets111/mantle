@@ -377,12 +377,10 @@ pub(in crate::capabilities) mod tests {
 
     /// logind's `BlockInhibited`, its holders a foreign idle hold, this shell's own idle hold, a
     /// sleep block hold, and a sleep delay hold. Interior mutability on `blocked` lets a test emit
-    /// a `BlockInhibited` change even while a previous `ListInhibitors` call is parked on `list_gate`.
+    /// a `BlockInhibited` change.
     pub(in crate::capabilities::idle) struct HeldLogind {
         pub(in crate::capabilities::idle) blocked: std::sync::Mutex<&'static str>,
         pub(in crate::capabilities::idle) fail_list: std::sync::atomic::AtomicBool,
-        pub(in crate::capabilities::idle) list_called: Option<tokio::sync::mpsc::UnboundedSender<()>>,
-        pub(in crate::capabilities::idle) list_gate: Option<tokio::sync::watch::Receiver<bool>>,
     }
 
     impl HeldLogind {
@@ -390,8 +388,6 @@ pub(in crate::capabilities) mod tests {
             Self {
                 blocked: std::sync::Mutex::new(blocked),
                 fail_list: std::sync::atomic::AtomicBool::new(false),
-                list_called: None,
-                list_gate: None,
             }
         }
     }
@@ -404,14 +400,7 @@ pub(in crate::capabilities) mod tests {
         }
 
         #[zbus(name = "ListInhibitors")]
-        async fn list_inhibitors(&self) -> zbus::fdo::Result<Vec<super::super::state::InhibitorRow>> {
-            if let Some(tx) = &self.list_called {
-                let _ = tx.send(());
-            }
-            if let Some(gate) = &self.list_gate {
-                let mut rx = gate.clone();
-                let _ = rx.wait_for(|&open| open).await;
-            }
+        fn list_inhibitors(&self) -> zbus::fdo::Result<Vec<super::super::state::InhibitorRow>> {
             if self.fail_list.load(std::sync::atomic::Ordering::Relaxed) {
                 return Err(zbus::fdo::Error::Failed("list unavailable".into()));
             }
