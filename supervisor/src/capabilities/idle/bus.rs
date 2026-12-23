@@ -14,6 +14,7 @@ use super::inhibit::{
     PowerManagementInhibit, SCREENSAVER_BUS_NAME, SCREENSAVER_OBJECT_PATHS, ScreenSaver, apply_bus_inhibit,
     apply_bus_release, drop_bus_peer,
 };
+use crate::task::AbortOnDrop;
 
 /// Which inbound session-bus inhibit service is acting.
 #[derive(Clone, Copy)]
@@ -27,16 +28,8 @@ pub(crate) enum BusInhibit {
 /// (whose `NameOwnerChangedStream` holds a strong connection handle) and drops the connection,
 /// releasing the bus name(s) cleanly.
 pub(super) struct BusLease {
+    _watcher: Option<AbortOnDrop>,
     _connection: zbus::Connection,
-    watcher: Option<tokio::task::AbortHandle>,
-}
-
-impl Drop for BusLease {
-    fn drop(&mut self) {
-        if let Some(watcher) = &self.watcher {
-            watcher.abort();
-        }
-    }
 }
 
 impl IdleController {
@@ -179,10 +172,10 @@ impl IdleController {
         // Start draining `departures` before claiming names so a burst of bus exits cannot fill
         // zbus's 64-message socket-reader queue while `claim_service` awaits `RequestName`.
         let watcher = departures.map(|names| {
-            crate::task::spawn(watch_bus_peers(names, controller.clone(), session_bus.clone(), DEPARTURE_QUEUE_CAP))
-                .abort_handle()
+            let watch = watch_bus_peers(names, controller.clone(), session_bus.clone(), DEPARTURE_QUEUE_CAP);
+            AbortOnDrop(crate::task::spawn(watch))
         });
-        let lease = BusLease { _connection: session_bus.clone(), watcher };
+        let lease = BusLease { _watcher: watcher, _connection: session_bus.clone() };
         let has_screensaver = claim_service(&session_bus, SCREENSAVER_BUS_NAME, &SCREENSAVER_OBJECT_PATHS, || {
             ScreenSaver { controller: controller.clone() }
         })
