@@ -549,7 +549,7 @@ props! {
         ///
         /// Book: As on [`image`](image.md), without `"tile"`
         fit: Bound<OneOf<CaptureFit>> = absent(Choice("cover"));
-        /// `false`: capture on show and on each target change. `true`: every frame, one in flight. A number: at most that many fps, `[0.001, 1000]` (ADR-0263). Hiding the node or unmapping its surface drops the capture; showing starts a fresh one.
+        /// `false`: capture on show, on each target change and when the captured window resizes. `true`: every frame, one in flight. A number: at most that many fps, `[0.001, 1000]` (ADR-0263). Hiding the node or unmapping its surface drops the capture; showing starts a fresh one.
         live: Bound<Live> = absent(Bool(false));
         /// Part of the output in its logical px, placed by `fit` as the whole frame. Every key is required and in that range; the size is non-zero.
         region: Bound<Region> = range(0.0, 8192.0).absent(Prose("the whole output"));

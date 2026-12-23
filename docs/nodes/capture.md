@@ -71,7 +71,7 @@ unaffected.
 | `output` | `string\|Bound` | `""` | Connector name, e.g. `"DP-1"`; `""` draws nothing. An unknown name draws nothing and warns once. Changing it starts a fresh capture |
 | `window` | `string\|Bound` | `""` | A `mantle.windows` entry's `id`; `""` draws nothing. Needs a compositor that captures windows. Cannot combine with a nonempty `output` or `region`. A closed window clears its preview |
 | `fit` | `"cover"\|"contain"\|"stretch"\|Bound` | `"cover"` | As on [`image`](image.md), without `"tile"` |
-| `live` | `boolean\|number\|Bound` | `false` | `false`: capture on show and on each target change. `true`: every frame, one in flight. A number: at most that many fps, `[0.001, 1000]`. Hiding the node or unmapping its surface drops the capture; showing starts a fresh one |
+| `live` | `boolean\|number\|Bound` | `false` | `false`: capture on show, on each target change and when the captured window resizes. `true`: every frame, one in flight. A number: at most that many fps, `[0.001, 1000]`. Hiding the node or unmapping its surface drops the capture; showing starts a fresh one |
 | `region` | `Rect\|Bound`, `[0, 8192]` | The whole output | Part of the output in its logical px, placed by `fit` as the whole frame. Every key is required and in that range; the size is non-zero |
 | `paint_cursor` | `boolean\|Bound` | `false` | Include the pointer in the frame |
 <!-- End of the generated table. -->
@@ -80,7 +80,8 @@ It has no intrinsic size: without `width` and `height` it draws nothing. A hidde
 surface drops its capture and starts a fresh one when it shows again. A live capture gets a new
 frame only when its source changes. A resized source renegotiates its buffers and keeps going.
 A stopped live output session keeps its last frame and restarts when its frame-rate cap allows,
-even without a repaint. A completed one-shot keeps its frame. Any other failed output capture
+even without a repaint. A completed one-shot keeps its frame, except that a window's is taken again
+at each resize, so the preview keeps the window's shape. Any other failed output capture
 retries when the output list changes. A failed or closed window capture clears or stops its preview
 and remains stopped until the target changes or the node hides and shows again. An unrelated
 output change cannot revive a closed window's ID. A one-shot captures the current frame; use
@@ -109,7 +110,7 @@ shape, so they draw as the compositor sends it.
 | Trap | Fix |
 | :--- | :--- |
 | Nothing draws | Give it a size; check `output` against `mantle.screens` names; check `mantle log` for a missing-protocol warning |
-| The preview is frozen | `live` is `false`, which captures once. Set `true` or a frame rate |
+| The preview is frozen | `live` is `false`, which ignores changes inside the window or output. Set `true` or a frame rate |
 | `live = 0` is refused | Use `false` for a single frame |
 | An output turned 180 degrees or only flipped, or a square `region` on a turned output, draws upside down, mirrored or sideways | The compositor sends `wlr-screencopy` buffers untransformed (niri, Pinnacle). Without `region` the engine uses `ext-image-copy-capture-v1` where offered, which reports the transform |
 | `region = { width = 100, height = 100 }` is refused | All four keys are required |
