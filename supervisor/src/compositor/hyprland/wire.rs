@@ -262,6 +262,7 @@ pub(super) const TRIGGERS: &[&str] = &[
     "destroyworkspace",
     "moveworkspace",
     "renameworkspace",
+    "changeworkspaceid",
     "activespecial",
     "openwindow",
     "closewindow",
@@ -564,6 +565,9 @@ mod tests {
         let mut reader = BufReader::new(&b"urgent>>a11ce\n"[..]);
         let burst = read_burst(&mut reader).unwrap().unwrap();
         assert_eq!((burst.urgent, burst.reread), (vec!["0xa11ce".to_string()], true));
+        // `hl.workspace.change_id` sends nothing else.
+        let mut reader = BufReader::new(&b"changeworkspaceid>>1,5\n"[..]);
+        assert!(read_burst(&mut reader).unwrap().unwrap().reread);
     }
 
     #[test]

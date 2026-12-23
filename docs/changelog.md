@@ -47,6 +47,7 @@ Touchscreens work, files can be dragged out of the shell, and window previews re
 - **`mantle.updates` timeouts.** A check that times out no longer leaves partial downloads or a `faked` process behind, and the next check removes older leftovers.
 - **`mantle.updates` progress** counts install steps when `pacman.conf` sets `VerbosePkgLists`, instead of staying at 0 of 0.
 - **`mantle.idle.inhibited`** returns to `false` when the last threshold is cancelled while an app holds idle off through the compositor.
+- **`mantle.workspaces` (Hyprland)** follows a workspace whose id `hl.workspace.change_id` changes, instead of keeping the old id until another workspace or window event.
 - **`capture`** stops when the surface showing it closes, instead of running until another surface repaints.
 - **`capture` with `live = false`** draws its picture when the GPU refuses the shared buffer, instead of staying blank.
 - **Scrolling** no longer jumps back when fingers lift from a touchpad, if Lua reads the scroll offset.
