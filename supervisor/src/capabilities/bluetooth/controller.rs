@@ -14,7 +14,8 @@ use super::agent::{self, Invited, PromptSlot, export_agent, register_with_bluez}
 use super::proxies::{Adapter1Proxy, Battery1Proxy, Device1Proxy, bind_object_manager, subscribe_object_manager};
 use super::registry::{AdapterSlot, DeviceRegistry, hydrate, spawn_object_manager_forwarder};
 use super::{
-    BluetoothSignal, BluetoothState, ConnectedDevice, DeviceAction, DiscoveredDevice, PairedDevice, class_to_category,
+    BluetoothSignal, BluetoothState, ConnectedDevice, DeviceAction, DiscoveredDevice, PairedDevice, PairingRequest,
+    class_to_category,
 };
 use crate::capabilities::bind;
 
@@ -161,17 +162,17 @@ impl BluetoothController {
                 state.clone()
             }
             BluetoothSignal::PairingChanged => {
-                let request = self
-                    .prompts
-                    .lock()
-                    .expect("mutex poisoned")
-                    .as_ref()
-                    .and_then(|prompt| prompt.visible_request().cloned());
+                let request = self.shown_request();
                 let mut state = self.state.lock().expect("mutex poisoned");
                 state.pairing_request = request;
                 state.clone()
             }
         }
+    }
+
+    /// The pairing request on screen now.
+    fn shown_request(&self) -> Option<PairingRequest> {
+        self.prompts.lock().expect("mutex poisoned").as_ref()?.visible_request().cloned()
     }
 
     /// Queues [`BluetoothSignal::DiscoveryCleared`] immediately when
@@ -283,14 +284,7 @@ impl BluetoothController {
     /// the missing reply again under its lock, so a request that replaced the display in between is
     /// not the one removed.
     fn clear_finished_display(&self, connected: &[ConnectedDevice], paired: &[PairedDevice]) {
-        let shown = self
-            .prompts
-            .lock()
-            .expect("mutex poisoned")
-            .as_ref()
-            .and_then(agent::PendingPrompt::visible_request)
-            .map(|request| request.mac.clone());
-        let Some(mac) = shown else { return };
+        let Some(PairingRequest { mac, .. }) = self.shown_request() else { return };
         let done = connected.iter().map(|d| &d.mac).chain(paired.iter().map(|d| &d.mac)).any(|m| *m == mac);
         if done && agent::clear_display(&self.prompts, &mac) {
             let _ = self.events.send(BluetoothSignal::PairingChanged);
