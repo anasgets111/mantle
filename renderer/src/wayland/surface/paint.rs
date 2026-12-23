@@ -614,6 +614,9 @@ impl App {
             if !self.make_surface_current(egl_surface, &surface_id) {
                 return;
             }
+            if let Some(painter) = self.text_painter.as_mut() {
+                painter.release_pool(&surface_id);
+            }
             let Some(gl) = self.gl.as_ref() else { return };
             // SAFETY: `make_surface_current` bound the context on this thread. Mesa reallocates when a
             // clear next reaches the window; the framebuffer binding goes back as femtovg left it.

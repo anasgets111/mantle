@@ -666,13 +666,22 @@ impl TextPainter {
         self.sources = kept_sources;
         let layers = gone.into_iter().flat_map(|(.., (casts, content), _, _, _)| casts.into_iter().chain([content]));
         let sources = gone_sources.into_iter().map(|(_, _, _, id, _)| id);
-        let owned: Vec<_> = self.scratch.keys().filter(|(on, _)| on == surface).cloned().collect();
-        let pooled: Vec<_> =
-            owned.into_iter().filter_map(|key| self.scratch.remove(&key)).flat_map(|(.., free)| free).collect();
         self.painted.remove(surface);
         self.drawn_boxes.retain(|(on, ..)| on != surface);
-        for id in layers.chain(sources).chain(pooled) {
+        for id in layers.chain(sources) {
             self.delete_scratch(id);
+        }
+        self.release_pool(surface);
+    }
+
+    /// Deletes `surface`'s pooled offscreens alone: its finished layers can differ by two colour steps
+    /// from drawing them again (ADR-0427). The GL context must be current.
+    pub fn release_pool(&mut self, surface: &str) {
+        let owned: Vec<_> = self.scratch.keys().filter(|(on, _)| on == surface).cloned().collect();
+        for key in owned {
+            for id in self.scratch.remove(&key).into_iter().flat_map(|(.., free)| free) {
+                self.delete_scratch(id);
+            }
         }
     }
 
