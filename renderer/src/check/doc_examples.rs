@@ -8,6 +8,7 @@ use crate::geometry::LogicalPoint;
 use crate::geometry::PhysicalRect;
 use crate::image::ImageCache;
 use crate::image::capture::CaptureCache;
+use crate::layout::hover::apply_hover_write;
 use crate::layout::hover::hover_writes_at;
 use crate::layout::instance::SurfaceInstance;
 use crate::layout::node::{PopupAnchor, PopupSpec, SurfaceSpec, popup_spec};
@@ -16,7 +17,6 @@ use crate::layout::paint::{Shaders, build, execute, init_headless_egl, test_gl, 
 use crate::layout::scene::{LogicalSize, ResolvedNode, Scene};
 use crate::text::atlas::TextPainter;
 use crate::text::shaping::ShapingHandle;
-use crate::wayland::apply_hover_write;
 
 /// Narrow enough that a full-width bar and its [`MARGIN`]s fit the book's 750 px column unscaled.
 const OUTPUT: LogicalSize = LogicalSize { width: 704.0, height: 396.0 };

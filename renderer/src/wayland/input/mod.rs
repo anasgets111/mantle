@@ -15,8 +15,6 @@ pub(super) use text_input::TextInput;
 
 pub(super) use keyboard::{FocusedField, FocusedTextField};
 
-#[cfg(test)]
-pub(crate) use pointer::apply_hover_write;
 pub(super) use pointer::{
     ActiveDrag, ArmedClick, ArmedDragOut, ArmedSerial, ClickedNode, DragOut, DragOver, Finger, Fingers, LastClick,
     PendingDrop,

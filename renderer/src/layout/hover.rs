@@ -1,9 +1,10 @@
 //! Which `hover` signals a pointer position turns on, and which it turns off (ADR-0062), and
 //! the same subtree answer for `focused` signals and keyboard control focus.
 //!
-//! Pure: this decides what a hover means without a live `wl_pointer` or `wl_surface`.
+//! Decides what a hover means, and tells the config, without a live `wl_pointer` or `wl_surface`.
 
-use mlua::Function;
+use mlua::{Function, Lua};
+use shared::warn;
 
 use super::hit;
 use super::node::fields::common;
@@ -162,13 +163,45 @@ pub fn pointer_writes(
     writes
 }
 
+/// Writes one node's hover answer: the boolean, the rect it was crossed at, then its `on_hover`.
+///
+/// The rect precedes the callback because a handler is documented to read `hover_rect(name)` for
+/// the crossing it was called for; writing it after would hand a per-item tooltip the rect of the
+/// item left behind, or the startup placeholder on a first hover.
+pub(crate) fn apply_hover_write(lua: &Lua, write: HoverWrite, fires_on_hover: bool, surface_id: &str) {
+    // Non-hover signals stay untouched, so `hover = mantle.network` cannot overwrite a
+    // capability snapshot (ADR-0062 decision 2).
+    let Some(handle) = write.signal.hover_handle() else {
+        return;
+    };
+    // Rects are edge-only, not merely an optimization: mlua table equality is identity, so
+    // a fresh equal table would undo decision 4 on every motion.
+    if handle.set_changed(mlua::Value::Boolean(write.hovered))
+        && let Some(rect) = write.rect
+        && let Some(rect_handle) = write.signal.hover_rect_handle()
+    {
+        match crate::lua::marshal::rect_table(lua, rect) {
+            Ok(table) => rect_handle.set(mlua::Value::Table(table)),
+            // The boolean landed; keep the last tooltip position on table-build failure.
+            Err(err) => warn!("{surface_id}: could not build a hover rect: {err}"),
+        }
+    }
+    // Fire only on the pointer's own edges (ADR-0095): device-rate motion could call a handler
+    // hundreds of times across one node. Swallow handler errors like `fire_on_click`.
+    if fires_on_hover
+        && write.signal.pointer_crossed(write.hovered)
+        && let Some(on_hover) = &write.on_hover
+    {
+        crate::lua::location::call_logged(on_hover, write.hovered, format_args!("{surface_id}: on_hover handler"));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::geometry::LogicalPoint;
     use crate::layout::node::PropMap;
     use crate::lua::signal::DirtyFlag;
-    use mlua::Lua;
     use mlua::Value;
 
     fn hover_userdata(lua: &Lua) -> (Signal, Value) {
@@ -286,5 +319,33 @@ mod tests {
         assert_eq!(local(at(35.0, 10.0)), vec![Some((15.0, 10.0)), Some((5.0, 5.0)), None]);
         assert_eq!(local(at(90.0, 10.0)), vec![Some((70.0, 10.0)), None, Some((10.0, 10.0))]);
         assert_eq!(local(None), vec![None, None, None], "a leave turns every one off");
+    }
+
+    /// A per-item tooltip reads the hovered item's rect in `on_hover` to place itself, so the
+    /// crossing's rect has to be there when the handler runs.
+    #[test]
+    fn on_hover_reads_the_rect_of_the_crossing_it_was_called_for() {
+        let lua = Lua::new();
+        let (signal, rect_signal) = Signal::new_hover(DirtyFlag::new(), Value::Boolean(false));
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let sink = std::rc::Rc::clone(&seen);
+        let read_rect = rect_signal.clone();
+        let on_hover = lua
+            .create_function(move |lua, _hovered: bool| {
+                let Value::Table(rect) = read_rect.get_value(lua).unwrap() else { panic!("a rect table") };
+                *sink.borrow_mut() = Some(rect.get::<f32>("x").unwrap());
+                Ok(())
+            })
+            .unwrap();
+
+        let write = HoverWrite {
+            signal,
+            hovered: true,
+            rect: Some(LogicalRect { x: 140.0, y: 0.0, width: 24.0, height: 24.0 }),
+            on_hover: Some(on_hover),
+        };
+        apply_hover_write(&lua, write, true, "bar");
+
+        assert_eq!(*seen.borrow(), Some(140.0), "the handler saw this crossing, not the one before it");
     }
 }

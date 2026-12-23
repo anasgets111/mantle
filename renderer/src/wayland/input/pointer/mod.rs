@@ -23,7 +23,6 @@ mod wheel;
 pub(in crate::wayland) use touch::Finger;
 pub(in crate::wayland) use wheel::Fingers;
 
-pub(crate) use callbacks::apply_hover_write;
 pub(in crate::wayland::input) use callbacks::call_on_click;
 use callbacks::{call_on_drag, call_on_press, local_pointer_table};
 use drag::Motion;
@@ -570,7 +569,7 @@ fn sync_hover(
         let signal = write.signal.clone();
         let on_hover = write.on_hover.clone();
         let hovered = write.hovered;
-        apply_hover_write(lua, write, fires_on_hover, &surface.surface_id);
+        layout::hover::apply_hover_write(lua, write, fires_on_hover, &surface.surface_id);
         let Some(id) = signal.hover_handle().and_then(|_| signal.cell_id()) else {
             continue;
         };
