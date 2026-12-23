@@ -9795,3 +9795,18 @@ showed them live. From the lock's request until it ends, Rust pauses every windo
 picture, and ends a drag, whose picture niri draws over the lock. It is a privacy rule, so there is no
 opt-out. Output capture is untouched: a lock screen may blur the desktop it took before locking.
 Not built: labwc and river, which report nothing exact until wlr-protocols !141.
+
+## 0434. A finger is the left button
+
+Mantle never bound `wl_touch`, so a finger did nothing on Hyprland and niri and was a mouse that could
+not scroll on sway and mango (#17). One finger now drives the paths `wl_pointer` reaches, so a config
+written for a mouse works: a tap is a left click, 500 ms still a right click, 8 px along a scroll
+container scrolls it, any other move drags. Over a scroll container the press waits until the finger
+shows which it is, or every scroll would flash a press.
+
+Rejected: `on_long_press`, `on_swipe` and `on_pinch`, a second vocabulary for what a mouse already
+does; touchpad swipes in Lua, which niri keeps and Hyprland acts on at the same time; settable
+thresholds and a `drag_axis`, until a config needs one. Horizontal scrolling has its own `on_wheel_x`,
+because `on_wheel` would be called with 0 steps, which a handler testing `steps > 0` takes for down.
+Cost: a finger never hovers, so sway and mango lose the hover their pointer emulation gave it.
+Hyprland never sends `cancel`, so there a taken finger's drag lasts until the next touch.
