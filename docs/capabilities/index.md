@@ -54,7 +54,7 @@ There is no `:set` on the state; `mantle.brightness:set` and `mantle.storage:set
 
 | Stage | What happens |
 | :--- | :--- |
-| First read of `mantle.<name>` | The Supervisor starts that backend, once. `mantle.idle` starts on its first method call, `:get`, `:map` and `:on_change` included |
+| First read of `mantle.<name>` | The Supervisor starts that backend, once |
 | Before the first push | Every read is `nil`. A missing backend may keep it `nil` for good |
 | Running | A started backend runs for the Supervisor's lifetime. Its state survives reloads and Renderer replacement: a new generation gets every last snapshot replayed ([hydration](../glossary.md#capabilities)) |
 | Shared readers | `audio`, `audio_levels` and `privacy` share one PipeWire thread; `network` and `network_profiles` share one NetworkManager connection; `workspaces` and `windows` share one compositor reader. Whichever is read first starts it |

@@ -24,7 +24,7 @@ pub(crate) struct Namespace {
     pub(crate) screens_payload: serde_json::Value,
 }
 
-/// Builds `mantle`: every roster name, Renderer-sourced `rescue`/`screens`, `idle`, `version`,
+/// Builds `mantle`: every roster name, Renderer-sourced `rescue`/`screens`, `version`,
 /// `config_dir` and `pid`.
 ///
 /// **Roster names stay off the table.** `__index` moves each from a side table on first read and
@@ -42,24 +42,22 @@ pub(crate) fn build(
     let table = loader.lua().create_table()?;
     let mut capabilities = HashMap::new();
     let pending = loader.lua().create_table()?;
-    // `idle` alone bypasses `pending`: its three callbacks cannot cross the wire as actions, so
-    // `lua::idle` wraps it directly (ADR-0141). Its handle remains in `capabilities`, letting an
-    // `idle` `StateSnapshot` hydrate the signal the wrapper reads.
-    let mut idle_member = None;
+    let mut idle = None;
     for capability in shared::Capability::ALL {
         let name = capability.as_str();
         let (member, handle) = Capability::new(name, dirty.clone(), commands.clone());
         if *capability == shared::Capability::Idle {
-            idle_member = Some(member);
+            // Its callbacks cannot cross the wire as actions, so `lua::idle` wraps the member (ADR-0141).
+            let registry = IdleRegistry::new(member);
+            pending.set(name, registry.member())?;
+            idle = Some(registry);
         } else {
             pending.set(name, member)?;
         }
         capabilities.insert(name.to_string(), handle);
     }
     install_capability_index(loader, &table, pending, commands.clone())?;
-    let idle_state = idle_member.expect("shared::Capability::ALL must contain Idle");
-    let idle = IdleRegistry::new(idle_state);
-    table.set("idle", idle.member())?;
+    let idle = idle.expect("shared::Capability::ALL must contain Idle");
     loader.register_idle(idle.clone());
     let rescue_state = mlua::Value::Table(rescue_table(loader, false, "")?);
     let rescue = seeded_member("rescue", rescue_state, &table, dirty.clone(), commands)?;

@@ -77,7 +77,7 @@ scope, capability roster) lives in [`CONTEXT.md`](../CONTEXT.md).
 | Term | Meaning |
 | :--- | :--- |
 | **Capability** | A backend owning one slice of platform state and its actions, read in Lua as `mantle.<name>`. See [capabilities](capabilities/index.md). |
-| **Capability start** | The first `mantle.<name>` read (or `secure_submit` naming it) starts the backend for the Supervisor's lifetime. `mantle.idle` starts on its first method call; `lock` and the polkit controller exist from boot. |
+| **Capability start** | The first `mantle.<name>` read (or `secure_submit` naming it) starts the backend for the Supervisor's lifetime. `lock` and the polkit controller exist from boot. |
 | **Snapshot** | A capability's full state, pushed on change. An equal payload is not pushed again, except for `tray` and `notifications`, whose icon files change in place. |
 | **Push** | A capability sending a new snapshot. Every property reading that capability re-resolves. |
 | **Hydration** | The Supervisor replaying its last snapshots to a new generation. Before its first snapshot a capability reads `nil`. |

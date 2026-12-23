@@ -82,8 +82,8 @@ impl CommandSender {
         if self.started.borrow().contains(capability) {
             return;
         }
-        // Every caller passes a roster name: `mantle`'s index, `idle`, and `secure_submit`, whose
-        // parser admits only its three targets.
+        // Every caller passes a roster name: `mantle`'s index, and `secure_submit`, whose parser
+        // admits only its three targets.
         let known = shared::Capability::from_name(capability).expect("a roster name");
         self.started.borrow_mut().insert(capability.to_string());
         let frame = RendererFrame::StartCapability { capability: known };
@@ -237,13 +237,7 @@ impl Capability {
         self.handlers.borrow_mut().push(handler);
     }
 
-    /// Roster name for a wrapper that must send the `start_capability` request hidden by
-    /// `mantle`'s `__index` path.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// Command sender, so a wrapper can announce a read hidden by `__index`.
+    /// Command sender, for the wrapper's own commands.
     pub fn commands(&self) -> &CommandSender {
         &self.commands
     }

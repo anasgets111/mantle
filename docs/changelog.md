@@ -44,6 +44,7 @@ Touchscreens work, files can be dragged out of the shell, and window previews re
 
 ### Fixed
 
+- **`mantle.idle`** updates when a config only binds it, as in `visible = mantle.idle` or `computed({ mantle.idle }, fn)`. It stayed `nil` until one of its methods was called.
 - **Locking on suspend.** A suspend could leave the session unlocked if another surface, such as the bar, had updated after the lock surface last did. `mantle.lock:lock()`, idle locks and `loginctl lock-session` were not affected.
 - **Typing with Alt or Super.** Holding either with a character key no longer types into a focused `textfield`, password fields included, nor does letting go of Ctrl, Alt or Super before the key. A plain field passes the key to `on_key`. AltGr and compose sequences still type.
 - **`mantle.sysinfo.gpu`** reads `nvtop` 4. It was `nil` with that version on machines without `nvidia-smi`.

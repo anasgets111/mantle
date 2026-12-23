@@ -9,8 +9,6 @@
 //! `mantle.idle` is now a `Capability`'s read half (`get`, `map`, `on_change`, hydrated by
 //! `StateSnapshot`) wrapped in userdata that adds the three callbacks that cannot cross the wire.
 //! No actions: `register` needs those callbacks, and `forget_thresholds` is the reload path's.
-//! The wrapper sits directly on `mantle`, outside `__index`, so every method sends
-//! `start_capability` by hand; its read never passes through the index.
 //!
 //! The Supervisor creates one Wayland listener per duration and fans events out
 //! (`hardware::idle::register_threshold_entry`). `shared::IdleEvent` names the duration, not the
@@ -83,9 +81,7 @@ impl IdleRegistry {
         &self.state
     }
 
-    /// `idle:register_threshold(sec, on_idle, on_resume)`. Queue the start first: `idle`
-    /// is off the roster, so `lua::namespace`'s `__index` cannot announce it (ADR-0070 decision 1).
-    /// `CommandSender` deduplicates both starts, so the second call sends only its command.
+    /// `idle:register_threshold(sec, on_idle, on_resume)`.
     ///
     /// Registration is local; the command asks the Supervisor to create the listener, with no
     /// acknowledgement. Without `ext_idle_notifier_v1` (ADR-0032), the inert notify half never
@@ -100,7 +96,6 @@ impl IdleRegistry {
             (id, catch_up)
         };
         debug!("registered threshold at {sec}s with handle {id}");
-        self.state.commands().start_capability("idle");
         self.state.commands().send("idle", "register", vec![serde_json::json!(sec)]);
         // The seat has been idle past `sec` already: run now, as the event it joined late would have.
         if let Some(on_idle) = catch_up {
@@ -131,13 +126,11 @@ impl IdleRegistry {
     /// `idle:inhibit(reason)` (ADR-0032). The Supervisor counts holds per generation, so two
     /// callers hold two references to one logind fd and either release leaves the other alive.
     fn inhibit(&self, reason: &str) {
-        self.state.commands().start_capability("idle");
         self.state.commands().send("idle", "inhibit", vec![serde_json::json!(reason)]);
     }
 
     /// `idle:release_inhibit()`, releasing one hold rather than every hold.
     fn release_inhibit(&self) {
-        self.state.commands().start_capability("idle");
         self.state.commands().send("idle", "release_inhibit", Vec::new());
     }
 
@@ -211,29 +204,16 @@ impl IdleMember {
     pub fn signal(&self) -> crate::lua::signal::Signal {
         self.0.state().signal()
     }
-
-    /// Announces the read that `mantle`'s `__index` would have announced. Because this member is
-    /// set directly, a config that only `:map`s `mantle.idle` would otherwise read `nil` forever
-    /// from a capability the Supervisor never started.
-    fn announce(&self) {
-        let state = self.0.state();
-        state.commands().start_capability(state.name());
-    }
 }
 
 impl UserData for IdleMember {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         // Delegate the read half so `mantle.idle` reads like `mantle.privacy` (ADR-0141).
-        methods.add_method("get", |lua, this, ()| {
-            this.announce();
-            this.0.state().signal().get_value(lua)
-        });
+        methods.add_method("get", |lua, this, ()| this.0.state().signal().get_value(lua));
         methods.located_function("map", |lua, (ud, f, before): (mlua::AnyUserData, Function, mlua::Value)| {
-            ud.borrow::<IdleMember>()?.announce();
             crate::lua::signal::Signal::mapped(lua, ud, f, before)
         });
         methods.located_method("on_change", |_, this, f: Function| {
-            this.announce();
             this.0.state().add_handler(f);
             Ok(())
         });
@@ -286,25 +266,6 @@ mod tests {
         let registry = IdleRegistry::new(state);
         lua.globals().set("idle", registry.member()).unwrap();
         (lua, registry, rx)
-    }
-
-    /// ADR-0070 decision 1: `idle` is off the roster, so methods must start it themselves or the
-    /// Supervisor never builds `IdleController` and `register` lands on nothing.
-    #[test]
-    fn every_idle_method_starts_the_capability_first() {
-        for call in [
-            "idle:register_threshold(60, function() end, function() end)",
-            "idle:inhibit(\"video\")",
-            "idle:release_inhibit()",
-        ] {
-            let (lua, _registry, mut rx) = lua_with_idle(0);
-            lua.load(call).exec().unwrap();
-            let first = rx.try_recv().expect("a method must queue something");
-            assert!(
-                matches!(&first, RendererFrame::StartCapability { capability } if *capability == shared::Capability::Idle),
-                "{call} must send the start ahead of its command, got {first:?}"
-            );
-        }
     }
 
     /// ADR-0232: the handle is local, so the Supervisor hears `cancel` only once nothing local is

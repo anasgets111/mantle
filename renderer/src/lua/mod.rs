@@ -697,8 +697,8 @@ return { panel { id = "a", layer = "top" }, missing, panel { id = "c", layer = "
                     // A function `__index` (a capability's actions, a state's `on_change` field) has no
                     // table to list: every declared name, and a capability's actions, must resolve.
                     _ => {
-                        let actions = handle.borrow::<capability::Capability>().map_or(Vec::new(), |cap| {
-                            capability::actions(shared::Capability::from_name(cap.name()).unwrap())
+                        let actions = sample.strip_prefix("mantle.").map_or(Vec::new(), |name| {
+                            capability::actions(shared::Capability::from_name(name).unwrap())
                                 .iter()
                                 .map(|a| a.to_string())
                                 .collect()

@@ -654,11 +654,25 @@ pub(crate) mod tests {
             ("local _ = mantle.version.major", vec![], "`version` is off the roster and has nothing behind it"),
             ("for _ = 1, 50 do local _ = mantle.audio end", vec!["audio"], "a re-read queues no second start"),
             ("assert(mantle.audioo == nil)", vec![], "a name no capability owns reads nil and starts nothing"),
+            ("computed({ mantle.idle }, function() end)", vec!["idle"], "binding a wrapped capability starts it"),
         ] {
             let (client, mut outbound_rx) = bare_client();
             client.loader.lua().load(script).exec().unwrap();
             assert_eq!(queued_starts(&mut outbound_rx), expected, "{case}");
         }
+    }
+
+    /// The Supervisor drops a command for a capability it has not started.
+    #[test]
+    fn mantle_idle_starts_ahead_of_its_first_command() {
+        let (client, mut outbound_rx) = bare_client();
+        client.loader.lua().load(r#"mantle.idle:inhibit("video")"#).exec().unwrap();
+        let first = outbound_rx.try_recv().unwrap();
+        assert!(
+            matches!(first, RendererFrame::StartCapability { capability: shared::Capability::Idle }),
+            "got {first:?}"
+        );
+        assert!(matches!(outbound_rx.try_recv(), Ok(RendererFrame::Command(_))));
     }
 
     /// A computed asking for `hover("b")` in its body, in a surface that does not re-resolve, holds only
