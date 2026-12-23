@@ -695,6 +695,17 @@ impl App {
 }
 
 #[cfg(test)]
+impl App {
+    /// Records surface `index`'s list as painted: these tests have no GL to paint it with.
+    pub(super) fn painted_for_test(&mut self, index: usize) {
+        let tree = self.client.scene().surface(&self.surfaces[index].surface_id);
+        let list = layout::paint::build_with_control(tree.unwrap(), 1.0, &[], None, &self.shaping);
+        let key = PaintKey { physical: (100, 32), scale_120: 120, logical: (100, 32), fonts: 0 };
+        self.surfaces[index].last_painted = Some((key, list));
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

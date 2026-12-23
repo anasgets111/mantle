@@ -54,6 +54,13 @@ A `live` window preview keeps the app behind it drawing, hidden or not. On niri 
 screencast of that window: `is-window-cast-target` rules match it, and only `block-out-from
 "screen-capture"` hides a window from it, not `"screencast"`. `live = false` is not a screencast.
 
+### While the session is locked
+
+From the moment this shell asks for the session lock until it ends, no window is captured, on the
+`lock` surface or anywhere else. Every window picture goes, and the engine warns once. Previews start
+again afterwards, except of a window that closed. No setting turns this off. Output capture is
+unaffected.
+
 ## Properties
 
 `capture` takes the [common properties](index.md#common-properties), plus:

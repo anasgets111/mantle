@@ -164,7 +164,7 @@ impl App {
             armed.surface_id == self.surfaces[index].surface_id
                 && (position.0 - armed.at.0).hypot(position.1 - armed.at.1) > THRESHOLD
         };
-        if !self.transfer.drag_out_armed.as_mut().is_some_and(far) {
+        if self.session_lock.is_some() || !self.transfer.drag_out_armed.as_mut().is_some_and(far) {
             return false;
         }
         // An earlier drop its receiver never finished. Still armed, this press keeps its popup open.
@@ -345,6 +345,12 @@ impl App {
         }
     }
 
+    /// For the session lock, from its request on: niri draws a drag's picture over the lock surfaces, and
+    /// it can show a window preview.
+    pub(in crate::wayland) fn cancel_drag_out(&mut self) {
+        self.end_drag_out(DragResult::Cancelled);
+    }
+
     pub(in crate::wayland) fn drag_out_deadline(&self) -> Option<Instant> {
         let drag = self.transfer.drag_out.as_ref()?;
         drag.deadline.or(drag.let_go)
@@ -436,7 +442,9 @@ mod tests {
                 width = 100, height = 40, visible = menu_open, on_dismiss = function() log[#log + 1] = "dismissed" end,
                 child = tile("menu") },
             popup { id = "sub", parent = "menu", anchor_rect = { x = 0, y = 0, width = 10, height = 10 },
-                width = 100, height = 40, visible = sub_open, child = tile("sub") } }
+                width = 100, height = 40, visible = sub_open, child = tile("sub") },
+            lock { id = "lock", child = textfield {
+                secure_submit = { capability = "lock", action = "authenticate" } } } }
     "##;
 
     fn wire() -> Wire {
@@ -822,5 +830,30 @@ mod tests {
             queue.roundtrip(&mut app).unwrap();
             assert_eq!(app.transfer.device.is_some(), device, "{capabilities}");
         }
+    }
+
+    /// niri draws a drag's picture over its lock screen, and the picture can show a window preview. A
+    /// compositor that then refuses the lock leaves no half-ended drag behind.
+    #[test]
+    fn asking_for_the_lock_ends_a_drag_and_lets_none_start() {
+        let mut wire = wire();
+        let lock = |wire: &mut Wire, id| {
+            let qh = wire.app.queue_handle.clone();
+            wire.app.set_session_lock(&qh, shared::SetSessionLock { locked: true, id });
+        };
+        wire.drag(0);
+        assert_eq!((wire.log().as_str(), wire.started()), ("bar start, bar out, bar end", 1));
+        lock(&mut wire, 1);
+        assert_eq!(wire.log(), "bar cancelled");
+        assert!(wire.app.transfer.drag_out.is_none());
+
+        wire.drag(0);
+        assert_eq!((wire.log().as_str(), wire.started()), ("bar start, bar end", 1), "asked for, not granted yet");
+        wire.release(0, 60.0);
+        wire.mock.send_lock_finished();
+        wire.roundtrip();
+        wire.log();
+        wire.drag(0);
+        assert_eq!((wire.log().as_str(), wire.started()), ("bar start, bar out, bar end", 2), "the lock was refused");
     }
 }

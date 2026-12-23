@@ -104,7 +104,8 @@ asks the compositor. A refusal leaves the session unlocked and puts the reason i
 | While locked, a reload leaves no lock instance with that single field | The reload is refused and the lock screen on screen stays |
 | The compositor ends a held lock by its own mechanism | The session is unlocked; the reason goes to `mantle.rescue` only |
 
-The field's keystrokes go to PAM and never reach Lua.
+The field's keystrokes go to PAM and never reach Lua. Window previews have
+[a rule of their own](../nodes/capture.md#while-the-session-is-locked).
 
 ## How do I…
 

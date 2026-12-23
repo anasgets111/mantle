@@ -181,7 +181,8 @@ impl App {
                     // Arm before `locked`: a reload in between must not strip the password field
                     // from the tree the compositor is about to show. Send only the lock fact;
                     // hotplug retires and replaces instance ids.
-                    self.client.set_session_locked(true);
+                    self.session_lock_changed(true);
+                    self.cancel_drag_out();
                     self.ensure_lock_surfaces(qh);
                     debug!("session lock requested; waiting for the compositor's `locked` or `finished`");
                 }
@@ -211,8 +212,18 @@ impl App {
         drop(lock);
         self.teardown_lock_surfaces();
         // The in-place reload may now reshape the lock screen.
-        self.client.set_session_locked(false);
+        self.session_lock_changed(false);
         self.conn.display().sync(qh, self.session_lock_id);
+    }
+
+    /// After every change of `session_lock`: window captures and their pictures go with a lock's first
+    /// request, before any lock surface can paint, and come back once it is gone.
+    fn session_lock_changed(&mut self, held: bool) {
+        self.client.set_session_locked(held);
+        if held {
+            self.captures.pause_windows(&mut self.capture_cache);
+        }
+        self.sync_captures();
     }
 
     /// Logs, rescues, and reports a refused lock (ADR-0052 decision 4). Refusal leaves the normal
@@ -295,7 +306,7 @@ impl SessionLockHandler for App {
         // Before `locked`, `Drop` sends plain `destroy`.
         self.session_lock = None;
         // No lock remains, so [`App::release_session_lock`] is disarmed.
-        self.client.set_session_locked(false);
+        self.session_lock_changed(false);
         let reason = match &outcome {
             LockOutcome::Finished => LOCK_TORN_DOWN,
             _ => LOCK_DENIED,

@@ -238,6 +238,8 @@ pub(super) struct CaptureRegistry {
     pending_free: Vec<(khr::Image, ImageId, glow::NativeTexture)>,
     /// Each placed desktop read, by node (`desktop::Read`).
     desktops: HashMap<NodeId, desktop::Read>,
+    /// Whether a window capture was already refused for the lock, warned once.
+    warned_locked: bool,
 }
 
 impl CaptureRegistry {
@@ -258,6 +260,7 @@ impl CaptureRegistry {
             pending_import: Vec::new(),
             pending_free: Vec::new(),
             desktops: HashMap::new(),
+            warned_locked: false,
         }
     }
 
@@ -303,16 +306,31 @@ impl CaptureRegistry {
             source.deferred = source.live.is_some() && !source.failed;
             return;
         }
+        source.failed = true;
+        self.pause_window(id, cache);
+    }
+
+    /// Ends a window's capture and drops its picture. Its source stays, to know whether it closed.
+    fn pause_window(&mut self, id: NodeId, cache: &mut CaptureCache) {
+        let Some(source) = self.sources.get_mut(&id) else { return };
+        destroy_proto(source.proto.take());
+        source.in_flight = false;
         self.pending_free.extend(source.dmabuf.take_textures());
         source.dmabuf = DmabufSwapchain::default();
         if matches!(source.dmabuf_state, DmabufState::Shaped(_)) {
             source.dmabuf_state = DmabufState::Untried;
         }
         source.captured = false;
-        source.failed = true;
         source.deferred = false;
         self.pending_import.retain(|pending| *pending != id);
         cache.forget(id);
+    }
+
+    /// For the session lock: `request_frame` starts none of them again until it ends.
+    pub(super) fn pause_windows(&mut self, cache: &mut CaptureCache) {
+        for id in self.sources_where(|source| !source.target.is_output()) {
+            self.pause_window(id, cache);
+        }
     }
 
     /// The soonest a deferred source's cap allows its next request, for the loop's poll timeout.
@@ -337,7 +355,8 @@ impl CaptureRegistry {
 impl App {
     /// Reconciles capture sources against this pass's `capture` nodes: drops ones no surface
     /// currently paints, creates ones newly appearing, and requests a frame for any idle source
-    /// that wants one. Called after a repaint that drew, once `last_painted` has settled.
+    /// that wants one. Called after a repaint that drew, once `last_painted` has settled, and as a
+    /// session lock starts and ends.
     pub(super) fn sync_captures(&mut self) {
         let mut wanted: HashMap<NodeId, CaptureNode> = HashMap::new();
         for surface in &self.surfaces {
@@ -448,6 +467,14 @@ impl App {
                 && !std::mem::replace(&mut source.warned_missing_output, true)
             {
                 warn!("capture target `{}` is not available; drawing nothing", target.name());
+            }
+            return;
+        }
+        // Privacy, not taste, so no config can opt out: compositors keep serving a locked session's
+        // windows, and a lock screen must not show them. Every request passes here.
+        if window.is_some() && self.session_lock.is_some() {
+            if !std::mem::replace(&mut self.captures.warned_locked, true) {
+                warn!("no window is captured while the session is locked; its `capture` draws nothing");
             }
             return;
         }
@@ -672,9 +699,16 @@ mod tests {
 
         /// `node`'s source over `protocol`, nothing requested yet.
         pub(super) fn with(protocol: Protocol, node: &CaptureNode) -> Self {
-            let (mut app, _dir, queue, mock) = App::test_app_with_wire(
-                r#"return panel { id = "bar", layer = "top", output = "TEST", width = 100, height = 32 }"#,
-            );
+            let mut wire =
+                Self::over(r#"return panel { id = "bar", layer = "top", output = "TEST", width = 100, height = 32 }"#);
+            let app = &mut wire.app;
+            assert!(app.captures.reconcile_source(node, Some(protocol), &mut app.capture_cache).is_some());
+            wire
+        }
+
+        /// `config`'s app with every capture protocol but the window ones bound.
+        fn over(config: &str) -> Self {
+            let (mut app, _dir, queue, mock) = App::test_app_with_wire(config);
             let qh = app.queue_handle.clone();
             let registry = app.registry_state.registry().clone();
             let dmabuf: zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1 = registry.bind(90, 3, &qh, ());
@@ -682,7 +716,6 @@ mod tests {
             app.captures.backend.ext = Some(registry.bind(91, 1, &qh, ()));
             app.captures.backend.outputs = Some(registry.bind(92, 1, &qh, ()));
             app.captures.backend.wlr = Some(registry.bind(93, 3, &qh, ()));
-            assert!(app.captures.reconcile_source(node, Some(protocol), &mut app.capture_cache).is_some());
             Wire { app, queue, mock, dmabuf, _dir }
         }
 
@@ -776,6 +809,7 @@ mod tests {
             pending_import: Vec::new(),
             pending_free: Vec::new(),
             desktops: HashMap::new(),
+            warned_locked: false,
         }
     }
 
@@ -924,6 +958,123 @@ mod tests {
         }
         // ext frame `destroy` is opcode 0, session `destroy` 1, wlr frame `destroy` 1.
         assert_eq!(sent, vec![(ext_frame_id, 0), (session_id, 1), (wlr_frame_id, 1)]);
+    }
+
+    /// Window contents never reach a lock screen: asking for the lock ends every window capture and
+    /// drops its picture, and none starts, on the lock or elsewhere, until the lock is gone.
+    #[test]
+    fn no_window_is_captured_or_kept_while_this_shell_holds_the_lock() {
+        for denied in [false, true] {
+            let mut w = Wire::over(
+                r#"local function preview() return capture { window = "8:7f3a", live = true, width = 9, height = 9 } end
+                return {
+                    panel { id = "bar", layer = "top", output = "TEST", width = 100, height = 32,
+                        child = row { children = { preview(), capture { output = "TEST", width = 9, height = 9 } } } },
+                    lock { id = "lock", child = column { children = {
+                        textfield { secure_submit = { capability = "lock", action = "authenticate" } },
+                        rect { opacity = 0.5, children = { preview() } } } } },
+                }"#,
+            );
+            let toplevels = w.bind_windows(false);
+            w.send_toplevel(toplevels, 0xff00_0000, b"7f3a");
+            let window = |w: &Wire| {
+                let mut found = w.app.captures.sources.iter().filter(|(_, source)| !source.target.is_output());
+                found.next().map(|(id, source)| (*id, source.in_flight || source.proto.is_some()))
+            };
+            let qh = w.app.queue_handle.clone();
+            let at = |w: &Wire, name| w.app.surfaces.iter().position(|s| s.surface_id == name).unwrap();
+            let (bar, lock) = (at(&w, "bar@TEST"), at(&w, "lock@TEST"));
+            w.app.painted_for_test(bar);
+            w.app.sync_captures();
+            let (node, true) = window(&w).expect("a preview") else { panic!("not capturing") };
+            // Only dropping the picture resets it.
+            w.app.capture_cache.set_transform(node, wl_output::Transform::_180);
+
+            w.app.set_session_lock(&qh, shared::SetSessionLock { locked: true, id: 1 });
+            assert_eq!(window(&w), Some((node, false)), "asking is enough: `locked` may arrive after the first frame");
+            assert_eq!(w.app.capture_cache.transform(node), wl_output::Transform::Normal, "its picture is gone");
+            assert!(w.app.captures.sources.values().any(|s| s.target.is_output() && s.in_flight), "outputs go on");
+            assert!(w.app.captures.warned_locked);
+            w.app.painted_for_test(lock);
+            w.app.sync_captures();
+            w.send_toplevel(toplevels, 0xff00_0001, b"7f3a");
+            w.app.request_due_captures();
+            let windows = |w: &Wire| w.app.captures.sources.values().filter(|s| !s.target.is_output()).count();
+            assert_eq!(windows(&w), 2, "the lock's own preview is known");
+            let started = |w: &Wire| {
+                w.app.captures.sources.values().any(|s| !s.target.is_output() && (s.in_flight || s.proto.is_some()))
+            };
+            assert!(!started(&w), "and nothing starts it");
+
+            w.settle();
+            if denied {
+                w.mock.send_lock_finished();
+            } else {
+                w.mock.send_lock_locked();
+                w.settle();
+                assert!(!started(&w));
+                w.app.set_session_lock(&qh, shared::SetSessionLock { locked: false, id: 1 });
+            }
+            w.settle();
+            assert!(w.app.captures.sources[&node].in_flight, "the panel's preview is back");
+        }
+    }
+
+    /// A closed window's id may be reused, so its preview stays stopped through a lock, whether it closed
+    /// before or during it.
+    #[test]
+    fn a_window_that_closed_stays_stopped_after_the_lock() {
+        for closes_first in [true, false] {
+            let mut w = Wire::over(
+                r#"return {
+                    panel { id = "bar", layer = "top", output = "TEST", width = 100, height = 32,
+                        child = capture { window = "8:7f3a", live = true, width = 9, height = 9 } },
+                    lock { id = "lock", child = textfield {
+                        secure_submit = { capability = "lock", action = "authenticate" } } },
+                }"#,
+            );
+            let toplevels = w.bind_windows(false);
+            w.send_toplevel(toplevels, 0xff00_0000, b"7f3a");
+            let bar = w.app.surfaces.iter().position(|s| s.surface_id == "bar@TEST").unwrap();
+            w.app.painted_for_test(bar);
+            w.app.sync_captures();
+            let qh = w.app.queue_handle.clone();
+            if closes_first {
+                w.send(0xff00_0000, 0, &[]);
+            }
+            w.app.set_session_lock(&qh, shared::SetSessionLock { locked: true, id: 1 });
+            w.settle();
+            if !closes_first {
+                w.send(0xff00_0000, 0, &[]);
+            }
+            w.send_toplevel(toplevels, 0xff00_0001, b"7f3a");
+            w.mock.send_lock_finished();
+            w.settle();
+            w.app.sync_captures();
+            assert!(!w.app.captures.sources.values().any(|source| source.in_flight), "closed first: {closes_first}");
+        }
+    }
+
+    /// labwc offers the protocols, but its window ids name no capture: that is the missing backend, not
+    /// a missing window. A lock with no preview to refuse stays quiet.
+    #[test]
+    fn a_window_without_a_capture_id_has_no_backend_and_an_unused_lock_rule_no_warning() {
+        let mut w = Wire::over(
+            r#"return {
+                panel { id = "bar", layer = "top", output = "TEST", width = 100, height = 32,
+                    child = capture { window = "wlr8:", width = 9, height = 9 } },
+                lock { id = "lock", child = textfield {
+                    secure_submit = { capability = "lock", action = "authenticate" } } },
+            }"#,
+        );
+        w.bind_windows(false);
+        let bar = w.app.surfaces.iter().position(|s| s.surface_id == "bar@TEST").unwrap();
+        w.app.painted_for_test(bar);
+        let qh = w.app.queue_handle.clone();
+        w.app.set_session_lock(&qh, shared::SetSessionLock { locked: true, id: 1 });
+        assert!(!w.app.captures.warned_locked, "it could not be captured unlocked either");
+        assert!(w.app.captures.sources.is_empty());
+        assert!(w.app.captures.warned_no_backend.contains(&CaptureTarget::Window("wlr8:".into())));
     }
 
     #[test]

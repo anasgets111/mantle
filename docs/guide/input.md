@@ -292,6 +292,7 @@ what to offer. Released sooner, the press is a click.
 | Limits | 64 KiB of text, 64 KiB and 256 entries of files and links together. Anything over, a relative path or an unknown key starts no drag and logs why; nothing is cut |
 | Copy only | The receiver is offered a copy, never a move, so it has no reason to delete your file |
 | Popup | A drag out of a popup with a `grab` closes that popup when it ends, through `on_dismiss` |
+| Session lock | Asking for the lock ends a running drag as `"cancelled"`, even if the compositor then refuses it, and no drag starts until the lock is gone |
 | Not offered | On a `lock` surface, on a `textfield`, and by `mantle input`, whose press the compositor does not know |
 
 `"dropped"` is the receiver's word, not proof that it kept the data. On Hyprland it also comes from an
