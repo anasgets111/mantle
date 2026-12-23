@@ -1,7 +1,6 @@
 //! Urgency expiry, DND sound gating, and FIFO queue/icon lifecycle.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use super::{DEFAULT_EXPIRE_MS, NOTIFICATION_FEED_VIEW, NOTIFICATION_QUEUE_CAP, Notification, Urgency};
@@ -23,21 +22,6 @@ pub(super) fn resolve_expiry(urgency: Urgency, expire_timeout: i32) -> Option<Du
 /// Whether a selected sound plays (ADR-0033): DND gates it except for critical urgency.
 pub(super) fn should_play_sound(dnd: bool, urgency: Urgency) -> bool {
     !dnd || urgency == Urgency::Critical
-}
-
-/// Selects one `Notify` sound (ADR-0033): `suppress` wins; otherwise `client_sound_file`, already
-/// validated against the sound roots, beats the tier default. `sound_name` only replaces a tier
-/// default the config registered. DND/urgency is separate.
-pub(super) fn resolve_sound_path(
-    suppress: bool,
-    client_sound_file: Option<PathBuf>,
-    sound_name: Option<PathBuf>,
-    tier_default: Option<PathBuf>,
-) -> Option<PathBuf> {
-    if suppress {
-        return None;
-    }
-    client_sound_file.or_else(|| tier_default.map(|tier| sound_name.unwrap_or(tier)))
 }
 
 /// Resolves ids: a `replaces_id` naming a queued notification from the same app name passes

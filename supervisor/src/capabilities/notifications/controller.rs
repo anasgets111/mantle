@@ -21,7 +21,7 @@ use super::icon::{
 };
 use super::queue::{
     Expiry, QueueCleanup, expire_entry, feed_view, find_expiring_entry, remove_by_id, replace_or_push, resolve_expiry,
-    resolve_notification_id, resolve_sound_path, should_play_sound,
+    resolve_notification_id, should_play_sound,
 };
 use super::sound::{SoundSender, default_trusted_sound_roots, resolve_sound_name};
 use super::{
@@ -554,7 +554,9 @@ impl NotificationsController {
             let client_sound_file =
                 hints.sound_file.and_then(|path| validate_trusted_path(hint_path(&path), &self.sound_roots));
             let named_sound = hints.sound_name.and_then(|name| resolve_sound_name(&name, &self.sound_roots));
-            if let Some(path) = resolve_sound_path(suppress_sound, client_sound_file, named_sound, tier_default_sound) {
+            // A named sound only replaces a tier default the config registered (ADR-0033).
+            let tier_sound = tier_default_sound.map(|tier| named_sound.unwrap_or(tier));
+            if let Some(path) = client_sound_file.or(tier_sound) {
                 let _ = self.sound_tx.try_send(path);
             }
         }
