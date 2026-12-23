@@ -5,10 +5,10 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use futures_util::StreamExt;
 use futures_util::stream::BoxStream;
-use futures_util::{FutureExt, StreamExt};
 use shared::debug;
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::task::JoinHandle;
 use zbus::names::{BusName, OwnedUniqueName};
 use zbus::zvariant::OwnedObjectPath;
@@ -231,9 +231,9 @@ fn keep_menu_across(entry: &mut ItemEntry, mut refreshed: TrayItem) -> bool {
 
 /// Waits for a signal, then drains the ones already queued (an app sends NewIcon+NewToolTip+NewTitle together).
 /// `true` when any was an icon signal, which needs the full fetch.
-async fn next_burst(signals: &mut (impl futures_util::Stream<Item = bool> + Unpin)) -> Option<bool> {
-    let mut icon = signals.next().await?;
-    while let Some(next) = signals.next().now_or_never().flatten() {
+async fn next_burst(signals: &mut UnboundedReceiver<bool>) -> Option<bool> {
+    let mut icon = signals.recv().await?;
+    while let Ok(next) = signals.try_recv() {
         icon |= next;
     }
     Some(icon)
@@ -241,15 +241,29 @@ async fn next_burst(signals: &mut (impl futures_util::Stream<Item = bool> + Unpi
 
 /// Every `NewX` signal but `NewMenu`, `true` for one that changes the icon. One subscription: a stream per signal
 /// costs each item a match rule and a round trip.
-async fn item_signals(item: &StatusNotifierItemProxy<'static>) -> zbus::Result<BoxStream<'static, bool>> {
-    let signals = item.inner().receive_all_signals().await?;
+///
+/// A task of its own empties it: zbus queues 64 messages per subscription, then stops reading the connection, so one
+/// left unread while a fetch waits would hold back that fetch's reply.
+async fn item_signals(item: &StatusNotifierItemProxy<'static>) -> zbus::Result<ItemSignals> {
+    let mut signals = item.inner().receive_all_signals().await?;
     let changes_icon = |signal: zbus::Message| match signal.header().member()?.as_str() {
         "NewTitle" | "NewToolTip" => Some(false),
         "NewIcon" | "NewAttentionIcon" | "NewOverlayIcon" | "NewStatus" => Some(true),
         _ => None,
     };
-    Ok(signals.filter_map(move |signal| std::future::ready(changes_icon(signal))).boxed())
+    let (changes, taken) = tokio::sync::mpsc::unbounded_channel();
+    let drain = crate::task::spawn(async move {
+        while let Some(signal) = signals.next().await {
+            if let Some(icon) = changes_icon(signal) {
+                let _ = changes.send(icon);
+            }
+        }
+    });
+    Ok((taken, AbortOnDrop(drain)))
 }
+
+/// [`item_signals`]' changes, and the task that takes them off the bus.
+type ItemSignals = (UnboundedReceiver<bool>, AbortOnDrop);
 
 /// Re-fetches the [`TrayItem`] properties on every burst of `NewX` signals (all of them for an icon or status signal,
 /// else just the text ones) and updates the entry in place without debounce. One task per item; its handle lives in
@@ -260,13 +274,13 @@ async fn item_signals(item: &StatusNotifierItemProxy<'static>) -> zbus::Result<B
 /// would put a full `GetLayout` round trip behind every frame of an animated icon.
 fn spawn_item_signal_forwarder(
     item: StatusNotifierItemProxy<'static>,
-    signals: zbus::Result<BoxStream<'static, bool>>,
+    signals: zbus::Result<ItemSignals>,
     key: ItemKey,
     registry: ItemRegistry,
     events: UnboundedSender<()>,
 ) -> JoinHandle<()> {
     crate::task::spawn(async move {
-        let Ok(mut signals) = signals else { return };
+        let Ok((mut signals, _drain)) = signals else { return };
         while let Some(icon) = next_burst(&mut signals).await {
             let Some(previous) = registry.lock().expect("mutex poisoned").items.get(&key).map(|e| e.last_known.clone())
             else {
@@ -498,12 +512,13 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn queued_text_signals_are_one_text_fetch_and_an_icon_signal_forces_the_full_one() {
-        use futures_util::stream::{self, StreamExt};
-        let mut text = stream::iter([false, false, false]).chain(stream::pending());
-        assert_eq!(next_burst(&mut text).await, Some(false));
-        let mut mixed = stream::iter([false, true, false]).chain(stream::pending());
-        assert_eq!(next_burst(&mut mixed).await, Some(true));
-        assert_eq!(next_burst(&mut stream::empty()).await, None);
+        let (sender, mut signals) = tokio::sync::mpsc::unbounded_channel();
+        for (burst, icon) in [([false, false, false], false), ([false, true, false], true)] {
+            burst.iter().for_each(|&signal| sender.send(signal).unwrap());
+            assert_eq!(next_burst(&mut signals).await, Some(icon));
+        }
+        drop(sender);
+        assert_eq!(next_burst(&mut signals).await, None);
     }
 
     pub(in super::super) fn resolved(unique: &str, path: &str) -> ResolvedRegistration {
@@ -790,7 +805,8 @@ pub(super) mod tests {
         .await;
     }
 
-    /// Renames itself while the host registers it: `Menu` is read after the properties.
+    /// Renames itself while the host registers it: `Menu` is read after the properties. It announces that more times
+    /// than zbus queues before it stops reading, so signals left unread would hold back the reply.
     struct RenamedDuringRegistration {
         title: Arc<Mutex<&'static str>>,
         connection: Arc<std::sync::OnceLock<zbus::Connection>>,
@@ -819,10 +835,12 @@ pub(super) mod tests {
             *self.title.lock().unwrap() = "renamed";
             let connection = self.connection.get().unwrap();
             let interface = "org.kde.StatusNotifierItem";
-            connection
-                .emit_signal(None::<BusName<'_>>, "/StatusNotifierItem", interface, "NewTitle", &())
-                .await
-                .unwrap();
+            for member in ["NewTitle", "NewToolTip"].repeat(40) {
+                connection
+                    .emit_signal(None::<BusName<'_>>, "/StatusNotifierItem", interface, member, &())
+                    .await
+                    .unwrap();
+            }
             OwnedObjectPath::try_from("/").unwrap()
         }
     }
@@ -840,7 +858,8 @@ pub(super) mod tests {
         let resolved = resolved(unique.as_str(), "/StatusNotifierItem");
         let registry = ItemRegistry::default();
         let (events, _pushed) = tokio::sync::mpsc::unbounded_channel();
-        assert_eq!(register_item(&connection, &registry, &events, resolved, true).await, RegisterOutcome::Registered);
+        let outcome = register_item(&connection, &registry, &events, resolved, true);
+        assert_eq!(crate::capabilities::test_support::within(outcome).await, RegisterOutcome::Registered);
         assert_eq!(*title.lock().unwrap(), "renamed", "the rename landed during registration");
 
         let icon = crate::capabilities::test_support::poll_until(|| {
