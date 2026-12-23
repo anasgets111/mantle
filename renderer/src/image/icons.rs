@@ -276,10 +276,18 @@ fn scan_theme_dir(
     let listed = |dir: &&super::icon_index::IconDir| {
         cached.as_ref().is_none_or(|cached| cached.contains(&dir.subdir)) || dir.scalable()
     };
+    // Whether each first path component exists here. A per-user copy lacks most of the few dozen its
+    // index's hundreds of directories sit under.
+    let mut tops: HashMap<&str, bool> = HashMap::default();
     for dir in index.dirs.iter().filter(listed) {
         let distance = dir.distance(px);
         // A tie keeps the first, so this directory could not win: skip its `stat`s.
         if closest.as_ref().is_some_and(|(best, _)| *best <= distance) {
+            continue;
+        }
+        if let Some((top, _)) = dir.subdir.split_once('/')
+            && !*tops.entry(top).or_insert_with(|| theme_dir.join(top).is_dir())
+        {
             continue;
         }
         // One `stat` for a listed directory this copy lacks, not one per extension: a
