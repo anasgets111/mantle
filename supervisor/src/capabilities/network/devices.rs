@@ -1,12 +1,13 @@
 //! NetworkManager devices for `mantle.network`: resolving the Wi-Fi and wired devices, and the
 //! forwarder tasks that turn their signals, and the manager's, into [`NetworkSignal`]s.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{FutureExt, Stream, StreamExt, stream, stream_select};
 use tokio::sync::mpsc::UnboundedSender;
+use zbus::names::OwnedUniqueName;
 use zbus::zvariant::OwnedObjectPath;
 
 use super::proxies::{
@@ -253,7 +254,7 @@ fn spawn_device_state_forwarder(
 /// Forwards manager-wide properties used by `NetworkState`: radio switches and the default route.
 /// Device tasks cannot cover them; networking can switch off while devices stay put, and the route
 /// can move between two activated devices.
-/// An `ActiveConnections` change also sets `activity`, as [`super::vpn::forward_active_changes`] does.
+/// An `ActiveConnections` change also sets `activity`, as [`super::activation::forward_active_changes`] does.
 pub(super) fn spawn_manager_forwarder(
     nm: NetworkManagerProxy<'static>,
     events: UnboundedSender<NetworkSignal>,
@@ -269,6 +270,39 @@ pub(super) fn spawn_manager_forwarder(
             activations.map(move |_| activity.store(true, Ordering::Relaxed)).fuse()
         );
         forward_until_closed(changes, events, NetworkSignal::Changed).await;
+    });
+}
+
+/// Whether NetworkManager, as `owner` last named it, sent `message`. The bus applies a `sender`
+/// rule to broadcasts only, and zbus cannot match a well-known name, so a signal sent to the
+/// Supervisor directly lands on a match-rule stream too.
+fn sent_by_nm(owner: &Mutex<Option<OwnedUniqueName>>, message: &zbus::Message) -> bool {
+    let owner = owner.lock().expect("mutex poisoned");
+    matches!((owner.as_deref(), message.header().sender()), (Some(owner), Some(sender)) if owner == sender)
+}
+
+/// Forwards each broadcast `rule` matches as `signal(message)`, when NetworkManager sent it.
+pub(super) async fn forward_nm_signal(
+    connection: &zbus::Connection,
+    nm_owner: Arc<Mutex<Option<OwnedUniqueName>>>,
+    rule: &'static str,
+    events: UnboundedSender<NetworkSignal>,
+    signal: impl Fn(&zbus::Message) -> Option<NetworkSignal> + Send + 'static,
+) {
+    let match_rule = zbus::MatchRule::try_from(rule).expect("a valid match rule");
+    // A bus call here would stall the connection's reader once a flood fills the stream's queue.
+    let stream = match zbus::MessageStream::for_match_rule(match_rule, connection, None).await {
+        Ok(stream) => stream,
+        Err(err) => return error!("failed to subscribe to {rule}; those changes need a restart: {err}"),
+    };
+    let mut signals = Box::pin(stream.filter_map(move |message| {
+        let message = message.ok().filter(|message| sent_by_nm(&nm_owner, message));
+        std::future::ready(message.and_then(|message| signal(&message)))
+    }));
+    crate::task::spawn(async move {
+        while let Some(signal) = signals.next().await
+            && events.send(signal).is_ok()
+        {}
     });
 }
 

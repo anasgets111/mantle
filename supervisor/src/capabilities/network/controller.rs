@@ -158,10 +158,15 @@ impl NetworkController {
         let vpn = Arc::<Mutex<super::vpn::VpnState>>::default();
         super::secret_agent::export(&connection, Arc::clone(&vpn), events.clone()).await;
         let nm_owner = Arc::default();
-        super::vpn::forward_active_changes(&connection, Arc::clone(&nm_owner), events.clone(), Arc::clone(&activity))
-            .await;
+        super::activation::forward_active_changes(
+            &connection,
+            Arc::clone(&nm_owner),
+            events.clone(),
+            Arc::clone(&activity),
+        )
+        .await;
         let updated = "type='signal',sender='org.freedesktop.NetworkManager',interface='org.freedesktop.NetworkManager.Settings.Connection',member='Updated'";
-        super::vpn::forward_nm_signal(&connection, Arc::clone(&nm_owner), updated, events.clone(), |message| {
+        super::devices::forward_nm_signal(&connection, Arc::clone(&nm_owner), updated, events.clone(), |message| {
             Some(NetworkSignal::ProfileUpdated(message.header().path()?.to_owned().into()))
         })
         .await;

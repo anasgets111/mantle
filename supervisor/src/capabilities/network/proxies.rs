@@ -193,3 +193,21 @@ pub(super) trait IP6Config {
     #[zbus(property)]
     fn nameservers(&self) -> zbus::Result<Vec<Vec<u8>>>;
 }
+
+#[zbus::proxy(
+    interface = "org.freedesktop.NetworkManager.Connection.Active",
+    default_service = "org.freedesktop.NetworkManager"
+)]
+pub(super) trait ActiveConnection {
+    #[zbus(signal, name = "StateChanged")]
+    fn active_state_changed(&self, state: u32, reason: u32) -> zbus::Result<()>;
+
+    #[zbus(property)]
+    fn state(&self) -> zbus::Result<u32>;
+
+    #[zbus(property)]
+    fn uuid(&self) -> zbus::Result<String>;
+
+    #[zbus(property)]
+    fn devices(&self) -> zbus::Result<Vec<OwnedObjectPath>>;
+}

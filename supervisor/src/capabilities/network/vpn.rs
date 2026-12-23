@@ -1,23 +1,18 @@
 //! Saved VPN and WireGuard profiles: listing, `connect_vpn`/`disconnect_vpn` and the verdict.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 
 use futures_util::StreamExt;
 use shared::state::network::{VpnError, VpnInfo, VpnKind};
 use shared::state::network_profiles::{ProfileInfo, ProfileKind};
-use tokio::sync::mpsc::UnboundedSender;
-use zbus::names::OwnedUniqueName;
 use zbus::zvariant::OwnedObjectPath;
 
-use super::connect::{ACTIVATION_CEILING, ActiveConnectionProxy};
+use super::activation::ACTIVATION_CEILING;
 use super::profile_actions::refusal;
 use super::proxies::{ACTIVE_STATE_ACTIVATED, ACTIVE_STATE_DEACTIVATED};
 use super::secret_agent::PendingSecret;
 use super::{NetworkController, NetworkSignal, NetworkState, root_object_path};
-use crate::capabilities::{bind_uncached, get_property};
-use shared::{error, warn};
+use shared::warn;
 
 /// Last failure, secret request and `connect_vpn` waits behind one lock; the agent shares it.
 #[derive(Default)]
@@ -35,14 +30,6 @@ impl VpnState {
     }
 }
 
-/// Whether NetworkManager, as `owner` last named it, sent `message`. The bus applies a `sender`
-/// rule to broadcasts only, and zbus cannot match a well-known name, so a signal sent to the
-/// Supervisor directly lands on a match-rule stream too.
-fn sent_by_nm(owner: &Mutex<Option<OwnedUniqueName>>, message: &zbus::Message) -> bool {
-    let owner = owner.lock().expect("mutex poisoned");
-    matches!((owner.as_deref(), message.header().sender()), (Some(owner), Some(sender)) if owner == sender)
-}
-
 /// Display text for an `ActiveConnection.StateChanged` reason.
 fn failure_text(reason: u32) -> &'static str {
     match reason {
@@ -54,64 +41,7 @@ fn failure_text(reason: u32) -> &'static str {
     }
 }
 
-/// Every active connection's StateChanged, which `ActiveConnections` does not report. Each also
-/// sets `activity`, so the next rebuild re-reads which profiles are active.
-pub(super) async fn forward_active_changes(
-    connection: &zbus::Connection,
-    nm_owner: Arc<Mutex<Option<OwnedUniqueName>>>,
-    events: UnboundedSender<NetworkSignal>,
-    activity: Arc<AtomicBool>,
-) {
-    let rule = "type='signal',sender='org.freedesktop.NetworkManager',interface='org.freedesktop.NetworkManager.Connection.Active',member='StateChanged'";
-    forward_nm_signal(connection, nm_owner, rule, events, move |_| {
-        activity.store(true, Ordering::Relaxed);
-        Some(NetworkSignal::Changed)
-    })
-    .await;
-}
-
-/// Forwards each broadcast `rule` matches as `signal(message)`, when NetworkManager sent it.
-pub(super) async fn forward_nm_signal(
-    connection: &zbus::Connection,
-    nm_owner: Arc<Mutex<Option<OwnedUniqueName>>>,
-    rule: &'static str,
-    events: UnboundedSender<NetworkSignal>,
-    signal: impl Fn(&zbus::Message) -> Option<NetworkSignal> + Send + 'static,
-) {
-    let match_rule = zbus::MatchRule::try_from(rule).expect("a valid match rule");
-    // A bus call here would stall the connection's reader once a flood fills the stream's queue.
-    let stream = match zbus::MessageStream::for_match_rule(match_rule, connection, None).await {
-        Ok(stream) => stream,
-        Err(err) => return error!("failed to subscribe to {rule}; those changes need a restart: {err}"),
-    };
-    let mut signals = Box::pin(stream.filter_map(move |message| {
-        let message = message.ok().filter(|message| sent_by_nm(&nm_owner, message));
-        std::future::ready(message.and_then(|message| signal(&message)))
-    }));
-    crate::task::spawn(async move {
-        while let Some(signal) = signals.next().await
-            && events.send(signal).is_ok()
-        {}
-    });
-}
-
 impl NetworkController {
-    /// Active connections as `(path, uuid, state)`, read uncached: `nm`'s cache outlives a restarted
-    /// NetworkManager, and a cached proxy per rebuild costs a `GetAll` and a match rule.
-    pub(super) async fn active_connections(&self) -> zbus::Result<Vec<(OwnedObjectPath, String, u32)>> {
-        let mut active = Vec::new();
-        let paths = get_property::<Vec<OwnedObjectPath>>(self.nm.inner(), "ActiveConnections").await?;
-        for path in paths.unwrap_or_default() {
-            let Ok(proxy) = bind_uncached::<ActiveConnectionProxy>(&self.connection, path.clone()).await else {
-                continue;
-            };
-            if let (Ok(uuid), Ok(state)) = tokio::join!(proxy.uuid(), proxy.state()) {
-                active.push((path, uuid, state));
-            }
-        }
-        Ok(active)
-    }
-
     /// The VPN and WireGuard profiles `network_profiles` lists, with the activations it last read.
     pub(super) fn build_vpns(&self) -> Vec<VpnInfo> {
         let profiles = self.profiles.lock().expect("mutex poisoned");
@@ -310,38 +240,6 @@ pub(super) mod tests {
             .await
             .unwrap();
         assert_eq!(vpn_error(&controller).as_deref(), Some("login failed"));
-    }
-
-    #[tokio::test]
-    async fn an_impostor_flood_delays_neither_a_genuine_signal_nor_a_method_call() {
-        let bus = crate::capabilities::test_support::private_bus().await;
-        let nm = bus.builder().name("org.freedesktop.NetworkManager").unwrap().build().await.unwrap();
-        let (ours, impostor) = (bus.connection().await, bus.connection().await);
-        let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
-        let owner = Some(nm.unique_name().unwrap().to_owned());
-        forward_active_changes(&ours, Arc::new(Mutex::new(owner)), events, Arc::default()).await;
-        let interface = "org.freedesktop.NetworkManager.Connection.Active";
-
-        let direct = ours.unique_name().unwrap().to_string();
-        for _ in 0..200 {
-            impostor
-                .emit_signal(Some(direct.as_str()), ACTIVE, interface, "StateChanged", &(2u32, 0u32))
-                .await
-                .unwrap();
-        }
-        zbus::fdo::DBusProxy::new(&impostor).await.unwrap().get_id().await.unwrap();
-        let bound = Duration::from_secs(2);
-        let call = async { zbus::fdo::DBusProxy::new(&ours).await.unwrap().get_id().await.unwrap() };
-        tokio::time::timeout(bound, call).await.expect("an unrelated call on the flooded connection must answer");
-        nm.emit_signal(None::<&str>, ACTIVE, interface, "StateChanged", &(2u32, 0u32)).await.unwrap();
-
-        let genuine = tokio::time::timeout(bound, received.recv()).await;
-        assert_eq!(
-            genuine.expect("NetworkManager's signal must not queue behind the flood"),
-            Some(NetworkSignal::Changed)
-        );
-        let more = tokio::time::timeout(Duration::from_millis(50), received.recv()).await;
-        assert!(more.is_err(), "the impostors' StateChanged must not rebuild the state");
     }
 
     #[tokio::test]

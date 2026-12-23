@@ -8,10 +8,10 @@ use shared::state::network_profiles::{ProfileAction, ProfileError, ProfileKind};
 use tokio::sync::oneshot;
 use zbus::zvariant::{OwnedObjectPath, Value};
 
-use super::connect::{ACTIVATION_CEILING, ActiveConnectionProxy, reasons_on};
+use super::activation::{ACTIVATION_CEILING, activation_verdict, reasons_on};
 use super::proxies::{
-    REASON_USER_REQUESTED, SETTINGS_FLAG_NM_GENERATED, SETTINGS_FLAG_UNSAVED, SettingsConnectionProxy,
-    UPDATE2_FLAG_NO_REAPPLY, UPDATE2_FLAG_TO_DISK,
+    ActiveConnectionProxy, REASON_USER_REQUESTED, SETTINGS_FLAG_NM_GENERATED, SETTINGS_FLAG_UNSAVED,
+    SettingsConnectionProxy, UPDATE2_FLAG_NO_REAPPLY, UPDATE2_FLAG_TO_DISK,
 };
 use super::{NetworkController, edit, root_object_path};
 use crate::capabilities::{bind, bind_uncached};
@@ -253,7 +253,7 @@ impl NetworkController {
         if let Ok(Err(Some(REASON_USER_REQUESTED))) = outcome {
             return Ok(());
         }
-        match super::intent::activation_verdict(outcome.ok()) {
+        match activation_verdict(outcome.ok()) {
             (_, true) if kind == ProfileKind::Wifi => {
                 Err("the saved password is missing or wrong; join with connect".into())
             }

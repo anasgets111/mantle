@@ -41,26 +41,13 @@ impl From<zbus::Error> for ConnectError {
 ///
 /// Other reasons are wired, modem, or dependency failures. A Wi-Fi row cannot act on them, so they
 /// collapse to "connection failed".
-fn connect_error_text(reason: u32) -> &'static str {
+pub(super) fn connect_error_text(reason: u32) -> &'static str {
     match reason {
         REASON_NO_SECRETS => "wrong password",
         REASON_SUPPLICANT_TIMEOUT => "connection timed out",
         REASON_SSID_NOT_FOUND => "network not found",
         REASON_USER_REQUESTED => "disconnected",
         _ => "connection failed",
-    }
-}
-
-/// An activation's verdict: the error text, and whether NM rejected the key. `outcome` is `None`
-/// when the Supervisor's own ceiling ran out, else `activation_outcome`'s result.
-pub(super) fn activation_verdict(outcome: Option<Result<(), Option<u32>>>) -> (Option<String>, bool) {
-    match outcome {
-        None => (Some("connection timed out".to_string()), false),
-        Some(Ok(())) => (None, false),
-        Some(Err(reason)) => (
-            Some(reason.map_or("connection failed", connect_error_text).to_string()),
-            reason == Some(REASON_NO_SECRETS),
-        ),
     }
 }
 

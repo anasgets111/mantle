@@ -12,6 +12,7 @@ pub use shared::state::network::{AccessPointInfo, JoinError, NetworkState};
 
 use zbus::zvariant::ObjectPath;
 
+mod activation;
 mod connect;
 mod controller;
 mod devices;
