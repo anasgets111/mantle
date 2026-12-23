@@ -497,8 +497,8 @@ mod tests {
     /// names; its other lock commands, such as `set_unlock_animation`, are dropped as stale.
     #[tokio::test]
     async fn a_departed_renderer_can_ask_for_a_lock_but_not_change_its_replacements() {
-        use crate::capabilities::lock::session::LockPhase;
         use crate::capabilities::test_support::{envelope, private_bus};
+        use crate::supervisor::session_lock::LockPhase;
         use crate::supervisor::tests::{booted, crash, sent, up};
         let bus = private_bus().await;
         let dir = tempfile::tempdir().unwrap();

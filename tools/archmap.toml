@@ -140,7 +140,7 @@ paths = ["supervisor/src/memory.rs", "supervisor/src/memory"]
 [[box]]
 name = "Lock"
 group = "sup_auth"
-paths = ["supervisor/src/capabilities/lock"]
+paths = ["supervisor/src/capabilities/lock", "supervisor/src/supervisor/session_lock.rs"]
 
 [[box]]
 name = "Polkit"
@@ -573,7 +573,7 @@ anchor = "supervisor/src/supervisor.rs::route_secure_submit"
 
 [[flow.step]]
 title = "Start PAM"
-anchor = "supervisor/src/capabilities/lock/session.rs::begin_lock_authentication"
+anchor = "supervisor/src/supervisor/session_lock.rs::begin_lock_authentication"
 
 [[flow.step]]
 title = "PAM conversation in a worker process"

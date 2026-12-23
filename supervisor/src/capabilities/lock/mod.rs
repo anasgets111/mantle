@@ -8,7 +8,6 @@
 pub mod controller;
 pub mod flag;
 pub mod logind;
-pub(crate) mod session;
 pub mod sleep;
 pub mod state;
 

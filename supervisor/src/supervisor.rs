@@ -11,7 +11,6 @@ use std::time::Instant;
 
 use shared::{Capability, SecureAction, SupervisorFrame, debug, error, info, notice, warn};
 
-use crate::capabilities::lock::session::{Debt, LockPhase, RelockReason};
 use crate::capabilities::lock::{self, LockController};
 use crate::capabilities::polkit::agent::AgentRequest;
 use crate::capabilities::polkit::{self, Answer, PolkitController};
@@ -26,6 +25,9 @@ use crate::process::registry::{LiveProcesses, reap_processes, take_generation};
 use crate::snapshot::{Published, push_snapshot};
 use crate::socket;
 use crate::{process, send_frame_logged};
+use session_lock::{Debt, LockPhase, RelockReason};
+
+pub(crate) mod session_lock;
 
 pub(crate) struct Supervisor {
     /// Live Renderer connections by generation.
@@ -37,17 +39,17 @@ pub(crate) struct Supervisor {
     /// Lock capability, built here rather than in `Capabilities` (ADR-0052).
     pub(crate) lock: LockController,
     /// The lock's PAM conversation frames, tagged by conversation serial (ADR-0381).
-    pub(crate) pam_events_tx: pam::Events,
+    pam_events_tx: pam::Events,
     /// Onscreen polkit challenge, built here like `lock` (ADR-0114).
     polkit: PolkitController,
     /// Polkit counterpart to `pam_events_tx`.
     polkit_events_tx: pam::Events,
 
     /// Persistent `$XDG_RUNTIME_DIR/mantle/session-locked-$WAYLAND_DISPLAY` marker (ADR-0060).
-    pub(crate) locked_flag: lock::SessionLockedFlag,
+    locked_flag: lock::SessionLockedFlag,
     /// logind half of the same fact (ADR-0138), publishing `loginctl show-session`'s `LockedHint`
     /// whenever the marker changes.
-    pub(crate) session_bridge: lock::logind::SessionBridge,
+    session_bridge: lock::logind::SessionBridge,
     /// Last snapshot per capability, replayed to each new generation by [`Supervisor::hydrate`]. Its
     /// revision counts published snapshots for the memory report (ADR-0305).
     pub(crate) last_snapshots: HashMap<Capability, Published>,
@@ -59,9 +61,9 @@ pub(crate) struct Supervisor {
     pub(crate) restart_brake: RestartBrake,
     pub(crate) respawn_at: Option<std::time::Instant>,
     /// When the authoritative child was spawned, until it reports `CanLock`; for the startup bound.
-    pub(crate) spawned_at: Option<Instant>,
+    spawned_at: Option<Instant>,
     /// The generation killed for the lock, until its exit replaces it.
-    pub(crate) killed: Option<u32>,
+    killed: Option<u32>,
     /// Set only by [`Supervisor::replace_departed_renderer`]; distinguishes shutdown reaping from
     /// an already-gone Renderer.
     pub(crate) renderer_departed: bool,
@@ -70,12 +72,12 @@ pub(crate) struct Supervisor {
     pub(crate) lock_phase: LockPhase,
     /// A lock asked for (Lua, logind, sleep) that no acquisition sent since has answered and no
     /// correct password since has superseded.
-    pub(crate) lock_wanted: bool,
+    lock_wanted: bool,
     /// The last `SetSessionLock` id; never reused while this process runs.
-    pub(crate) lock_id: u64,
+    lock_id: u64,
     /// The generation that replayed its snapshots. A lock goes out once that is the authoritative
     /// one (ADR-0058 decision 4) and its `can_lock` says it has resolved its config.
-    pub(crate) hydrated: Option<u32>,
+    hydrated: Option<u32>,
     /// Tracked `process.run` children (ADR-0026).
     pub(crate) processes: LiveProcesses,
     process_done_tx: tokio::sync::mpsc::UnboundedSender<(u32, u64)>,
@@ -84,17 +86,17 @@ pub(crate) struct Supervisor {
     /// Fires when the departed generation's children are gone; see [`Supervisor::dispatch_process_command`].
     departed_reaped: Option<tokio::sync::oneshot::Receiver<()>>,
     /// Between logind's sleep and resume notifications, while lock PAM is paused.
-    pub(crate) sleeping: bool,
+    sleeping: bool,
     /// The sleep delay's wait (ADR-0385), answered by the acquisition's `Locked` or `Refused`, or by
     /// a first `CanLock(false)` with no lock owed. Kept past the delay's timeout: it is also the
     /// sleep's lock intent.
-    pub(crate) sleep_waits: Option<tokio::sync::oneshot::Sender<()>>,
+    sleep_waits: Option<tokio::sync::oneshot::Sender<()>>,
     /// Test hook replacing [`pam::start_lock_conversation`] so tests never re-exec `/proc/self/exe`.
     #[cfg(test)]
-    pub(crate) pam_starter: Option<std::sync::Arc<dyn Fn(&'static str, u64) -> pam::Conversation + Send + Sync>>,
+    pam_starter: Option<std::sync::Arc<dyn Fn(&'static str, u64) -> pam::Conversation + Send + Sync>>,
     /// Test hook overriding [`pam::fingerprint_installed`] so tests never probe `/etc/pam.d`.
     #[cfg(test)]
-    pub(crate) fingerprint_installed: Option<bool>,
+    fingerprint_installed: Option<bool>,
 }
 
 impl Supervisor {
@@ -479,7 +481,7 @@ impl Supervisor {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::capabilities::lock::session::Release;
+    use session_lock::Release;
 
     use std::sync::{Arc, Mutex};
 
