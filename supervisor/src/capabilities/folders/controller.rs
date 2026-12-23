@@ -13,24 +13,23 @@ use futures_util::StreamExt;
 use inotify::{EventMask, Inotify, WatchMask};
 use shared::warn;
 use tokio::sync::mpsc::UnboundedSender;
-use tokio::task::JoinHandle;
 
 use crate::capabilities::{epoch_seconds, replace, update};
+use crate::task::AbortOnDrop;
 
 /// Relist 200ms after the last event. Forty wallpapers produce forty `CREATE`/`CLOSE_WRITE` pairs;
 /// one listing after the burst is the point.
 const RELIST_DEBOUNCE: Duration = Duration::from_millis(200);
 
-/// A folder's listing task and filter. `unwatch` aborts the task; repeating the same filter is a
-/// no-op.
+/// A folder's listing task, ended when this drops, and filter. Repeating the same filter is a no-op.
 struct Watch {
-    task: JoinHandle<()>,
+    _task: AbortOnDrop,
     extensions: Vec<String>,
 }
 
 pub struct FoldersController {
     state: Arc<Mutex<FoldersState>>,
-    watches: Arc<Mutex<HashMap<String, Watch>>>,
+    watches: Mutex<HashMap<String, Watch>>,
     events: UnboundedSender<()>,
 }
 
@@ -39,7 +38,7 @@ impl FoldersController {
     pub fn new(events: UnboundedSender<()>) -> Self {
         FoldersController {
             state: Arc::new(Mutex::new(FoldersState::default())),
-            watches: Arc::new(Mutex::new(HashMap::new())),
+            watches: Mutex::new(HashMap::new()),
             events,
         }
     }
@@ -55,22 +54,21 @@ impl FoldersController {
         let key = folder_key(path);
         {
             let mut watches = self.watches.lock().expect("folders watches mutex poisoned");
-            if let Some(existing) = watches.get(&key) {
-                if existing.extensions == extensions {
-                    let _ = self.events.send(());
-                    return;
-                }
-                existing.task.abort();
+            if watches.get(&key).is_some_and(|existing| existing.extensions == extensions) {
+                let _ = self.events.send(());
+                return;
             }
+            // Ended before the listing is reset, or its last result could land in the new one.
+            watches.remove(&key);
             self.state.lock().expect("folders state mutex poisoned").watched.insert(key.clone(), Folder::default());
-            let task = crate::task::spawn(follow_folder(
+            let task = AbortOnDrop(crate::task::spawn(follow_folder(
                 PathBuf::from(&key),
                 key.clone(),
                 extensions.clone(),
                 Arc::clone(&self.state),
                 self.events.clone(),
-            ));
-            watches.insert(key, Watch { task, extensions });
+            )));
+            watches.insert(key, Watch { _task: task, extensions });
         }
         let _ = self.events.send(());
     }
@@ -82,9 +80,7 @@ impl FoldersController {
         if watches.is_empty() {
             return;
         }
-        for watch in watches.into_values() {
-            watch.task.abort();
-        }
+        drop(watches);
         self.state.lock().expect("folders state mutex poisoned").watched.clear();
         let _ = self.events.send(());
     }
@@ -93,8 +89,10 @@ impl FoldersController {
     pub fn unwatch(&self, path: &str) {
         let key = folder_key(path);
         let removed = self.watches.lock().expect("folders watches mutex poisoned").remove(&key);
-        let Some(watch) = removed else { return };
-        watch.task.abort();
+        if removed.is_none() {
+            return;
+        }
+        drop(removed);
         self.state.lock().expect("folders state mutex poisoned").watched.remove(&key);
         let _ = self.events.send(());
     }
