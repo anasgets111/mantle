@@ -12,8 +12,8 @@ use tokio::sync::oneshot;
 use zbus::message::Header;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
-use super::edit::{Settings, read};
 use super::proxies::AgentManagerProxy;
+use super::settings::{Settings, read};
 use super::vpn::VpnState;
 use super::{NetworkController, NetworkSignal};
 

@@ -8,8 +8,8 @@ use super::activation::{ACTIVATION_CEILING, activation_verdict, reasons_on};
 use super::devices::WifiDevice;
 use super::intent::{ConnectError, ConnectionIntent, build_connection_dict, connection_intent};
 use super::join::InFlight;
-use super::profiles::merge_psk;
 use super::proxies::SettingsConnectionProxy;
+use super::settings::merge_psk;
 use super::{NetworkController, NetworkSignal, PendingNetworkConnect, root_object_path};
 use crate::capabilities::bind;
 

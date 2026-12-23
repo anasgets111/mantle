@@ -1,5 +1,5 @@
-//! Saved-profile settings as `network_profiles` reads them, and `update_profile`'s merge of an edit
-//! into NetworkManager's settings dict.
+//! Saved-profile settings as `network_profiles` reads them, and the merge of an edit or a
+//! typed key into NetworkManager's settings dict.
 
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -7,8 +7,6 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use shared::action::{IpEdit, ProfileEdit};
 use shared::state::network_profiles::{IpSettings, Metered, ProfileInfo, ProfileKind};
 use zbus::zvariant::{OwnedValue, Value};
-
-use super::profiles::{connection_wants_autoconnect, profile_ssid};
 
 /// ponytail: `OwnedValue` holds an `ay` as one `Value` per byte; NetworkManager is the only sender; upgrade: typed fields.
 pub(super) type Settings = HashMap<String, HashMap<String, OwnedValue>>;
@@ -22,6 +20,47 @@ const LEGACY_TWINS: [(&str, &str); 3] = [("dns", "dns-data"), ("addresses", "add
 
 pub(super) fn read<T: TryFrom<OwnedValue>>(section: Option<&HashMap<String, OwnedValue>>, key: &str) -> Option<T> {
     T::try_from(section?.get(key)?.clone()).ok()
+}
+
+/// Whether `get_settings()` permits autoconnect. Missing means NetworkManager's default `true`
+/// (ADR-0029: only explicit `false` disqualifies a profile).
+pub(super) fn connection_wants_autoconnect(settings: &Settings) -> bool {
+    read(settings.get("connection"), "autoconnect").unwrap_or(true)
+}
+
+/// The SSID bytes of a Wi-Fi profile's `get_settings()`, or `None` for any other connection type.
+pub(super) fn profile_ssid(settings: &Settings) -> Option<Vec<u8>> {
+    read(settings.get("802-11-wireless"), "ssid")
+}
+
+/// ponytail: the fallback misses NM policy restrictions; upgrade path: query NM compatibility
+/// for hidden or out-of-range SSIDs.
+pub(super) fn profile_matches_device(settings: &Settings, id: &str, mac: Option<&str>) -> bool {
+    let field = |key: &str| read::<String>(settings.get("connection"), key);
+    if field("type").is_some_and(|kind| kind != "802-11-wireless")
+        || field("interface-name").is_some_and(|name| name != id)
+    {
+        return false;
+    }
+    let binding = settings.get("802-11-wireless").and_then(|section| section.get("mac-address"));
+    binding.is_none_or(|binding| {
+        mac.and_then(|mac| mac.split(':').map(|part| u8::from_str_radix(part, 16)).collect::<Result<Vec<_>, _>>().ok())
+            .is_some_and(|bytes| Vec::<u8>::try_from(binding.clone()).ok().as_ref() == Some(&bytes))
+    })
+}
+
+/// Changes only the PSK in a full `UpdateUnsaved` dict. Rejects key management modes that take
+/// no PSK; forcing WPA-PSK would downgrade SAE or break 802.1X.
+pub(super) fn merge_psk<'a>(settings: &'a Settings, psk: &'a str) -> Option<Dict<'a>> {
+    let key_mgmt = read::<String>(settings.get("802-11-wireless-security"), "key-mgmt");
+    if !matches!(key_mgmt.as_deref(), None | Some("wpa-psk" | "sae")) {
+        return None;
+    }
+    let mut merged = to_dict(settings);
+    let security = merged.entry("802-11-wireless-security").or_default();
+    security.entry("key-mgmt").or_insert_with(|| Value::new("wpa-psk"));
+    security.insert("psk", Value::new(psk));
+    Some(merged)
 }
 
 /// A profile as `network_profiles` lists it, `active` and `activating` unset; `None` for loopback or a
@@ -336,5 +375,67 @@ pub(super) mod tests {
 
         settings.get_mut("connection").unwrap().insert("type".into(), owned("loopback"));
         assert_eq!(project(&settings), None, "loopback is not listed");
+    }
+
+    fn settings_with(section: &str, key: &str, value: zbus::zvariant::OwnedValue) -> Settings {
+        HashMap::from([(section.to_string(), HashMap::from([(key.to_string(), value)]))])
+    }
+
+    #[test]
+    fn only_an_explicit_false_declines_autoconnect() {
+        let setting = |value: bool| settings_with("connection", "autoconnect", owned(value));
+        assert!(connection_wants_autoconnect(&HashMap::new()), "an absent key defaults to true");
+        assert!(!connection_wants_autoconnect(&setting(false)));
+        assert!(connection_wants_autoconnect(&setting(true)));
+    }
+
+    #[test]
+    fn merge_psk_passes_every_other_section_through_untouched() {
+        // `Update` replaces the whole profile; dropping any section loses static addresses,
+        // metrics, or autoconnect priority.
+        let settings: Settings = HashMap::from([
+            ("connection".to_string(), HashMap::from([("id".to_string(), owned("HomeWifi"))])),
+            (
+                "ipv4".to_string(),
+                HashMap::from([
+                    ("method".to_string(), owned("manual")),
+                    ("dns".to_string(), owned(vec![0x0101_0101_u32])),
+                    ("dns-data".to_string(), owned(vec!["dns+tls://1.1.1.1"])),
+                ]),
+            ),
+        ]);
+
+        let merged = merge_psk(&settings, "hunter2").unwrap();
+        assert_eq!(String::try_from(merged["connection"]["id"].clone()).unwrap(), "HomeWifi");
+        assert_eq!(String::try_from(merged["ipv4"]["method"].clone()).unwrap(), "manual");
+        // The daemon would prefer legacy `dns`, which cannot carry the DNS-over-TLS server.
+        assert!(merged["ipv4"].contains_key("dns-data") && !merged["ipv4"].contains_key("dns"));
+    }
+
+    #[test]
+    fn merge_psk_adds_a_security_section_to_an_open_profile_and_replaces_an_existing_key() {
+        // An open profile has no security section, so add `key-mgmt` beside `psk`.
+        let settings = settings_with("802-11-wireless", "ssid", owned(b"HomeWifi".to_vec()));
+
+        let merged = merge_psk(&settings, "hunter2").unwrap();
+        let security = &merged["802-11-wireless-security"];
+        assert_eq!(String::try_from(security["key-mgmt"].clone()).unwrap(), "wpa-psk");
+        assert_eq!(String::try_from(security["psk"].clone()).unwrap(), "hunter2");
+
+        let settings = settings_with("802-11-wireless-security", "psk", owned("stale"));
+
+        let merged = merge_psk(&settings, "hunter2").unwrap();
+        assert_eq!(String::try_from(merged["802-11-wireless-security"]["psk"].clone()).unwrap(), "hunter2");
+    }
+
+    #[test]
+    fn merge_psk_keeps_sae_and_refuses_key_types_that_take_no_psk() {
+        let with = |key_mgmt: &str| settings_with("802-11-wireless-security", "key-mgmt", owned(key_mgmt));
+        let sae = with("sae");
+        let merged = merge_psk(&sae, "hunter2").unwrap();
+        assert_eq!(String::try_from(merged["802-11-wireless-security"]["key-mgmt"].clone()).unwrap(), "sae");
+        for key_mgmt in ["wpa-eap", "owe", "none"] {
+            assert!(merge_psk(&with(key_mgmt), "hunter2").is_none(), "{key_mgmt} takes no PSK");
+        }
     }
 }

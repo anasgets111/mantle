@@ -16,7 +16,6 @@ mod activation;
 mod connect;
 mod controller;
 mod devices;
-mod edit;
 mod intent;
 mod join;
 mod profile_actions;
@@ -24,6 +23,7 @@ mod profiles;
 mod proxies;
 mod scan;
 mod secret_agent;
+mod settings;
 mod vpn;
 
 pub use controller::NetworkController;

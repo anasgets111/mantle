@@ -13,7 +13,7 @@ use super::proxies::{
     ActiveConnectionProxy, REASON_USER_REQUESTED, SETTINGS_FLAG_NM_GENERATED, SETTINGS_FLAG_UNSAVED,
     SettingsConnectionProxy, UPDATE2_FLAG_NO_REAPPLY, UPDATE2_FLAG_TO_DISK,
 };
-use super::{NetworkController, edit, root_object_path};
+use super::{NetworkController, root_object_path, settings};
 use crate::capabilities::{bind, bind_uncached};
 use shared::warn;
 
@@ -148,7 +148,7 @@ impl NetworkController {
                 return Err(format!("{held}, or restart NetworkManager"));
             }
             let settings = connection.get_settings().await.map_err(refusal)?;
-            let merged = edit::merge(&settings, edit)?;
+            let merged = settings::merge(&settings, edit)?;
             let args = HashMap::from([("version-id", Value::from(version_id))]);
             match connection.update2(merged, UPDATE2_FLAG_TO_DISK | UPDATE2_FLAG_NO_REAPPLY, args).await {
                 Ok(_) => return Ok(()),
@@ -192,7 +192,7 @@ impl NetworkController {
             let (applied, version_id) =
                 device.get_applied_connection(0).await.map_err(refusal_or(".NotActive", not_active))?;
             // A VPN's activation names the device under it, where another profile is applied.
-            if edit::read::<String>(applied.get("connection"), "uuid").as_deref() != Some(uuid) {
+            if settings::read::<String>(applied.get("connection"), "uuid").as_deref() != Some(uuid) {
                 return Err(not_active());
             }
             device.reapply(HashMap::new(), version_id, 0).await.map_err(refusal)?;
