@@ -228,7 +228,7 @@ it.
 | Respawn brake | 3 Renderer deaths within 60 s | The Supervisor | The next respawn waits 30 s |
 
 The CPU budget exempts an evaluation's top level, `process.run`, `palette` and idle callbacks, and
-input handlers (`on_press`, `on_click`, `on_drag`, `on_drag_out`, `on_wheel`, `on_drop`, `on_hover`,
+input handlers (`on_press`, `on_click`, `on_drag`, `on_drag_out`, `on_wheel`, `on_wheel_x`, `on_drop`, `on_hover`,
 `on_link`, `on_key`, `on_key_release`, `on_escape`, textfield callbacks, `on_close_request`, `on_dismiss`). Each can stall every surface.
 
 Keep maps cheap. Build lookup tables once at the top level, which has no budget, and do only an

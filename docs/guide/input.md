@@ -55,6 +55,7 @@ sets its own [`cursor`](../nodes/index.md#cursor-names).
 | `on_drag(rect, pointer, phase, modifiers, velocity)` | `pointer` is `{ x, y }` in the node's own untransformed box (mapped back through its transforms and its ancestors'), unclamped; `phase` is `"start"`, `"move"` or `"end"`; `velocity` is `{ x, y }` in surface px per second | Left button only. See below |
 | `on_drag_out()` | None | A left press that moved more than 8 px. Returns what to drag into another app. See [dragging out](#dragging-out) |
 | `on_wheel(rect, steps, modifiers)` | `steps` is a number of wheel notches | Vertical wheel only. See below |
+| `on_wheel_x(rect, steps, modifiers)` | As `on_wheel` | Horizontal scrolling only: two fingers on a touchpad, or a wheel that tilts |
 | `submits_secure = true` | — | Sends the armed [secure field](#secure-fields) on click, like Enter; works without `on_click` and runs before it |
 
 **Click.** A press arms the click and the release fires it. Leaving the node and coming back
@@ -137,7 +138,7 @@ Hyprland does not say that it took a finger, so there the drag stays held until 
 touch. A touch by another finger counts once the first has not moved for a second, so a second finger
 can end a drag that rests that long.
 
-A finger never hovers: `hover`, `on_hover`, `pointer(name)`, `on_wheel` and `cursor` do
+A finger never hovers: `hover`, `on_hover`, `pointer(name)`, `on_wheel`, `on_wheel_x` and `cursor` do
 not see it, so give anything shown on hover a click too.
 
 Limits of the compositors: on niri a tap outside the shell does not close a popup with a `grab`; a tap
@@ -147,9 +148,11 @@ drops what a finger drags when any finger lifts.
 
 **Wheel.** `steps` is positive away from the user (scroll up) and negative toward. One notch is
 `1`; high-resolution wheels send fractions of a notch, and touchpads send distance divided by one
-notch's 39 px. Horizontal motion never reaches `on_wheel`. The innermost `on_wheel` node or
-[scroll container](#scroll) under the pointer takes the whole event, with no chaining to a parent;
-on a node that is both, the scroll wins.
+notch's 39 px. Horizontal motion goes to `on_wheel_x` instead, positive to the left, and never
+reaches `on_wheel`; only a horizontal scroll container competes for it. A diagonal swipe is split:
+`on_wheel_x` hears its horizontal part, and the innermost `on_wheel` node or
+[scroll container](#scroll) under the pointer takes the rest, with no chaining to a parent. On a node
+that is both, the scroll wins.
 
 <!-- shot-alt: A brightness card with a sun icon, a yellow slider filled to half its track, and the percentage. -->
 ```lua,shot

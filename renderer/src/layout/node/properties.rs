@@ -328,7 +328,7 @@ props! {
         /// Pointer shape over this node; the innermost node that sets one wins (ADR-0107).
         ///
         /// Book: One of the [cursor names](#cursor-names). The innermost node under the pointer that sets one wins
-        cursor: Bound<Cursor> = absent(Prose(r#"`"pointer"` on a node with `on_click`, `on_double_click`, `on_press`, `on_drag`, `on_drag_out`, `on_wheel` or `submits_secure` and on a link, `"text"` on a `textfield`, else the arrow"#));
+        cursor: Bound<Cursor> = absent(Prose(r#"`"pointer"` on a node with `on_click`, `on_double_click`, `on_press`, `on_drag`, `on_drag_out`, `on_wheel`, `on_wheel_x` or `submits_secure` and on a link, `"text"` on a `textfield`, else the arrow"#));
         /// Called on each hover edge from pointer Enter, Motion or Leave; layout moving the node under or off a still pointer does not call it, and the next motion does. Refused without `hover` on the same node.
         on_hover(hovered: bool);
         /// A key pressed or repeating while the keyboard is on this node or one inside it, or, on a surface root, anywhere on that surface. It goes to the focused node first, then each ancestor, then the surface root; a handler that returns `true` stops it. A focused `textfield` takes the keys it edits with and passes on the rest (arrows at the caret's edge, Up, Down, paging, Tab, Ctrl chords); Tab moves control focus when it can. Never called while a `secure_submit` field is armed, or for a bare modifier. Without `accessible_name` the node is not focusable and hears only what its descendants pass up.
@@ -356,6 +356,8 @@ props! {
         on_drag_out() -> Option<DragOutOffer>;
         /// Vertical wheel in notches, positive away from the user, fractional on touchpads (ADR-0116). The innermost handler or scroll container wins; on one node, the `scroll`.
         on_wheel(rect: LogicalRect, steps: f64, modifiers: Modifiers);
+        /// Horizontal scrolling, from two fingers on a touchpad or a tilting wheel, as `on_wheel`'s: `steps` is positive to the left. The innermost handler or horizontal scroll container wins; on one node, the `scroll`. `on_wheel` never hears this motion.
+        on_wheel_x(rect: LogicalRect, steps: f64, modifiers: Modifiers);
         /// Files, links or text dropped from another app. Only a node with `on_drop` under the pointer accepts a drag. Called once the payload is read: `drop.files` holds the local files as absolute paths, `drop.uris` every URI as sent (`file://` ones included), `drop.text` dropped plain text, raw; `drop.rect` and `drop.pointer` are as in `on_click`, at the release. A payload over 64 KiB, 256 URIs or 3 s to read, or a node gone by then, calls nothing. Never on a lock surface. Claims the node's box as input region, so an unpainted one blocks clicks to windows beneath.
         ///
         /// Book: Files, links or text dropped from another app; only a node with it accepts a drag ([drag and drop](../guide/input.md#drag-and-drop))

@@ -2,7 +2,9 @@
 
 use shared::warn;
 
+use super::target::{on_wheel, on_wheel_x};
 use super::*;
+use crate::layout::scene::MainAxis;
 use crate::lua::call_logged;
 use crate::lua::signal::Signal;
 
@@ -28,7 +30,7 @@ fn is_notch(value120: i32) -> bool {
     value120 != 0 && value120 % VALUE120_PER_NOTCH as i32 == 0
 }
 
-/// `on_wheel`'s notches (ADR-0116 decision 2 amendment), positive away from the user. `value120`
+/// `on_wheel`'s notches (ADR-0116 decision 2 amendment), positive away from the user or to the left. `value120`
 /// wins: a wheel's pixels are not `WHEEL_STEP_PIXELS` per notch.
 fn wheel_steps(pixels: f64, value120: i32) -> f32 {
     if value120 != 0 {
@@ -38,13 +40,13 @@ fn wheel_steps(pixels: f64, value120: i32) -> f32 {
 }
 
 /// The signal and axis `node` scrolls by.
-pub(super) fn scroll_of(node: &layout::ResolvedNode) -> Option<(Signal, layout::scene::MainAxis)> {
+pub(super) fn scroll_of(node: &layout::ResolvedNode) -> Option<(Signal, MainAxis)> {
     let signal = layout::node::signal_at(&node.properties, "scroll")?;
     Some((signal, layout::scene::main_axis_of(node.kind, &node.properties).ok()??))
 }
 
 /// Deepest scrollable node in a hit path: its depth, signal and axis.
-fn scroll_holder(path: &[&layout::ResolvedNode]) -> Option<(usize, Signal, layout::scene::MainAxis)> {
+fn scroll_holder(path: &[&layout::ResolvedNode]) -> Option<(usize, Signal, MainAxis)> {
     path.iter().enumerate().rev().find_map(|(depth, node)| {
         let (signal, axis) = scroll_of(node)?;
         Some((depth, signal, axis))
@@ -129,7 +131,7 @@ impl App {
     /// browser chaining to the parent; no config needs those edge cases. The offset written is
     /// unclamped: `layout::scene` owns the bound and writes back what it used. Returns the signal moved
     /// and the distance, for a fling to measure.
-    /// `on_wheel` receives the vertical axis only.
+    /// `on_wheel` receives the vertical axis only, `on_wheel_x` the horizontal one, each apart from the other.
     pub(in crate::wayland::input) fn scroll_at(
         &mut self,
         index: usize,
@@ -145,7 +147,10 @@ impl App {
         let path = layout::hit::hit_path(tree, point);
         // Deepest scrollable under the pointer wins.
         let scrollable = scroll_holder(&path);
-        let wheel = wheel_target(&path);
+        let wheel = wheel_target(&path, on_wheel);
+        let across = wheel_target(&path, on_wheel_x).filter(|(depth, ..)| {
+            path[*depth..].iter().filter_map(|node| scroll_of(node)).all(|(_, axis)| axis == MainAxis::Vertical)
+        });
         // A multiline field deeper than both scrolls its own rows while it has rows to scroll.
         let field = path.iter().rposition(|node| node.kind == "textfield").filter(|depth| {
             scrollable.as_ref().is_none_or(|(scroll_depth, ..)| depth > scroll_depth)
@@ -153,6 +158,16 @@ impl App {
         });
         let field = field.map(|depth| path[depth].id);
         drop(path);
+        let across_taken = across.is_some();
+        if let Some((_, rect, on_wheel_x)) = across {
+            self.fire_on_wheel(
+                &surface_id,
+                "on_wheel_x",
+                &on_wheel_x,
+                rect,
+                wheel_steps(horizontal_px, horizontal_steps),
+            );
+        }
         if let Some(id) = field
             && self.wheel_field(&surface_id, id, wheel_delta(vertical_px, vertical_steps))
         {
@@ -161,23 +176,14 @@ impl App {
         if let Some((depth, rect, on_wheel)) = wheel
             && scrollable.as_ref().is_none_or(|(scroll_depth, ..)| depth > *scroll_depth)
         {
-            let steps = wheel_steps(vertical_px, vertical_steps);
-            if steps == 0.0 {
-                return None;
-            }
-            let lua = self.client.lua();
-            match (rect_table(lua, rect), modifiers_table(lua, self.modifiers_held())) {
-                (Ok(rect), Ok(held)) => {
-                    call_logged(&on_wheel, (rect, steps, held), format_args!("{surface_id}: on_wheel"))
-                }
-                (Err(e), _) | (_, Err(e)) => warn!("{surface_id}: could not build on_wheel's arguments: {e}"),
-            }
+            self.fire_on_wheel(&surface_id, "on_wheel", &on_wheel, rect, wheel_steps(vertical_px, vertical_steps));
             return None;
         }
         let (_, signal, axis) = scrollable?;
         let (pixels, steps) = match axis {
-            layout::scene::MainAxis::Horizontal => (horizontal_px, horizontal_steps),
-            layout::scene::MainAxis::Vertical => (vertical_px, vertical_steps),
+            MainAxis::Horizontal if across_taken => (0.0, 0),
+            MainAxis::Horizontal => (horizontal_px, horizontal_steps),
+            MainAxis::Vertical => (vertical_px, vertical_steps),
         };
         let delta = wheel_delta(pixels, steps);
         if delta == 0.0 {
@@ -185,6 +191,17 @@ impl App {
         }
         self.move_scroll(&signal, delta, is_notch(steps));
         Some((signal, delta))
+    }
+
+    fn fire_on_wheel(&self, surface_id: &str, name: &str, handler: &Function, rect: LogicalRect, steps: f32) {
+        if steps == 0.0 {
+            return;
+        }
+        let lua = self.client.lua();
+        match (rect_table(lua, rect), modifiers_table(lua, self.modifiers_held())) {
+            (Ok(rect), Ok(held)) => call_logged(handler, (rect, steps, held), format_args!("{surface_id}: {name}")),
+            (Err(e), _) | (_, Err(e)) => warn!("{surface_id}: could not build {name}'s arguments: {e}"),
+        }
     }
 
     pub(super) fn move_scroll(&mut self, signal: &Signal, delta: f32, notch: bool) {
@@ -254,5 +271,33 @@ mod tests {
         assert_eq!(wheel_steps(-WHEEL_STEP_PIXELS as f64 / 2.0, 0), 0.5, "a touchpad swipe is a fraction of a notch");
         assert_eq!(wheel_steps(0.0, 0), 0.0);
         assert_eq!(wheel_steps(15.0, 120), -1.0, "value120 wins over pixels sent with it");
+    }
+
+    #[test]
+    fn horizontal_motion_reaches_on_wheel_x_and_leaves_vertical_handlers_and_rows_as_they_were() {
+        let mut wire = crate::wayland::test_support::Wire::new(
+            r#"log = {}
+            x = scroll("x")
+            local function note(name) return function(_, steps) log[#log + 1] = name .. " " .. steps end end
+            local function tile(props) props.width, props.height = 60, 40 return rect(props) end
+            return panel { id = "bar", layer = "top", output = "TEST", width = 200, height = 80, child = column {
+                width = 200, on_wheel = note("y"), on_wheel_x = note("outer"), children = {
+                row { width = 200, scroll = x, on_wheel_x = note("row"), children = {
+                    tile { on_wheel_x = note("card") }, tile { on_wheel = note("vertical") }, tile {}, tile {} } },
+                rect { width = 200, height = 40 } } } }"#,
+        );
+        wire.app.set_surface_size(0, (200, 80));
+        wire.app.client.re_resolve_if_dirty();
+        let mut wheel = |at, across, up| {
+            wire.app.scroll_at(0, at, across, 0, up, 0);
+            let log = wire.app.lua_log().join(", ");
+            wire.app.client.lua().load("log = {}").exec().unwrap();
+            (log, wire.app.client.lua().load("return x:get()").eval::<f32>().unwrap())
+        };
+        assert_eq!(wheel((30.0, 20.0), -39.0, 0.0), ("card 1.0".into(), 0.0), "positive toward the start");
+        assert_eq!(wheel((30.0, 20.0), 78.0, 39.0), ("card -2.0".into(), 0.0), "the row takes neither");
+        assert_eq!(wheel((90.0, 20.0), 39.0, 0.0), (String::new(), 0.0), "`on_wheel` holds it from the row, silent");
+        assert_eq!(wheel((150.0, 20.0), 39.0, 0.0), (String::new(), 39.0), "on one node the scroll wins");
+        assert_eq!(wheel((50.0, 60.0), 39.0, 78.0), ("outer -1.0, y -2.0".into(), 39.0), "each axis its own");
     }
 }

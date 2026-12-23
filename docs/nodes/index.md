@@ -167,7 +167,7 @@ inside the node's own box, and matters only when that box is wider than the text
 
 ## Common properties
 
-The pointer handlers `on_click`, `on_double_click`, `on_press`, `on_drag`, `on_drag_out`, `on_wheel`, `on_drop` and
+The pointer handlers `on_click`, `on_double_click`, `on_press`, `on_drag`, `on_drag_out`, `on_wheel`, `on_wheel_x`, `on_drop` and
 `submits_secure` are here, so any node takes clicks: the innermost node under the pointer with a handler for the event wins, and a node without
 one lets the event through to the node around it ([pointer](../guide/input.md#pointer)).
 
@@ -209,7 +209,7 @@ one lets the event through to the node around it ([pointer](../guide/input.md#po
 | `drop_hover` | `Bound` | None | A `drop_hover(name)` signal the engine sets while a drag carrying files or text is over this node or its children ([drag and drop](../guide/input.md#drag-and-drop)) |
 | `pointer` | `Bound` | None | A `pointer(name)` signal the engine sets to the pointer's node-local `{ x, y }` while it is over this node or its children ([pointer position](../guide/input.md#pointer-position)) |
 | `geometry` | `Bound` | None | A `geometry(name)` signal the pass writes this node's surface-local rect into ([geometry](../guide/signals.md#geometry-read-a-nodes-laid-out-rect)) |
-| `cursor` | `Cursor\|Bound` | `"pointer"` on a node with `on_click`, `on_double_click`, `on_press`, `on_drag`, `on_drag_out`, `on_wheel` or `submits_secure` and on a link, `"text"` on a `textfield`, else the arrow | One of the [cursor names](#cursor-names). The innermost node under the pointer that sets one wins |
+| `cursor` | `Cursor\|Bound` | `"pointer"` on a node with `on_click`, `on_double_click`, `on_press`, `on_drag`, `on_drag_out`, `on_wheel`, `on_wheel_x` or `submits_secure` and on a link, `"text"` on a `textfield`, else the arrow | One of the [cursor names](#cursor-names). The innermost node under the pointer that sets one wins |
 | `on_hover` | `fun(hovered: boolean)` | None | Called on each hover edge from pointer Enter, Motion or Leave; layout moving the node under or off a still pointer does not call it, and the next motion does. Refused without `hover` on the same node |
 | `on_key` | `fun(key: KeyPress): boolean?` | None | A key press or repeat, from the focused node up through its ancestors to the surface; `true` stops it ([key handlers](../guide/input.md#key-handlers)). Needs `accessible_name` to take focus |
 | `on_key_release` | `fun(key: KeyRelease): boolean?` | None | A key release, routed like `on_key`; `true` stops it ([key handlers](../guide/input.md#key-handlers)). Needs `accessible_name` to take focus |
@@ -219,6 +219,7 @@ one lets the event through to the node around it ([pointer](../guide/input.md#po
 | `on_drag` | `fun(rect: Rect, pointer: { x: number, y: number }, phase: "start"\|"move"\|"end", modifiers: Modifiers, velocity: { x: number, y: number })` | None | Left-button drag. `rect` is the node's box at each call, so it follows a node that moves under its own drag. `pointer` is node-local and unclamped. `"start"` on press, `"end"` on release (before `on_click`) or when the pointer leaves the surface. `velocity` is the pointer's `{ x, y }` in surface logical px per second over the last 100 ms of motion, by the compositor's event clock: `{ x = 0, y = 0 }` on `"start"` and after 100 ms without motion. A span under 8 ms keeps the last measured value, and an `"end"` that is not a release (the pointer leaving the surface) reports the last motion's, or zero when a finger's drag is interrupted |
 | `on_drag_out` | `fun(): DragOut?` | None | A left press that moved more than 8 px, to drag files, links or text into another app: returns what to offer, or nil for no drag ([dragging out](../guide/input.md#dragging-out)) |
 | `on_wheel` | `fun(rect: Rect, steps: number, modifiers: Modifiers)` | None | Vertical wheel in notches, positive away from the user, fractional on touchpads. The innermost handler or scroll container wins; on one node, the `scroll` |
+| `on_wheel_x` | `fun(rect: Rect, steps: number, modifiers: Modifiers)` | None | Horizontal scrolling, from two fingers on a touchpad or a tilting wheel, as `on_wheel`'s: `steps` is positive to the left. The innermost handler or horizontal scroll container wins; on one node, the `scroll`. `on_wheel` never hears this motion |
 | `on_drop` | `fun(drop: Drop)` | None | Files, links or text dropped from another app; only a node with it accepts a drag ([drag and drop](../guide/input.md#drag-and-drop)) |
 | `submits_secure` | `boolean\|Bound` | `false` | A click also submits the armed [secure field](../guide/input.md#secure-fields), like Enter. Works without `on_click` and runs before it |
 | `hittable` | `boolean\|Bound` | Inherited; `true` at the root | `false` lets the pointer through this node and its descendants to what is underneath; inherited, and a descendant's `true` takes it back, and this node's handlers still apply to it ([pass-through](../guide/input.md#hit-testing)) |

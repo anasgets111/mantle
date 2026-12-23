@@ -104,10 +104,21 @@ fn handlers_under(
     (click, press_target(path, point, floor, on_press), press_target(path, point, floor, on_double_click))
 }
 
-/// Innermost node with callable `on_wheel` (ADR-0116 decision 2).
-pub(super) fn wheel_target(path: &[&layout::ResolvedNode]) -> Option<(usize, LogicalRect, Function)> {
+pub(super) fn on_wheel(node: &layout::ResolvedNode) -> Option<Function> {
+    pointer::on_wheel.read(&node.properties).ok().flatten()
+}
+
+pub(super) fn on_wheel_x(node: &layout::ResolvedNode) -> Option<Function> {
+    pointer::on_wheel_x.read(&node.properties).ok().flatten()
+}
+
+/// Innermost node with a callable `on_wheel` or `on_wheel_x`, whichever `read` reads (ADR-0116 decision 2).
+pub(super) fn wheel_target(
+    path: &[&layout::ResolvedNode],
+    read: fn(&layout::ResolvedNode) -> Option<Function>,
+) -> Option<(usize, LogicalRect, Function)> {
     path.iter().enumerate().rev().find_map(|(depth, node)| {
-        let on_wheel = pointer::on_wheel.read(&node.properties).ok().flatten()?;
+        let on_wheel = read(node)?;
         Some((depth, layout::hit::absolute_rect(&path[..=depth])?, on_wheel))
     })
 }
@@ -274,12 +285,12 @@ mod tests {
         let PressTarget { rect, .. } =
             press_target(&on_thumb, press_at, 0, on_drag).expect("the track carries the on_drag");
         assert_eq!(rect, LogicalRect { x: 10.0, y: 4.0, width: 40.0, height: 24.0 });
-        let (depth, rect, _) = wheel_target(&on_thumb).expect("the thumb carries an on_wheel");
+        let (depth, rect, _) = wheel_target(&on_thumb, on_wheel).expect("the thumb carries an on_wheel");
         assert_eq!((depth, rect), (2, LogicalRect { x: 15.0, y: 6.0, width: 20.0, height: 20.0 }), "innermost");
         let beside = layout::hit::hit_path(&root, crate::geometry::LogicalPoint { x: 45.0, y: 12.0 });
-        assert_eq!(wheel_target(&beside).map(|(depth, ..)| depth), Some(1), "the track, past the thumb");
+        assert_eq!(wheel_target(&beside, on_wheel).map(|(depth, ..)| depth), Some(1), "the track, past the thumb");
         let bare = hit_node(&lua, "column", (0.0, 0.0, 100.0, 32.0), false);
-        assert!(press_target(&[&bare], press_at, 0, on_drag).is_none() && wheel_target(&[&bare]).is_none());
+        assert!(press_target(&[&bare], press_at, 0, on_drag).is_none() && wheel_target(&[&bare], on_wheel).is_none());
     }
 
     #[test]
