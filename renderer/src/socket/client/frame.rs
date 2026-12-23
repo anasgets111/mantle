@@ -28,11 +28,12 @@ pub enum FrameOutcome {
 }
 
 impl RendererClient {
-    /// Hydrates only `snapshot.capability`; no Lua evaluation (`socket` module docs). `&self` is needed for
-    /// the lazy `capabilities` registration.
+    /// Hydrates only `snapshot.capability`; no Lua evaluation (`socket` module docs).
     pub(super) fn apply_state_snapshot(&self, snapshot: StateSnapshot) -> mlua::Result<()> {
         let value = crate::lua::json::to_lua(self.loader.lua(), &snapshot.payload)?;
-        let handle = self.capability_handle(&snapshot.capability)?;
+        let Some(handle) = self.capabilities.get(&snapshot.capability) else {
+            return Err(mlua::Error::runtime(format!("no capability is named {:?}", snapshot.capability)));
+        };
         let previous = handle.hydrate(value);
         // Run `on_change` handlers (ADR-0115) after hydration and before layout. This is the only
         // Lua a push runs, not a `shell.lua` evaluation.
@@ -138,6 +139,16 @@ impl RendererClient {
 mod tests {
     use super::super::tests::client_for;
     use super::*;
+
+    #[test]
+    fn a_snapshot_for_an_unknown_capability_is_refused_and_adds_no_member() {
+        let (_dir, _, client, _outbound_rx) = client_for("return {}");
+        let payload = serde_json::json!(true);
+        let snapshot = StateSnapshot { capability: "workspace".to_string(), revision: 1, payload };
+        let err = client.apply_state_snapshot(snapshot).unwrap_err();
+        assert!(err.to_string().contains("no capability is named \"workspace\""), "{err}");
+        assert!(client.loader.lua().load("return mantle.workspace == nil").eval::<bool>().unwrap());
+    }
 
     #[test]
     fn handle_frame_hands_a_set_session_lock_back_to_the_wayland_loop_in_both_directions() {

@@ -8,7 +8,6 @@ mod scroll;
 
 pub use frame::FrameOutcome;
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -18,7 +17,7 @@ use tokio::sync::mpsc;
 use crate::layout::instance::SurfaceInstance;
 use crate::layout::node::SurfaceSpec;
 use crate::layout::{self, Scene};
-use crate::lua::capability::{Capability, CapabilityHandle, CommandSender};
+use crate::lua::capability::{CapabilityHandle, CommandSender};
 use crate::lua::file::FileRegistry;
 use crate::lua::palette::PaletteRegistry;
 use crate::lua::process::ProcessRegistry;
@@ -71,9 +70,9 @@ pub struct RendererClient {
     /// (ADR-0023).
     shaping: ShapingHandle,
     /// Capability handles keyed by `StateSnapshot.capability` (ADR-0029), seeded from
-    /// `shared::Capability::ALL` (ADR-0037). `RefCell` permits access through `&self`.
-    capabilities: RefCell<HashMap<String, CapabilityHandle>>,
-    /// Cloned into every [`Capability`], including lazy ones.
+    /// `shared::Capability::ALL` (ADR-0037).
+    capabilities: HashMap<String, CapabilityHandle>,
+    /// Cloned into every `lua::capability::Capability`.
     /// Also this client's outbound half: [`CommandSender::frames`] hands out the Renderer ->
     /// Supervisor sender that socket-thread [`pump`](super::pump) drains to the wire.
     ///
@@ -113,8 +112,6 @@ pub struct RendererClient {
     /// A reset or a moved layout measurement wrote after this turn's pass, so the loop owes another
     /// before it sleeps.
     owes_pass: bool,
-    /// `mantle` table for lazy members. Above `loader` for drop order.
-    mantle: mlua::Table,
     /// Last, load-bearing; see the struct docs.
     loader: Loader,
 }
@@ -149,7 +146,7 @@ impl RendererClient {
     }
 
     /// [`lua::namespace::build`] owns the `mantle` namespace; construction is separate from frame
-    /// handling. [`Self::capability_handle`] lazily handles unrostered names from snapshots.
+    /// handling.
     fn new(
         loader: Loader,
         shell_lua_path: PathBuf,
@@ -169,7 +166,7 @@ impl RendererClient {
             holds_session_lock: false,
             layout_follow_up: false,
             shaping,
-            capabilities: RefCell::new(namespace.capabilities),
+            capabilities: namespace.capabilities,
             commands,
             rescue_handle: namespace.rescue,
             screens_handle: namespace.screens,
@@ -187,7 +184,6 @@ impl RendererClient {
             state: ReloadState { applied_specs: Vec::new(), applied_output: None, pending: None },
             shown_resets: HashMap::new(),
             owes_pass: false,
-            mantle: namespace.table,
             loader,
         })
     }
@@ -238,7 +234,7 @@ impl RendererClient {
         self.process_registry.kill_all();
         self.off_thread.palette.clear();
         self.off_thread.file.clear();
-        for handle in self.capabilities.borrow().values().chain([&self.rescue_handle, &self.screens_handle]) {
+        for handle in self.capabilities.values().chain([&self.rescue_handle, &self.screens_handle]) {
             handle.clear_handlers();
         }
         lua::signal::clear_state_handlers(self.loader.lua());
@@ -246,25 +242,6 @@ impl RendererClient {
         lua::timer::begin_evaluation(self.loader.lua());
         self.commands.restart_folders_evaluation(true);
         lua::forget_raised();
-    }
-
-    /// Returns a handle, lazily adding `mantle.<capability>` as `nil` (ADR-0029).
-    /// Debug builds reject off-roster pushes first. **Refuses held names**: `Table::set` is silent,
-    /// and an off-roster `rescue` push would replace the config-failure signal (ADR-0052 decision
-    /// 1's bug).
-    fn capability_handle(&self, capability: &str) -> mlua::Result<CapabilityHandle> {
-        if let Some(handle) = self.capabilities.borrow().get(capability) {
-            return Ok(handle.clone());
-        }
-        if self.mantle.contains_key(capability)? {
-            return Err(mlua::Error::runtime(format!(
-                "a StateSnapshot named the unrostered capability {capability:?}, and `mantle.{capability}` is already something else; refusing to replace it"
-            )));
-        }
-        let (member, handle) = Capability::new(capability, self.dirty.clone(), self.commands.clone());
-        self.mantle.set(capability, member)?;
-        self.capabilities.borrow_mut().insert(capability.to_string(), handle.clone());
-        Ok(handle)
     }
 
     /// Evaluates `shell.lua` once at startup. `applied_specs` stays empty only on *evaluation*

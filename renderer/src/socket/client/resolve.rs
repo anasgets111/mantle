@@ -506,9 +506,10 @@ mod tests {
         // As `wayland::run` does: it applies after a failed evaluation too.
         assert!(client.run_startup_evaluation().is_none() && !client.apply_instances());
         assert_eq!(can_lock(&mut outbound_rx), [false], "a config that fails to evaluate answers too");
-        let (_dir, _, mut client, mut outbound_rx) =
-            client_for(r#"return panel { id = "bar", layer = "top", child = column { children = mantle.workspace } }"#);
-        push(&client, "workspace", 1, serde_json::json!("not a list"));
+        let (_dir, _, mut client, mut outbound_rx) = client_for(
+            r#"return panel { id = "bar", layer = "top", child = column { children = mantle.workspaces } }"#,
+        );
+        push(&client, "workspaces", 1, serde_json::json!("not a list"));
         assert!(!run_startup(&mut client));
         assert_eq!(can_lock(&mut outbound_rx), [false], "and one that fails to apply");
         let (_dir, path, mut client, mut outbound_rx) = client_for(lock);

@@ -14,7 +14,6 @@ use crate::lua::signal::DirtyFlag;
 
 /// One generation's `mantle` table and the handles its owner writes after construction.
 pub(crate) struct Namespace {
-    pub(crate) table: mlua::Table,
     /// One `StateSnapshot` hydration handle per `shared::Capability::ALL` name.
     pub(crate) capabilities: HashMap<String, CapabilityHandle>,
     pub(crate) rescue: CapabilityHandle,
@@ -30,8 +29,7 @@ pub(crate) struct Namespace {
 ///
 /// **Roster names stay off the table.** `__index` moves each from a side table on first read and
 /// starts its controller (ADR-0070 decision 1). Before the first push, config reads a live `nil`
-/// signal (ADR-0037); an unread name costs only that `nil`. The unrelated
-/// unrostered `crate::socket` lazy path starts from `StateSnapshot`, not here.
+/// signal (ADR-0037); an unread name costs only that `nil`.
 ///
 /// **One table, so typos raise.** The `lock` constructor owns global `lock`; a bare `lock` signal
 /// once overwrote it silently and broke every `lock { ... }` declaration (ADR-0052 decision 1).
@@ -83,7 +81,7 @@ pub(crate) fn build(
     // The Supervisor spawns every Renderer itself, so its parent is the shell `mantle stop --pid` names.
     table.set("pid", std::os::unix::process::parent_id())?;
     loader.lua().globals().set("mantle", table.clone())?;
-    Ok(Namespace { table, capabilities, rescue, idle, screens, screens_payload })
+    Ok(Namespace { capabilities, rescue, idle, screens, screens_payload })
 }
 
 /// Puts `pending` behind `mantle.__index`; first read installs the member and starts its controller
