@@ -94,4 +94,4 @@ Every [cookbook recipe](cookbook/index.md) is a complete `shell.lua` you can run
 
 Source: [init](../supervisor/src/setup.rs), [starter](../share/starter/shell.lua),
 [check](../renderer/src/check.rs), [watcher](../supervisor/src/watcher.rs),
-[reload](../renderer/src/socket/client/mod.rs).
+[reload](../renderer/src/client/mod.rs).

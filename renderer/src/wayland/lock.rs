@@ -388,7 +388,7 @@ mod tests {
         app.set_session_lock(&qh, SetSessionLock { locked: true, id: 1 });
         let refused = LockOutcome::Refused(LOCK_CANNOT_AUTHENTICATE.into());
         assert_eq!(mock.lock_reports(), [LockReport { id: 1, outcome: refused }], "nothing on it can authenticate");
-        crate::socket::client::tests::push(&app.client, "lock", 1, serde_json::json!({ "active": true }));
+        crate::client::tests::push(&app.client, "lock", 1, serde_json::json!({ "active": true }));
         app.set_session_lock(&qh, SetSessionLock { locked: true, id: 2 });
         assert!(app.session_lock.is_some(), "the replayed state's textfield can authenticate");
         assert!(!app.client.re_resolve_if_dirty(), "the lock's pass leaves nothing to resolve again");

@@ -617,7 +617,7 @@ mod tests {
 
     /// A *resolved* property bag whose `property` slot held a live signal currently reading `nil`
     /// -- exactly the state every rostered capability's global is in before its first
-    /// `StateSnapshot` (`renderer/src/socket/client/mod.rs`'s `RendererClient::new` seeds all of
+    /// `StateSnapshot` (`renderer/src/client/mod.rs`'s `RendererClient::new` seeds all of
     /// `shared::Capability::ALL` at `Value::Nil`), which is what a config binding a bare capability
     /// signal resolves at startup. Routed through [`resolve_declared`] because that is where the
     /// nil rule now lives: the key is omitted from the resolved map rather than each parser

@@ -1,4 +1,4 @@
-//! The Wayland thread's half: [`RendererClient`], which services each frame [`pump`](super::pump)
+//! The Wayland thread's half: [`RendererClient`], which services each frame `socket::pump`
 //! decodes.
 
 mod frame;
@@ -74,7 +74,7 @@ pub struct RendererClient {
     capabilities: HashMap<String, CapabilityHandle>,
     /// Cloned into every `lua::capability::Capability`.
     /// Also this client's outbound half: [`CommandSender::frames`] hands out the Renderer ->
-    /// Supervisor sender that socket-thread [`pump`](super::pump) drains to the wire.
+    /// Supervisor sender that socket-thread `socket::pump` drains to the wire.
     ///
     /// ponytail: unbounded, and deliberately so for now. `send` is called from synchronous Wayland
     /// dispatch callbacks, which cannot await, so backpressure is not available here; and

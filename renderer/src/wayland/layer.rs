@@ -139,7 +139,7 @@ pub(super) fn measurement(spec: &PanelSpec, output: layout::LogicalSize) -> ((bo
 /// A spanned `Content` axis is not measured. Its `set_size` is `0` and the compositor's answer is
 /// an allocation like `Fill`'s, which is exactly what `available` wants.
 ///
-/// The resolved spec, never `crate::socket::surface_specs`': a signal-bound `width` reads as
+/// The resolved spec, never `crate::client::surface_specs`': a signal-bound `width` reads as
 /// `Content` on the evaluation pass by design (`Bound` defers it for
 /// [`App::apply_spec_change`] to re-derive), and pinning `available` for one of those would strand
 /// a panel sized by a signal at its output's width.

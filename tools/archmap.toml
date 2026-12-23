@@ -276,7 +276,7 @@ paths = ["renderer/src/wayland/mod.rs"]
 name = "Generation client"
 group = "ren_runtime"
 note = "RendererClient: VM, scene, reload, rescue"
-paths = ["renderer/src/socket/client"]
+paths = ["renderer/src/client"]
 
 [[box]]
 name = "Socket I/O"
@@ -452,7 +452,7 @@ note = "SO_PEERCRED pid must match the spawned generation"
 
 [[flow.step]]
 title = "Build the Lua side"
-anchor = "renderer/src/socket/client/mod.rs::start"
+anchor = "renderer/src/client/mod.rs::start"
 
 [[flow.step]]
 title = "Hydrate"
@@ -461,7 +461,7 @@ note = "replay every snapshot to the new generation"
 
 [[flow.step]]
 title = "Evaluate shell.lua"
-anchor = "renderer/src/socket/client/mod.rs::run_startup_evaluation"
+anchor = "renderer/src/client/mod.rs::run_startup_evaluation"
 
 [[flow]]
 title = "One Renderer turn"
@@ -473,11 +473,11 @@ note = "Wayland fd, eventfd waker, image inotify"
 
 [[flow.step]]
 title = "Handle frames"
-anchor = "renderer/src/socket/client/frame.rs::handle_frame"
+anchor = "renderer/src/client/frame.rs::handle_frame"
 
 [[flow.step]]
 title = "Resolve"
-anchor = "renderer/src/socket/client/resolve.rs::pass_if_dirty"
+anchor = "renderer/src/client/resolve.rs::pass_if_dirty"
 
 [[flow.step]]
 title = "Lay out"
@@ -513,7 +513,7 @@ anchor = "supervisor/src/snapshot.rs::push_snapshot"
 
 [[flow.step]]
 title = "Renderer applies it"
-anchor = "renderer/src/socket/client/frame.rs::apply_state_snapshot"
+anchor = "renderer/src/client/frame.rs::apply_state_snapshot"
 
 [[flow.step]]
 title = "Lua sees it"
@@ -553,11 +553,11 @@ anchor = "supervisor/src/supervisor.rs::begin_reload"
 
 [[flow.step]]
 title = "Evaluate"
-anchor = "renderer/src/socket/client/mod.rs::reevaluate"
+anchor = "renderer/src/client/mod.rs::reevaluate"
 
 [[flow.step]]
 title = "Apply or roll back"
-anchor = "renderer/src/socket/client/resolve.rs::handle_apply_pending"
+anchor = "renderer/src/client/resolve.rs::handle_apply_pending"
 
 [[flow]]
 title = "Unlock"

@@ -30,7 +30,7 @@ pub struct CommandParams {
 }
 
 /// Supervisor update on system changes that hydrates active Lua signals. `apply_state_snapshot`
-/// (`renderer/src/socket/client/frame.rs`) routes by `capability` (ADR-0029). `revision` counts that
+/// (`renderer/src/client/frame.rs`) routes by `capability` (ADR-0029). `revision` counts that
 /// capability's published snapshots; the Renderer ignores it (ADR-0305).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

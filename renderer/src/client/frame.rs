@@ -41,7 +41,7 @@ impl RendererClient {
         Ok(())
     }
 
-    /// Handles one [`pump`](super::super::pump)-decoded frame. Returns [`FrameOutcome`]: `Handled`, or work handed to
+    /// Handles one `socket::pump`-decoded frame. Returns [`FrameOutcome`]: `Handled`, or work handed to
     /// `crate::wayland::App` for its surfaces or SCTK
     /// `SessionLockState`/lock surfaces (ADR-0042).
     #[must_use]

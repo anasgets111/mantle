@@ -87,6 +87,6 @@ config that never reads it runs no server, watcher or agent. The quoted log line
 See also: [runtime](runtime.md), [cli](cli.md), [signals](signals.md), [processes](processes.md),
 [capabilities](../capabilities/index.md), [glossary](../glossary.md) (rescue, hydration, generation).
 
-Source: [reload and rescue](../../renderer/src/socket/client/mod.rs),
-[apply](../../renderer/src/socket/client/resolve.rs), [check](../../renderer/src/check.rs),
+Source: [reload and rescue](../../renderer/src/client/mod.rs),
+[apply](../../renderer/src/client/resolve.rs), [check](../../renderer/src/check.rs),
 [callback logging](../../renderer/src/lua/capability.rs), [log subsystems](../../shared/src/log.rs).

@@ -363,7 +363,7 @@ See also: [cli](cli.md) · [signals](signals.md) · [processes](processes.md) ·
 generation, Supervisor and Renderer.
 
 Source: [VM setup and `require`](../../renderer/src/lua/mod.rs),
-[reload](../../renderer/src/socket/client/mod.rs), [apply](../../renderer/src/socket/client/resolve.rs),
+[reload](../../renderer/src/client/mod.rs), [apply](../../renderer/src/client/resolve.rs),
 [watcher](../../supervisor/src/watcher.rs), [budget](../../renderer/src/lua/signal/budget.rs),
 [scalar checks](../../renderer/src/lua/marshal.rs), [property ranges](../../renderer/src/layout/node/style/mod.rs),
 [respawn](../../supervisor/src/supervisor.rs), [respawn brake](../../supervisor/src/generation.rs).

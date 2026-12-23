@@ -2,6 +2,7 @@
 extern crate shared;
 
 mod check;
+mod client;
 mod geometry;
 mod image;
 mod layout;

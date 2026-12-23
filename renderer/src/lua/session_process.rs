@@ -157,9 +157,9 @@ fn build_handle(lua: &Lua, name: &str, processes: mlua::AnyUserData) -> mlua::Re
 
 #[cfg(test)]
 mod tests {
+    use crate::client::tests::{bare_client, push};
     use crate::lua::capability::tests::queued_command;
     use crate::lua::tests::probe;
-    use crate::socket::client::tests::{bare_client, push};
 
     #[test]
     fn a_declared_session_process_declares_the_name_and_the_stop_signal_the_config_chose() {

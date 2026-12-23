@@ -201,9 +201,9 @@ fn build_store(lua: &Lua, file: &str, storage: mlua::AnyUserData, defaults: Tabl
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::tests::{bare_client, push};
     use crate::lua::capability::tests::queued_command;
     use crate::lua::tests::probe;
-    use crate::socket::client::tests::{bare_client, push};
 
     /// A module and `shell.lua` may redeclare a store, and in-place reload reruns all declarations:
     /// every execution lands on one table, or one `:set()` leaves the other stale. A reload's call

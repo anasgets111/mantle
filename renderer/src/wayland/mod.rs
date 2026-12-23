@@ -43,6 +43,7 @@ use wayland_protocols::xdg::shell::client::{xdg_positioner, xdg_surface};
 
 use capture::CaptureRegistry;
 
+use crate::client::RendererClient;
 use crate::geometry::LogicalRect;
 use crate::image::ImageCache;
 use crate::image::capture::CaptureCache;
@@ -54,7 +55,6 @@ use crate::layout::node::{
     self, ConstraintAdjustment, DragPhase, Escape, KeyPress, KeyRelease, LayerKind, MouseButton, PanelSpec,
     PopupAnchor, PopupSpec, SizeHint, SizeMode, SubmitKey, SurfaceSpec, WindowSpec,
 };
-use crate::socket::RendererClient;
 use crate::text::atlas::TextPainter;
 use crate::text::shaping::ShapingHandle;
 

@@ -7,14 +7,7 @@
 //! loop applies it (ADR-0216). No reconnect after disconnect (ADR-0059 decision 1): the Supervisor
 //! owns capabilities, `process.run` children, and PAM.
 //!
-//! This file is the socket thread's transport; the Wayland thread's [`RendererClient`] is `client`'s.
-
-#[cfg(test)]
-pub(crate) mod client;
-#[cfg(not(test))]
-mod client;
-
-pub use client::{FrameOutcome, RendererClient};
+//! This file is the socket thread's transport; the Wayland thread's [`RendererClient`](crate::client::RendererClient) is `client`'s.
 
 use std::path::Path;
 

@@ -34,7 +34,7 @@ pub(crate) fn resolve_declared(
     let mut properties = properties.clone();
     if holds_signals(&properties, tables_plain) {
         // Sorted, and the sort is the point: unsorted, two failing properties on one node name
-        // whichever bucket the hasher put first. `renderer/src/socket/client/resolve.rs` puts this message in the
+        // whichever bucket the hasher put first. `renderer/src/client/resolve.rs` puts this message in the
         // `rescue` global's `error_log` for a human to read (ADR-0024), so which one a broken config
         // names must come from the config.
         let mut keys: Vec<&'static str> = properties.keys().copied().collect();

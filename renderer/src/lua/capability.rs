@@ -216,7 +216,7 @@ pub struct Capability {
 }
 
 impl Capability {
-    /// Builds an `mantle.<name>` member and the handle `socket::RendererClient` hydrates.
+    /// Builds an `mantle.<name>` member and the handle `client::RendererClient` hydrates.
     pub fn new(name: &str, dirty: DirtyFlag, commands: CommandSender) -> (Self, CapabilityHandle) {
         // `nil` until the Supervisor's first push (ADR-0037).
         Self::seeded(name, Value::Nil, dirty, commands)

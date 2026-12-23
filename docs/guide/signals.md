@@ -521,7 +521,7 @@ See also: [runtime](runtime.md) (budgets, reload), [capabilities](../capabilitie
 Source: [signal core](../../renderer/src/lua/signal/mod.rs),
 [globals](../../renderer/src/lua/signal/globals.rs),
 [read tracking](../../renderer/src/lua/signal/tracking.rs),
-[re-resolve](../../renderer/src/socket/client/resolve.rs),
+[re-resolve](../../renderer/src/client/resolve.rs),
 [property resolution](../../renderer/src/layout/node/resolve.rs),
 [kept nodes](../../renderer/src/layout/scene/resolve.rs),
 [frozen subtrees](../../renderer/src/layout/scene/pass.rs).

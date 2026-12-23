@@ -638,7 +638,7 @@ mod tests {
     }
 
     fn push_polkit_request(app: &mut App, request_id: &str) {
-        use crate::socket::client::FrameOutcome;
+        use crate::client::FrameOutcome;
 
         let state = shared::state::polkit::PolkitState {
             active: !request_id.is_empty(),

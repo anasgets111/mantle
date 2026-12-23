@@ -268,7 +268,7 @@ impl App {
             Shm::bind(&globals, &qh).unwrap(),
         );
         let waker = crate::wake::Waker::new().unwrap();
-        let (dir, _path, client, _rx) = crate::socket::client::tests::client_for(source);
+        let (dir, _path, client, _rx) = crate::client::tests::client_for(source);
         let mut app = App::new(conn, &globals, &qh, mandatory, client, ShapingHandle::spawn(), outbound_tx, 0, waker);
 
         if mock.is_some() {

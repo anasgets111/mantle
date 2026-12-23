@@ -259,7 +259,7 @@ impl Scene {
     /// that stay and the failures, returning the pass's outcome; its error rolls everything back,
     /// as every instance failing or the budget running out does. The snapshot restores exactly the
     /// pre-call state because a failing getter may already have changed `next_id` or the trees
-    /// (`CONTEXT.md`, Rollback; `socket/client/mod.rs::reevaluate`).
+    /// (`CONTEXT.md`, Rollback; `client/mod.rs::reevaluate`).
     ///
     /// ponytail: every visited instance's tree is cloned as rollback, even on success. Property maps
     /// are shared, so the clone is O(nodes) with no `Value` copied; a 30 Hz write to one node of a

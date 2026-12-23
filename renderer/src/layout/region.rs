@@ -391,10 +391,10 @@ mod tests {
     use mlua::Value;
 
     use super::*;
+    use crate::client::tests::{client_for, run_startup};
     use crate::layout;
     use crate::layout::node::PropMap;
     use crate::layout::scene::NodeId;
-    use crate::socket::client::tests::{client_for, run_startup};
 
     /// A `rect` carrying one paint property, the way the region scan sees one.
     fn rect_paint(key: &'static str, value: impl FnOnce(&mlua::Lua) -> Value) -> Option<PaintStyle> {

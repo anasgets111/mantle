@@ -7,8 +7,8 @@ use wayland_client::globals::registry_queue_init;
 use super::lock::{EXIT_SUPERVISOR_GONE, supervisor_gone_report};
 use super::output::{geometries_from, screens_payload};
 use super::*;
+use crate::client::FrameOutcome;
 use crate::lua::signal::thread_cpu_time;
-use crate::socket::FrameOutcome;
 
 /// Ends the process on a dead Wayland connection, like the `EXIT_SUPERVISOR_GONE` arm below and for
 /// the same reason: `std::process::exit` skips destructors. Returning an error instead unwinds `App`,
