@@ -198,9 +198,8 @@ pub const FIT_SLACK: f32 = 0.01;
 /// when they are too few (#161). A bar resolves about twenty text nodes and a long list a few
 /// hundred; a clock shapes strings nobody asks for again, so an unbounded map would grow for the
 /// session. Idle churn measured 2026-09-06: 3-4 new entries a minute, so about 16 h to reach the
-/// cap. `HashMap::clear` keeps its table, so the
-/// buckets are a floor after the first fill.
-const SHAPE_CACHE_CAPACITY: usize = 4096;
+/// cap. Seven eighths of 4,096: one more entry doubles the table, 0.9 to 1.7 MB.
+const SHAPE_CACHE_CAPACITY: usize = 3584;
 
 /// And the bytes they may hold, as [`held`] counts them, since another app can choose the text
 /// (#70). A backstop: 500 rows of 2,000 characters peak at 21 MiB.
@@ -570,19 +569,22 @@ impl ShapingHandle {
         //
         // ponytail: a working set larger than a bound is shaped again every pass. The largest
         // list measured is 500 rows; the fix if that changes is an LRU. Stale measurements also
-        // count against the cap, so past 3,584 of them a working set of more than 512 glyph
+        // count against the cap, so past 3,136 of them a working set of more than 448 glyph
         // entries misses every pass until they pass the eighth and the memo clears whole.
+        //
+        // A fresh map each time: `clear` keeps the table, and the slots `retain` empties still count
+        // as used, so filling the map again would double it.
         let full = memo.entries.len() >= SHAPE_CACHE_CAPACITY;
         if memo.bytes + size > SHAPE_CACHE_BYTES {
-            memo.entries.clear();
+            memo.entries = HashMap::default();
             (memo.bytes, memo.glyph_bytes) = (0, 0);
         } else if full || memo.glyph_bytes + glyphs > SHAPE_GLYPH_BYTES {
-            memo.entries.retain(|key, _| !key.1);
+            memo.entries = std::mem::take(&mut memo.entries).into_iter().filter(|(key, _)| !key.1).collect();
             memo.bytes -= memo.glyph_bytes;
             memo.glyph_bytes = 0;
             // Freeing under an eighth of the cap would walk the whole map again a few misses on.
             if full && memo.entries.len() > SHAPE_CACHE_CAPACITY * 7 / 8 {
-                memo.entries.clear();
+                memo.entries = HashMap::default();
                 memo.bytes = 0;
             }
         }
@@ -1089,6 +1091,7 @@ pub(crate) mod tests {
         assert_eq!(handle.cached_len(), SHAPE_CACHE_CAPACITY, "the cap is where it clears, not before");
         handle.shape(req("one too many", 13.0));
         assert_eq!(handle.cached_len(), 1, "the map is dropped whole, keeping only the request that overflowed it");
+        assert!(table(&handle) < 8, "and its table with it");
         totals_match_a_walk(&handle);
 
         // Painted lines filling it go, and the measurements stay while they free an eighth (#161).
@@ -1108,6 +1111,15 @@ pub(crate) mod tests {
             "the glyphs went, the measurements and the new line stayed"
         );
         totals_match_a_walk(&handle);
+        for i in 0..SHAPE_CACHE_CAPACITY / 8 - 1 {
+            handle.shape(req(&format!("again {i}"), 13.0));
+        }
+        assert_eq!((handle.cached_len(), table(&handle)), (SHAPE_CACHE_CAPACITY, SHAPE_CACHE_CAPACITY));
+    }
+
+    /// How many entries the memo's table holds before it doubles.
+    fn table(handle: &ShapingHandle) -> usize {
+        handle.cache.lock().unwrap().entries.capacity()
     }
 
     /// The running totals against a walk of the map, all bytes and those keeping glyphs.
