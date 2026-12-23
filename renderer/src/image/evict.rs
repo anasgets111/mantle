@@ -105,9 +105,9 @@ impl ImageCache {
         if !over {
             return;
         }
-        let pinned = pinned.into_iter().map(|(_, key)| key).chain(held).collect::<Vec<_>>();
+        let pinned = pinned.into_iter().map(|(_, key)| key).chain(held).collect();
         let candidates = self.entries.iter().filter_map(|(key, entry)| match entry.slot {
-            Slot::Ready { bytes, .. } if !pinned.contains(key) => Some((key.clone(), bytes, entry.last_hit)),
+            Slot::Ready { bytes, .. } => Some((key, bytes, entry.last_hit)),
             _ => None,
         });
         for key in victims(candidates, self.texture_budget, &pinned) {
@@ -216,12 +216,12 @@ impl ImageCache {
 ///
 /// Idle, not total: those are the only bytes eviction returns, so charging a pin against the budget
 /// would evict every idle entry on the way to a figure the pin alone already exceeds.
-fn victims(
-    candidates: impl Iterator<Item = (CacheKey, usize, u64)>,
+fn victims<'a>(
+    candidates: impl Iterator<Item = (&'a CacheKey, usize, u64)>,
     budget: usize,
-    pinned: &[CacheKey],
+    pinned: &HashSet<CacheKey>,
 ) -> Vec<CacheKey> {
-    let mut idle: Vec<(CacheKey, usize, u64)> = candidates.filter(|(key, _, _)| !pinned.contains(key)).collect();
+    let mut idle: Vec<_> = candidates.filter(|(key, _, _)| !pinned.contains(*key)).collect();
     idle.sort_by_key(|(_, _, last_hit)| *last_hit);
     let mut resident: usize = idle.iter().map(|(_, bytes, _)| *bytes).sum();
     let mut out = Vec::new();
@@ -230,7 +230,7 @@ fn victims(
             break;
         }
         resident -= bytes;
-        out.push(key);
+        out.push(key.clone());
     }
     out
 }
@@ -488,6 +488,10 @@ mod tests {
         }
     }
 
+    fn keyed(candidates: &[(CacheKey, usize, u64)]) -> impl Iterator<Item = (&CacheKey, usize, u64)> {
+        candidates.iter().map(|(key, bytes, last_hit)| (key, *bytes, *last_hit))
+    }
+
     #[test]
     fn victims_evict_idle_textures_oldest_first_never_pinned_ones_and_a_pin_is_by_path_and_box() {
         {
@@ -505,16 +509,16 @@ mod tests {
                 (tiles.clone(), 7 * mb, 3),
                 (shown.clone(), 12 * mb, 4),
             ];
-            let pinned = vec![shown.clone()];
+            let pinned = HashSet::from([shown.clone()]);
             // 31 MB idle against a 19 MB budget: the oldest goes and the rest stay.
-            let out = victims(candidates.clone().into_iter(), 19 * mb, &pinned);
+            let out = victims(keyed(&candidates), 19 * mb, &pinned);
             assert_eq!(out, vec![older.clone()]);
             // A tighter budget takes the next oldest, then the tiles, and stops at pinned even while
             // over budget: oversized working sets do not thrash.
-            let out = victims(candidates.clone().into_iter(), 5 * mb, &pinned);
+            let out = victims(keyed(&candidates), 5 * mb, &pinned);
             assert_eq!(out, vec![older, old, tiles]);
             // Idle already under budget, nothing moves -- and the pinned 12 MB is not charged for.
-            assert!(victims(candidates.into_iter(), 31 * mb, &pinned).is_empty());
+            assert!(victims(keyed(&candidates), 31 * mb, &pinned).is_empty());
         }
 
         {
@@ -525,10 +529,10 @@ mod tests {
             let budget = 19 * mb;
             let mut candidates = vec![(key("/w/shown.jpg", 3440, v), budget, 99)];
             candidates.extend((0..11).map(|n| (key(format!("/i/{n}.png"), 32, v), 4 << 10, n)));
-            let pinned = vec![candidates[0].0.clone()];
+            let pinned = HashSet::from([candidates[0].0.clone()]);
 
             assert!(
-                victims(candidates.into_iter(), budget, &pinned).is_empty(),
+                victims(keyed(&candidates), budget, &pinned).is_empty(),
                 "44 KB of idle icons beside a pin that fills the budget is not a reason to evict any of them"
             );
         }
@@ -537,8 +541,8 @@ mod tests {
             let v = FileVersion::default();
             let full = key("/w/a.jpg", 1920, v);
             let tile = key("/w/a.jpg", 232, v);
-            let pinned = vec![full.clone()];
-            let out = victims(vec![(full.clone(), 10, 1), (tile.clone(), 10, 2)].into_iter(), 5, &pinned);
+            let pinned = HashSet::from([full.clone()]);
+            let out = victims(keyed(&[(full.clone(), 10, 1), (tile.clone(), 10, 2)]), 5, &pinned);
             assert_eq!(out, vec![tile]);
         }
     }
