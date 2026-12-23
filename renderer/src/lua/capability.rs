@@ -101,6 +101,13 @@ impl CommandSender {
         }
     }
 
+    /// Starts `outputs` and tells it where the kept screen settings are.
+    pub(crate) fn send_outputs_file(&self, path: std::path::PathBuf) {
+        if self.outbound_tx.send(RendererFrame::OutputsFile(path)).is_err() {
+            error!("failed to queue the outputs_file path, the control-socket writer is gone");
+        }
+    }
+
     /// The channel where `RendererClient` queues non-command frames (`CallResult`, `LockReport`)
     /// alongside commands.
     pub fn frames(&self) -> UnboundedSender<RendererFrame> {

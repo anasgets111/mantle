@@ -88,6 +88,13 @@ function fonts(chain) end
 ---@param name string The theme's directory name under `icons`, such as `"Papirus-Dark"`. An empty name or a path raises; a theme that isn't installed logs one warning and the desktop's theme draws.
 function icon_theme(name) end
 
+---Names the JSON file `mantle.outputs:keep()` writes, instead of the default one. What it holds is
+---applied at once, before anything reads `mantle.outputs`.
+---Call it while `shell.lua` loads: the last call wins, and a reload applies a change.
+---[docs](https://anasgets111.github.io/mantle/guide/scripting.html#outputs_file)
+---@param path string A file path, absolute or `~/` under `$HOME`, not ending in `/`; otherwise raises.
+function outputs_file(path) end
+
 ---fzf's score for `needle` in `haystack`, or `nil, nil` when its characters do not appear in order
 ---(ADR-0201). Smart case: one uppercase character in `needle` makes the match case-sensitive.
 ---Scores compare only against the same needle; non-ASCII input takes a cruder scorer.

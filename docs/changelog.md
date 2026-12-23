@@ -20,7 +20,7 @@ Touchscreens work, files can be dragged out of the shell, and window previews re
 ### Added
 
 - **Touchscreens.** A tap is a left click, and holding still for 500 ms is a right click. Moving 8 px scrolls the `scroll` container under the finger, or else drags. On Hyprland and niri a finger did nothing before. See [touch](guide/input.md#pointer).
-- **`mantle.outputs`** lists your screens and changes their mode, scale and on or off state on niri, Hyprland, sway and mango. A change goes back after 15 seconds unless you call `keep`. `power_all(on)` blanks or lights every screen. See [outputs](capabilities/outputs.md).
+- **`mantle.outputs`** lists your screens and changes their mode, scale and on or off state on niri, Hyprland, sway and mango. A change goes back after 15 seconds unless you call `keep`, which saves it to the file [`outputs_file`](guide/scripting.md#outputs_file) names. `power_all(on)` blanks or lights every screen. See [outputs](capabilities/outputs.md).
 - **`on_drag_out`** on any node drags files, links or text into another app, with the node's picture under the pointer. See [dragging out](guide/input.md#dragging-out).
 - **Window previews (sway, mango, niri).** [`capture { window = id }`](nodes/capture.md) works on sway from 1.12, mango from 0.17 and niri from the release after 26.04, hidden workspaces included. Before, only Hyprland had it.
 - **`mantle.windows`** reports each window's `pid` and has `set_floating(id, floating)`, both on niri, Hyprland, sway and mango. On niri it also reports `column` and `tile`, the window's place in the scrolling layout, and `move_to_index(id, index)` moves its column and focuses the window. See [windows](capabilities/windows.md).

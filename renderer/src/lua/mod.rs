@@ -20,6 +20,7 @@ pub(crate) mod luacats;
 pub mod marshal;
 pub mod namespace;
 pub mod nodes;
+pub mod outputs_file;
 pub mod palette;
 pub mod process;
 pub mod scheme;
@@ -227,6 +228,7 @@ impl Loader {
         log::register(&lua)?;
         fonts::register(&lua, config_dir)?;
         icon_theme::register(&lua)?;
+        outputs_file::register(&lua)?;
         fuzzy::register(&lua)?;
         focus::register(&lua)?;
         toplevel::register(&lua, dirty.clone())?;
@@ -262,6 +264,7 @@ impl Loader {
         signal::begin_evaluation(&self.lua);
         focus::begin_evaluation(&self.lua);
         icon_theme::begin_evaluation(&self.lua);
+        outputs_file::begin_evaluation(&self.lua);
         let value: Value = self.lua.load(source).set_name(format!("@{name}")).eval()?;
         Ok(LoadOutput { surfaces: collect_surfaces(value)? })
     }

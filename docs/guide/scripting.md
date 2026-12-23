@@ -26,6 +26,7 @@ Terms used below (*Supervisor*, *Renderer*, *generation*, *push*) are in the
 | Read or write a text file | [`file`](#file) |
 | Set the font fallback chain | [`fonts`](#fonts) |
 | Give the shell its own icon theme | [`icon_theme`](#icon_theme) |
+| Choose where kept screen settings are saved | [`outputs_file`](#outputs_file) |
 
 What each one keeps across a reload, a crash and a restart: [runtime](runtime.md#what-survives-a-reload).
 
@@ -436,6 +437,21 @@ icon_theme("Papirus-Dark")
 | Not installed | One warning in `mantle log`, and the desktop's theme draws. Installed means an `index.theme` in one of the theme's directories. `mantle check` does not look for it |
 | Desktop theme change | Still followed, for the names this theme lacks |
 | Lifetime | Read on each load, last call wins. A reload that sets, changes or removes it redraws the icons, one that fails keeps the old theme. A call from a callback has no effect |
+
+## outputs_file
+
+`outputs_file(path)` names the file [`mantle.outputs:keep()`](../capabilities/outputs.md) saves to.
+
+```lua
+outputs_file("~/.config/mantle/outputs.json")
+```
+
+| Part | Contract |
+| :--- | :--- |
+| Argument | A file path, absolute or `~/` under `$HOME`. Anything else raises. The directory is created on the first `keep` |
+| Default | Without a call: `mantle/outputs.json` under `$XDG_STATE_HOME` or `~/.local/state`. Screens differ per machine, so keep the file out of dotfiles you share |
+| Effect | What the file holds is applied once the config loads, before anything reads `mantle.outputs` |
+| Lifetime | Read on each load, last call wins. A reload that changes the path applies the new file; it does not undo the old one. A call from a callback has no effect until the next reload |
 
 ## How do I…
 

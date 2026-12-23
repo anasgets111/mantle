@@ -437,6 +437,9 @@ pub enum RendererFrame {
     /// be taken rather than refused. Sent after the first startup apply, failed or not, and on
     /// each change.
     CanLock(bool),
+    /// The file `outputs_file` named, or its default when that exists, from the applied evaluation. Not an
+    /// action: a config that never reads `mantle.outputs` still gets its kept screens.
+    OutputsFile(std::path::PathBuf),
 }
 
 impl RendererFrame {
@@ -449,6 +452,7 @@ impl RendererFrame {
             Self::LockReport(_) => "LockReport",
             Self::StartCapability { .. } => "StartCapability",
             Self::CanLock(_) => "CanLock",
+            Self::OutputsFile(_) => "OutputsFile",
             Self::CallResult(_) => "CallResult",
             // Control-client frames (ADR-0112, ADR-0197), named so no wildcard hides a new variant.
             Self::SetState { .. } => "SetState",
@@ -526,7 +530,7 @@ mod tests {
     /// when the frame types' diff shows no wire change; a needless bump makes a running `mantle`
     /// exit 76 on upgrade. Upgrade path for the schemars case: pin it to an exact version.
     #[cfg(feature = "schema")]
-    const WIRE_SHAPE: (u32, u64) = (5, 0xf306_4f9b_e5a7_1748);
+    const WIRE_SHAPE: (u32, u64) = (5, 0x60f1_a888_0579_bda0);
 
     /// `value` as JSON with sorted keys and no doc-comment descriptions, so a reworded comment, or
     /// a `serde_json` that keeps insertion order, leaves the shape alone.

@@ -41,7 +41,7 @@ pub fn register(lua: &Lua) -> mlua::Result<()> {
                 .map_err(|detail| mlua::Error::runtime(format!("persistent_table: {detail}")))?;
             let path: String = spec.get("path")?;
             let defaults: Value = spec.get("defaults")?;
-            let file = file_path(&path)?;
+            let file = file_path("persistent_table", &path)?;
 
             let storage = capability(lua, "persistent_table", "storage")?;
             // Send every evaluation: the Supervisor merges defaults (ADR-0136 decision 4), so
@@ -111,19 +111,16 @@ impl LuaType for PersistentTable {
 }
 
 /// The config's `path` as the key config and Supervisor share: `~/` expanded, absolute and naming a file.
-fn file_path(path: &str) -> mlua::Result<String> {
-    let path = super::marshal::absolute_path("persistent_table", path)?;
+pub(super) fn file_path(caller: &str, path: &str) -> mlua::Result<String> {
+    let path = super::marshal::absolute_path(caller, path)?;
     let path = &*path.to_string_lossy();
     if std::path::Path::new(path).file_name().is_none() || path.ends_with('/') {
-        return Err(mlua::Error::runtime(format!(
-            "persistent_table: path must name a file, got {}",
-            preview_str(path)
-        )));
+        return Err(mlua::Error::runtime(format!("{caller}: path must name a file, got {}", preview_str(path))));
     }
     // One file, one key: `/a/./x` and `/a//x` would otherwise make two stores for it.
     if path.split('/').skip(1).any(|part| matches!(part, "" | "." | "..")) {
         return Err(mlua::Error::runtime(format!(
-            "persistent_table: path must not contain empty, `.` or `..` components, got {}",
+            "{caller}: path must not contain empty, `.` or `..` components, got {}",
             preview_str(path)
         )));
     }
@@ -235,7 +232,7 @@ mod tests {
             ("/home/u//x.json", "empty, `.` or `..`"),
             ("/home/u/../x.json", "empty, `.` or `..`"),
         ] {
-            let err = file_path(path).unwrap_err().to_string();
+            let err = file_path("persistent_table", path).unwrap_err().to_string();
             assert!(err.contains(needle), "{path:?}: the message has to say what to fix: {err}");
         }
     }

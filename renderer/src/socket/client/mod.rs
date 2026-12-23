@@ -272,6 +272,11 @@ impl RendererClient {
         }
     }
 
+    /// Tells the Supervisor where kept screen settings are, once an evaluation is applied.
+    pub fn send_outputs_file(&self) {
+        lua::outputs_file::send(self.loader.lua(), &self.commands, shared::default_outputs_file());
+    }
+
     /// Replaces `(surface, output)` pairs, from `crate::wayland::run` before first apply and
     /// `OutputHandler` on each hotplug (ADR-0038 decision 3).
     pub fn set_instances(&mut self, instances: Vec<SurfaceInstance>) {

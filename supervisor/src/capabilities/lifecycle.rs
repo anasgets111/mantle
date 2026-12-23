@@ -191,6 +191,14 @@ impl Capabilities {
         }
     }
 
+    /// `outputs_file`, or its default.
+    pub async fn open_outputs(&mut self, path: PathBuf) {
+        self.start(Capability::Outputs).await;
+        if let Some(outputs) = &self.outputs {
+            outputs.open(path);
+        }
+    }
+
     /// Undoes a screen change nobody kept, which would otherwise outlive the shell that asked.
     pub async fn undo_unconfirmed_outputs(&self) {
         if let Some(outputs) = &self.outputs {

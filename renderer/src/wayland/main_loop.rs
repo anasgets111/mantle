@@ -79,7 +79,12 @@ pub fn run(
     app.image_cache.set_texture_budget(output::texture_budget(&screens));
     app.capture_cache.set_texture_budget(output::texture_budget(&screens));
     app.client.set_screens(screens_payload(&screens));
-    let specs = app.client.run_startup_evaluation().unwrap_or_default();
+    let specs = app.client.run_startup_evaluation();
+    // A failed one may have stopped before naming its file.
+    if specs.is_some() {
+        app.client.send_outputs_file();
+    }
+    let specs = specs.unwrap_or_default();
     // Set the declared font chain after evaluation but before first paint; `TextPainter` loads it
     // lazily, and `set_chain` rebuilds instead of respawning. No declaration keeps the default.
     // A family a node names by hand is not resolved here: it lands on first sight (ADR-0144).
