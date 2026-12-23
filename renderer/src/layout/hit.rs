@@ -11,8 +11,7 @@ use crate::layout::node::{
     invert_affine,
 };
 use crate::layout::scene::ResolvedNode;
-use crate::text::atlas::x_spans;
-use crate::text::shaping::{self, ShapeResult, ShapedLine, ShapingHandle};
+use crate::text::shaping::{self, ShapeResult, ShapedLine, ShapingHandle, x_spans};
 use cursor_icon::CursorIcon;
 
 /// Every node containing `point`, root-first and deepest-last; empty if the point misses `root`.

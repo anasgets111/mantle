@@ -11,9 +11,7 @@ mod pool;
 use rustc_hash::FxHashMap as HashMap;
 use std::error::Error;
 use std::ffi::c_void;
-use std::ops::Range;
 use std::rc::Rc;
-use unicode_segmentation::UnicodeSegmentation;
 
 use femtovg::renderer::OpenGl;
 use femtovg::{Canvas, FontId, ImageId, Paint, Path, PositionedGlyph, TextContext};
@@ -32,9 +30,7 @@ use pool::{KeptLayer, KeptSource, PoolKey, Pooled};
 use crate::layout::field_rows;
 use crate::layout::node::{CaretStyle, Rgba, StyleRun, TextAlign, Typeface, font_runs};
 use crate::layout::paint::DrawCmd;
-use crate::text::shaping::{
-    FontFace, Glyph, ShapedLine, ShapingHandle, caret_thickness, caret_x, cluster_span, clusters,
-};
+use crate::text::shaping::{FontFace, Glyph, ShapedLine, ShapingHandle, caret_thickness, caret_x, x_spans};
 
 use crate::geometry::{LogicalRect, snap_to_physical};
 /// A FemtoVG canvas bound to the calling thread's current EGL/GL context, with every face the
@@ -140,51 +136,6 @@ fn register(
         faces.insert(face.id, (id, face));
     }
     faces
-}
-
-/// The spans under the line-relative bytes `range`, one per visually contiguous stretch: bidi can
-/// split a run around text that is not in it (ADR-0211). `glyphs` are in visual order. A cluster
-/// partly in `range`, as a ligature joining a struck letter to a plain one, gives the share of its
-/// width those graphemes hold, as Parley splits a ligature's advance evenly over them. `text` is
-/// what the glyphs' byte offsets index.
-pub(crate) fn x_spans(text: &str, glyphs: &[Glyph], range: Range<usize>) -> Vec<(f32, f32)> {
-    let graphemes = |from: usize, to: usize| text.get(from..to).map_or(to - from, |s| s.graphemes(true).count());
-    let mut spans: Vec<(f32, f32)> = Vec::new();
-    let mut open = false;
-    for cluster in clusters(glyphs) {
-        let (start, end) = (cluster[0].start as usize, cluster[0].end as usize);
-        let (lo, hi) = (start.max(range.start), end.min(range.end));
-        if lo >= hi {
-            open = false;
-            continue;
-        }
-        let (x0, x1) = cluster_span(cluster);
-        let share = |at: usize| graphemes(start, at) as f32 / graphemes(start, end) as f32 * (x1 - x0);
-        // A covered edge is the cluster's own, never one rebuilt in floats, so abutting clusters
-        // meet exactly. Only a stretch reaching the right edge runs on into the next cluster: the
-        // uncovered half of a ligature between them is not bridged.
-        let (left_in, right_in) = match cluster[0].rtl {
-            false => (lo == start, hi == end),
-            true => (hi == end, lo == start),
-        };
-        let a = match (left_in, cluster[0].rtl) {
-            (true, _) => x0,
-            (false, false) => x0 + share(lo),
-            (false, true) => x1 - share(hi),
-        };
-        let b = match (right_in, cluster[0].rtl) {
-            (true, _) => x1,
-            (false, false) => x0 + share(hi),
-            (false, true) => x1 - share(lo),
-        };
-        match spans.last_mut().filter(|_| open && left_in) {
-            Some(span) => *span = (span.0.min(a), span.1.max(b)),
-            None => spans.push((a, b)),
-        }
-        open = right_in;
-    }
-    spans.retain(|(x0, x1)| x0 < x1);
-    spans
 }
 
 /// The underlines and strike-throughs `runs` draw on `laid`, as `(x, y, width, tint)` rects
@@ -518,39 +469,4 @@ impl TextPainter {
 /// Whether `glyph` lies in the selected bytes `lo..hi`.
 fn selected(glyph: &Glyph, lo: usize, hi: usize) -> bool {
     lo < hi && (glyph.start as usize) < hi && glyph.end as usize > lo
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A run bidi splits around other text is drawn piece by piece, never across the text between
-    /// the pieces -- for an underline, and for the selection behind a `textfield` (ADR-0236).
-    #[test]
-    fn a_run_split_around_other_text_is_drawn_under_each_piece() {
-        let glyph = |x: f32, start: u32| Glyph {
-            face: fontdb::ID::dummy(),
-            coords: 0,
-            id: 0,
-            x,
-            y: 0.0,
-            advance: 10.0,
-            start,
-            end: start + 1,
-            rtl: false,
-        };
-        let glyphs = [glyph(0.0, 4), glyph(10.0, 5), glyph(20.0, 0), glyph(30.0, 6)];
-        assert_eq!(x_spans("", &glyphs, 4..9), vec![(0.0, 20.0), (30.0, 40.0)]);
-        assert_eq!(x_spans("", &glyphs, 9..10), Vec::new());
-        // Bytes 4..7 are contiguous in the source and two boxes on screen, which is why a
-        // selection cannot be one rect.
-        let (lo, hi) = (4, 7);
-        assert_eq!(
-            x_spans("", &glyphs, lo..hi),
-            vec![(0.0, 20.0), (30.0, 40.0)],
-            "one rect per visually contiguous stretch"
-        );
-        // Half-open: the glyph ending at `lo` and the one starting at `hi` are outside it.
-        assert_eq!(x_spans("", &glyphs, 1..5), vec![(0.0, 10.0)]);
-    }
 }

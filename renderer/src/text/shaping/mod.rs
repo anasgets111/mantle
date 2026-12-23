@@ -19,7 +19,7 @@ use crate::wake::Waker;
 mod caret;
 mod worker;
 
-pub use caret::{caret_at, caret_thickness, caret_visible_left, caret_x, cluster_span, clusters};
+pub use caret::{caret_at, caret_thickness, caret_visible_left, caret_x, x_spans};
 use worker::{WorkerFonts, shape};
 
 /// A byte range of a request's text shaped in a bold and/or italic face rather than the chain's
