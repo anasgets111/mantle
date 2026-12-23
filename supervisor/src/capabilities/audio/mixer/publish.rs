@@ -93,7 +93,7 @@ fn pinned_device(devices: &std::collections::HashMap<u32, super::devices::Device
 mod tests {
     use std::collections::HashMap;
 
-    use tokio::sync::mpsc::UnboundedSender;
+    use tokio::sync::mpsc::UnboundedReceiver;
     use tokio::sync::watch;
 
     use super::super::devices::{AudioCard, AudioDevice, Card, CardProfile, DeviceEntry, DeviceNames, DeviceRoute};
@@ -140,18 +140,19 @@ mod tests {
     ///
     /// Hydrated, because every test below asserts on what a publish carries. The gate itself is
     /// pinned by `a_state_that_has_not_hydrated_publishes_nothing`.
-    fn mixer_state(updates: UnboundedSender<AudioState>, privacy_updates: watch::Sender<PrivacySources>) -> MixerState {
-        MixerState { hydrated: true, ..MixerState::new(updates, privacy_updates) }
+    fn mixer_state() -> (MixerState, UnboundedReceiver<AudioState>, watch::Receiver<PrivacySources>) {
+        let (updates, updated) = tokio::sync::mpsc::unbounded_channel();
+        let (privacy_updates, privacy_updated) = watch::channel(PrivacySources::default());
+        let state = MixerState { hydrated: true, ..MixerState::new(updates, privacy_updates) };
+        (state, updated, privacy_updated)
     }
 
     /// `hydrate` tells the virtual devices' task once per connection, then publishes. That every
     /// hydration path calls it rests on `hydrated` being set nowhere else outside tests.
     #[test]
     fn a_state_that_has_not_hydrated_publishes_nothing() {
-        let (updates, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let (privacy_updates, privacy_rx) = watch::channel(PrivacySources::default());
+        let (mut state, mut rx, privacy_rx) = mixer_state();
         let (virtual_devices, mut connected) = tokio::sync::mpsc::unbounded_channel();
-        let mut state = mixer_state(updates, privacy_updates);
         (state.hydrated, state.virtual_devices) = (false, Some(virtual_devices));
         // A bound sink with no `Props` yet: exactly the shape the first `global` burst leaves.
         state.sinks = HashMap::from([(59, sink_at("alsa_output.pci-...analog-stereo", None, None))]);
@@ -176,9 +177,7 @@ mod tests {
     /// for a playback stream, is `nil`, and a removed stream's pin goes with it.
     #[test]
     fn publish_audio_resolves_each_apps_pin_to_a_current_device_of_its_direction() {
-        let (updates, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let (privacy_updates, _privacy_rx) = watch::channel(PrivacySources::default());
-        let mut state = mixer_state(updates, privacy_updates);
+        let (mut state, mut rx, _) = mixer_state();
         let mut analog = sink_at("alsa_output.analog", None, None);
         analog.names.serial = Some("120".to_string());
         state.sinks = HashMap::from([(59, analog), (70, sink_at("bluez_output.headset", None, None))]);
@@ -199,9 +198,7 @@ mod tests {
 
     #[test]
     fn publish_audio_lists_alsa_and_bluez_cards_with_every_profile_and_its_codec() {
-        let (updates, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let (privacy_updates, _privacy_rx) = watch::channel(PrivacySources::default());
-        let mut state = mixer_state(updates, privacy_updates);
+        let (mut state, mut rx, _) = mixer_state();
         let profile = |index: i32, name: &str, codec: Option<&str>, available: bool| {
             let profile = CardProfile {
                 index,
@@ -273,9 +270,7 @@ mod tests {
 
     #[test]
     fn publish_privacy_carries_camera_consumers_and_the_daemon_pid_until_the_stream_goes() {
-        let (updates, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let (privacy_updates, privacy_rx) = watch::channel(PrivacySources::default());
-        let mut state = mixer_state(updates, privacy_updates);
+        let (mut state, _, privacy_rx) = mixer_state();
         let camera = HashMap::from([("device.id".to_string(), "54".to_string())]);
         let link = HashMap::from([
             ("link.output.node".to_string(), "63".to_string()),
@@ -296,9 +291,7 @@ mod tests {
     #[test]
     fn publish_audio_overlays_a_streams_own_props_reading_and_no_other_onto_its_entry() {
         // Identity arrives in `info`, volume in `param`; this is their join point.
-        let (updates, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let (privacy_updates, _privacy_rx) = watch::channel(PrivacySources::default());
-        let mut state = mixer_state(updates, privacy_updates);
+        let (mut state, mut rx, _) = mixer_state();
         state.apps.insert(1, sample_stream(1));
         state.app_props = HashMap::from([(1, props_at(0.42, true))]);
 
@@ -319,9 +312,7 @@ mod tests {
 
     #[test]
     fn an_app_reports_the_device_its_links_reach() {
-        let (updates, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let (privacy_updates, _privacy_rx) = watch::channel(PrivacySources::default());
-        let mut state = mixer_state(updates, privacy_updates);
+        let (mut state, mut rx, _) = mixer_state();
         state.sinks = HashMap::from([(59, sink_at("alsa_output.analog", None, None))]);
         state.sources = HashMap::from([(60, sink_at("alsa_input.analog", None, None))]);
         state.apps.insert(101, sample_stream(101));
@@ -347,9 +338,7 @@ mod tests {
 
     #[test]
     fn publish_audio_reports_sinks_and_sources_with_their_own_active_flags() {
-        let (updates, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let (privacy_updates, _privacy_rx) = watch::channel(PrivacySources::default());
-        let mut state = mixer_state(updates, privacy_updates);
+        let (mut state, mut rx, _) = mixer_state();
         state.sinks = HashMap::from([
             (59, sink_at("alsa_output.analog", Some("Built-in Audio Analog Stereo"), Some(props_at(2.0, false)))),
             (
@@ -395,9 +384,7 @@ mod tests {
 
     #[test]
     fn a_routed_source_uses_card_props_and_falls_back_to_node_props_before_the_route_arrives() {
-        let (updates, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let (privacy_updates, _privacy_rx) = watch::channel(PrivacySources::default());
-        let mut state = mixer_state(updates, privacy_updates);
+        let (mut state, mut rx, _) = mixer_state();
         let mut source = sink_at("bluez_input.headset", None, Some(props_at(1.0, false)));
         source.props.as_mut().unwrap().channel_map =
             vec![pipewire::spa::sys::SPA_AUDIO_CHANNEL_FL, pipewire::spa::sys::SPA_AUDIO_CHANNEL_FR];
@@ -428,9 +415,7 @@ mod tests {
 
     #[test]
     fn removing_a_global_publishes_audio_only_when_a_tracked_entry_went() {
-        let (updates, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let (privacy_updates, _privacy_rx) = watch::channel(PrivacySources::default());
-        let mut state = mixer_state(updates, privacy_updates);
+        let (mut state, mut rx, _) = mixer_state();
         state.apps.insert(5, sample_stream(5));
         state.publish_audio();
         rx.try_recv().unwrap();
