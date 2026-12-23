@@ -48,6 +48,7 @@ Touchscreens work, files can be dragged out of the shell, and window previews re
 - **`mantle.updates` progress** counts install steps when `pacman.conf` sets `VerbosePkgLists`, instead of staying at 0 of 0.
 - **`mantle.idle.inhibited`** returns to `false` when the last threshold is cancelled while an app holds idle off through the compositor.
 - **`capture`** stops when the surface showing it closes, instead of running until another surface repaints.
+- **`capture` with `live = false`** draws its picture when the GPU refuses the shared buffer, instead of staying blank.
 - **Scrolling** no longer jumps back when fingers lift from a touchpad, if Lua reads the scroll offset.
 - **Emoji** in a `text` or `textfield` fade with `opacity`, instead of staying fully opaque.
 - **Tapered `path` strokes** no longer draw specks beside a curve cut by `trim_start`, `trim_end` or `stroke_dash`.

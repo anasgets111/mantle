@@ -195,6 +195,8 @@ pub(in crate::wayland) fn import_ready_dmabufs(
         let Some(buffer) = source.dmabuf.front_mut() else { continue };
         if dmabuf::import(support, egl, gl, canvas, buffer, opaque).is_none() {
             source.fail_dmabuf("failed to import a dma-buf texture");
+            // Nothing was shown, so a `live = false` source still owes its picture.
+            source.captured = false;
             continue;
         }
         if let Some(image) = buffer.image() {
