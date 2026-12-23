@@ -6162,6 +6162,21 @@ inside dispatch, which the event loop cannot re-enter. ponytail: a wlr offer wit
 source while an allocation is pending (Hyprland, niri and Pinnacle all offer shm); upgrade: skip and
 re-request as ext does.
 
+Amendment: a picture at the shown size. Replaces main decision 6 and dma-buf amendment decisions 3 and 5.
+
+1. Each frame is averaged into a texture of the size it is shown at. From half the source's area up, the
+   frame itself is drawn, from two dma-bufs as before.
+2. A smaller capture keeps one full-size buffer, stills included, and reads it again when its shown size
+   changes.
+3. That buffer is never read while lent out. The next request waits for the paint and a GL fence. If an
+   unchanged source holds it 50 ms after a resize, the frame is destroyed and the buffer read after
+   `wl_display.sync`. A new session would not do: wlroots gives an unchanged window's second session no
+   frame.
+4. Captures have no texture budget. Memory goes when a capture hides, ends or is paused by the lock.
+5. shm also takes BGR888, the only format sway's GLES renderer offers on NVIDIA.
+
+`desktop` shader inputs keep their full-size read.
+
 ## 0249. `palette.quantize` extracts dominant colours in the Renderer
 
 Quickshell's `ColorQuantizer` parity, for theming from a wallpaper or album art.
