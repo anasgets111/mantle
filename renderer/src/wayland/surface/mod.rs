@@ -351,6 +351,11 @@ impl TrackedSurface {
         }
     }
 
+    /// A panel on the `background` layer: the wallpaper.
+    fn is_background(&self) -> bool {
+        matches!(&self.role, TrackedRole::Panel { spec, .. } if spec.topology.layer == node::LayerKind::Background)
+    }
+
     /// Whether the repaint this surface owes has come due; see [`TrackedSurface::stale`].
     fn owes_a_paint(&self) -> bool {
         self.stale.is_some_and(|due| due <= std::time::Instant::now())

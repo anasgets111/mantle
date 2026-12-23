@@ -373,6 +373,11 @@ pub fn run(
         if app.exit {
             break;
         }
+        // Never under the read guard below: NVIDIA's EGL makes a Wayland roundtrip for the new size, and
+        // that waits for the guard's own thread to read.
+        if app.still_due.take_if(|due| *due <= std::time::Instant::now()).is_some() {
+            app.release_still_backgrounds();
+        }
         // This is the flush that actually caught the log out: it propagated, `run` returned, and
         // `App`'s destructor then drove EGL into a compositor that was gone.
         match event_queue.flush() {
@@ -418,6 +423,7 @@ pub fn run(
                 .chain(app.next_caret_deadline())
                 .chain(app.captures.next_request_deadline())
                 .chain(app.trim.deadline())
+                .chain(app.still_due)
                 .min();
             let timeout = deadline.map_or(nix::poll::PollTimeout::NONE, |due| {
                 crate::wake::poll_timeout(due.saturating_duration_since(std::time::Instant::now()))

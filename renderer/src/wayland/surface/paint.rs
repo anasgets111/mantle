@@ -3,6 +3,7 @@
 
 use std::time::{Duration, Instant};
 
+use glow::HasContext as _;
 use shared::{debug, warn};
 
 use super::*;
@@ -46,6 +47,12 @@ fn repaint_bounds(
         Some(rects)
     })
 }
+
+/// How long a wallpaper goes unpainted before its buffers go. Past a clock that ticks each second, so
+/// only a picture at rest pays for new ones and a whole repaint.
+const STILL_AFTER: Duration = Duration::from_secs(5);
+/// The buffer size of a released wallpaper.
+const RELEASED: (u32, u32) = (1, 1);
 
 /// When this surface next owes a paint (ADR-0233). A paint it did not owe may have skipped an
 /// animated image outside its region, so the deadline that image left stands.
@@ -357,7 +364,7 @@ impl App {
         // child), it stays on EGL until remapped; upgrade by releasing EGL on return to a static fill.
         if !animating
             && tracked.bound.is_none()
-            && matches!(&tracked.role, TrackedRole::Panel { spec, .. } if spec.topology.layer == node::LayerKind::Background)
+            && tracked.is_background()
             && let Some(color) = solid_color(&list, surface_rect, (logical.0 as f32 * scale, logical.1 as f32 * scale))
             && self.present_solid(index, logical, color)
         {
@@ -375,6 +382,8 @@ impl App {
             return None;
         }
         let bound = self.surfaces[index].bound.as_mut()?;
+        // `release_still_backgrounds` cleared the back buffer; a driver that kept it must not count it as painted.
+        let released = bound.size == RELEASED;
         if bound.size != (width, height) {
             bound.native_window.resize(width as i32, height as i32, 0, 0);
             bound.size = (width, height);
@@ -388,6 +397,7 @@ impl App {
 
         // 0, unknown, where the driver has no buffer age.
         let age = egl.query_surface(egl_surface, super::egl_ext::EGL_BUFFER_AGE_EXT).unwrap_or(0);
+        let age = if released { 0 } else { age };
         let history = &self.surfaces[index].damage_history;
         let regions = match repaint_bounds(usize::try_from(age).unwrap_or(0), damage.as_deref(), history) {
             Some(rects) => {
@@ -565,6 +575,39 @@ impl App {
         self.surfaces[index].stale = next_stale(owed, self.surfaces[index].stale, deferred);
         self.surfaces[index].dirty = false;
         self.surfaces_drawn += 1;
+        if self.surfaces[index].is_background() {
+            self.still_due = Some(Instant::now() + STILL_AFTER);
+        }
+    }
+
+    /// Shrinks each wallpaper's window buffers to a pixel once none has painted for [`STILL_AFTER`].
+    /// Mesa frees spare buffers only on a later swap, and a still surface makes none. The compositor
+    /// keeps the one on screen, and the next paint sizes them back and repaints whole.
+    pub(in crate::wayland) fn release_still_backgrounds(&mut self) {
+        for index in 0..self.surfaces.len() {
+            let tracked = &mut self.surfaces[index];
+            if !tracked.is_background() {
+                continue;
+            }
+            let surface_id = tracked.surface_id.clone();
+            let Some(bound) = tracked.bound.as_mut().filter(|bound| bound.size != RELEASED) else { continue };
+            bound.native_window.resize(RELEASED.0 as i32, RELEASED.1 as i32, 0, 0);
+            bound.size = RELEASED;
+            let egl_surface = bound.egl_surface;
+            if !self.make_surface_current(egl_surface, &surface_id) {
+                return;
+            }
+            let Some(gl) = self.gl.as_ref() else { return };
+            // SAFETY: `make_surface_current` bound the context on this thread. Mesa reallocates when a
+            // clear next reaches the window; the framebuffer binding goes back as femtovg left it.
+            unsafe {
+                let target = gl.get_parameter_framebuffer(glow::DRAW_FRAMEBUFFER_BINDING);
+                gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, None);
+                gl.clear(glow::COLOR_BUFFER_BIT | glow::STENCIL_BUFFER_BIT);
+                gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, target);
+                gl.flush();
+            }
+        }
     }
 
     /// Request before the swap commits. An already-due retry needs a compositor frame to pace it
