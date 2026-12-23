@@ -409,12 +409,18 @@ impl CaptureCache {
             for rect in upload_plan(&frame.damage, DamageRect::full(frame.width, frame.height)) {
                 let (x, y, w, h) = (rect.x as usize, rect.y as usize, rect.width as usize, rect.height as usize);
                 let local_y = y - frame.y_offset as usize;
-                let mut patch = Vec::with_capacity(w * h * 4);
-                for row in local_y..local_y + h {
-                    let start = row * stride + x * 4;
-                    patch.extend_from_slice(&frame.pixels[start..start + w * 4]);
-                }
-                let source = ImageSource::from(femtovg::imgref::Img::new(patch.as_rgba(), w, h));
+                let mut patch = Vec::new();
+                let pixels = if w * 4 == stride {
+                    &frame.pixels[local_y * stride..][..h * stride]
+                } else {
+                    patch.reserve_exact(w * h * 4);
+                    for row in local_y..local_y + h {
+                        let start = row * stride + x * 4;
+                        patch.extend_from_slice(&frame.pixels[start..start + w * 4]);
+                    }
+                    &patch
+                };
+                let source = ImageSource::from(femtovg::imgref::Img::new(pixels.as_rgba(), w, h));
                 let _ = canvas.update_image(entry.image, source, x, y);
             }
         }
