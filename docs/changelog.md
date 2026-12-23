@@ -25,6 +25,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 - Changed: Tab with Alt or Super held, Shift too, no longer moves control focus; it reaches `on_key`, as Ctrl+Tab does.
 - Fixed: Alt or Super with a character key no longer types the character into a focused `textfield`, `secure_submit` ones included, nor does a held Ctrl, Alt or Super chord start typing when the modifier is let go first. A plain field passes the key up to `on_key`. AltGr and compose sequences still type.
 - Breaking: `text` is `nil` in `on_key` and `on_key_release` for a key pressed with Alt or Super, and for Ctrl with a digit or punctuation, as for every other Ctrl chord. A handler that matched such a chord on `key.text` reads `key.name`.
+- Breaking: on a `path` with `stroke_dash` and `taper_start` or `taper_end`, the taper runs once along the whole trimmed stroke and the dashes are cut from it, instead of each dash tapering. Dashes between the two ramps keep `stroke_width`, and a closed path kept whole does not taper. No setting restores the old look; to keep every dash at full width, drop the tapers.
+- Fixed: a closed `path` stroke stays joined across its start when `trim_axis = "x"` keeps that point, instead of getting two caps there, or two thin tips with a taper. A dash across the start of a circle drawn as one 360 degree `A` no longer shows a seam.
 
 ## 0.17.2 - 2026-12-20
 

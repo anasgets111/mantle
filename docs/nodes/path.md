@@ -13,7 +13,7 @@ coordinates. Use the existing `scale` transform to scale a drawing.
 | `stroke_width` | `number\|Bound`, `[0, 8192]` | `1` | Stroke width in logical pixels; centered on the path |
 | `stroke_cap` | `"butt"\|"round"\|"square"\|Bound` | `"butt"` | How each open stroke end, trimmed ones included, finishes |
 | `stroke_join` | `"miter"\|"round"\|"bevel"\|Bound` | `"miter"` | How stroked segments meet at a corner |
-| `taper_start` | `number\|Bound`, `[0, 8192]` | `0` | Length in logical pixels over which the stroke widens from one physical pixel to `stroke_width` at the start of each open run, measured along the stroke as trimmed; a run shorter than both tapers peaks thinner. A subpath that ends where it began has no ends and keeps its width |
+| `taper_start` | `number\|Bound`, `[0, 8192]` | `0` | Length in logical pixels over which the stroke widens from one physical pixel to `stroke_width` at the start of each open run, measured along the stroke as trimmed; a run shorter than both tapers peaks thinner. `stroke_dash` cuts its dashes from the tapered run. A subpath that ends where it began has no ends and keeps its width |
 | `taper_end` | `number\|Bound`, `[0, 8192]` | `0` | As `taper_start`, narrowing to one physical pixel at each run's end |
 | `trim_start` | `number\|Bound`, `[0, 1]` | `0` | Where the stroke starts, as a fraction of the length of every subpath in order, closing segments included. The fill is untrimmed |
 | `trim_end` | `number\|Bound`, `[0, 1]` | `1` | Where the stroke ends, as `trim_start`; at or before `trim_start` draws no stroke |
@@ -165,10 +165,17 @@ return path {
 lengths in px, restarted at each subpath. A dash across a closed subpath's start joins into one,
 and a zero gap joins its neighbours; a list summing to `0` strokes solid. The dashes stay where they
 lie on the whole path, so `trim_*` uncovers them in place. Tween `stroke_dash_offset` to slide the
-dashes along the path. With `taper_start` or `taper_end` set, each dash tapers on its own, as an
-open stroke; tapering the dashed stroke as a whole is
-[#176](https://github.com/anasgets111/mantle/issues/176). Box borders take the same pattern as
-`border_dash` ([dashed borders](../guide/paint.md#dashed-borders)):
+dashes along the path. Box borders take the same pattern as `border_dash`
+([dashed borders](../guide/paint.md#dashed-borders)).
+
+With `taper_start` or `taper_end` set, the dashes are cut from one taper over the whole trimmed run:
+
+- A ramp is measured along the run, gaps included. Dashes on it narrow, caps too, and the others keep
+  `stroke_width`.
+- A run that starts or ends in a gap shows no thin tip, since no dash reaches it.
+- A run is what a trim keeps of a subpath, or each piece where `trim_axis = "x"` cuts it into several.
+- A closed subpath kept whole has no ends, so its dashes keep their width. Once a trim opens it, it
+  tapers at the cuts, and an x trim that keeps the subpath's start runs on across it.
 
 ```lua
 local hover = state("drop", false)

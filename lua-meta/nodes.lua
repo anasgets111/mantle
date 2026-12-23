@@ -307,7 +307,7 @@
 ---@field stroke_width? number|Bound `[0, 8192]`, default `1`. Stroke width in logical pixels; centered on the path.
 ---@field stroke_cap? "butt"|"round"|"square"|Bound Default `"butt"`. How each open stroke end, trimmed ones included, finishes.
 ---@field stroke_join? "miter"|"round"|"bevel"|Bound Default `"miter"`. How stroked segments meet at a corner.
----@field taper_start? number|Bound `[0, 8192]`, default `0`. Length in logical pixels over which the stroke widens from one physical pixel to `stroke_width` at the start of each open run, measured along the stroke as trimmed; a run shorter than both tapers peaks thinner. A subpath that ends where it began has no ends and keeps its width.
+---@field taper_start? number|Bound `[0, 8192]`, default `0`. Length in logical pixels over which the stroke widens from one physical pixel to `stroke_width` at the start of each open run, measured along the stroke as trimmed; a run shorter than both tapers peaks thinner. `stroke_dash` cuts its dashes from the tapered run. A subpath that ends where it began has no ends and keeps its width.
 ---@field taper_end? number|Bound `[0, 8192]`, default `0`. As `taper_start`, narrowing to one physical pixel at each run's end.
 ---@field trim_start? number|Bound `[0, 1]`, default `0`. Where the stroke starts, as a fraction of the length of every subpath in order, closing segments included. The fill is untrimmed.
 ---@field trim_end? number|Bound `[0, 1]`, default `1`. Where the stroke ends, as `trim_start`; at or before `trim_start` draws no stroke.

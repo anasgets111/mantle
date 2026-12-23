@@ -1,7 +1,7 @@
 //! Vector leaves use the same fills, canvas state and subtree effects as box paint.
 use super::shape::fill_paint;
 use crate::geometry::LogicalRect;
-use crate::layout::node::{StrokeCap, StrokeDash, StrokeJoin, TrimAxis, VectorPath};
+use crate::layout::node::{Fill, StrokeCap, StrokeDash, StrokeJoin, TrimAxis, VectorPath};
 
 use femtovg::{Canvas, LineCap, LineJoin, Paint, Path, Solidity, Verb, renderer::OpenGl};
 use kurbo::common::solve_cubic;
@@ -33,65 +33,91 @@ pub(super) fn paint(canvas: &mut Canvas<OpenGl>, rect: LogicalRect, path_paint: 
             StrokeJoin::Bevel => LineJoin::Bevel,
         });
         let taper = (taper.0 * scale, taper.1 * scale);
-        let mut stroke_path = |path: &Path| stroke_tapered(canvas, path, &paint, taper);
+        if trim.0 >= trim.1 {
+            return;
+        }
         let dash = Dashes::new(&path_paint.dash, scale);
-        // ponytail: each dash tapers on its own, as an open subpath; a taper over the whole dashed
-        // stroke is #176.
-        if *trim_axis == TrimAxis::X {
-            // The band is the node's box, which `shift` does not move.
-            let band = |t: f32| f64::from(rect.x + t * rect.width);
-            if trim.0 < trim.1 {
-                let dashed = if dash.lengths.is_empty() { path } else { trimmed(&path, (0.0, 1.0), &dash) };
-                stroke_path(&x_trimmed(&dashed, (band(trim.0), band(trim.1))));
-            }
-        } else if *trim == (0.0, 1.0) && dash.lengths.is_empty() {
-            stroke_path(&path);
-        } else if trim.0 < trim.1 {
-            stroke_path(&trimmed(&path, *trim, &dash));
+        // The band is the node's box, which `shift` does not move.
+        let edge = |t: f32| f64::from(rect.x + t * rect.width);
+        let band = (*trim_axis == TrimAxis::X).then(|| (edge(trim.0), edge(trim.1)));
+        let trim = if band.is_some() { (0.0, 1.0) } else { *trim };
+        // One device pixel in path units, under the node's own `scale` as well as the buffer's.
+        let px = 1.0 / f64::from(canvas.transform().average_scale());
+        let runs = if trim != (0.0, 1.0) || band.is_some() || !dash.lengths.is_empty() {
+            trimmed(&path, trim, band, &dash, px)
+        } else if taper == (0.0, 0.0) {
+            return canvas.stroke_path(&path, &paint);
+        } else {
+            runs(&path, px)
+        };
+        if taper == (0.0, 0.0) {
+            let mut cut = Path::new();
+            runs.into_iter().for_each(|run| append_run(&mut cut, run.parts));
+            canvas.stroke_path(&cut, &paint);
+        } else {
+            let opaque = match stroke {
+                Fill::Color(color) => color.a >= 1.0,
+                Fill::Gradient(gradient) => gradient.stops.iter().all(|(_, color)| color.a >= 1.0),
+            };
+            // Translucent, two draws darken where a cap on a ramp overlaps the next dash. Under 2 device
+            // pixels the stroker fades by width where a fill's fringes add up: 6 times as bright at 0.5.
+            let split = opaque && f64::from(paint.line_width()) >= 2.0 * px;
+            let (plain, outline) = tapered(runs, &paint, taper, px, split);
+            canvas.stroke_path(&plain, &paint);
+            canvas.fill_path(&outline, &paint);
         }
     }
 }
 
-fn stroke_tapered(canvas: &mut Canvas<OpenGl>, path: &Path, paint: &Paint, taper: (f32, f32)) {
-    if taper == (0.0, 0.0) {
-        canvas.stroke_path(path, paint);
-    } else {
-        // One device pixel in path units, under the node's own `scale` as well as the buffer's.
-        let px = 1.0 / f64::from(canvas.transform().average_scale());
-        let (closed, outline) = tapered(path, paint, taper, px);
-        canvas.stroke_path(&closed, paint);
-        canvas.fill_path(&outline, paint);
-    }
+/// One continuous stroke: a subpath, what a trim leaves of it, or one dash of that.
+struct Run {
+    parts: Vec<PathSeg>,
+    /// Length of the trimmed subpath before and after this run, which places it on the tapers.
+    /// Infinite on a closed subpath kept whole, which has no ends.
+    before: f64,
+    after: f64,
 }
 
-/// `path`'s subpaths that end where they began, to stroke as they are, and the outline of the
-/// others stroked as `paint` says, each narrowing to one device pixel, `px` path units, over
-/// `taper` at its ends.
+/// Whether a subpath from `first` to `last` is closed: femtovg's own test, `px` path units a device pixel.
+fn closes(first: Point, last: Point, px: f64) -> bool {
+    first.distance(last) < 0.01 * px
+}
+
+/// `path`'s subpaths, each a whole run.
+fn runs(path: &Path, px: f64) -> Vec<Run> {
+    let mut runs: Vec<Run> = Vec::new();
+    for (segment, begins) in segments(path) {
+        match runs.last_mut() {
+            Some(run) if !begins => run.parts.push(segment),
+            _ => runs.push(Run { parts: vec![segment], before: 0.0, after: 0.0 }),
+        }
+    }
+    for run in &mut runs {
+        if closes(run.parts[0].start(), run.parts[run.parts.len() - 1].end(), px) {
+            (run.before, run.after) = (f64::INFINITY, f64::INFINITY);
+        }
+    }
+    runs
+}
+
+/// The runs to stroke as they are, and the outline of the others stroked as `paint` says, narrowing
+/// to one device pixel, `px` path units, over `taper` at the ends of the stroke they were cut from.
+/// The first are those with no ends and, to `split` the stroke, those no ramp reaches.
 // ponytail: linear ramps only; an eased or arbitrary width profile would take knots here.
-fn tapered(path: &Path, paint: &Paint, (start, end): (f32, f32), px: f64) -> (Path, Path) {
+fn tapered(runs: Vec<Run>, paint: &Paint, (start, end): (f32, f32), px: f64, split: bool) -> (Path, Path) {
     // ponytail: detail stops growing past 64x magnification, bounding flattening and arc steps
     // under nested `scale`; a closer zoom would need tolerances from the visible part alone.
     let px = px.max(1.0 / 64.0);
     let (start, end) = (f64::from(start), f64::from(end));
-    let mut runs: Vec<Vec<PathSeg>> = Vec::new();
-    for (segment, begins) in segments(path) {
-        match runs.last_mut() {
-            Some(run) if !begins => run.push(segment),
-            _ => runs.push(vec![segment]),
-        }
-    }
-    let (mut closed, mut outline) = (Path::new(), Path::new());
-    for run in runs {
-        let first = run[0].start();
-        // femtovg's own test for a closed contour.
-        if first.distance(run[run.len() - 1].end()) < 0.01 * px {
-            for (i, segment) in run.into_iter().enumerate() {
-                append(&mut closed, segment, i > 0);
-            }
+    let (mut plain, mut outline) = (Path::new(), Path::new());
+    for Run { parts, before, after } in runs {
+        let first = parts[0].start();
+        if before == f64::INFINITY || split && before >= start && after >= end {
+            append_run(&mut plain, parts);
             continue;
         }
         let mut points = vec![first];
-        for segment in &run {
+        for segment in &parts {
             kurbo::flatten(segment.path_elements(0.1 * px), 0.1 * px, |el| {
                 if let PathEl::LineTo(p) = el {
                     points.push(p);
@@ -105,10 +131,14 @@ fn tapered(path: &Path, paint: &Paint, (start, end): (f32, f32), px: f64) -> (Pa
         // thinner sliver the inset crosses the far edge and paints a spike past the tip. Linear
         // from there, so the width between samples is what a sample there would have.
         let tip = full.min(0.5 * px);
-        let half = |at: f64| tip + (full - tip) * ramp(at, start).min(ramp(length - at, end)).min(1.0);
+        let half = |at: f64| tip + (full - tip) * ramp(before + at, start).min(ramp(after + length - at, end)).min(1.0);
         // Where the width's slope changes: where overlapping ramps cross, or else each ramp's end.
-        let knots =
-            if start + end >= length { vec![length * start / (start + end)] } else { vec![start, length - end] };
+        let whole = before + length + after;
+        let knots = if start + end >= whole {
+            vec![whole * start / (start + end) - before]
+        } else {
+            vec![start - before, length + after - end]
+        };
         let mut samples = vec![(first, half(0.0))];
         let mut walked = 0.0;
         for w in points.windows(2) {
@@ -200,7 +230,7 @@ fn tapered(path: &Path, paint: &Paint, (start, end): (f32, f32), px: f64) -> (Pa
         }
         outline.close();
     }
-    (closed, outline)
+    (plain, outline)
 }
 
 /// Points strictly between `centre + from` and its rotation by `sweep` radians, on that circle.
@@ -312,9 +342,17 @@ fn append(out: &mut Path, part: PathSeg, continues: bool) {
     }
 }
 
+/// Appends `parts` as one subpath.
+fn append_run(out: &mut Path, parts: Vec<PathSeg>) {
+    for (i, part) in parts.into_iter().enumerate() {
+        append(out, part, i > 0);
+    }
+}
+
 /// Arc-length tolerance in pixels.
 const ACCURACY: f64 = 0.01;
-/// Two points, or lengths along a path, this close are one: a dash after a zero gap continues.
+/// Lengths along a path this close, in pixels, are one place: a piece that starts there continues
+/// the last, as across a vertex or a zero gap. Only rounding error parts them.
 const SAME: f64 = 1e-6;
 
 /// [`segments`] with each one's length.
@@ -341,26 +379,38 @@ fn over_budget(segments: &[(PathSeg, bool, f64)], dash: &Dashes) -> bool {
     budget > MAX_DASHES
 }
 
-/// The part of `path` from `start` to `end` of its whole length, closing segments included, cut
-/// into `dash`'s dashes laid from each subpath's start. A dash across a closed subpath's start is
-/// one dash, as is a subpath kept whole, which ends where it began and femtovg strokes as closed.
-fn trimmed(path: &Path, (start, end): (f32, f32), dash: &Dashes) -> Path {
+/// A dash, or a whole kept stretch when solid, before it is placed in its stretch.
+struct Piece {
+    /// Where it lies along the path.
+    start: f64,
+    end: f64,
+    /// Its stretch, by index.
+    stretch: usize,
+    parts: Vec<PathSeg>,
+}
+
+/// The part of `path` from `start` to `end` of its whole length, closing segments included, and
+/// inside the x `band` if there is one, cut into `dash`'s dashes laid from each subpath's start. A
+/// dash across a closed subpath's start is one dash, as is a subpath kept whole, which ends where
+/// it began and femtovg strokes as closed.
+fn trimmed(path: &Path, (start, end): (f32, f32), band: Option<(f64, f64)>, dash: &Dashes, px: f64) -> Vec<Run> {
     let segments = measured(path);
     let total: f64 = segments.iter().map(|s| s.2).sum();
     let period: f64 = dash.lengths.iter().sum();
     if dash.lengths.as_chunks::<2>().0.iter().all(|[on, _]| *on == 0.0) && !dash.lengths.is_empty() {
-        return Path::new();
+        return Vec::new();
     }
     let pattern = if over_budget(&segments, dash) { &[][..] } else { &dash.lengths[..] };
     let (from, to) = (f64::from(start) * total, f64::from(end) * total);
-    let mut out = Path::new();
-    // The subpath's runs so far, each its start and end along the path and its pieces.
-    let mut runs: Vec<(f64, f64, Vec<PathSeg>)> = Vec::new();
+    let mut out = Vec::new();
+    // The stretches of the subpath the trim keeps, each its start and end along the path.
+    let mut kept: Vec<(f64, f64)> = Vec::new();
+    let mut dashes: Vec<Piece> = Vec::new();
     // Where this segment and its subpath begin, along the path and as points, and the pen.
     let (mut at, mut subpath, mut first, mut pen) = (0.0, 0.0, Point::ZERO, Point::ZERO);
     for (segment, begins, length) in segments {
         if begins {
-            flush(&mut out, &mut runs, pen.distance(first) < SAME, (subpath, at));
+            flush(&mut out, &mut dashes, &mut kept, closes(first, pen, px), (subpath, at));
             (subpath, first) = (at, segment.start());
         }
         pen = segment.end();
@@ -368,23 +418,31 @@ fn trimmed(path: &Path, (start, end): (f32, f32), dash: &Dashes) -> Path {
         if length == 0.0 {
             continue;
         }
-        let (a, b) = (from.max(at), to.min(at + length));
-        let mut piece = |p: f64, q: f64| {
-            if p < q {
-                let part =
-                    segment.subsegment(segment.inv_arclen(p - at, ACCURACY)..segment.inv_arclen(q - at, ACCURACY));
-                match runs.last_mut() {
-                    Some(run) if p - run.1 < SAME => {
-                        run.1 = q;
-                        run.2.push(part);
-                    }
-                    _ => runs.push((p, q, vec![part])),
-                }
+        let mut keep = |a: f64, b: f64| {
+            if a >= b {
+                return;
             }
-        };
-        if pattern.is_empty() {
-            piece(a, b);
-        } else {
+            match kept.last_mut() {
+                Some(last) if a - last.1 < SAME => last.1 = b,
+                _ => kept.push((a, b)),
+            }
+            let mut piece = |p: f64, q: f64| {
+                if p < q {
+                    let part =
+                        segment.subsegment(segment.inv_arclen(p - at, ACCURACY)..segment.inv_arclen(q - at, ACCURACY));
+                    match dashes.last_mut() {
+                        Some(last) if p - last.end < SAME => {
+                            last.end = q;
+                            last.parts.push(part);
+                        }
+                        _ => dashes.push(Piece { start: p, end: q, stretch: kept.len() - 1, parts: vec![part] }),
+                    }
+                }
+            };
+            if pattern.is_empty() {
+                piece(a, b);
+                return;
+            }
             // Each period from the one holding `a`, its dashes clipped to `[a, b]`.
             let mut base = a - (a - subpath + dash.offset).rem_euclid(period);
             while base < b {
@@ -395,74 +453,82 @@ fn trimmed(path: &Path, (start, end): (f32, f32), dash: &Dashes) -> Path {
                 }
                 base += period;
             }
+        };
+        if let Some(band) = band {
+            // A segment's own ends are exact, so a stretch runs on into the next one.
+            let along = |t: f64| match t {
+                0.0 => at,
+                1.0 => at + length,
+                _ => at + segment.subsegment(0.0..t).arclen(ACCURACY).min(length),
+            };
+            inside(segment, band).for_each(|(t, u)| keep(along(t), along(u)));
+        } else {
+            keep(from.max(at), to.min(at + length));
         }
         at += length;
     }
-    flush(&mut out, &mut runs, pen.distance(first) < SAME, (subpath, at));
+    flush(&mut out, &mut dashes, &mut kept, closes(first, pen, px), (subpath, at));
     out
 }
 
-/// Appends a subpath's `runs` to `out`, each its own stroke, first joining the last onto the
-/// first when they meet across the start `span.0` of a `closed` subpath.
-fn flush(out: &mut Path, runs: &mut Vec<(f64, f64, Vec<PathSeg>)>, closed: bool, span: (f64, f64)) {
-    if closed
-        && runs.len() > 1
-        && (runs[0].0 - span.0).abs() < SAME
-        && let Some(last) = runs.pop_if(|last| (span.1 - last.1).abs() < SAME)
-    {
-        runs[0].2.splice(0..0, last.2);
-    }
-    for (_, _, parts) in runs.drain(..) {
-        for (i, part) in parts.into_iter().enumerate() {
-            append(out, part, i > 0);
+/// Moves a subpath's `dashes` to `out`, each its own run placed in its stretch of `kept`. On a
+/// `closed` subpath the last dash and stretch join the first when they meet across the start `span.0`.
+fn flush(out: &mut Vec<Run>, dashes: &mut Vec<Piece>, kept: &mut Vec<(f64, f64)>, closed: bool, span: (f64, f64)) {
+    let meet = |from: f64, to: f64| closed && (from - span.0).abs() < SAME && (span.1 - to).abs() < SAME;
+    let (Some(&head), Some(&tail)) = (kept.first(), kept.last()) else { return };
+    let around = meet(head.0, tail.1);
+    let begun = out.len();
+    let seam = dashes.len() > 1 && meet(dashes[0].start, dashes[dashes.len() - 1].end);
+    let last = kept.len() - 1;
+    for Piece { start, end, stretch, parts } in dashes.drain(..) {
+        let (mut before, mut after) = (start - kept[stretch].0, kept[stretch].1 - end);
+        if around && last == 0 {
+            (before, after) = (f64::INFINITY, f64::INFINITY);
+        } else if around && stretch == 0 {
+            before += tail.1 - tail.0;
+        } else if around && stretch == last {
+            after += head.1 - head.0;
         }
+        out.push(Run { parts, before, after });
     }
+    if seam && let Some(run) = out.pop() {
+        out[begun].parts.splice(0..0, run.parts);
+        out[begun].before = run.before;
+    }
+    kept.clear();
 }
 
-/// The parts of `path` with `lo <= x <= hi`, each segment cut where its x crosses an edge. A
-/// segment that leaves and re-enters the band keeps every piece inside.
-fn x_trimmed(path: &Path, (lo, hi): (f64, f64)) -> Path {
-    // Pixels, past an f32 ulp (6e-5 at x = 1000) so an edge the band and the path round apart still matches.
-    const EPS: f64 = 1e-3;
-    let mut out = Path::new();
-    // Where `out`'s last piece ended, if the subpath is still open there.
-    let mut end: Option<Point> = None;
-    for (segment, begins) in segments(path) {
-        if begins {
-            end = None;
-        }
-        let c = segment.to_cubic();
-        let (p0, p1, p2, p3) = (c.p0.x, c.p1.x, c.p2.x, c.p3.x);
-        // x(t) - edge as a power basis polynomial.
-        // A line's cubic form has float-noise c3/c2 that wrecks the solver; its polynomial is linear.
-        let (c3, c2, c1) = match segment {
-            PathSeg::Line(_) => (0.0, 0.0, p3 - p0),
-            _ => (p3 - p0 + 3.0 * (p1 - p2), 3.0 * (p0 - 2.0 * p1 + p2), 3.0 * (p1 - p0)),
-        };
-        // Cut points: both ends and at most three crossings per edge.
-        let mut cuts = [0.0; 8];
-        let mut n = 1;
-        for edge in [lo, hi] {
-            for t in solve_cubic(p0 - edge, c1, c2, c3) {
-                if t > 0.0 && t < 1.0 {
-                    cuts[n] = t;
-                    n += 1;
-                }
-            }
-        }
-        cuts[n] = 1.0;
-        n += 1;
-        cuts[..n].sort_by(f64::total_cmp);
-        for w in cuts[..n].windows(2) {
-            let mid = segment.eval((w[0] + w[1]) / 2.0).x;
-            if w[0] < w[1] && mid >= lo - EPS && mid <= hi + EPS {
-                let part = segment.subsegment(w[0]..w[1]);
-                append(&mut out, part, end.is_some_and(|e| e.distance(part.start()) < EPS));
-                end = Some(part.end());
+/// Pixels, past an f32 ulp (6e-5 at x = 1000), so an edge the band and the path round apart still matches.
+const EPS: f64 = 1e-3;
+
+/// The parameter ranges of `segment` with `lo <= x <= hi`, cut where its x crosses an edge.
+fn inside(segment: PathSeg, (lo, hi): (f64, f64)) -> impl Iterator<Item = (f64, f64)> {
+    let c = segment.to_cubic();
+    let (p0, p1, p2, p3) = (c.p0.x, c.p1.x, c.p2.x, c.p3.x);
+    // x(t) - edge as a power basis polynomial.
+    // A line's cubic form has float-noise c3/c2 that wrecks the solver; its polynomial is linear.
+    let (c3, c2, c1) = match segment {
+        PathSeg::Line(_) => (0.0, 0.0, p3 - p0),
+        _ => (p3 - p0 + 3.0 * (p1 - p2), 3.0 * (p0 - 2.0 * p1 + p2), 3.0 * (p1 - p0)),
+    };
+    // Cut points: both ends and at most three crossings per edge.
+    let mut cuts = [0.0; 8];
+    let mut n = 1;
+    for edge in [lo, hi] {
+        for t in solve_cubic(p0 - edge, c1, c2, c3) {
+            if t > 0.0 && t < 1.0 {
+                cuts[n] = t;
+                n += 1;
             }
         }
     }
-    out
+    cuts[n] = 1.0;
+    n += 1;
+    cuts[..n].sort_by(f64::total_cmp);
+    (1..n).map(move |i| (cuts[i - 1], cuts[i])).filter(move |&(t, u)| {
+        let mid = segment.eval((t + u) / 2.0).x;
+        t < u && mid >= lo - EPS && mid <= hi + EPS
+    })
 }
 
 #[cfg(test)]
@@ -474,6 +540,8 @@ mod tests {
     use crate::layout::paint::tests::resolved_surface;
     use crate::layout::scene::LogicalSize;
     use mlua::Lua;
+
+    const SOLID: Dashes = Dashes { lengths: Vec::new(), offset: 0.0 };
 
     /// A taper only narrows a stroke, and only on its ramps. Neither copy's antialiasing is exact,
     /// so a rim pixel may gain or lose up to 200 of 255. The worst gains 148: a dash cap covers 68 of
@@ -521,11 +589,11 @@ mod tests {
         let arc = "{op='A',points={17,17,10.5,-90,360}}";
         let (ends, start) = ("taper_start=4,taper_end=7", "taper_start=1.5");
         let trim = |a: f64, b: f64| format!("stroke_width=2.6,trim_start={a},trim_end={b}");
-        let dash = "stroke_width=2,stroke_dash={6.5,1.7,2.4,2.3,8.5,1.5,3.2,2.8,5,1.9}";
+        let dash = "stroke_dash={6.5,1.7,2.4,2.3,8.5,1.5,3.2,2.8,5,1.9}";
         // Each path, its style, taper and scale, and the x its end ramp stays right of, if it has one.
         let mut cases = vec![(ring.clone(), trim(0.3, 0.8), ends.to_owned(), 4, 0.0)];
         for (path, scale) in [(&wave, 1), (&circle, 1), (&circle, 2)] {
-            cases.push((path.clone(), dash.to_owned(), start.to_owned(), scale, 0.0));
+            cases.push((path.clone(), format!("stroke_width=2,{dash}"), start.to_owned(), scale, 0.0));
         }
         for i in 0..8 {
             for j in i + 1..=9 {
@@ -556,6 +624,23 @@ mod tests {
                 cases.push((corner.to_owned(), style, format!("taper_end={taper}"), 1, 48.0 - taper - 2.0));
             }
         }
+        // Dashes cut from one taper: long ramps take in several, and those before the end's keep their
+        // width. Both paths run 72 px along x, so the ramp starts near x = 41 of the 61 left.
+        let line = "{op='M',points={4,15}},{op='L',points={76,15}}".to_owned();
+        for (path, clear) in [(&line, 38.0), (&wave, 38.0), (&circle, 0.0)] {
+            for (scale, end) in [(1, 0.8), (1, 0.83), (2, 0.8)] {
+                let style = format!("{dash},stroke_width=4,trim_end={end}");
+                let clear = if scale == 1 { clear } else { 2.0 * clear };
+                cases.push((path.clone(), style.clone(), "taper_end=20".to_owned(), scale, clear));
+                cases.push((
+                    path.clone(),
+                    format!("{style},trim_start=0.1"),
+                    "taper_start=12,taper_end=20".to_owned(),
+                    scale,
+                    0.0,
+                ));
+            }
+        }
         for (path, style, taper, scale, clear) in cases {
             let plain = shot(&style, &path, scale);
             let tapered = shot(&format!("{style},{taper}"), &path, scale);
@@ -568,6 +653,11 @@ mod tests {
                 .filter(wrong)
                 .map(|i| (i % SIDE, i / SIDE, plain[i], tapered[i]))
                 .collect();
+            // A taper long enough to see takes whole pixels off both sides of a 4 px stroke's end.
+            if style.contains("stroke_dash") && style.contains("trim_end") {
+                let thinned = plain.iter().zip(&tapered).filter(|(p, t)| p.saturating_sub(**t) > 200).count();
+                assert!(thinned >= 8, "{style},{taper} at {scale}x thins {thinned} pixels: {path}");
+            }
             assert!(wrong.is_empty(), "{style},{taper} at {scale}x, x, y, plain, tapered: {wrong:?}: {path}");
         }
     }
@@ -637,7 +727,7 @@ mod tests {
         let mut paint = Paint::default();
         paint.set_line_width(10.0);
         let ring = |path: &Path, taper| {
-            let (_, outline) = tapered(path, &paint, taper, 1.0);
+            let (_, outline) = tapered(runs(path, 1.0), &paint, taper, 1.0, true);
             let ring: Vec<_> = outline
                 .verbs()
                 .filter_map(|verb| match verb {
@@ -730,21 +820,25 @@ mod tests {
         // Magnified past 64x, round caps stop gaining points.
         let mut round = paint.clone();
         round.set_line_cap(LineCap::Round);
-        let (_, outline) = tapered(&line, &round, (20.0, 0.0), 1e-30);
+        let (_, outline) = tapered(runs(&line, 1.0), &round, (20.0, 0.0), 1e-30, true);
         assert!(outline.verbs().count() < 100, "{}", outline.verbs().count());
 
         // Each subpath is its own run with its own ends.
         let mut two = lines(&[(0.0, 0.0), (40.0, 0.0)]);
         two.move_to(60.0, 0.0);
         two.line_to(100.0, 0.0);
-        let (_, outline) = tapered(&two, &paint, (10.0, 10.0), 1.0);
+        let (_, outline) = tapered(runs(&two, 1.0), &paint, (10.0, 10.0), 1.0, true);
         assert_eq!(outline.verbs().filter(|verb| matches!(verb, Verb::MoveTo(..))).count(), 2);
 
         let mut closed = lines(&[(0.0, 50.0), (10.0, 50.0), (10.0, 60.0)]);
         closed.close();
-        let (closed, outline) = tapered(&closed, &paint, (20.0, 30.0), 1.0);
+        let (closed, outline) = tapered(runs(&closed, 1.0), &paint, (20.0, 30.0), 1.0, true);
         assert_eq!(segments(&closed).iter().map(|s| s.1).collect::<Vec<_>>(), [true, false, false]);
         assert_eq!(outline.verbs().count(), 0);
+        // Ends half a device pixel apart are two ends.
+        let open = lines(&[(0.0, 50.0), (10.0, 50.0), (10.0, 60.0), (0.0, 50.05)]);
+        let (closed, outline) = tapered(runs(&open, 0.1), &paint, (2.0, 3.0), 0.1, true);
+        assert_eq!((closed.verbs().count(), outline.verbs().count() > 0), (0, true));
     }
 
     #[test]
@@ -843,23 +937,209 @@ mod tests {
         assert_eq!(alphas(src, &[(20, 16), (20, 40)]), [255, 255]);
     }
 
+    /// Every pixel's alpha of a 64 px white `path` with `style` and `commands`.
+    fn alphas(style: &str, commands: &str) -> Vec<u8> {
+        let all: Vec<_> = (0..64 * 64).map(|i| (i % 64, i / 64)).collect();
+        let src = format!("path {{ width=64,height=64,stroke='#ffffff',{style},commands={{{commands}}} }}");
+        paint_points(&src, &all).expect("headless EGL required").iter().map(|p| p.3).collect()
+    }
+
+    #[test]
+    fn a_subpath_closes_or_not_before_its_dashes_do() {
+        // A full sweep without a `Z` misses its start by about 1e-5 px: closed all the same, so it
+        // keeps its width, and the dash across the start is the one a `Z` would join.
+        let sweep = "{op='A',points={32,32,20,-90,360}}";
+        let dashes = "stroke_width=6,stroke_dash={6,4},stroke_dash_offset=5";
+        let plain = alphas(dashes, sweep);
+        assert!(plain == alphas(&format!("{dashes},taper_start=20"), sweep), "tapers at the start");
+        assert!(plain == alphas(dashes, &format!("{sweep},{{op='Z',points={{}}}}")), "a seam at the start");
+        // A dash that loops back to its own start lies on an open path, and starts at its tip: half
+        // 0.7 px wide at (35,30).
+        let looped = "{op='M',points={30,30}},{op='L',points={40,30}},{op='L',points={40,40}},{op='L',points={30,40}},{op='L',points={30,30}},{op='L',points={0,30}}";
+        let px = alphas("stroke_width=6,stroke_dash={40,5},taper_start=60", looped);
+        assert_eq!((px[32 * 64 + 34], px[27 * 64 + 34]), (0, 0));
+        // An x trim that keeps the start of a closed path keeps it whole there, solid as dashed.
+        let square = "{op='M',points={30,5}},{op='L',points={55,5}},{op='L',points={55,55}},{op='L',points={5,55}},{op='L',points={5,5}},{op='Z',points={}}";
+        for dash in ["", "stroke_dash={150,1},"] {
+            let px = alphas(
+                &format!("stroke_width=6,{dash}trim_axis='x',trim_start=0.2,trim_end=0.8,taper_start=10"),
+                square,
+            );
+            assert!((26..34).all(|x| px[3 * 64 + x] == 255), "{dash} pinches: {:?}", &px[3 * 64 + 22..3 * 64 + 38]);
+        }
+    }
+
+    #[test]
+    fn a_tapered_dash_shades_as_the_others() {
+        // Round caps longer than the gap overlap from one dash to the next: 128, and up to 154 where two
+        // antialiased edges cross. A second draw of the overlap makes it 192.
+        let line = "{op='M',points={4,32}},{op='L',points={60,32}}";
+        for stroke in ["'#ffffff80'", "{gradient='linear',stops={{0,'#ffffff80'},{1,'#ffffff80'}}}"] {
+            let style = format!("stroke_width=8,stroke={stroke},stroke_cap='round',stroke_dash={{6,4}},taper_end=16");
+            let peak = alphas(&style, line).into_iter().max();
+            assert!(peak <= Some(160), "{stroke}: {peak:?}");
+        }
+        // Between pixel rows, a hairline's dash at the end of the ramp and one far past it. The last is
+        // 1.5 device pixels wide too, drawn 4 times as large under a `scale` of a quarter.
+        let large = "{op='M',points={16,128}},{op='L',points={240,128}}";
+        let quarter = "width=256,height=256,scale=0.25,origin={x=0,y=0},stroke_dash={16,16},taper_start=80";
+        for (width, style, line) in [
+            (0.5, "stroke_dash={4,4},taper_start=20", line),
+            (1.0, "stroke_dash={4,4},taper_start=20", line),
+            (1.5, "stroke_dash={4,4},taper_start=20", line),
+            (6.0, quarter, large),
+        ] {
+            let px = alphas(&format!("stroke_width={width},{style}"), line);
+            let column = |x: usize| (28..36).map(|y| i32::from(px[y * 64 + x])).sum::<i32>();
+            assert!((column(22) - column(46)).abs() <= 8, "{width}: {} then {}", column(22), column(46));
+        }
+    }
+
+    #[test]
+    fn dashes_are_cut_from_one_taper_over_the_trimmed_stroke() {
+        // Dashes at 0-6 of every 10 px, 8 px wide on y 28..36, cut at x = 54 inside one or at x = 48
+        // in a gap; the 16 px ramp ends there. Rows 28 and 31 are 3.5 and 0.5 px off the centre.
+        for axis in ["length", "x"] {
+            // Cutting 14 px off the start moves no dash: 14-16 is left of the second, 26-30 still a gap.
+            for (start, end, tip) in [(0, 54, true), (0, 48, false), (14, 54, true)] {
+                let src = format!(
+                    r##"path {{ width=64,height=64,stroke='#ffffff',stroke_width=8,stroke_dash={{6,4}},taper_end=16,trim_axis='{axis}',trim_start={start}/64,trim_end={end}/64,commands={{
+                    {{op='M',points={{0,32}}}},{{op='L',points={{64,32}}}} }} }}"##
+                );
+                let points = [
+                    (11, 28),
+                    (14, 28),
+                    (17, 31),
+                    (25, 28),
+                    (27, 31),
+                    (30, 28),
+                    (43, 28),
+                    (43, 31),
+                    (47, 31),
+                    (51, 31),
+                    (51, 29),
+                ];
+                let px = paint_points(&src, &points).expect("headless EGL required");
+                let lit: Vec<_> = px.iter().map(|p| p.3 > 127).collect();
+                assert_eq!(
+                    lit,
+                    [start == 0, true, false, true, false, true, false, true, false, tip, false],
+                    "{axis} {start}-{end}: {px:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dashes_know_where_they_lie_on_the_trimmed_stroke() {
+        let lines = |subpaths: &[&[(f32, f32)]], close: bool| {
+            let mut path = Path::new();
+            for points in subpaths {
+                path.move_to(points[0].0, points[0].1);
+                points[1..].iter().for_each(|&(x, y)| path.line_to(x, y));
+                if close && points.len() > 2 {
+                    path.close();
+                }
+            }
+            path
+        };
+        let tens = |offset: f64| Dashes { lengths: vec![10.0, 10.0], offset };
+        let placed = |runs: &[Run]| {
+            let round = |v: f64| (v * 1e3).round() / 1e3;
+            runs.iter()
+                .map(|run| (round(run.parts[0].start().x), round(run.before), round(run.after)))
+                .collect::<Vec<_>>()
+        };
+        // Two 100 px lines, the middle half of their 200 px kept: 50-100 of the first, 0-50 of the second.
+        let two = lines(&[&[(0.0, 0.0), (100.0, 0.0)], &[(0.0, 50.0), (30.0, 50.0), (100.0, 50.0)]], false);
+        assert_eq!(
+            placed(&trimmed(&two, (0.25, 0.75), None, &tens(0.0), 1.0)),
+            [(60.0, 10.0, 30.0), (80.0, 30.0, 10.0), (0.0, 0.0, 40.0), (20.0, 20.0, 20.0), (40.0, 40.0, 0.0)]
+        );
+        // A band edge in a gap: the stroke still begins there.
+        assert_eq!(
+            placed(&trimmed(&two, (0.0, 1.0), Some((35.0, 65.0)), &tens(0.0), 1.0))[..2],
+            [(40.0, 5.0, 15.0), (60.0, 25.0, 0.0)]
+        );
+        // A 40 px square from its top-left corner, then a line. Whole, the square has no ends. The
+        // left half is one 80 px stroke through the corner, and so is the dash across it.
+        let square =
+            lines(&[&[(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0)], &[(0.0, 60.0), (15.0, 60.0)]], true);
+        let whole = trimmed(&square, (0.0, 1.0), None, &tens(5.0), 1.0);
+        assert_eq!(whole.iter().filter(|run| run.before == f64::INFINITY && run.after == f64::INFINITY).count(), 8);
+        assert_eq!(placed(&whole[8..]), [(0.0, 0.0, 10.0)]);
+        let half = trimmed(&square, (0.0, 1.0), Some((0.0, 20.0)), &tens(5.0), 1.0);
+        assert_eq!(
+            placed(&half),
+            [
+                (0.0, 55.0, 15.0),
+                (15.0, 75.0, 0.0),
+                (20.0, 0.0, 75.0),
+                (5.0, 15.0, 55.0),
+                (0.0, 35.0, 35.0),
+                (0.0, 0.0, 10.0)
+            ]
+        );
+        assert_eq!(half[0].parts[0].start().y, 5.0, "the dash across the corner is one run");
+        // The same after another subpath, so the square starts 15 px along the path.
+        let later = lines(&[&[(0.0, 60.0), (15.0, 60.0)], &[(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0)]], true);
+        assert_eq!(placed(&trimmed(&later, (0.0, 1.0), Some((0.0, 20.0)), &tens(5.0), 1.0))[1..], placed(&half)[..5]);
+        // Undashed, a path that leaves the band and comes back is two strokes.
+        let there = lines(&[&[(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0)]], false);
+        assert_eq!(trimmed(&there, (0.0, 1.0), Some((0.0, 20.0)), &SOLID, 1.0).len(), 2);
+        // The right half misses the start: two cut ends, no join.
+        let right = trimmed(&square, (0.0, 1.0), Some((20.0, 40.0)), &tens(5.0), 1.0);
+        assert_eq!(placed(&right)[0], (20.0, 0.0, 75.0));
+
+        // Half widths along x of the dashes a taper reaches, and where the others start.
+        let mut paint = Paint::default();
+        paint.set_line_width(10.0);
+        let line = lines(&[&[(0.0, 0.0), (100.0, 0.0)]], false);
+        let drawn = |taper| {
+            let (plain, outline) = tapered(trimmed(&line, (0.0, 1.0), None, &tens(0.0), 1.0), &paint, taper, 1.0, true);
+            let starts = segments(&plain).iter().map(|s| s.0.start().x).collect::<Vec<_>>();
+            let edge = outline.verbs().filter_map(|verb| match verb {
+                Verb::MoveTo(x, y) | Verb::LineTo(x, y) if y > 0.0 => Some((x, y)),
+                _ => None,
+            });
+            (starts, edge.collect::<Vec<_>>())
+        };
+        // A dash that starts where the ramp ends, at 20, is off it. The end ramp starts at 75.
+        let half = |along: f64, over: f64| (0.5 + 4.5 * (along / over)) as f32;
+        let (plain, edge) = drawn((20.0, 25.0));
+        assert_eq!(plain, [20.0, 40.0, 60.0]);
+        assert_eq!(edge, [(0.0, 0.5), (10.0, half(10.0, 20.0)), (80.0, half(20.0, 25.0)), (90.0, half(10.0, 25.0))]);
+        // One that ends where the end ramp starts is off it, and a ramp that ends inside a dash bends there.
+        let (plain, edge) = drawn((25.0, 30.0));
+        assert_eq!(plain, [40.0, 60.0]);
+        assert_eq!(edge[2..5], [(20.0, half(20.0, 25.0)), (25.0, 5.0), (30.0, 5.0)]);
+        let (plain, edge) = drawn((0.0, 35.0));
+        assert_eq!(plain, [0.0, 20.0, 40.0]);
+        assert_eq!(edge[..3], [(60.0, 5.0), (65.0, 5.0), (70.0, half(30.0, 35.0))]);
+        // Ramps longer than the stroke cross at 100 * 90 / 150 = 60, or inside the dash 40-50.
+        assert_eq!(drawn((90.0, 60.0)).1[6..8], [(60.0, half(60.0, 90.0)), (70.0, half(30.0, 60.0))]);
+        let crossed = drawn((90.0, 110.0));
+        assert!(crossed.0.is_empty());
+        assert_eq!(crossed.1[4..7], [(40.0, half(40.0, 90.0)), (45.0, half(45.0, 90.0)), (50.0, half(50.0, 110.0))]);
+    }
+
     #[test]
     fn an_x_trim_cuts_a_line_and_a_curve_where_x_crosses_the_band() {
         let mut line = Path::new();
         line.move_to(0.0, 10.0);
         line.line_to(100.0, 10.0);
-        let cut = segments(&x_trimmed(&line, (20.0, 60.0)));
-        assert_eq!(cut.len(), 1);
-        assert_eq!((cut[0].0.start(), cut[0].0.end()), (Point::new(20.0, 10.0), Point::new(60.0, 10.0)));
+        let cut = trimmed(&line, (0.0, 1.0), Some((20.0, 60.0)), &SOLID, 1.0);
+        assert_eq!((cut.len(), cut[0].parts.len()), (1, 1));
+        assert_eq!((cut[0].parts[0].start(), cut[0].parts[0].end()), (Point::new(20.0, 10.0), Point::new(60.0, 10.0)));
 
         // x(t) = 100t, so the band edges fall at t = 0.2 and 0.6.
         let mut curve = Path::new();
         curve.move_to(0.0, 0.0);
         curve.bezier_to(100.0 / 3.0, 50.0, 200.0 / 3.0, -50.0, 100.0, 0.0);
-        let cut = segments(&x_trimmed(&curve, (20.0, 60.0)));
-        assert_eq!(cut.len(), 1);
-        let (start, end) = (cut[0].0.start(), cut[0].0.end());
-        assert!((start.x - 20.0).abs() < 1e-4 && (end.x - 60.0).abs() < 1e-4, "{start:?} {end:?}");
+        let cut = trimmed(&curve, (0.0, 1.0), Some((20.0, 60.0)), &SOLID, 1.0);
+        assert_eq!((cut.len(), cut[0].parts.len()), (1, 1));
+        let (start, end) = (cut[0].parts[0].start(), cut[0].parts[0].end());
+        assert!((start.x - 20.0).abs() < ACCURACY && (end.x - 60.0).abs() < ACCURACY, "{start:?} {end:?}");
     }
 
     #[test]
