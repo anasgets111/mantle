@@ -342,7 +342,7 @@ fn wrapped_box(pixels: &mut [u8], start: usize, step: usize, len: usize, radius:
 
 /// `image` scaled to exactly `size` as straight-alpha RGBA8 (ADR-0317), in its decoded pixel type
 /// so a JPEG widens to RGBA at the target size, never the source's.
-pub(super) fn downscale(image: &::image::DynamicImage, size: (u32, u32)) -> Result<::image::RgbaImage, String> {
+pub(super) fn downscale(image: &mut ::image::DynamicImage, size: (u32, u32)) -> Result<::image::RgbaImage, String> {
     downscale_kept(image, size, size)
 }
 
@@ -350,7 +350,7 @@ pub(super) fn downscale(image: &::image::DynamicImage, size: (u32, u32)) -> Resu
 /// cover crop never holds the rows it drops: 26.6 MB for a 5120x2880 source in a 3440x1440 box.
 /// The samples are the ones a whole downscale takes, and the kernel still reads past the cut.
 pub(super) fn downscale_kept(
-    image: &::image::DynamicImage,
+    image: &mut ::image::DynamicImage,
     size: (u32, u32),
     kept: (u32, u32),
 ) -> Result<::image::RgbaImage, String> {
@@ -376,7 +376,7 @@ pub(super) fn downscale_kept(
         ($($pixel:ident)*) => {
             match image.pixel_type() {
                 $(Some(PixelType::$pixel) => {
-                    match (image.image_view::<pixels::$pixel>(), scaled.image_view_mut::<pixels::$pixel>()) {
+                    match (image.image_view_mut::<pixels::$pixel>(), scaled.image_view_mut::<pixels::$pixel>()) {
                         (Some(from), Some(mut to)) => Resizer::new().resize_typed(&from, &mut to, &options),
                         _ => Err(ResizeError::PixelTypesAreDifferent),
                     }
@@ -385,6 +385,7 @@ pub(super) fn downscale_kept(
             }
         };
     }
+    // `image` as a mutable view: the resizer uses that type inside, and a shared one compiles it all twice.
     // Not `Resizer::resize`, which also compiles the float and `i32` types no enabled decoder returns.
     resize!(U8 U8x2 U8x3 U8x4 U16 U16x2 U16x3 U16x4).map_err(|err| err.to_string())?;
     Ok(scaled.into_rgba8())
@@ -455,13 +456,13 @@ fn decode_raster(
             return Ok((pixels, width, height, None));
         }
         let image = ::image::RgbaImage::from_raw(width, height, pixels).ok_or("thumbnail pixel count is off")?;
-        let scaled = downscale_kept(&::image::DynamicImage::ImageRgba8(image), stored, kept(stored))?;
+        let scaled = downscale_kept(&mut ::image::DynamicImage::ImageRgba8(image), stored, kept(stored))?;
         let (width, height) = scaled.dimensions();
         return Ok((scaled.into_raw(), width, height, None));
     }
     // Past the thumbnail branch, so the budget is charged for the source actually decoded and a
     // covering thumbnail is never made to wait for room it does not need (ADR-0187).
-    let (decoded, _permit) = decode_within_limits(path, MAX_DECODE_EDGE, charge, still_wanted)?;
+    let (mut decoded, _permit) = decode_within_limits(path, MAX_DECODE_EDGE, charge, still_wanted)?;
     let (width, height) = (decoded.width(), decoded.height());
     let (stored_width, stored_height) = stored_size(width, height, box_px, fit_box);
     // Sized to the stored raster rather than the box, so the next open finds one that covers.
@@ -473,7 +474,7 @@ fn decode_raster(
     if let Some(slot) = &slot
         && width.max(height) > slot.px
     {
-        let thumb = downscale(&decoded, fit_inside(width, height, slot.px))?;
+        let thumb = downscale(&mut decoded, fit_inside(width, height, slot.px))?;
         let (thumb_width, thumb_height) = thumb.dimensions();
         if let Err(err) = slot.write(thumb.as_raw(), thumb_width, thumb_height) {
             debug!("{}: thumbnail not written: {err}", path.display());
@@ -485,11 +486,11 @@ fn decode_raster(
             covering_thumbnail = Some(::image::DynamicImage::ImageRgba8(thumb));
         }
     }
-    let decoded = covering_thumbnail.unwrap_or(decoded);
+    let mut decoded = covering_thumbnail.unwrap_or(decoded);
     let rgba = if (stored_width, stored_height) == (decoded.width(), decoded.height()) {
         decoded.into_rgba8()
     } else {
-        downscale_kept(&decoded, (stored_width, stored_height), kept((stored_width, stored_height)))?
+        downscale_kept(&mut decoded, (stored_width, stored_height), kept((stored_width, stored_height)))?
     };
     let (kept_width, kept_height) = rgba.dimensions();
     Ok((rgba.into_raw(), kept_width, kept_height, Some((width, height))))
@@ -670,7 +671,7 @@ mod tests {
             let checker = ::image::RgbaImage::from_fn(16, 16, |x, y| {
                 ::image::Rgba(if (x + y) % 2 == 0 { [255, 255, 255, white] } else { [0, 0, 0, 0] })
             });
-            let scaled = downscale(&::image::DynamicImage::ImageRgba8(checker), (4, 4)).unwrap();
+            let scaled = downscale(&mut ::image::DynamicImage::ImageRgba8(checker), (4, 4)).unwrap();
             assert_eq!(scaled.dimensions(), (4, 4));
             for pixel in scaled.pixels() {
                 assert!(pixel.0[..3].iter().all(|&c| c >= 253), "colour stays white: {pixel:?}");
@@ -683,7 +684,7 @@ mod tests {
     #[test]
     fn an_rgb_downscale_comes_back_opaque_rgba() {
         let rgb = ::image::RgbImage::from_pixel(8, 4, ::image::Rgb([10, 20, 30]));
-        let rgba = downscale(&::image::DynamicImage::ImageRgb8(rgb), (4, 2)).unwrap();
+        let rgba = downscale(&mut ::image::DynamicImage::ImageRgb8(rgb), (4, 2)).unwrap();
         assert_eq!(rgba.dimensions(), (4, 2));
         assert!(rgba.pixels().all(|pixel| pixel.0 == [10, 20, 30, 255]));
     }

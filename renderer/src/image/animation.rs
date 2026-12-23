@@ -189,8 +189,8 @@ fn assemble(
             // Lent to `image` and taken back: a copy per frame is the whole source.
             let image = ::image::RgbaImage::from_raw(source_width, source_height, std::mem::take(canvas))
                 .ok_or("canvas is not source_width * source_height * 4 bytes")?;
-            let image = ::image::DynamicImage::ImageRgba8(image);
-            let scaled = downscale_kept(&image, (stored_width, stored_height), (width, height))?;
+            let mut image = ::image::DynamicImage::ImageRgba8(image);
+            let scaled = downscale_kept(&mut image, (stored_width, stored_height), (width, height))?;
             *canvas = image.into_rgba8().into_raw();
             scaled.into_raw()
         };
@@ -630,7 +630,7 @@ pub(in crate::image) mod tests {
         assert_eq!((decoded.width, decoded.height), (10, 10));
         assert_eq!(decoded.deltas[0].rect, (2, 2, 5, 4), "the 3x3 change at (9, 5), scaled, grown and cropped");
         assert_replays_like_a_full_recomposite(&path, &decoded, |frame| {
-            let scaled = downscale(&::image::DynamicImage::ImageRgba8(frame.clone()), (15, 10)).unwrap();
+            let scaled = downscale(&mut ::image::DynamicImage::ImageRgba8(frame.clone()), (15, 10)).unwrap();
             crop_to_box(&scaled.into_raw(), 15, 10, (10, 10)).expect("15x10 overflows a 10x10 box").0
         });
     }

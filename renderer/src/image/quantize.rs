@@ -86,9 +86,10 @@ fn load_rgba(path: &Path, rescale_size: u32, cache_root: Option<&Path>) -> Resul
     rescaled(decoded, rescale_size)
 }
 
-fn rescaled(decoded: ::image::DynamicImage, rescale_size: u32) -> Result<::image::RgbaImage, String> {
+fn rescaled(mut decoded: ::image::DynamicImage, rescale_size: u32) -> Result<::image::RgbaImage, String> {
     if rescale_size > 0 && decoded.width().max(decoded.height()) > rescale_size {
-        return downscale(&decoded, fit_inside(decoded.width(), decoded.height(), rescale_size));
+        let size = fit_inside(decoded.width(), decoded.height(), rescale_size);
+        return downscale(&mut decoded, size);
     }
     Ok(decoded.into_rgba8())
 }
