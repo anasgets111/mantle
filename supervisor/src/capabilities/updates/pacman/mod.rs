@@ -106,9 +106,14 @@ fn check_against_the_sync_root(
         Some(libc::EAGAIN | libc::EACCES) => "another shell is checking for updates".to_string(),
         _ => format!("failed to lock {}: {err}", path.display()),
     })?;
-    // Holding the lock means no `pacman -Sy` runs here, so a `db.lck` is one a timed-out check's
-    // killed pacman left, which would fail every later sync.
+    // Holding the lock means no `pacman -Sy` runs here, so a `db.lck` is one a killed pacman left,
+    // which would fail every later sync, and a `sync/download-*` is its partial download.
     let _ = std::fs::remove_file(sync_root.join("db.lck"));
+    for entry in std::fs::read_dir(sync_root.join("sync")).into_iter().flatten().flatten() {
+        if entry.file_name().as_encoded_bytes().starts_with(b"download-") {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
 
     let mut packages = check::outdated(programs, sync_root, &lock)?;
     let aur_error =
@@ -140,8 +145,12 @@ mod tests {
         );
         let programs = Programs { pacman: &pacman, checkupdates: &checkupdates };
         let sync_root = tempfile::tempdir().unwrap();
-        // Left by a check whose pacman the timeout killed.
+        // Left by a check whose pacman the timeout killed, beside a finished sync's db.
         std::fs::write(sync_root.path().join("db.lck"), "").unwrap();
+        let sync = sync_root.path().join("sync");
+        std::fs::create_dir_all(sync.join("download-aPNZTA")).unwrap();
+        std::fs::write(sync.join("download-aPNZTA/core.db.part"), "x").unwrap();
+        std::fs::write(sync.join("core.db"), "x").unwrap();
 
         let report = check_against_the_sync_root(&programs, sync_root.path(), Some(&paru)).unwrap();
 
@@ -154,6 +163,7 @@ mod tests {
             .collect();
         assert_eq!(found, [("linux", "6.9.2-1", "core", 1024, 2048), ("paru", "2.1-1", "aur", 0, 0)]);
         assert_eq!(report.aur_error, None);
+        assert!(!sync.join("download-aPNZTA").exists() && sync.join("core.db").exists());
         let root = sync_root.path().display();
         let pacman_args = format!("--dbpath {root} --color never");
         let expected = [

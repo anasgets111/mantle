@@ -87,6 +87,10 @@ pub fn detect() -> Option<Box<dyn Backend>> {
 /// process group killed instead of leaving a blocked thread and child behind.
 const RUN_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// From SIGTERM to SIGKILL for a command past its limit. `fakeroot` ends its `faked` daemon, which
+/// is in a group of its own, only when it gets to run its exit trap.
+const KILL_GRACE: Duration = Duration::from_secs(2);
+
 /// Stdout of `command` in the C locale with no stdin. `failed` judges the exit code against
 /// stderr; the stderr of a success is logged as warnings.
 pub(super) fn run(command: &mut Command, failed: fn(Option<i32>, &str) -> bool) -> Result<String, String> {
@@ -112,7 +116,10 @@ pub(super) fn run_for(
     let watchdog = std::thread::spawn(move || {
         let timed_out = watchdog.recv_timeout(limit) == Err(mpsc::RecvTimeoutError::Timeout);
         if timed_out {
-            let _ = nix::sys::signal::killpg(group, nix::sys::signal::Signal::SIGKILL);
+            use nix::sys::signal::{Signal, killpg};
+            let _ = killpg(group, Signal::SIGTERM);
+            let _ = watchdog.recv_timeout(KILL_GRACE);
+            let _ = killpg(group, Signal::SIGKILL);
         }
         timed_out
     });
@@ -162,6 +169,15 @@ mod tests {
         let result = run_for(Command::new("sh").args(["-c", "sleep 30 & wait"]), nonzero, Duration::from_millis(200));
         assert!(result.unwrap_err().contains("timed out"));
         assert!(start.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_command_past_its_limit_cleans_up_before_it_is_killed() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = format!("trap 'touch {}/cleaned; exit' TERM; sleep 30 & wait", dir.path().display());
+        let result = run_for(Command::new("sh").args(["-c", &script]), nonzero, Duration::from_millis(200));
+        assert!(result.unwrap_err().contains("timed out"));
+        assert!(dir.path().join("cleaned").exists());
     }
 
     #[test]

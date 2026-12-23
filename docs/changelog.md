@@ -38,6 +38,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 - Breaking: on sway and mango a finger no longer moves the pointer, so `hover`, `on_hover` and `pointer(name)` do not see it. Those compositors passed a finger off as a mouse until the shell took touch itself. Give whatever only shows on hover an `on_click` too.
 - Added: `on_wheel_x(rect, steps, modifiers)` on any node hears horizontal scrolling, such as two fingers on a touchpad to swipe a notification away. `steps` counts as in `on_wheel`, positive to the left. `on_wheel` still hears vertical motion only, and a horizontal `scroll` container scrolls as before.
 - Fixed: a scroll that Lua reads no longer jumps back before it coasts when the fingers lift from a touchpad together with their last move.
+- Fixed: an update check that times out no longer leaves partial downloads in the runtime directory or a stray `faked` process. The next check removes downloads left by earlier ones.
 
 ## 0.17.2 - 2026-12-20
 
