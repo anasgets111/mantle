@@ -14,7 +14,7 @@
 pub use dbus::*;
 pub use latest_writes::{LatestWrites, Writer};
 pub use lifecycle::Capabilities;
-use publish::publish;
+use publish::{publish, replace, update};
 pub use signals::Signal;
 pub use sysfs::*;
 pub use time::*;

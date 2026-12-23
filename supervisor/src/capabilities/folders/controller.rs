@@ -15,7 +15,7 @@ use shared::warn;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
-use crate::capabilities::epoch_seconds;
+use crate::capabilities::{epoch_seconds, replace, update};
 
 /// Relist 200ms after the last event. Forty wallpapers produce forty `CREATE`/`CLOSE_WRITE` pairs;
 /// one listing after the burst is the point.
@@ -158,21 +158,8 @@ async fn relist(
         Ok(Err(err)) => Folder { ready: true, entries: Vec::new(), error: Some(err.to_string()) },
         Err(err) => Folder { ready: true, entries: Vec::new(), error: Some(format!("listing task failed: {err}")) },
     };
-    let changed = {
-        let mut guard = state.lock().expect("folders state mutex poisoned");
-        match guard.watched.get(key) {
-            // The folder was unwatched while listing ran.
-            None => return,
-            Some(current) if *current == folder => false,
-            Some(_) => {
-                guard.watched.insert(key.to_string(), folder);
-                true
-            }
-        }
-    };
-    if changed {
-        let _ = events.send(());
-    }
+    // Absent when the folder was unwatched while listing ran.
+    update(state, events, |state| state.watched.get_mut(key).is_some_and(|current| replace(current, folder)));
 }
 
 /// Listing events: entries appearing, finishing writes, or going away. Exclude `MODIFY`, which a

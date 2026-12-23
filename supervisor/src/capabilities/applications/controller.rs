@@ -13,6 +13,8 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use tokio::task::JoinHandle;
 
+use crate::capabilities::{replace, update};
+
 use super::badges;
 use super::scan::{LaunchTarget, scan};
 use super::watch;
@@ -144,19 +146,9 @@ impl ApplicationsController {
                 let result = scan(&dirs, locale.as_deref());
                 *launch_targets.lock().expect("applications launch map mutex poisoned") =
                     LaunchTargets { entries: result.launch, actions: result.launch_actions };
-                let changed = {
-                    let mut current = state.lock().expect("applications state mutex poisoned");
-                    if current.entries == result.entries && current.by_app_id == result.by_app_id {
-                        false
-                    } else {
-                        current.entries = result.entries;
-                        current.by_app_id = result.by_app_id;
-                        true
-                    }
-                };
-                if changed {
-                    let _ = events.send(());
-                }
+                update(&state, &events, |state| {
+                    replace(&mut state.entries, result.entries) | replace(&mut state.by_app_id, result.by_app_id)
+                });
             })
         };
         let watch = crate::task::spawn(watch::run(dirs, Arc::clone(&rescan)));

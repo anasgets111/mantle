@@ -9,6 +9,7 @@ use shared::{debug, warn};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::controller::UpdatesState;
+use crate::capabilities::{replace, update};
 
 /// Marker file for [`UpdatesState::reboot_required`]; anything may write it, a pacman hook for example.
 pub(super) const REBOOT_MARKER: &str = "/run/mantle-reboot-required";
@@ -55,14 +56,13 @@ pub(super) async fn run_reboot_marker_task(
 /// `updates` (ADR-0244).
 fn publish_reboot_required(marker: &Path, state: &Arc<Mutex<UpdatesState>>, events: &UnboundedSender<()>) {
     let required = marker.exists();
-    let mut guard = state.lock().expect("mutex poisoned");
-    if guard.reboot_required == required {
-        return;
-    }
-    debug!("reboot required: {}", required);
-    guard.reboot_required = required;
-    drop(guard);
-    let _ = events.send(());
+    update(state, events, |state| {
+        let changed = replace(&mut state.reboot_required, required);
+        if changed {
+            debug!("reboot required: {required}");
+        }
+        changed
+    });
 }
 
 #[cfg(test)]

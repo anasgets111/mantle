@@ -16,7 +16,7 @@ use tokio::time::Instant;
 
 use super::backend::{Backend, InstallCommand, InstallStep};
 use super::reboot::{REBOOT_MARKER, run_reboot_marker_task};
-use crate::capabilities::epoch_seconds;
+use crate::capabilities::{epoch_seconds, replace, update};
 use crate::process::registry::BoundedLines;
 use shared::action::UpdatesConfigure;
 #[cfg(test)]
@@ -83,20 +83,17 @@ impl UpdatesController {
         let Some(backend) = &self.backend else { return };
         debug!("configure: interval_secs={}", configure.interval_secs);
         let aur_error = backend.set_aur(configure.aur);
-        let mut guard = self.state.lock().expect("mutex poisoned");
-        let mut changed = guard.aur_error != aur_error;
-        guard.aur_error = aur_error;
-        if let Some(checked_at) = configure.checked_at
-            && guard.last_successful_check.is_none()
-        {
-            guard.last_successful_check = Some(checked_at);
-            guard.packages = configure.packages;
-            changed = true;
-        }
-        drop(guard);
-        if changed {
-            let _ = self.events.send(());
-        }
+        update(&self.state, &self.events, |state| {
+            let mut changed = replace(&mut state.aur_error, aur_error);
+            if let Some(checked_at) = configure.checked_at
+                && state.last_successful_check.is_none()
+            {
+                state.last_successful_check = Some(checked_at);
+                state.packages = configure.packages;
+                changed = true;
+            }
+            changed
+        });
         // Capped because tokio's `interval` adds it to an `Instant`, which aborts near `i64::MAX` seconds.
         if self.interval_tx.send(Duration::from_secs(configure.interval_secs.min(u32::MAX.into()))).is_err() {
             warn!("configure called but the check task is gone; ignored");

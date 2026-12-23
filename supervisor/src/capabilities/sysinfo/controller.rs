@@ -7,6 +7,8 @@ use std::time::Duration;
 use shared::action::SysinfoConfigure;
 use shared::debug;
 
+use crate::capabilities::{replace, update};
+
 /// Owns the poll tasks and their state. Not `Clone`: synchronous, non-blocking `configure`
 /// uses `&SysinfoController` directly.
 pub struct SysinfoController {
@@ -85,33 +87,10 @@ impl SysinfoController {
     }
 }
 
-/// Writes one task's fields and publishes only if that changed something.
-///
-/// Every send hydrates a `StateSnapshot`, which marks the scene dirty and costs a whole re-resolve
-/// (ADR-0044 decision 2). A machine at rest reports the same rounded percentage and the same whole
-/// Celsius for minutes together, so an unconditional send would buy a re-resolve per tick for no
-/// new information. The sample itself is still taken and still stored: `cpu_percent` needs the
-/// counters for the next delta whether or not the rounded result moved.
-fn publish_if_changed(
-    state: &std::sync::Mutex<SysinfoState>,
-    signal_tx: &tokio::sync::mpsc::UnboundedSender<()>,
-    write: impl FnOnce(&mut SysinfoState) -> bool,
-) {
-    // Drop the lock before sending: the receiver hydrates a snapshot and must never wait on a
-    // poll task's mutex to do it.
-    let changed = {
-        let mut state = state.lock().expect("sysinfo state mutex poisoned");
-        write(&mut state)
-    };
-    if changed {
-        let _ = signal_tx.send(());
-    }
-}
-
 /// Stores `sample` and reports a change; a failed sample (`None`) keeps the last good value rather
 /// than blanking it for a whole interval.
 fn replace_if_sampled<T: PartialEq>(slot: &mut T, sample: Option<T>) -> bool {
-    sample.is_some_and(|sample| std::mem::replace(slot, sample) != *slot)
+    sample.is_some_and(|sample| replace(slot, sample))
 }
 
 /// One metric's poll loop: parked while its interval is zero, otherwise `tick(fresh)` at the next
@@ -181,9 +160,7 @@ async fn run_cpu_task(
         Ok(sample) => {
             if let Some(prev) = previous.take() {
                 let percent = super::cpu::delta_percent(&prev, &sample);
-                publish_if_changed(&state, &signal_tx, |state| {
-                    replace_if_sampled(&mut state.cpu_percent, Some(percent))
-                });
+                update(&state, &signal_tx, |state| replace_if_sampled(&mut state.cpu_percent, Some(percent)));
             }
             *previous = Some(sample);
         }
@@ -203,7 +180,7 @@ async fn run_ram_task(
     run_ticker(interval_rx, |_: &mut Option<()>| match super::ram::read_meminfo(&proc_root) {
         Ok(info) => {
             let (ram_percent, swap_percent) = super::ram::compute_percentages(&info);
-            publish_if_changed(&state, &signal_tx, |state| {
+            update(&state, &signal_tx, |state| {
                 replace_if_sampled(&mut state.ram_percent, Some(ram_percent))
                     | replace_if_sampled(&mut state.swap_percent, Some(swap_percent))
             });
@@ -225,7 +202,7 @@ async fn run_temp_task(
     run_ticker(interval_rx, |_: &mut Option<()>| {
         let (temp_source, temp_cores) = super::temp::sample_temp_cores(&mut core_inputs, &hwmon_root);
         let temp_gpu = super::temp::sample_temp_gpu(&mut gpu_input, &hwmon_root);
-        publish_if_changed(&state, &signal_tx, |state| {
+        update(&state, &signal_tx, |state| {
             replace_if_sampled(&mut state.temp_cores, Some(temp_cores))
                 | replace_if_sampled(&mut state.temp_source, Some(temp_source))
                 | replace_if_sampled(&mut state.temp_gpu, Some(temp_gpu))
@@ -242,7 +219,7 @@ async fn run_disk_task(
 ) {
     run_async_ticker(interval_rx, |_| async {
         let mut disks = super::disk::read_disks().await;
-        publish_if_changed(&state, &signal_tx, |state| {
+        update(&state, &signal_tx, |state| {
             if let Some(disks) = &mut disks {
                 super::disk::keep_io_rates(&state.disks, disks);
             }
@@ -267,7 +244,7 @@ async fn run_gpu_task(
         async move {
             // ponytail: a failed sample keeps the last reading, so an unplugged eGPU stays; drop it after N misses.
             let gpu = super::gpu::sample_gpu(drm_root, temp_gpu).await;
-            publish_if_changed(state, signal_tx, |state| replace_if_sampled(&mut state.gpu, gpu.map(Some)));
+            update(state, signal_tx, |state| replace_if_sampled(&mut state.gpu, gpu.map(Some)));
         }
     })
     .await
@@ -288,7 +265,7 @@ async fn run_net_task(
                 if let Some((prev_sample, prev_time)) = previous.take() {
                     let elapsed = (now - prev_time).as_secs_f64();
                     let (rx, tx) = super::net::delta_rate(&prev_sample, &sample, elapsed);
-                    publish_if_changed(&state, &signal_tx, |state| {
+                    update(&state, &signal_tx, |state| {
                         replace_if_sampled(&mut state.net_rx_bytes_sec, Some(rx))
                             | replace_if_sampled(&mut state.net_tx_bytes_sec, Some(tx))
                     });
@@ -315,7 +292,7 @@ async fn run_io_task(
                 let now = std::time::Instant::now();
                 if let Some((prev_sample, prev_time)) = previous.take() {
                     let elapsed = (now - prev_time).as_secs_f64();
-                    publish_if_changed(&state, &signal_tx, |state| {
+                    update(&state, &signal_tx, |state| {
                         state.disks.iter_mut().fold(false, |changed, disk| {
                             let rates = super::disk::io_rates(&prev_sample, &sample, &disk.name, elapsed);
                             let old = (disk.read_bytes_sec, disk.write_bytes_sec, disk.busy_percent);

@@ -13,7 +13,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::config::{COMMANDS_FILE, clipboard_config, read_auto_share, read_commands, with_auto_share};
 use super::proxies::{DaemonProxy, DbusDevice, SERVICE_NAME};
-use crate::capabilities::{RETRY_FIRST, next_delay};
+use crate::capabilities::{RETRY_FIRST, next_delay, replace, update};
 
 impl From<DbusDevice> for AndroidDevice {
     fn from(d: DbusDevice) -> Self {
@@ -443,10 +443,7 @@ async fn session(
                 if let Ok(args) = sig.args() {
                     let percent = (args.progress < 100).then_some(args.progress);
                     // The daemon ticks every 100 ms; only a new percent reaches the Renderer.
-                    let changed = std::mem::replace(&mut state.lock().expect("mutex poisoned").transfer_progress, percent) != percent;
-                    if changed {
-                        let _ = events.send(());
-                    }
+                    update(state, events, |state| replace(&mut state.transfer_progress, percent));
                 }
             }
             else => return Ok(()),

@@ -20,7 +20,7 @@ use tokio::task::JoinHandle;
 use zbus::fdo::RequestNameFlags;
 use zbus::zvariant::Signature;
 
-use crate::capabilities::{Dict, DictFields, Hint, session_bus};
+use crate::capabilities::{Dict, DictFields, Hint, replace, session_bus, update};
 
 const BUS_NAME: &str = "com.canonical.Unity";
 const DBUS_NAME: &str = "org.freedesktop.DBus";
@@ -291,13 +291,7 @@ fn publish_badges(
     events: &UnboundedSender<()>,
     next: BTreeMap<String, AppBadge>,
 ) -> bool {
-    let mut current = state.lock().expect("applications state mutex poisoned");
-    if current.badges == next {
-        return !events.is_closed();
-    }
-    current.badges = next;
-    drop(current);
-    events.send(()).is_ok()
+    update(state, events, |state| replace(&mut state.badges, next))
 }
 
 fn handle_signal(registry: &mut BadgeRegistry, message: &zbus::Message) -> bool {
