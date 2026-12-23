@@ -251,6 +251,19 @@ mod tests {
         AndroidConnectController::new(Some(connection), None, mpsc::unbounded_channel().0)
     }
 
+    /// A controller that has found the fake daemon on a bus of its own, keeping its files in `dir`.
+    async fn connected(
+        calls: Calls,
+        dir: Option<std::path::PathBuf>,
+    ) -> (PrivateBus, zbus::Connection, AndroidConnectController) {
+        let bus = private_bus().await;
+        let server = daemon_on(&bus, calls).await;
+        let connection = bus.connection().await;
+        let controller = AndroidConnectController::new(Some(connection), dir, mpsc::unbounded_channel().0);
+        poll_until(|| controller.snapshot().available.then_some(())).await;
+        (bus, server, controller)
+    }
+
     /// A running session against the fake over p2p, once it reports the fake's devices.
     async fn session() -> (Arc<Mutex<AndroidConnectState>>, zbus::object_server::InterfaceRef<FakeDaemon>) {
         let (connection, server) = p2p_pair_serving(|b| b.serve_at(DAEMON_PATH, FakeDaemon(ready_calls()))).await;
@@ -309,11 +322,8 @@ mod tests {
 
     #[tokio::test]
     async fn plugin_switches_and_browse_update_the_device_before_the_daemon_reports() {
-        let bus = private_bus().await;
-        let server = daemon_on(&bus, ready_calls()).await;
-        let controller = controller_on(bus.connection().await);
+        let (_bus, server, controller) = connected(ready_calls(), None).await;
         let dispatch = dispatcher(Capability::AndroidConnect, super::dispatch, &controller);
-        poll_until(|| controller.snapshot().available.then_some(())).await;
         let iface = server.object_server().interface::<_, FakeDaemon>(DAEMON_PATH).await.unwrap();
         let emitter = iface.signal_emitter();
         let device = || controller.snapshot().devices[0].clone();
@@ -353,16 +363,9 @@ mod tests {
     async fn commands_are_saved_listed_and_pushed_to_paired_devices() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("runcommand.json");
-        let bus = private_bus().await;
         let calls = ready_calls();
-        let _server = daemon_on(&bus, calls.clone()).await;
-        let controller = AndroidConnectController::new(
-            Some(bus.connection().await),
-            Some(dir.path().into()),
-            mpsc::unbounded_channel().0,
-        );
+        let (_bus, _server, controller) = connected(calls.clone(), Some(dir.path().into())).await;
         let dispatch = dispatcher(Capability::AndroidConnect, super::dispatch, &controller);
-        poll_until(|| controller.snapshot().available.then_some(())).await;
         let on_disk = || serde_json::from_slice::<Vec<AndroidCommand>>(&std::fs::read(&file).unwrap()).unwrap();
         let add = |name: &str| dispatch("add_command", vec![name.into(), "true".into()]);
 
@@ -391,15 +394,8 @@ mod tests {
         let config = dir.path().join("phone-123/kdeconnect_clipboard/config");
         std::fs::create_dir_all(config.parent().unwrap()).unwrap();
         std::fs::write(&config, "[General]\nsendPassword=true\nautoShare=false\n").unwrap();
-        let bus = private_bus().await;
-        let server = daemon_on(&bus, ready_calls()).await;
-        let controller = AndroidConnectController::new(
-            Some(bus.connection().await),
-            Some(dir.path().into()),
-            mpsc::unbounded_channel().0,
-        );
+        let (_bus, server, controller) = connected(ready_calls(), Some(dir.path().into())).await;
         let dispatch = dispatcher(Capability::AndroidConnect, super::dispatch, &controller);
-        poll_until(|| controller.snapshot().available.then_some(())).await;
         let auto_share = || controller.snapshot().devices[0].clipboard_auto_share;
         assert!(!auto_share());
 
@@ -464,11 +460,8 @@ mod tests {
 
     #[tokio::test]
     async fn pairing_requested_survives_the_connect_that_follows_it_and_clears_on_reject() {
-        let bus = private_bus().await;
-        let server = daemon_on(&bus, ready_calls()).await;
-        let controller = controller_on(bus.connection().await);
+        let (_bus, server, controller) = connected(ready_calls(), None).await;
         let dispatch = dispatcher(Capability::AndroidConnect, super::dispatch, &controller);
-        poll_until(|| controller.snapshot().available.then_some(())).await;
         let iface = server.object_server().interface::<_, FakeDaemon>(DAEMON_PATH).await.unwrap();
         let emitter = iface.signal_emitter();
         let device = || controller.snapshot().devices[0].clone();
@@ -490,11 +483,8 @@ mod tests {
 
     #[tokio::test]
     async fn pairing_flags_survive_the_echo_and_lapse_without_an_answer() {
-        let bus = private_bus().await;
-        let server = daemon_on(&bus, ready_calls()).await;
-        let controller = controller_on(bus.connection().await);
+        let (_bus, server, controller) = connected(ready_calls(), None).await;
         let dispatch = dispatcher(Capability::AndroidConnect, super::dispatch, &controller);
-        poll_until(|| controller.snapshot().available.then_some(())).await;
         let iface = server.object_server().interface::<_, FakeDaemon>(DAEMON_PATH).await.unwrap();
         let emitter = iface.signal_emitter();
         let device = || controller.snapshot().devices[0].clone();
@@ -541,12 +531,9 @@ mod tests {
 
     #[tokio::test]
     async fn pass_through_actions_reach_the_daemon() {
-        let bus = private_bus().await;
         let calls = ready_calls();
-        let _server = daemon_on(&bus, calls.clone()).await;
-        let controller = controller_on(bus.connection().await);
+        let (_bus, _server, controller) = connected(calls.clone(), None).await;
         let dispatch = dispatcher(Capability::AndroidConnect, super::dispatch, &controller);
-        poll_until(|| controller.snapshot().available.then_some(())).await;
         // The session's own broadcast may still be in flight.
         poll_until(|| (!calls.log.lock().unwrap().is_empty()).then_some(())).await;
         calls.log.lock().unwrap().clear();
