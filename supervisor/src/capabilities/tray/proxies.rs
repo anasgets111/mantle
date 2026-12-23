@@ -25,18 +25,7 @@ pub(super) trait StatusNotifierItem {
     // Properties go through `capabilities::get_property` and `get_all`: generated getters decode an
     // `OwnedValue`, one `Value` per byte of an array.
 
-    #[zbus(signal, name = "NewTitle")]
-    fn new_title(&self);
-    #[zbus(signal, name = "NewIcon")]
-    fn new_icon(&self);
-    #[zbus(signal, name = "NewAttentionIcon")]
-    fn new_attention_icon(&self);
-    #[zbus(signal, name = "NewOverlayIcon")]
-    fn new_overlay_icon(&self);
-    #[zbus(signal, name = "NewToolTip")]
-    fn new_tool_tip(&self);
-    #[zbus(signal, name = "NewStatus")]
-    fn new_status(&self, status: String);
+    // The other `NewX` signals: `registry::item_signals`.
     #[zbus(signal, name = "NewMenu")]
     fn new_menu(&self);
 }

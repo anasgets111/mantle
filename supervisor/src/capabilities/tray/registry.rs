@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use futures_util::stream::{BoxStream, SelectAll};
+use futures_util::stream::BoxStream;
 use futures_util::{FutureExt, StreamExt};
 use shared::debug;
 use tokio::sync::mpsc::UnboundedSender;
@@ -239,16 +239,16 @@ async fn next_burst(signals: &mut (impl futures_util::Stream<Item = bool> + Unpi
     Some(icon)
 }
 
-/// Every `NewX` signal but `NewMenu`, `true` for one that changes the icon.
-async fn item_signals(item: &StatusNotifierItemProxy<'static>) -> zbus::Result<SelectAll<BoxStream<'static, bool>>> {
-    Ok(futures_util::stream::select_all([
-        item.receive_new_title().await?.map(|_| false).boxed(),
-        item.receive_new_icon().await?.map(|_| true).boxed(),
-        item.receive_new_attention_icon().await?.map(|_| true).boxed(),
-        item.receive_new_overlay_icon().await?.map(|_| true).boxed(),
-        item.receive_new_tool_tip().await?.map(|_| false).boxed(),
-        item.receive_new_status().await?.map(|_| true).boxed(),
-    ]))
+/// Every `NewX` signal but `NewMenu`, `true` for one that changes the icon. One subscription: a stream per signal
+/// costs each item a match rule and a round trip.
+async fn item_signals(item: &StatusNotifierItemProxy<'static>) -> zbus::Result<BoxStream<'static, bool>> {
+    let signals = item.inner().receive_all_signals().await?;
+    let changes_icon = |signal: zbus::Message| match signal.header().member()?.as_str() {
+        "NewTitle" | "NewToolTip" => Some(false),
+        "NewIcon" | "NewAttentionIcon" | "NewOverlayIcon" | "NewStatus" => Some(true),
+        _ => None,
+    };
+    Ok(signals.filter_map(move |signal| std::future::ready(changes_icon(signal))).boxed())
 }
 
 /// Re-fetches the [`TrayItem`] properties on every burst of `NewX` signals (all of them for an icon or status signal,
@@ -260,7 +260,7 @@ async fn item_signals(item: &StatusNotifierItemProxy<'static>) -> zbus::Result<S
 /// would put a full `GetLayout` round trip behind every frame of an animated icon.
 fn spawn_item_signal_forwarder(
     item: StatusNotifierItemProxy<'static>,
-    signals: zbus::Result<SelectAll<BoxStream<'static, bool>>>,
+    signals: zbus::Result<BoxStream<'static, bool>>,
     key: ItemKey,
     registry: ItemRegistry,
     events: UnboundedSender<()>,
