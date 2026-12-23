@@ -268,7 +268,7 @@ pub(super) fn release_scratch(painter: &mut TextPainter, walk: &mut Walk<'_, '_>
     }
 }
 
-/// Saves the canvas and points it at `image` with no transform or scissor, cleared to transparent
+/// Saves the canvas and points it at `image` with no fade, transform or scissor, cleared to transparent
 /// over its top-left `clear` when given. The caller restores.
 pub(super) fn draw_into(canvas: &mut Canvas<OpenGl>, image: ImageId, clear: Option<(usize, usize)>) {
     canvas.save();
@@ -346,19 +346,13 @@ pub(super) fn offscreen(
 
     let canvas = painter.canvas_mut();
     let size = canvas.image_size(image).unwrap_or((width, height));
-    canvas.save();
-    // A fallback's fade (`draw_layer`) is for the parent's target, not this one.
-    canvas.set_global_alpha(1.0);
-    canvas.set_render_target(RenderTarget::Image(image));
-    canvas.clear_rect(0, 0, width as u32, height as u32, Color::rgbaf(0.0, 0.0, 0.0, 0.0));
+    draw_into(canvas, image, Some((width, height)));
     // Set, rather than accumulate, the translation; nested clips otherwise sum offsets. Inner
     // scissors transform with it, so absolute command coordinates need no extra math.
-    canvas.reset_transform();
     canvas.translate(-clip.x0 as f32, -clip.y0 as f32);
     let mut whole = Path::new();
     whole.rect(clip.x0 as f32, clip.y0 as f32, width as f32, height as f32);
     if let Some(under) = under {
-        canvas.reset_scissor();
         canvas.fill_path(&whole, &under.with_anti_alias(false));
     }
     // The offscreen's whole texture (a shader quad inside a rounded clip places itself in that target,
