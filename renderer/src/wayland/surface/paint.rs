@@ -146,6 +146,18 @@ impl App {
 
     /// `surface_id` also names what the painter kept for it.
     pub(super) fn release_window(&mut self, surface_id: &str, bound: BoundSurface) {
+        // The painter's images need a current context to delete; this surface is still alive.
+        if let (Some(egl), Some(painter)) = (self.egl.as_ref(), self.text_painter.as_mut())
+            && egl.make_current(Some(bound.egl_surface), Some(egl.context)).is_ok()
+        {
+            painter.release_surface(surface_id);
+        }
+        self.destroy_window_surface(surface_id, bound);
+        self.trim.request(std::time::Instant::now());
+    }
+
+    /// Leaves what the painter kept for `surface_id`.
+    fn destroy_window_surface(&mut self, surface_id: &str, bound: BoundSurface) {
         // `khronos_egl::Surface` has no `Drop`; destroy it before `wl_egl_window`, or each
         // unplugged monitor/closed window leaks an EGL surface. `ensure_bound` creates both, but
         // keep the guard so a mismatch leaks rather than panics.
@@ -154,12 +166,6 @@ impl App {
             // `eglCreateWindowSurface` can get the same handle back, and `eglMakeCurrent` then keeps
             // the dead one bound: the next swap failed with EGL_BAD_SURFACE and quit the Renderer.
             // Every paint makes its own surface current again.
-            // The painter's images need a current context to delete; this surface is still alive.
-            if let Some(painter) = self.text_painter.as_mut()
-                && egl.make_current(Some(bound.egl_surface), Some(egl.context)).is_ok()
-            {
-                painter.release_surface(surface_id);
-            }
             let _ = egl.make_current(None, None);
             self.current_egl_surface = None;
             if let Err(err) = egl.destroy_surface(bound.egl_surface) {
@@ -168,7 +174,6 @@ impl App {
         }
         // `BoundSurface`'s drop sends `wl_egl_window_destroy`.
         drop(bound);
-        self.trim.request(std::time::Instant::now());
     }
 
     /// Lazily builds the process-wide EGL state on the first drawable surface (ADR-0071). Failure
@@ -383,15 +388,18 @@ impl App {
             self.surfaces_drawn += 1;
             return None;
         }
+        // Mesa keeps the 1x1 back buffer `release_still_backgrounds` cleared through a resize, and the
+        // next swap would show it stretched over the screen: only a new EGL surface drops it.
+        if let Some(bound) = self.surfaces[index].bound.take_if(|bound| bound.size == RELEASED) {
+            self.destroy_window_surface(&surface_id, bound);
+        }
         // A single-pixel background panel can acquire other content without remapping; EGL has no prior frame.
-        let damage = if tracked.bound.is_none() { None } else { damage };
+        let damage = if self.surfaces[index].bound.is_none() { None } else { damage };
         let t_gl = timing.then(Instant::now);
         if !self.ensure_bound(index) {
             return None;
         }
         let bound = self.surfaces[index].bound.as_mut()?;
-        // `release_still_backgrounds` cleared the back buffer; a driver that kept it must not count it as painted.
-        let released = bound.size == RELEASED;
         if bound.size != (width, height) {
             bound.native_window.resize(width as i32, height as i32, 0, 0);
             bound.size = (width, height);
@@ -405,7 +413,6 @@ impl App {
 
         // 0, unknown, where the driver has no buffer age.
         let age = egl.query_surface(egl_surface, super::egl_ext::EGL_BUFFER_AGE_EXT).unwrap_or(0);
-        let age = if released { 0 } else { age };
         let history = &self.surfaces[index].damage_history;
         let regions = match repaint_bounds(usize::try_from(age).unwrap_or(0), damage.as_deref(), history) {
             Some(rects) => {
@@ -591,7 +598,7 @@ impl App {
 
     /// Shrinks each wallpaper's window buffers to a pixel once none has painted for [`STILL_AFTER`].
     /// Mesa frees spare buffers only on a later swap, and a still surface makes none. The compositor
-    /// keeps the one on screen, and the next paint sizes them back and repaints whole.
+    /// keeps the one on screen, and the next paint binds a new EGL surface and repaints whole.
     pub(in crate::wayland) fn release_still_backgrounds(&mut self) {
         for index in 0..self.surfaces.len() {
             let tracked = &mut self.surfaces[index];
