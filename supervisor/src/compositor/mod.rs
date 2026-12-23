@@ -14,6 +14,7 @@ use std::time::Duration;
 use shared::{debug, warn};
 
 use crate::capabilities::keyboard::controller::LayoutSink;
+use crate::capabilities::outputs::{Change, Head, Outcome};
 use crate::capabilities::windows::controller::{StatePublisher as WindowsPublisher, WindowEntry};
 use crate::capabilities::workspaces::controller::{FocusedWindow, StatePublisher};
 use crate::capabilities::{STABLE, next_delay};
@@ -57,11 +58,52 @@ impl CompositorKind {
     }
 }
 
+/// Rung after the compositor re-read its config, which may have reset every screen. Silent until
+/// `outputs` answers it.
+#[derive(Clone, Default)]
+pub struct ReloadBell(std::sync::Arc<std::sync::OnceLock<Box<dyn Fn() + Send + Sync>>>);
+
+impl ReloadBell {
+    pub fn answer(&self, on_ring: impl Fn() + Send + Sync + 'static) {
+        let _ = self.0.set(Box::new(on_ring));
+    }
+
+    fn ring(&self) {
+        if let Some(on_ring) = self.0.get() {
+            on_ring();
+        }
+    }
+}
+
+/// Everything a compositor's one reader thread feeds.
+pub struct Sinks {
+    pub workspaces: StatePublisher,
+    pub windows: WindowsPublisher,
+    pub keyboard: LayoutSink,
+    pub reloads: ReloadBell,
+}
+
 /// What a session's capabilities ask of its compositor. The defaults log a feature the compositor
 /// lacks; a write that cannot apply is dropped, never an error.
 pub trait Compositor: Sync {
     /// Starts the one reader thread that feeds `workspaces`, `windows` and `keyboard`'s layout.
-    fn spawn_reader(&self, workspaces: StatePublisher, windows: WindowsPublisher, keyboard: LayoutSink);
+    fn spawn_reader(&self, sinks: Sinks);
+    /// Whether [`ReloadBell`] rings.
+    fn announces_reload(&self) -> bool {
+        false
+    }
+    /// The screens, where wlr-output-management does not tell all; blocks for one IPC round trip.
+    fn read_outputs(&self) -> Option<std::io::Result<Vec<Head>>> {
+        None
+    }
+    /// Blanks or lights every screen with one command. `false` leaves it to each screen's own switch.
+    fn power_outputs(&self, _on: bool) -> bool {
+        false
+    }
+    /// Changes `heads`' settings over IPC, then calls `done`. `false` leaves it to wlr-output-management.
+    fn apply_outputs(&self, _heads: &[Head], _changes: &[(String, Change)], _done: OutputsDone) -> bool {
+        false
+    }
     fn focus_workspace(&self, id: &str);
     fn toggle_special(&self, name: &str) {
         unsupported(format_args!("toggle_special({name:?})"))
@@ -96,6 +138,9 @@ pub trait Compositor: Sync {
     }
 }
 
+/// Hears what became of one [`Compositor::apply_outputs`].
+pub type OutputsDone = Box<dyn FnOnce(Outcome) + Send>;
+
 fn unsupported(call: std::fmt::Arguments) {
     debug!("{call} is not supported by this session's compositor; ignored")
 }
@@ -104,7 +149,7 @@ fn unsupported(call: std::fmt::Arguments) {
 struct Unsupported;
 
 impl Compositor for Unsupported {
-    fn spawn_reader(&self, _: StatePublisher, _: WindowsPublisher, _: LayoutSink) {}
+    fn spawn_reader(&self, _: Sinks) {}
     fn focus_workspace(&self, id: &str) {
         unsupported(format_args!("focus_workspace({id:?})"))
     }
@@ -141,6 +186,14 @@ const PROBES: &[(CompositorKind, &str)] = &[
 /// implementor here.
 pub fn detect_compositor() -> Option<CompositorKind> {
     PROBES.iter().find(|(_, var)| std::env::var_os(var).is_some()).map(|(kind, _)| *kind)
+}
+
+/// What tells this compositor process from one before or after it: its socket path or signature, each
+/// of which holds its pid. ponytail: an unknown compositor has only its display name, which the next one
+/// may reuse.
+pub fn instance() -> String {
+    let own = PROBES.iter().find_map(|(_, var)| std::env::var_os(var));
+    own.or_else(|| std::env::var_os("WAYLAND_DISPLAY")).unwrap_or_default().to_string_lossy().into_owned()
 }
 
 /// `compositor`'s backend, or [`Unsupported`] after logging that `what` reporting is off.
@@ -192,7 +245,7 @@ fn client_pid(pid: i64) -> Option<u32> {
 
 /// Runs `job` after every earlier one on a single shared thread, so rapid write actions reach the
 /// compositor in the order they were sent. Each job blocks for a few IPC round trips at most.
-fn run_in_order(job: impl FnOnce() + Send + 'static) {
+pub fn run_in_order(job: impl FnOnce() + Send + 'static) {
     type Job = Box<dyn FnOnce() + Send>;
     /// Not generic: inlined, each caller's `job` type compiles the queue and its thread again.
     fn queue() -> &'static std::sync::mpsc::Sender<Job> {
@@ -206,6 +259,12 @@ fn run_in_order(job: impl FnOnce() + Send + 'static) {
     let _ = queue().send(Box::new(job));
 }
 
+/// Whether a connector name can go into a compositor command as it is: no compositor needs more than
+/// this, and a virtual screen can be named anything.
+fn plain_connector(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+}
+
 /// Why a compositor reader's `follow` stopped.
 #[derive(Debug, PartialEq)]
 enum End {
@@ -217,9 +276,9 @@ enum End {
 }
 
 /// Clears both published states after a lost stream; [`End::Unwanted`] once nobody listens.
-fn lost(workspaces: &mut StatePublisher, windows: &mut WindowsPublisher, overview_open: Option<bool>) -> End {
-    let workspaces_alive = workspaces.publish(&[], None, None, overview_open);
-    let windows_alive = windows.publish(Vec::new());
+fn lost(sinks: &mut Sinks, overview_open: Option<bool>) -> End {
+    let workspaces_alive = sinks.workspaces.publish(&[], None, None, overview_open);
+    let windows_alive = sinks.windows.publish(Vec::new());
     if workspaces_alive || windows_alive { End::Lost } else { End::Unwanted }
 }
 

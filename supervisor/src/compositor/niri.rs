@@ -10,11 +10,15 @@ use std::path::Path;
 
 use shared::{debug, warn};
 
-use super::{Compositor, End, client_pid, connect, focused_window, keep_following, lost, run_in_order, socket_var};
+use super::{
+    Compositor, End, OutputsDone, Sinks, client_pid, connect, focused_window, keep_following, lost, run_in_order,
+    socket_var,
+};
 use crate::capabilities::RETRY_FIRST;
 use crate::capabilities::keyboard::controller::LayoutSink;
-use crate::capabilities::windows::controller::{StatePublisher as WindowsPublisher, WindowEntry};
-use crate::capabilities::workspaces::controller::{StatePublisher, WorkspaceRow};
+use crate::capabilities::outputs::{Change, Head, Outcome};
+use crate::capabilities::windows::controller::WindowEntry;
+use crate::capabilities::workspaces::controller::WorkspaceRow;
 
 /// niri workspaces reduced to the common input. Clone `name` and `output` per event; a session has
 /// only a handful of workspaces.
@@ -136,12 +140,7 @@ impl Parts {
 }
 
 /// Folds one event stream into the published state.
-fn follow(
-    mut stream: impl BufRead,
-    publisher: &mut StatePublisher,
-    windows_publisher: &mut WindowsPublisher,
-    keyboard: &LayoutSink,
-) -> End {
+fn follow(mut stream: impl BufRead, sinks: &mut Sinks) -> End {
     let mut line = String::new();
     let mut parts = Parts::default();
     let mut layout_names = Vec::new();
@@ -155,16 +154,19 @@ fn follow(
             }
             Err(err) => {
                 warn!("niri event stream ended: {err}");
-                return lost(publisher, windows_publisher, Some(false));
+                return lost(sinks, Some(false));
             }
         };
-        if keyboard.apply_niri(&mut layout_names, &event) {
+        if sinks.keyboard.apply_niri(&mut layout_names, &event) {
             continue;
+        }
+        if let niri_ipc::Event::ConfigLoaded { failed: false } = event {
+            sinks.reloads.ring();
         }
         let moves_rows = parts.moves_rows(&event);
         if !parts.apply(event) {
             warn!("niri event state went out of sync; restarting the event stream");
-            return lost(publisher, windows_publisher, Some(false));
+            return lost(sinks, Some(false));
         }
         if !moves_rows {
             continue;
@@ -173,8 +175,8 @@ fn follow(
         let rows = workspace_rows(&parts.workspaces.workspaces, &parts.windows.windows);
         let windows = window_rows(&parts.windows.windows, &parts.workspaces.workspaces);
         let workspaces_alive =
-            publisher.publish(&rows, focused_window(&windows).as_ref(), None, Some(parts.overview.is_open));
-        let windows_alive = windows_publisher.publish(windows);
+            sinks.workspaces.publish(&rows, focused_window(&windows).as_ref(), None, Some(parts.overview.is_open));
+        let windows_alive = sinks.windows.publish(windows);
         if !workspaces_alive && !windows_alive {
             return End::Unwanted;
         }
@@ -193,6 +195,26 @@ fn workspace_reference(id: &str) -> Option<niri_ipc::WorkspaceReferenceArg> {
         warn!("{id:?} is not a niri workspace id; ignored");
     }
     parsed
+}
+
+/// Turning a screen on comes last, so it starts with its new mode.
+fn output_requests(head: &Head, change: Change) -> Vec<niri_ipc::Request> {
+    use niri_ipc::{ConfiguredMode, ModeToSet, OutputAction, ScaleToSet};
+    let mode = change.mode.map(|mode| {
+        let size = |pixels| u16::try_from(pixels).unwrap_or(u16::MAX);
+        let refresh = (mode.refresh > 0).then_some(f64::from(mode.refresh) / 1000.0);
+        let asked = ConfiguredMode { width: size(mode.width), height: size(mode.height), refresh };
+        // An unlisted `Mode` falls back to the preferred one.
+        if head.modes.contains(&mode) {
+            OutputAction::Mode { mode: ModeToSet::Specific(asked) }
+        } else {
+            OutputAction::CustomMode { mode: asked }
+        }
+    });
+    let scale = change.scale.map(|scale| OutputAction::Scale { scale: ScaleToSet::Specific(scale) });
+    let power = change.enabled.map(|on| if on { OutputAction::On } else { OutputAction::Off });
+    let actions = mode.into_iter().chain(scale).chain(power);
+    actions.map(|action| niri_ipc::Request::Output { output: head.name.clone(), action }).collect()
 }
 
 fn window_id(id: &str) -> Option<u64> {
@@ -295,17 +317,44 @@ impl Compositor for Niri {
     /// On an OS thread, connects, requests the event stream and runs [`keep_following`], so a stalled
     /// niri blocks the reader and not the caller. Also drives `mantle.windows` and `keyboard`'s layout
     /// from the same stream, rather than a second connection.
-    fn spawn_reader(
-        &self,
-        mut publisher: StatePublisher,
-        mut windows_publisher: WindowsPublisher,
-        keyboard: LayoutSink,
-    ) {
+    fn spawn_reader(&self, mut sinks: Sinks) {
         std::thread::spawn(move || {
-            keep_following("niri", RETRY_FIRST, niri_event_stream, |stream| {
-                follow(stream, &mut publisher, &mut windows_publisher, &keyboard)
+            keep_following("niri", RETRY_FIRST, niri_event_stream, |stream| follow(stream, &mut sinks));
+        });
+    }
+
+    fn announces_reload(&self) -> bool {
+        true
+    }
+
+    fn power_outputs(&self, on: bool) -> bool {
+        let action = if on { niri_ipc::Action::PowerOnMonitors {} } else { niri_ipc::Action::PowerOffMonitors {} };
+        niri_action(action, "outputs");
+        true
+    }
+
+    /// Over wlr-output-management niri replaces its whole list of `output` blocks with the heads named,
+    /// losing the user's for a monitor that is unplugged, and stores a panel the closed lid put out as
+    /// turned off. Its IPC edits one block.
+    fn apply_outputs(&self, heads: &[Head], changes: &[(String, Change)], done: OutputsDone) -> bool {
+        let known = |name: &String| heads.iter().find(|head| head.name == *name);
+        let requests = changes.iter().filter_map(|(name, change)| Some(output_requests(known(name)?, *change)));
+        let requests: Vec<_> = requests.flatten().collect();
+        run_in_order(move || {
+            let Some(path) = socket_var(niri_ipc::socket::SOCKET_PATH_ENV) else { return done(Outcome::Refused) };
+            let sent =
+                requests.iter().try_for_each(|request| accepted(&niri_request(&path, request)?, "an output change"));
+            // niri answers `Applied` before it applies. This one it answers from the same queue, after them.
+            let sent = sent.and_then(|()| niri_request(&path, &niri_ipc::Request::FocusedOutput));
+            done(match sent {
+                Ok(_) => Outcome::Handled,
+                Err(err) => {
+                    debug!("outputs: niri did not take a change: {err}");
+                    Outcome::Refused
+                }
             });
         });
+        true
     }
 
     /// `workspaces:focus(id)`. `WorkspaceReferenceArg::Id`, not `Index`: `number` shifts on reorder and
@@ -392,6 +441,8 @@ impl Compositor for Niri {
 mod tests {
     use super::*;
     use crate::capabilities::keyboard::xkb::tests::{FIXTURE, layout};
+    use crate::capabilities::windows::controller::StatePublisher as WindowsPublisher;
+    use crate::capabilities::workspaces::controller::StatePublisher;
 
     /// Fixtures deserialize niri wire JSON, copied from live `niri msg -j workspaces`/`-j windows`
     /// rather than struct literals. A renamed field breaks them; the wire contract is the niri
@@ -587,6 +638,7 @@ mod tests {
         ws_state: std::sync::Arc<std::sync::Mutex<shared::state::workspaces::WorkspacesState>>,
         win_state: std::sync::Arc<std::sync::Mutex<shared::state::windows::WindowsState>>,
         keyboard: LayoutSink,
+        reloads: usize,
         ws_rx: Option<tokio::sync::mpsc::UnboundedReceiver<()>>,
         win_rx: Option<tokio::sync::mpsc::UnboundedReceiver<()>>,
     }
@@ -621,19 +673,26 @@ mod tests {
         let win_rx = keep_win.then_some(win_rx);
         let ws_state = std::sync::Arc::new(std::sync::Mutex::new(Default::default()));
         let win_state = std::sync::Arc::new(std::sync::Mutex::new(Default::default()));
-        let mut publisher = StatePublisher::new(ws_state.clone(), ws_tx, crate::compositor::CompositorKind::Niri);
-        let mut windows_publisher = WindowsPublisher::new(win_state.clone(), win_tx, "niri");
+        let workspaces = StatePublisher::new(ws_state.clone(), ws_tx, crate::compositor::CompositorKind::Niri);
+        let windows_publisher = WindowsPublisher::new(win_state.clone(), win_tx, "niri");
         let keyboard = LayoutSink::new(Path::new(FIXTURE));
 
         let socket = BufReader::new(UnixStream::connect(&path).unwrap());
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let follow_keyboard = keyboard.clone();
+        let reloads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (bell, rung) = (crate::compositor::ReloadBell::default(), reloads.clone());
+        bell.answer(move || {
+            rung.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        });
         std::thread::spawn(move || {
-            let _ = done_tx.send(follow(socket, &mut publisher, &mut windows_publisher, &follow_keyboard));
+            let mut sinks = Sinks { workspaces, windows: windows_publisher, keyboard: follow_keyboard, reloads: bell };
+            let _ = done_tx.send(follow(socket, &mut sinks));
         });
         let end = done_rx.recv_timeout(std::time::Duration::from_secs(5)).expect("follow did not finish in time");
         server.join().unwrap();
-        FollowRun { end, ws_state, win_state, keyboard, ws_rx, win_rx }
+        let reloads = reloads.load(std::sync::atomic::Ordering::Relaxed);
+        FollowRun { end, ws_state, win_state, keyboard, ws_rx, win_rx, reloads }
     }
 
     fn event_line(event: &niri_ipc::Event) -> String {
@@ -652,11 +711,14 @@ mod tests {
             event_line(&niri_ipc::Event::KeyboardLayoutsChanged { keyboard_layouts: layouts }),
             event_line(&niri_ipc::Event::WindowFocusTimestampChanged { id: 2, focus_timestamp: None }),
             event_line(&niri_ipc::Event::OverviewOpenedOrClosed { is_open: true }),
+            event_line(&niri_ipc::Event::ConfigLoaded { failed: true }),
+            event_line(&niri_ipc::Event::ConfigLoaded { failed: false }),
         ];
 
         let mut ran = run_follow(lines, true, true);
 
         assert_eq!(ran.end, End::Lost);
+        assert_eq!(ran.reloads, 1, "a config niri refused changed nothing");
         let ws = ran.ws_state.lock().unwrap();
         assert!(ws.outputs.is_empty() && ws.active_client.is_none() && ws.overview_open == Some(false));
         assert!(ran.win_state.lock().unwrap().windows.is_empty());
@@ -785,5 +847,33 @@ mod tests {
                 "{\"Action\":{\"CloseOverview\":{}}}\n",
             ]
         );
+    }
+
+    #[test]
+    fn a_screen_change_is_one_request_per_setting_and_an_unlisted_mode_a_custom_one() {
+        use crate::capabilities::outputs::Mode;
+        let (listed, custom) =
+            (Mode { width: 1920, height: 1080, refresh: 59_940 }, Mode { width: 2560, height: 1440, refresh: 75_000 });
+        let head = Head { name: "a\"b".into(), modes: vec![listed], ..Head::default() };
+        let sent = |change| {
+            let requests = output_requests(&head, change).into_iter();
+            requests.map(|request| serde_json::to_value(request).unwrap()["Output"].take()).collect::<Vec<_>>()
+        };
+        let all = Change { mode: Some(listed), scale: Some(1.5), enabled: Some(true) };
+        let specific = serde_json::json!({ "width": 1920, "height": 1080, "refresh": 59.94 });
+        assert_eq!(
+            sent(all),
+            [
+                serde_json::json!({ "Mode": { "mode": { "Specific": specific } } }),
+                serde_json::json!({ "Scale": { "scale": { "Specific": 1.5 } } }),
+                serde_json::json!("On"),
+            ]
+            .map(|action| serde_json::json!({ "output": "a\"b", "action": action }))
+        );
+        let unlisted = sent(Change { mode: Some(custom), ..Change::default() });
+        assert_eq!(unlisted[0]["action"]["CustomMode"]["mode"]["refresh"], 75.0);
+        let virtual_mode = sent(Change { mode: Some(Mode { refresh: 0, ..custom }), ..Change::default() });
+        assert!(virtual_mode[0]["action"]["CustomMode"]["mode"]["refresh"].is_null(), "0 Hz is none");
+        assert_eq!(sent(Change { enabled: Some(false), ..Change::default() })[0]["action"], "Off");
     }
 }

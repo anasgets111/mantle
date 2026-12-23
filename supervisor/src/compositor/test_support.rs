@@ -7,9 +7,6 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use super::Compositor;
-use crate::capabilities::keyboard::controller::LayoutSink;
-use crate::capabilities::windows::controller::StatePublisher as WindowsPublisher;
-use crate::capabilities::workspaces::controller::StatePublisher;
 
 /// Records each write instead of sending it. The real backends read their socket path from the
 /// session's env, so a real one would reach the live compositor of the session running tests.
@@ -17,7 +14,7 @@ use crate::capabilities::workspaces::controller::StatePublisher;
 pub(crate) struct Recorder(pub(crate) Mutex<Vec<String>>);
 
 impl Compositor for Recorder {
-    fn spawn_reader(&self, _: StatePublisher, _: WindowsPublisher, _: LayoutSink) {}
+    fn spawn_reader(&self, _: super::Sinks) {}
     fn focus_workspace(&self, id: &str) {
         self.0.lock().unwrap().push(format!("focus_workspace {id}"));
     }

@@ -39,6 +39,7 @@ pub mod lock;
 pub mod mpris;
 pub mod network;
 pub mod notifications;
+pub mod outputs;
 pub mod polkit;
 pub mod power;
 pub mod privacy;

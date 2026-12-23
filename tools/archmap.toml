@@ -233,10 +233,10 @@ group = "sup_caps"
 paths = ["supervisor/src/capabilities/sysinfo"]
 
 [[box]]
-name = "Windows, workspaces"
+name = "Windows, workspaces, outputs"
 group = "sup_caps"
 paths = ["supervisor/src/capabilities/windows", "supervisor/src/capabilities/workspaces",
-  "supervisor/src/capabilities/keyboard"]
+  "supervisor/src/capabilities/keyboard", "supervisor/src/capabilities/outputs"]
 note = "Plus keyboard: the capabilities the compositor reader feeds"
 
 [[box]]

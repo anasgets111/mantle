@@ -15,7 +15,9 @@ pub(super) fn on_command_socket(job: impl FnOnce(&Path) + Send + 'static) {
 }
 
 pub(super) fn dispatch(what: String, capability: &'static str) {
-    on_command_socket(move |socket_path| hyprland_command(socket_path, &format!("dispatch {what}"), capability));
+    on_command_socket(move |socket_path| {
+        hyprland_command(socket_path, &format!("dispatch {what}"), capability);
+    });
 }
 
 /// Hyprland reads a negative number as a relative move, so a named workspace goes by `name:`.

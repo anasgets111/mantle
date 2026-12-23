@@ -18,6 +18,7 @@ pub mod mpris;
 pub mod network;
 pub mod network_profiles;
 pub mod notifications;
+pub mod outputs;
 pub mod polkit;
 pub mod power;
 pub mod privacy;

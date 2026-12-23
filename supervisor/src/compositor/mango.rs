@@ -15,12 +15,12 @@ use shared::state::windows::{join_id, native_id};
 use shared::{debug, warn};
 
 use super::{
-    Compositor, End, client_pid, connect, focused_window, keep_following, lost, run_in_order, socket_var, toggle_needed,
+    Compositor, End, Sinks, client_pid, connect, focused_window, keep_following, lost, plain_connector, run_in_order,
+    socket_var, toggle_needed,
 };
 use crate::capabilities::RETRY_FIRST;
-use crate::capabilities::keyboard::controller::LayoutSink;
-use crate::capabilities::windows::controller::{StatePublisher as WindowsPublisher, WindowEntry};
-use crate::capabilities::workspaces::controller::{StatePublisher, WorkspaceRow};
+use crate::capabilities::windows::controller::WindowEntry;
+use crate::capabilities::workspaces::controller::WorkspaceRow;
 
 #[derive(Deserialize)]
 struct Monitors {
@@ -196,13 +196,7 @@ fn read_clients(path: &Path) -> Option<Vec<Client>> {
 /// Folds one `watch all-monitors` stream into the published state.
 /// ponytail: one `get all-clients` per burst, since mango has no client delta; a second
 /// `watch all-clients` stream would save the round trip.
-fn follow<R: Read>(
-    mut stream: BufReader<R>,
-    clients_path: &Path,
-    publisher: &mut StatePublisher,
-    windows_publisher: &mut WindowsPublisher,
-    keyboard: &LayoutSink,
-) -> End {
+fn follow<R: Read>(mut stream: BufReader<R>, clients_path: &Path, sinks: &mut Sinks) -> End {
     let mut last_layout = None;
     loop {
         let monitors = match read_burst(&mut stream) {
@@ -214,27 +208,26 @@ fn follow<R: Read>(
         let Some(clients) = read_clients(clients_path) else { continue };
         let layout = monitors.iter().find(|monitor| monitor.active).map(|monitor| monitor.keyboardlayout.clone());
         if layout.is_some() && layout != last_layout {
-            keyboard.write_named(layout.as_deref().unwrap_or_default(), 0, None);
+            sinks.keyboard.write_named(layout.as_deref().unwrap_or_default(), 0, None);
             last_layout = layout;
         }
         let rows = workspace_rows(&monitors, &clients);
         let windows = window_rows(&clients);
-        let workspaces_alive = publisher.publish(&rows, focused_window(&windows).as_ref(), None, None);
-        let windows_alive = windows_publisher.publish(windows);
+        let workspaces_alive = sinks.workspaces.publish(&rows, focused_window(&windows).as_ref(), None, None);
+        let windows_alive = sinks.windows.publish(windows);
         if !workspaces_alive && !windows_alive {
             return End::Unwanted;
         }
     }
-    keyboard.write(Default::default(), 0, None);
-    lost(publisher, windows_publisher, None)
+    sinks.keyboard.write(Default::default(), 0, None);
+    lost(sinks, None)
 }
 
 /// Connector names mango's monitor selector can carry. The selector is an unanchored PCRE2
 /// pattern, so the name is anchored and its dots escaped; anything else (a comma or colon would
 /// split the dispatch arguments) is refused rather than escaped.
 fn monitor_selector(output: &str) -> Option<String> {
-    let plain = !output.is_empty() && output.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
-    plain.then(|| format!("^{}$", output.replace('.', "\\.")))
+    plain_connector(output).then(|| format!("^{}$", output.replace('.', "\\.")))
 }
 
 /// `"<output>:<tag>"` back into its parts; the tag is the text after the last colon.
@@ -320,12 +313,7 @@ pub struct Mango;
 impl Compositor for Mango {
     /// On an OS thread, so a stalled mango blocks the reader and not the caller. Also drives
     /// `mantle.windows` and `keyboard`'s layout name from the same stream.
-    fn spawn_reader(
-        &self,
-        mut publisher: StatePublisher,
-        mut windows_publisher: WindowsPublisher,
-        keyboard: LayoutSink,
-    ) {
+    fn spawn_reader(&self, mut sinks: Sinks) {
         let Some(path) = socket_var("MANGO_INSTANCE_SIGNATURE") else {
             return debug!(
                 "MANGO_INSTANCE_SIGNATURE is unset or empty; workspace and window reporting disabled for this run"
@@ -340,7 +328,7 @@ impl Compositor for Mango {
                     stream.set_read_timeout(None)?;
                     Ok(BufReader::new(stream))
                 },
-                |stream| follow(stream, &path, &mut publisher, &mut windows_publisher, &keyboard),
+                |stream| follow(stream, &path, &mut sinks),
             );
         });
     }
@@ -395,7 +383,10 @@ impl Compositor for Mango {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capabilities::keyboard::controller::LayoutSink;
     use crate::capabilities::keyboard::xkb::tests::FIXTURE;
+    use crate::capabilities::windows::controller::StatePublisher as WindowsPublisher;
+    use crate::capabilities::workspaces::controller::StatePublisher;
     use std::os::unix::net::UnixListener;
 
     // Trimmed from `get all-monitors` (`build_monitor_json`); tags 1 and 2 shown together on eDP-1.
@@ -509,17 +500,21 @@ mod tests {
         let (win_tx, win_rx) = tokio::sync::mpsc::unbounded_channel();
         let state = std::sync::Arc::new(std::sync::Mutex::new(Default::default()));
         let windows = std::sync::Arc::new(std::sync::Mutex::new(Default::default()));
-        let mut publisher = StatePublisher::new(state.clone(), ws_tx, crate::compositor::CompositorKind::Mango);
-        let mut windows_publisher = WindowsPublisher::new(windows.clone(), win_tx, "mango");
-        let keyboard = LayoutSink::new(Path::new(FIXTURE));
+        let workspaces = StatePublisher::new(state.clone(), ws_tx, crate::compositor::CompositorKind::Mango);
+        let windows_publisher = WindowsPublisher::new(windows.clone(), win_tx, "mango");
+        let mut sinks = Sinks {
+            workspaces,
+            windows: windows_publisher,
+            keyboard: LayoutSink::new(Path::new(FIXTURE)),
+            reloads: Default::default(),
+        };
         let _receivers = listening.then_some((ws_rx, win_rx));
 
-        let end =
-            follow(BufReader::with_capacity(buffer, lines), &path, &mut publisher, &mut windows_publisher, &keyboard);
+        let end = follow(BufReader::with_capacity(buffer, lines), &path, &mut sinks);
         let listener = server.join().unwrap();
         listener.set_nonblocking(true).unwrap();
         let (state, windows) = (state.lock().unwrap().clone(), windows.lock().unwrap().clone());
-        let keyboard = keyboard.state.lock().unwrap().clone();
+        let keyboard = sinks.keyboard.state.lock().unwrap().clone();
         Run { end, state, windows, keyboard, extra_request: listener.accept().is_ok() }
     }
 

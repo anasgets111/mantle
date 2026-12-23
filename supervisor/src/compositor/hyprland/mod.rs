@@ -43,15 +43,15 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::{Compositor, End, connect, keep_following, lost, toggle_needed};
+use super::{Compositor, End, OutputsDone, Sinks, connect, keep_following, lost, toggle_needed};
 use crate::capabilities::RETRY_FIRST;
 use crate::capabilities::keyboard::controller::LayoutSink;
-use crate::capabilities::windows::controller::StatePublisher as WindowsPublisher;
-use crate::capabilities::workspaces::controller::StatePublisher;
+use crate::capabilities::outputs::{Change, Head, Outcome};
 use shared::state::keyboard::KeyboardLayout;
 use shared::{Capability, debug, warn, warn_first};
 
 mod commands;
+mod outputs;
 mod wire;
 
 use commands::*;
@@ -132,16 +132,18 @@ pub(super) fn hyprland_request(socket_path: &Path, command: &str) -> std::io::Re
     Ok(String::from_utf8_lossy_owned(reply))
 }
 
-/// A write and its reply check, blocking; `capability` prefixes the log line. An unread reply
+/// A write and whether Hyprland took it, blocking; `capability` prefixes the log line. An unread reply
 /// makes a refusal silent: a bad device, an index out of range.
-fn hyprland_command(socket_path: &Path, command: &str, capability: &str) {
+fn hyprland_command(socket_path: &Path, command: &str, capability: &str) -> bool {
     match hyprland_request(socket_path, command) {
         Ok(reply) if reply.trim() == "ok" => {
             debug!(2; "{capability}: Hyprland command `{command}` succeeded");
+            return true;
         }
         Ok(reply) => debug!("{capability}: Hyprland refused `{command}`: {}", reply.trim()),
         Err(err) => debug!("{capability}: Hyprland `{command}` request failed: {err}"),
     }
+    false
 }
 
 impl LayoutSink {
@@ -218,21 +220,15 @@ fn parse_hyprland_devices(json: &str) -> Option<HyprlandKeyboard> {
 }
 
 /// Folds `.socket2.sock` bursts into the published state, re-reading over `command_path`.
-fn follow<R: Read>(
-    mut reader: BufReader<R>,
-    command_path: &Path,
-    publisher: &mut StatePublisher,
-    windows_publisher: &mut WindowsPublisher,
-    keyboard: &LayoutSink,
-) -> End {
-    keyboard.read_hyprland(command_path);
+fn follow<R: Read>(mut reader: BufReader<R>, command_path: &Path, sinks: &mut Sinks) -> End {
+    sinks.keyboard.read_hyprland(command_path);
     let mut last = read_state(command_path);
     let mut urgent = HashSet::new();
     let mut changed = true;
     loop {
         if changed && let Some((rows, focused, special, windows)) = &last {
-            let workspaces_alive = publisher.publish(rows, focused.as_ref(), Some(special.as_slice()), None);
-            let windows_alive = windows_publisher.publish(windows.clone());
+            let workspaces_alive = sinks.workspaces.publish(rows, focused.as_ref(), Some(special.as_slice()), None);
+            let windows_alive = sinks.windows.publish(windows.clone());
             if !workspaces_alive && !windows_alive {
                 return End::Unwanted;
             }
@@ -243,7 +239,10 @@ fn follow<R: Read>(
             Err(err) => break warn!("Hyprland event socket read failed: {err}"),
         };
         if burst.layout {
-            keyboard.read_hyprland(command_path);
+            sinks.keyboard.read_hyprland(command_path);
+        }
+        if burst.reload {
+            sinks.reloads.ring();
         }
         urgent.extend(burst.urgent);
         changed = false;
@@ -258,7 +257,7 @@ fn follow<R: Read>(
             burst.titles.iter().for_each(|(address, title)| patch_title(state, address, title));
         }
     }
-    lost(publisher, windows_publisher, None)
+    lost(sinks, None)
 }
 
 /// Hyprland over its two instance-directory sockets.
@@ -268,12 +267,7 @@ impl Compositor for Hyprland {
     /// Connects to the event socket before the first state read, so an intervening change remains a
     /// line to process. One OS thread then re-reads once per burst with a trigger, reconnecting until
     /// no listener. Also drives `mantle.windows` from the same reads, and `keyboard`'s layout.
-    fn spawn_reader(
-        &self,
-        mut publisher: StatePublisher,
-        mut windows_publisher: WindowsPublisher,
-        keyboard: LayoutSink,
-    ) {
+    fn spawn_reader(&self, mut sinks: Sinks) {
         let Some(signature) = hyprland_signature() else {
             return debug!(
                 "HYPRLAND_INSTANCE_SIGNATURE is unset or empty; workspace and window reporting disabled for this run"
@@ -286,9 +280,31 @@ impl Compositor for Hyprland {
                 "Hyprland",
                 RETRY_FIRST,
                 || UnixStream::connect(&events_path).map(BufReader::new),
-                |reader| follow(reader, &command_path, &mut publisher, &mut windows_publisher, &keyboard),
+                |reader| follow(reader, &command_path, &mut sinks),
             );
         });
+    }
+
+    fn announces_reload(&self) -> bool {
+        true
+    }
+
+    fn read_outputs(&self) -> Option<std::io::Result<Vec<Head>>> {
+        let heads = outputs::read_heads(&hyprland_socket_path(&hyprland_signature()?, ".socket.sock"));
+        Some(heads.ok_or_else(|| std::io::Error::other("Hyprland did not list its monitors")))
+    }
+
+    fn power_outputs(&self, on: bool) -> bool {
+        dispatch(format!(r#"hl.dsp.dpms({{ action = "{}" }})"#, if on { "on" } else { "off" }), "outputs");
+        true
+    }
+
+    fn apply_outputs(&self, _: &[Head], changes: &[(String, Change)], done: OutputsDone) -> bool {
+        let changes = changes.to_vec();
+        on_command_socket(move |socket_path| {
+            done(if outputs::apply(socket_path, &changes) { Outcome::Handled } else { Outcome::Refused });
+        });
+        true
     }
 
     /// `workspaces:focus(id)`; a new number creates the empty slot a strip can pad into.
@@ -339,7 +355,9 @@ impl Compositor for Hyprland {
     /// `switchxkblayout main <index>` over `.socket.sock`. `main` is also Hyprland's device target
     /// for that keyboard, so no device name is tracked here.
     fn switch_layout(&self, index: usize) {
-        on_command_socket(move |path| hyprland_command(path, &format!("switchxkblayout main {index}"), "keyboard"));
+        on_command_socket(move |path| {
+            hyprland_command(path, &format!("switchxkblayout main {index}"), "keyboard");
+        });
     }
 }
 
@@ -347,6 +365,8 @@ impl Compositor for Hyprland {
 mod tests {
     use super::*;
     use crate::capabilities::keyboard::xkb::tests::{FIXTURE, layout};
+    use crate::capabilities::windows::controller::StatePublisher as WindowsPublisher;
+    use crate::capabilities::workspaces::controller::StatePublisher;
 
     #[test]
     fn parse_hyprland_devices_reads_the_main_keyboard_and_gives_up_on_nothing_usable() {
@@ -494,16 +514,12 @@ mod tests {
         let (win_tx, win_rx) = tokio::sync::mpsc::unbounded_channel();
         let _receivers = (workspaces_listening.then_some(ws_rx), windows_listening.then_some(win_rx));
         let state = std::sync::Arc::new(std::sync::Mutex::new(Default::default()));
-        let mut publisher = StatePublisher::new(state.clone(), ws_tx, crate::compositor::CompositorKind::Hyprland);
-        let mut windows_publisher = WindowsPublisher::new(Default::default(), win_tx, "hyprland");
+        let workspaces = StatePublisher::new(state.clone(), ws_tx, crate::compositor::CompositorKind::Hyprland);
+        let windows_publisher = WindowsPublisher::new(Default::default(), win_tx, "hyprland");
 
-        let end = follow(
-            BufReader::new(&b""[..]),
-            &path,
-            &mut publisher,
-            &mut windows_publisher,
-            &LayoutSink::new(Path::new("")),
-        );
+        let keyboard = LayoutSink::new(Path::new(""));
+        let mut sinks = Sinks { workspaces, windows: windows_publisher, keyboard, reloads: Default::default() };
+        let end = follow(BufReader::new(&b""[..]), &path, &mut sinks);
 
         server.join().unwrap();
         let outputs = state.lock().unwrap().outputs.len();

@@ -285,6 +285,8 @@ pub(super) struct Burst {
     pub(super) reread: bool,
     /// An `activelayout`, answered by one `j/devices` read for `keyboard`.
     pub(super) layout: bool,
+    /// A `configreloaded`, which clears every live monitor rule.
+    pub(super) reload: bool,
     /// `(address, title)` per `windowtitlev2`, the address as `j/clients` spells it.
     pub(super) titles: Vec<(String, String)>,
     /// Address per `urgent`, spelled as `j/clients` does.
@@ -306,6 +308,7 @@ pub(super) fn read_burst<R: std::io::Read>(reader: &mut BufReader<R>) -> std::io
         match event.strip_prefix("windowtitlev2>>").and_then(|rest| rest.split_once(',')) {
             Some((address, title)) => burst.titles.push((format!("0x{address}"), title.to_string())),
             None if event.starts_with("activelayout>>") => burst.layout = true,
+            None if event.starts_with("configreloaded>>") => burst.reload = true,
             // Re-read so a window the last read missed is in the list `mark_urgent` checks.
             None => match event.strip_prefix("urgent>>") {
                 Some(address) => {
@@ -557,6 +560,7 @@ mod tests {
             Burst {
                 reread: false,
                 layout: false,
+                reload: false,
                 titles: vec![("0xa11ce".to_string(), "vim".to_string())],
                 urgent: vec![]
             }
@@ -568,6 +572,9 @@ mod tests {
         // `hl.workspace.change_id` sends nothing else.
         let mut reader = BufReader::new(&b"changeworkspaceid>>1,5\n"[..]);
         assert!(read_burst(&mut reader).unwrap().unwrap().reread);
+        let mut reader = BufReader::new(&b"configreloaded>>\n"[..]);
+        let burst = read_burst(&mut reader).unwrap().unwrap();
+        assert!(burst.reload && !burst.reread);
     }
 
     #[test]

@@ -13,12 +13,17 @@ use serde::Deserialize;
 use shared::state::windows::{join_id, native_id};
 use shared::{debug, warn};
 
-use super::{Compositor, End, client_pid, connect, focused_window, keep_following, lost, run_in_order, socket_var};
+use super::{
+    Compositor, End, OutputsDone, Sinks, client_pid, connect, focused_window, keep_following, lost, plain_connector,
+    run_in_order, socket_var,
+};
 use crate::capabilities::RETRY_FIRST;
 use crate::capabilities::keyboard::controller::LayoutSink;
+use crate::capabilities::outputs::{Change, Head, Outcome};
 use crate::capabilities::windows::controller::{StatePublisher as WindowsPublisher, WindowEntry};
 use crate::capabilities::workspaces::controller::{StatePublisher, WorkspaceRow};
 
+const EVENT_WORKSPACE: u32 = 1 << 31;
 const EVENT_INPUT: u32 = (1 << 31) | 21;
 
 /// `GET_WORKSPACES` entry (`ipc_json_describe_workspace`, `ipc-server.c`).
@@ -180,6 +185,8 @@ fn subscribe(path: &Path) -> std::io::Result<UnixStream> {
 struct Burst {
     rows: bool,
     layout: bool,
+    /// sway re-read its config, which resets every screen.
+    reload: bool,
 }
 
 /// Whether `buffered` holds a whole frame (14-byte header, then the payload it announces).
@@ -190,10 +197,15 @@ fn frame_buffered(buffered: &[u8]) -> bool {
 
 /// Blocks for one event, then takes every whole frame already buffered.
 fn read_burst<R: Read>(reader: &mut BufReader<R>) -> std::io::Result<Burst> {
-    let mut burst = Burst { rows: false, layout: false };
+    let mut burst = Burst { rows: false, layout: false, reload: false };
     loop {
-        match sway_read(reader)?.0 {
-            EVENT_INPUT => burst.layout = true,
+        match sway_read(reader)? {
+            (EVENT_INPUT, _) => burst.layout = true,
+            (EVENT_WORKSPACE, event) => {
+                let event = serde_json::from_slice::<serde_json::Value>(&event);
+                burst.reload |= event.is_ok_and(|event| event["change"] == "reload");
+                burst.rows = true;
+            }
             _ => burst.rows = true,
         }
         if !frame_buffered(reader.buffer()) {
@@ -202,26 +214,23 @@ fn read_burst<R: Read>(reader: &mut BufReader<R>) -> std::io::Result<Burst> {
     }
 }
 
-fn follow(
-    stream: UnixStream,
-    path: &Path,
-    publisher: &mut StatePublisher,
-    windows_publisher: &mut WindowsPublisher,
-    keyboard: &LayoutSink,
-) -> End {
+fn follow(stream: UnixStream, path: &Path, sinks: &mut Sinks) -> End {
     let mut reader = BufReader::new(stream);
-    keyboard.read_sway(path);
-    let mut burst = Burst { rows: true, layout: false };
+    sinks.keyboard.read_sway(path);
+    let mut burst = Burst { rows: true, layout: false, reload: false };
     let err = loop {
         if burst.rows {
-            match refresh(path, publisher, windows_publisher) {
+            match refresh(path, &mut sinks.workspaces, &mut sinks.windows) {
                 Ok(true) => {}
                 Ok(false) => return End::Unwanted,
                 Err(err) => break err,
             }
         }
         if burst.layout {
-            keyboard.read_sway(path);
+            sinks.keyboard.read_sway(path);
+        }
+        if burst.reload {
+            sinks.reloads.ring();
         }
         match read_burst(&mut reader) {
             Ok(next) => burst = next,
@@ -229,7 +238,7 @@ fn follow(
         }
     };
     warn!("sway connection lost: {err}");
-    lost(publisher, windows_publisher, None)
+    lost(sinks, None)
 }
 
 /// Words sway's `workspace` and `move` read as relative targets even when quoted (`strcasecmp`).
@@ -271,6 +280,27 @@ fn move_command(id: &str, workspace_id: &str) -> Option<String> {
         id,
         &format!("move --no-auto-back-and-forth container to workspace {}", quoted_workspace(workspace_id)?),
     )
+}
+
+/// sway merges it into the user's settings for that screen. Over wlr-output-management it would also pin
+/// the position of every other screen.
+fn output_command(head: &Head, change: Change) -> Option<String> {
+    if !plain_connector(&head.name) {
+        return None;
+    }
+    let mut command = format!("output \"{}\"", head.name);
+    if let Some(enabled) = change.enabled {
+        command += if enabled { " enable" } else { " disable" };
+    }
+    if let Some(mode) = change.mode {
+        let custom = if head.modes.contains(&mode) { "" } else { "--custom " };
+        let unit = if mode.refresh > 0 { "Hz" } else { "" };
+        command += &format!(" mode {custom}{mode}{unit}");
+    }
+    if let Some(scale) = change.scale {
+        command += &format!(" scale {scale}");
+    }
+    Some(command)
 }
 
 fn send(command: Option<String>, capability: &'static str) {
@@ -325,19 +355,27 @@ fn sway_request(socket_path: &Path, kind: u32, payload: &str) -> std::io::Result
 
 /// One `RUN_COMMAND` on the shared action thread; sway answers `[{"success":bool,"error":..}]`.
 fn sway_command(command: String, capability: &'static str) {
+    sway_command_then(command, capability, |_| {});
+}
+
+/// [`sway_command`], then `done` with whether sway took all of it.
+fn sway_command_then(command: String, capability: &'static str, done: impl FnOnce(bool) + Send + 'static) {
     run_in_order(move || {
         let Some(path) = socket_var("SWAYSOCK") else {
-            return debug!("{capability}: SWAYSOCK is unset; sway `{command}` ignored");
+            debug!("{capability}: SWAYSOCK is unset; sway `{command}` ignored");
+            return done(false);
         };
         match sway_request(&path, SWAY_RUN_COMMAND, &command) {
             Ok(reply) => match serde_json::from_slice::<Vec<serde_json::Value>>(&reply) {
                 Ok(results) if results.iter().all(|r| r["success"] == true) => {
                     debug!(2; "{capability}: sway command `{command}` succeeded");
+                    return done(true);
                 }
                 _ => debug!("{capability}: sway refused `{command}`: {}", String::from_utf8_lossy(&reply)),
             },
             Err(err) => debug!("{capability}: sway `{command}` request failed: {err}"),
         }
+        done(false);
     });
 }
 
@@ -385,23 +423,32 @@ pub struct Sway;
 
 impl Compositor for Sway {
     /// Runs [`keep_following`] on an OS thread; also drives `mantle.windows` and `keyboard`'s layout.
-    fn spawn_reader(
-        &self,
-        mut publisher: StatePublisher,
-        mut windows_publisher: WindowsPublisher,
-        keyboard: LayoutSink,
-    ) {
+    fn spawn_reader(&self, mut sinks: Sinks) {
         let Some(path) = socket_var("SWAYSOCK") else {
             return debug!("SWAYSOCK is unset or empty; workspace and window reporting disabled for this run");
         };
         std::thread::spawn(move || {
-            keep_following(
-                "sway",
-                RETRY_FIRST,
-                || subscribe(&path),
-                |stream| follow(stream, &path, &mut publisher, &mut windows_publisher, &keyboard),
-            );
+            keep_following("sway", RETRY_FIRST, || subscribe(&path), |stream| follow(stream, &path, &mut sinks));
         });
+    }
+
+    fn announces_reload(&self) -> bool {
+        true
+    }
+
+    fn apply_outputs(&self, heads: &[Head], changes: &[(String, Change)], done: OutputsDone) -> bool {
+        // One command, so sway arranges the screens once.
+        let commands = changes.iter().filter_map(|(name, change)| {
+            let head = heads.iter().find(|head| head.name == *name)?;
+            output_command(head, *change)
+        });
+        let commands = commands.collect::<Vec<_>>().join("; ");
+        if commands.is_empty() {
+            done(Outcome::Refused);
+        } else {
+            sway_command_then(commands, "outputs", |ok| done(if ok { Outcome::Handled } else { Outcome::Refused }));
+        }
+        true
     }
 
     /// `workspaces:focus(id)`; sway creates a workspace it does not have.
@@ -441,7 +488,6 @@ mod tests {
     use super::*;
     use crate::capabilities::keyboard::xkb::tests::{FIXTURE, layout};
 
-    const EVENT_WINDOW: u32 = (1 << 31) | 3;
     use std::sync::{Arc, Mutex};
 
     // Shapes follow `ipc_json_describe_workspace`/`_node`/`_view` and `ipc-server.c` get_workspaces.
@@ -523,8 +569,8 @@ mod tests {
         let server = std::thread::spawn(move || {
             let mut subscription = None;
             let mut subscribed_to = Vec::new();
-            // connect, inputs, workspaces, tree, then the same two refreshes after the event.
-            for _ in 0..6 {
+            // connect, inputs, workspaces, tree, then the same three reads after the events.
+            for _ in 0..7 {
                 let (mut conn, _) = listener.accept().unwrap();
                 let (kind, payload) = sway_read(&mut conn).unwrap();
                 let reply: &[u8] = match kind {
@@ -539,7 +585,13 @@ mod tests {
                 };
                 sway_write(&mut conn, kind, reply).unwrap();
                 if kind == SWAY_SUBSCRIBE {
-                    sway_write(&mut conn, EVENT_WINDOW, br#"{"change":"title"}"#).unwrap();
+                    // One write, so one burst.
+                    let mut events = Vec::new();
+                    for (kind, change) in [(3, "title"), (21, "xkb_layout"), (0, "reload")] {
+                        let event = format!(r#"{{"change":"{change}"}}"#);
+                        sway_write(&mut events, 0x8000_0000 | kind, event.as_bytes()).unwrap();
+                    }
+                    conn.write_all(&events).unwrap();
                     subscription = Some(conn);
                 }
             }
@@ -550,18 +602,23 @@ mod tests {
         let (ws_tx, mut ws_rx) = tokio::sync::mpsc::unbounded_channel();
         let (win_tx, _win_rx) = tokio::sync::mpsc::unbounded_channel();
         let ws_state = Arc::new(Mutex::new(Default::default()));
-        let mut publisher = StatePublisher::new(Arc::clone(&ws_state), ws_tx, crate::compositor::CompositorKind::Sway);
-        let mut windows_publisher = WindowsPublisher::new(Arc::default(), win_tx, "sway");
+        let workspaces = StatePublisher::new(Arc::clone(&ws_state), ws_tx, crate::compositor::CompositorKind::Sway);
+        let windows_publisher = WindowsPublisher::new(Arc::default(), win_tx, "sway");
         let keyboard = LayoutSink::new(Path::new(FIXTURE));
 
+        let (bell, rung) = (crate::compositor::ReloadBell::default(), Arc::new(Mutex::new(0)));
+        let count = Arc::clone(&rung);
+        bell.answer(move || *count.lock().unwrap() += 1);
         let stream = subscribe(&path).unwrap();
-        let end = follow(stream, &path, &mut publisher, &mut windows_publisher, &keyboard);
+        let mut sinks = Sinks { workspaces, windows: windows_publisher, keyboard, reloads: bell };
+        let end = follow(stream, &path, &mut sinks);
 
         assert_eq!(end, End::Lost);
+        assert_eq!(*rung.lock().unwrap(), 1);
         let subscribed = server.join().unwrap();
         assert_eq!(subscribed, br#"["workspace","window","input"]"#);
         assert!(ws_rx.try_recv().is_ok(), "the first read published workspaces");
-        let state = keyboard.state.lock().unwrap().clone();
+        let state = sinks.keyboard.state.lock().unwrap().clone();
         assert_eq!((state.active_layout.as_str(), state.layout_count), ("English (US)", 2));
         assert_eq!(
             (state.active_layout_code.as_deref(), state.active_layout_short.as_deref()),
@@ -641,6 +698,25 @@ mod tests {
             Sway.move_window_to_index("7", 1);
             Sway.move_workspace_to_index("2", 1);
             Sway.set_overview(true);
+            use crate::capabilities::outputs::Mode;
+            let mode = Mode { width: 1920, height: 1080, refresh: 59_940 };
+            let heads = ["DP-1", "HEADLESS-1", "a\"; exec id; output \"b", "a b"].map(|name| Head {
+                name: name.into(),
+                modes: if name == "DP-1" { vec![mode] } else { Vec::new() },
+                ..Head::default()
+            });
+            let all = Change { mode: Some(mode), scale: Some(1.25), enabled: Some(true) };
+            let off = Change { enabled: Some(false), ..Change::default() };
+            let bare = Change { mode: Some(Mode { refresh: 0, ..mode }), ..all };
+            let changes = [("DP-1", all), ("HEADLESS-1", bare), (&*heads[2].name, all), ("a b", all), ("DP-1", off)];
+            let changes = changes.map(|(name, change)| (name.to_string(), change));
+            let (answers, outcomes) = std::sync::mpsc::channel();
+            for changes in [&changes[..], &changes[2..4]] {
+                let answers = answers.clone();
+                assert!(Sway.apply_outputs(&heads, changes, Box::new(move |outcome| answers.send(outcome).unwrap())));
+            }
+            let outcomes = [(); 2].map(|()| outcomes.recv().unwrap());
+            assert!(outcomes.contains(&Outcome::Handled) && outcomes.contains(&Outcome::Refused), "{outcomes:?}");
         });
     }
 
@@ -695,6 +771,7 @@ mod tests {
                 "0 [con_id=7] floating disable",
                 r#"0 [con_id=7] move --no-auto-back-and-forth container to workspace "web""#,
                 "0 input type:keyboard xkb_switch_layout 1",
+                r#"0 output "DP-1" enable mode 1920x1080@59.940Hz scale 1.25; output "HEADLESS-1" enable mode --custom 1920x1080 scale 1.25; output "DP-1" disable"#,
             ]
         );
         assert!(!log.contains("refused `[con_id=7] focus`"), "a lone success is not a refusal: {log}");

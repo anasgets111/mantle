@@ -34,7 +34,7 @@ use super::updates::{self, UpdatesController};
 use super::windows::{self, WindowsController};
 use super::worker::{Worker, queue, spawn_worker};
 use super::workspaces::{self, WorkspacesController};
-use crate::compositor::CompositorKind;
+use crate::compositor::{CompositorKind, ReloadBell, Sinks};
 use crate::snapshot::push_snapshot;
 use crate::{log_unstarted, socket};
 
@@ -162,11 +162,12 @@ impl Capabilities {
                     self.senders.windows.clone(),
                     kind.name(),
                 );
-                kind.backend().spawn_reader(
-                    workspaces_publisher,
-                    windows_publisher,
-                    self.compositor_reader.keyboard.clone(),
-                );
+                kind.backend().spawn_reader(Sinks {
+                    workspaces: workspaces_publisher,
+                    windows: windows_publisher,
+                    keyboard: self.compositor_reader.keyboard.clone(),
+                    reloads: ReloadBell::default(),
+                });
             }
             kind
         })
