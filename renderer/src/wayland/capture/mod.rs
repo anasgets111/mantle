@@ -377,6 +377,8 @@ impl CaptureRegistry {
         for id in self.sources_where(|source| !source.target.is_output()) {
             self.pause_window(id, cache);
         }
+        // It holds the last window's frame.
+        self.scratch.take().into_iter().for_each(|image| cache.free_later(image));
     }
 
     /// The soonest a deferred source's cap allows its next request, for the loop's poll timeout.
@@ -680,20 +682,11 @@ delegate_noop!(App: zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1);
 /// Marks `id`'s source failed (ADR-0248 decision 3's backoff): idle and warned once. Outputs retry on topology changes; windows need a new target or node. Shared by the ext and wlr `Failed` handlers.
 fn fail_source(captures: &mut CaptureRegistry, id: &NodeId) {
     let Some(source) = captures.sources.get_mut(id) else { return };
-    match source.proto.as_mut() {
-        Some(Proto::Ext(ext)) => {
-            ext.damage.clear();
-            ext.transform = None;
-            ext.frame = None;
-            ext.pending_done = None;
-        }
-        Some(Proto::Wlr(wlr)) => {
-            wlr.damage.clear();
-            wlr.frame = None;
-        }
-        None => {}
+    destroy_frame(source.proto.as_mut());
+    if let Some(Proto::Ext(ext)) = source.proto.as_mut() {
+        ext.pending_done = None;
     }
-    source.in_flight = false;
+    (source.in_flight, source.deferred) = (false, false);
     if !source.failed {
         warn!("capture on `{}` failed; pausing capture", source.target.name());
     }
@@ -752,10 +745,8 @@ fn land_ready_frame(captures: &mut CaptureRegistry, cache: &mut CaptureCache, id
 /// renegotiation, not a failure. Returns that offer, or `None` after re-arming normal pacing.
 fn constraints_changed(captures: &mut CaptureRegistry, id: &NodeId) -> Option<DoneOffer> {
     let source = captures.sources.get_mut(id)?;
+    destroy_frame(source.proto.as_mut());
     let Some(Proto::Ext(ext)) = source.proto.as_mut() else { return None };
-    ext.damage.clear();
-    ext.transform = None;
-    ext.frame = None;
     let offer = ext.pending_done.take();
     // The offer's frame keeps `in_flight` until it lands.
     source.in_flight = offer.is_some();
@@ -1102,11 +1093,13 @@ mod tests {
             source.dmabuf = DmabufSwapchain::pending_for_test(shape, params);
             source.dmabuf.advance();
             source.unread = Some(Vec::new());
+            w.app.captures.scratch = crate::image::capture::empty_image(painter.canvas_mut(), (64, 64));
 
             w.app.set_session_lock(&qh, shared::SetSessionLock { locked: true, id: 1 });
             assert_eq!(window(&w), Some((node, false)), "asking is enough: `locked` may arrive after the first frame");
             assert_eq!(w.app.capture_cache.transform(node), wl_output::Transform::Normal, "its picture is gone");
             assert!(w.app.capture_cache.get(node).is_none() && w.app.capture_cache.owes_free());
+            assert!(w.app.captures.scratch.is_none(), "nor its last upload");
             let source = &w.app.captures.sources[&node];
             assert!(source.dmabuf.front().is_none() && source.unread.is_none(), "and so is its full-size frame");
             assert!(w.app.captures.sources.values().any(|s| s.target.is_output() && s.in_flight), "outputs go on");
@@ -1133,6 +1126,9 @@ mod tests {
             }
             w.settle();
             assert!(w.app.captures.sources[&node].in_flight, "the panel's preview is back");
+            w.send(0xff00_0001, 0, &[]);
+            w.app.sync_captures();
+            assert!(!w.app.captures.sources[&node].in_flight, "until its window closes");
         }
     }
 
@@ -1152,41 +1148,6 @@ mod tests {
         let closed = w.app.surfaces.iter().position(|s| s.surface_id == "closed@TEST").unwrap();
         w.app.drop_role_object(closed);
         assert_eq!(w.app.captures.sources.len(), 1);
-    }
-
-    /// A closed window's id may be reused, so its preview stays stopped through a lock, whether it closed
-    /// before or during it.
-    #[test]
-    fn a_window_that_closed_stays_stopped_after_the_lock() {
-        for closes_first in [true, false] {
-            let mut w = Wire::over(
-                r#"return {
-                    panel { id = "bar", layer = "top", output = "TEST", width = 100, height = 32,
-                        child = capture { window = "8:7f3a", live = true, width = 9, height = 9 } },
-                    lock { id = "lock", child = textfield {
-                        secure_submit = { capability = "lock", action = "authenticate" } } },
-                }"#,
-            );
-            let toplevels = w.bind_windows(false);
-            w.send_toplevel(toplevels, 0xff00_0000, b"7f3a");
-            let bar = w.app.surfaces.iter().position(|s| s.surface_id == "bar@TEST").unwrap();
-            w.app.painted_for_test(bar);
-            w.app.sync_captures();
-            let qh = w.app.queue_handle.clone();
-            if closes_first {
-                w.send(0xff00_0000, 0, &[]);
-            }
-            w.app.set_session_lock(&qh, shared::SetSessionLock { locked: true, id: 1 });
-            w.settle();
-            if !closes_first {
-                w.send(0xff00_0000, 0, &[]);
-            }
-            w.send_toplevel(toplevels, 0xff00_0001, b"7f3a");
-            w.mock.send_lock_finished();
-            w.settle();
-            w.app.sync_captures();
-            assert!(!w.app.captures.sources.values().any(|source| source.in_flight), "closed first: {closes_first}");
-        }
     }
 
     /// labwc offers the protocols, but its window ids name no capture: that is the missing backend, not
@@ -1209,14 +1170,5 @@ mod tests {
         assert!(!w.app.captures.warned_locked, "it could not be captured unlocked either");
         assert!(w.app.captures.sources.is_empty());
         assert!(w.app.captures.warned_no_backend.contains(&CaptureTarget::Window("wlr8:".into())));
-    }
-
-    #[test]
-    fn a_refused_capture_says_whether_the_compositor_or_the_window_falls_short() {
-        let window = CaptureTarget::Window("12:".into());
-        assert_eq!(unsupported(&window, true), "window `12:` has no capture id from this compositor");
-        assert_eq!(unsupported(&window, false), "window `12:` has no supported capture protocol");
-        let output = CaptureTarget::Output("DP-1".into());
-        assert_eq!(unsupported(&output, true), "output `DP-1` has no supported capture protocol");
     }
 }

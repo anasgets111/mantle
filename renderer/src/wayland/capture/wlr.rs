@@ -120,7 +120,6 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, NodeId> for App {
                         wlr.dmabuf_active = true;
                     }
                     let Some(buffer) = source.dmabuf.back() else {
-                        proxy.destroy();
                         fail_source(&mut state.captures, id);
                         return;
                     };
@@ -139,14 +138,12 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, NodeId> for App {
                 // Pinnacle all offer shm; the upgrade is to skip the frame and re-request it on
                 // the answer, as ext does.
                 let Some((width, height, stride, format)) = shm_negotiating else {
-                    proxy.destroy();
                     fail_source(&mut state.captures, id);
                     return;
                 };
                 let existing = wlr.buffer.take();
                 wlr.buffer = negotiate_buffer(&state.shm, existing, width, height, stride, format);
                 let Some(negotiated) = wlr.buffer.as_ref() else {
-                    proxy.destroy();
                     fail_source(&mut state.captures, id);
                     return;
                 };
@@ -180,7 +177,6 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, NodeId> for App {
                 state.request_next_if_live(*id);
             }
             Event::Failed => {
-                proxy.destroy();
                 fail_source(&mut state.captures, id);
             }
             _ => {}

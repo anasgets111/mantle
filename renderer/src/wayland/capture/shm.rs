@@ -31,23 +31,22 @@ impl NegotiatedBuffer {
         self.format == wl_shm::Format::Argb8888
     }
 
-    /// The landed BGRX pixels, their size and their row stride in bytes.
+    /// The landed BGRX pixels and their row stride in bytes.
     ///
     /// ponytail: a `Bgr888` frame is widened whole, on the CPU. Upgrade path: its damage alone, once a
     /// compositor with no 32-bit format and no dma-buf is used at a high rate.
-    pub(super) fn rows(&mut self) -> Option<(&[u8], (u32, u32), usize)> {
-        let (size, stride) = (self.size(), self.stride as usize);
+    pub(super) fn rows(&mut self) -> Option<(&[u8], usize)> {
+        let (width, stride) = (self.width as usize, self.stride as usize);
         let rows = self.pool.canvas(&self.buffer)?;
         if self.format != wl_shm::Format::Bgr888 {
-            return Some((rows, size, stride));
+            return Some((rows, stride));
         }
-        let width = size.0 as usize;
         self.widened.clear();
         for row in rows.chunks_exact(stride) {
             // `Bgr888` is R, G, B in memory.
             self.widened.extend(row[..width * 3].as_chunks::<3>().0.iter().flat_map(|&[r, g, b]| [b, g, r, 255]));
         }
-        Some((&self.widened, size, width * 4))
+        Some((&self.widened, width * 4))
     }
 
     /// Reverses the landed rows and their `damage` in place: a `y_invert` capture arrives

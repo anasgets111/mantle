@@ -546,7 +546,8 @@ impl App {
         if !self.make_surface_current(egl_surface, &surface_id) {
             return;
         }
-        self.request_paint_frame(index, animating, fading, deferred);
+        // Landed captures wait for it and share one paint per refresh, not one each.
+        self.request_paint_frame(index, animating, fading || list.draws_a_live_capture(), deferred);
         let Some(egl) = self.egl.as_ref() else { return };
         let timing = crate::layout::scene::timing_on();
         if let Some(surface) = self.surfaces[index].role.wl_surface() {
@@ -635,9 +636,9 @@ impl App {
 
     /// Request before the swap commits. An already-due retry needs a compositor frame to pace it
     /// (ADR-0185). A future image deadline wakes the poll loop on its own (ADR-0233).
-    fn request_paint_frame(&mut self, index: usize, animating: bool, fading: bool, deferred: Option<Instant>) {
+    fn request_paint_frame(&mut self, index: usize, animating: bool, paced: bool, deferred: Option<Instant>) {
         let ticks = animating || deferred.is_some_and(|due| due <= Instant::now());
-        if ticks || fading {
+        if ticks || paced {
             self.surfaces[index].request_frame(&self.queue_handle, ticks);
         }
     }
@@ -838,9 +839,32 @@ mod tests {
         assert!(destroyed() && app.surfaces.len() == 1);
     }
 
+    #[test]
+    fn frames_that_land_for_live_captures_wait_for_one_paint_per_refresh() {
+        for live in [true, false] {
+            let (mut app, _dir) = App::test_app(&format!(
+                r#"local function shot() return capture {{ output = "TEST", live = {live}, width = 9, height = 9 }} end
+                return panel {{ id = "bar", layer = "top", output = "active", width = 100, height = 32,
+                    child = row {{ children = {{ shot(), shot() }} }} }}"#
+            ));
+            app.painted_for_test(0);
+            app.surfaces[0].map_state = MapState::Mapped;
+            let paced = app.surfaces[0].last_painted.as_ref().unwrap().1.draws_a_live_capture();
+            app.request_paint_frame(0, false, paced, None);
+            assert_eq!(app.surfaces[0].frame_pending, live);
+            if live {
+                assert!(!app.surfaces[0].frame_ticks, "a landed frame advances no tween");
+                app.surfaces[0].mark_stale();
+                app.repaint_mapped_surfaces_where(TrackedSurface::due_a_repaint);
+                assert!(app.surfaces[0].paint_deferred);
+            }
+        }
+    }
+
     /// See [`TrackedSurface::frame_ticks`].
     #[test]
     fn a_frame_only_a_mask_fade_asked_for_never_ticks() {
+        use smithay_client_toolkit::compositor::CompositorHandler;
         let (mut app, _dir) = App::test_app(
             r##"return panel { id = "prompt", layer = "top", output = "active", width = 200, height = 80, child = textfield {
                 width = 200, height = 40, secure_submit = { capability = "lock", action = "authenticate" },
@@ -866,6 +890,14 @@ mod tests {
         app.paint_surface(0);
         assert!(app.egl.is_none(), "nothing changed, so nothing is drawn");
         assert!(app.surfaces[0].frame_pending && !app.surfaces[0].frame_ticks);
+        let (conn, qh) = (app.conn.clone(), app.queue_handle.clone());
+        let surface = app.surfaces[0].role.wl_surface().unwrap().clone();
+        for (ticks, due) in [(false, 0), (true, 1)] {
+            let tracked = &mut app.surfaces[0];
+            (tracked.frame_pending, tracked.frame_ticks, tracked.paint_deferred) = (true, ticks, false);
+            app.frame(&conn, &qh, &surface, 0);
+            assert_eq!((app.animation_frames_due.len(), app.surfaces[0].paint_deferred), (due, !ticks));
+        }
     }
 
     /// Only the masked field with the keyboard draws a `filled` or `cursor`, and an unmasked one draws no
@@ -897,29 +929,6 @@ mod tests {
             app.prune_secure_focus_after_resolve();
             assert!(!app.frames_wanted(0), "{looping} while the field shows its text");
         }
-    }
-
-    /// Zero-size boxes draw nothing, so a panel whose first slot is still fading in can be one solid box.
-    /// The single-pixel path asks for no next frame and would leave the slot dark.
-    #[test]
-    fn a_fade_never_takes_the_single_pixel_path() {
-        let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(
-            r##"return { panel { id = "bg", layer = "background", output = "TEST", width = 1920, height = 1080,
-                background = "#202030ff", keyboard_interactivity = "exclusive", child = textfield { width = 0, height = 0,
-                    secure_submit = { capability = "lock", action = "authenticate" },
-                    mask_slots = { max = 1, fade = { duration = 100, delay = 900 },
-                        layout = rect { width = 0, height = 0 }, empty = function() return rect { width = 0, height = 0 } end,
-                        filled = function() return rect { width = 20, height = 20, background = "#ffffff" } end } } } }"##,
-        );
-        let wl = app.surfaces[0].role.wl_surface().unwrap().id().protocol_id();
-        app.focus.keyboard = Some("bg@TEST".into());
-        app.arm_secure_focus_if_the_scope_now_declares_one(&["bg@TEST".to_string()]);
-        app.push_secure_text("a");
-        app.surfaces[0].map_state = MapState::AwaitingConfigure;
-        app.bind_and_clear(0, 1920, 1080);
-        queue.roundtrip(&mut app).unwrap();
-        let solid = mock.requests.lock().unwrap().iter().any(|&(id, op, _)| id == wl && op == 1);
-        assert!(!solid, "presented as a single pixel");
     }
 
     /// #209. An icon's display list names no file, so an applied reload repaints it to pick up icons

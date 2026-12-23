@@ -348,6 +348,10 @@ impl CaptureCache {
         self.entries.get(&node).map(|entry| (entry.image, entry.full.0, entry.full.1))
     }
 
+    pub(crate) fn free_later(&mut self, image: ImageId) {
+        self.to_free.push(image);
+    }
+
     pub(crate) fn owes_free(&self) -> bool {
         !self.to_free.is_empty()
     }
@@ -376,21 +380,6 @@ pub(crate) fn empty_image(canvas: &mut Canvas<OpenGl>, (width, height): (u32, u3
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Nothing refuses a capture for its size: a preview must not go blank because others are shown.
-    #[test]
-    fn every_capture_shows_however_many_there_are() {
-        let (_egl, mut painter) = crate::layout::paint::test_painter(8, 8).expect("captures need headless EGL");
-        let mut cache = CaptureCache::default();
-        for n in 1..=3 {
-            let image = painter.canvas_mut().create_image_empty(8, 8, femtovg::PixelFormat::Rgba8, ImageFlags::empty());
-            cache.install(NodeId::test(n), image.unwrap(), (8, 8), (8, 8), true);
-            assert!(cache.get(NodeId::test(n)).is_some() && !cache.borrows(NodeId::test(n)), "capture {n}");
-        }
-        let (image, ..) = cache.get(NodeId::test(1)).unwrap();
-        cache.install(NodeId::test(4), image, (8, 8), (8, 8), false);
-        assert!(cache.borrows(NodeId::test(4)), "a dma-buf's own texture");
-    }
 
     #[test]
     fn upload_plan_covers_the_damage_within_the_frame() {

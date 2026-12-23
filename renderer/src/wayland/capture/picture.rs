@@ -69,7 +69,7 @@ pub(in crate::wayland) fn read_landed(
             let from = if size == full { Some(to) } else { scratch_image(canvas, scratch, full) };
             if let Some(from) = from
                 && let Ok(texture) = canvas.get_native_texture(from)
-                && let Some((rows, _, stride)) = buffer.rows()
+                && let Some((rows, stride)) = buffer.rows()
             {
                 // SAFETY: the caller's context is current; `froms` lie within `rows` and the texture.
                 unsafe { upload(gl, texture, rows, stride, &froms, alpha) };
@@ -165,8 +165,9 @@ unsafe fn upload(
 }
 
 impl CaptureRegistry {
-    fn uploads(&self) -> bool {
-        self.sources.values().any(|source| source.shm && source.desktop.is_none())
+    /// Whether no source uploads through [`Self::scratch`] any more.
+    fn spare_scratch(&self) -> bool {
+        self.scratch.is_some() && !self.sources.values().any(|source| source.shm && source.desktop.is_none())
     }
 
     fn free(
@@ -180,7 +181,7 @@ impl CaptureRegistry {
                 dmabuf::free_texture(egl, gl, canvas, freed);
             }
         }
-        if self.scratch.is_some() && !self.uploads() {
+        if self.spare_scratch() {
             self.scratch.take().into_iter().for_each(|image| canvas.delete_image(image));
         }
     }
@@ -189,8 +190,8 @@ impl CaptureRegistry {
 impl App {
     /// Frees what ended captures left now rather than at the next paint, which may be long after.
     pub(super) fn free_captures(&mut self) {
-        let scratch = self.captures.scratch.is_some() && !self.captures.uploads();
-        if self.captures.pending_free.is_empty() && !self.capture_cache.owes_free() && !scratch {
+        let captures = &self.captures;
+        if captures.pending_free.is_empty() && !self.capture_cache.owes_free() && !captures.spare_scratch() {
             return;
         }
         let (Some(egl), Some(gl), Some(painter)) = (&self.egl, &self.gl, &mut self.text_painter) else { return };
@@ -427,13 +428,15 @@ mod tests {
         assert_eq!(size, (16, 16));
         assert!(pixels.iter().all(grey), "{pixels:?}");
 
-        p.resize(24.0);
+        p.resize(32.0);
         p.paint();
         assert!(p.w.app.captures.next_request_deadline().is_some());
         let session = id(p.ext().session.as_ref());
-        p.land(None, stripes);
+        p.land(Some([0, 0, 4, 4]), stripes);
         p.paint();
-        assert_eq!((p.picture().0, id(p.ext().session.as_ref())), ((24, 24), session));
+        let (size, pixels) = p.picture();
+        assert_eq!((size, id(p.ext().session.as_ref())), ((32, 32), session));
+        assert!(pixels.iter().all(grey), "a small change at a new size is read whole: {pixels:?}");
         assert_eq!(p.w.app.captures.next_request_deadline(), None, "idle again");
     }
 
@@ -471,21 +474,6 @@ mod tests {
             p.read();
             assert!(p.picture().1.iter().all(|pixel| pixel[3] == alpha), "{window} {format}: {:?}", p.picture().1[0]);
         }
-    }
-
-    /// A new size reads the whole frame, however little of it changed.
-    #[test]
-    fn a_preview_that_resizes_as_its_source_changes_a_little_is_read_whole() {
-        let mut p = Preview::new(8, "true");
-        p.offer(64, XRGB);
-        p.land(None, stripes);
-        p.paint();
-        p.resize(16.0);
-        p.land(Some([0, 0, 4, 4]), stripes);
-        p.paint();
-        let (size, pixels) = p.picture();
-        assert_eq!(size, (16, 16));
-        assert!(pixels.iter().all(grey), "{pixels:?}");
     }
 
     /// A resized source gets a new, empty buffer: until a frame lands there the old picture stays.

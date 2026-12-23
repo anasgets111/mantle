@@ -6174,6 +6174,8 @@ Amendment: a picture at the shown size. Replaces main decision 6 and dma-buf ame
    frame.
 4. Captures have no texture budget. Memory goes when a capture hides, ends or is paused by the lock.
 5. shm also takes BGR888, the only format sway's GLES renderer offers on NVIDIA.
+6. A paint that draws a live capture asks for a frame callback, so all that lands in one refresh shares
+   the next paint. Twelve at 60 fps had repainted their surface about 730 times a second.
 
 `desktop` shader inputs keep their full-size read.
 

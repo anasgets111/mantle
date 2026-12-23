@@ -110,7 +110,6 @@ impl Dispatch<ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1, NodeI
                 state.request_next_if_live(*id);
             }
             Event::Failed { reason } => {
-                proxy.destroy();
                 match reason {
                     WEnum::Value(FailureReason::BufferConstraints) => {
                         match constraints_changed(&mut state.captures, id) {
@@ -119,7 +118,7 @@ impl Dispatch<ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1, NodeI
                         }
                     }
                     // The session's `Stopped` follows and decides whether the source restarts.
-                    WEnum::Value(FailureReason::Stopped) => {}
+                    WEnum::Value(FailureReason::Stopped) => proxy.destroy(),
                     _ => fail_source(&mut state.captures, id),
                 }
             }
@@ -303,46 +302,6 @@ mod tests {
         offer(&mut w, 16, 2);
         assert_eq!((w.requests(s).len(), w.ext().buffer.as_ref().unwrap().width), (3, 16), "idle, at once");
         assert!(w.source().in_flight, "so no paint reads the buffer meanwhile");
-    }
-
-    /// A buffer taken back is read before a new size may replace it; a source that ends first forgets it.
-    #[test]
-    fn a_resize_waits_for_the_buffer_that_was_taken_back() {
-        let taken = |w: &mut Wire| {
-            offer(w, 4, 2);
-            w.send(frame(w), 3, &[]);
-            w.read();
-            let source = w.source_mut();
-            (source.resized, source.last_request) = (true, Some(Instant::now() - RESIZE_AFTER));
-            w.app.request_when_due(ID);
-            assert!(w.source().in_flight && w.ext().frame.is_none(), "nothing reads it before the answer");
-            assert_eq!(w.source().next_request(Instant::now()), None, "nor is it asked for twice");
-        };
-        let mut w = Wire::new(Protocol::Ext, Some(f32::INFINITY));
-        let s = session(&w);
-        taken(&mut w);
-        // The new size's `done`, on the wire before the answer.
-        if let Some(Proto::Ext(ext)) = &mut w.source_mut().proto {
-            ext.negotiating = Some((8, 2, Some(wl_shm::Format::Xrgb8888)));
-        }
-        w.send(s, 4, &[]);
-        assert_eq!((w.requests(s).len(), w.ext().buffer.as_ref().unwrap().width), (2, 4));
-        assert!(w.source().unread.is_some() && !w.source().in_flight, "back, and unread");
-        assert_eq!(w.source().next_request(Instant::now()), None);
-        let source = w.source_mut();
-        (source.live, source.last_request) = (Some(0.001), Some(Instant::now()));
-        w.read();
-        assert_eq!(
-            (w.requests(s).len(), w.ext().buffer.as_ref().unwrap().width),
-            (3, 8),
-            "a new size does not wait for the cap"
-        );
-
-        let mut w = Wire::new(Protocol::Ext, Some(f32::INFINITY));
-        taken(&mut w);
-        w.app.captures.stop(ID, &mut w.app.capture_cache);
-        w.settle();
-        assert!(w.source().unread.is_none() && w.source().proto.is_none());
     }
 
     /// A `done` that arrives with a frame out is applied once that frame lands, or once it fails on

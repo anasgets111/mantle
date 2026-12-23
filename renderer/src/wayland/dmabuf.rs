@@ -128,11 +128,8 @@ impl Drop for DmabufBuffer {
     }
 }
 
-/// Allocates a gbm buffer object for `shape` and asks the compositor to import it with `create`,
-/// whose `created`/`failed` answer reaches `id`'s params handler (#65): `create_immed` would turn
-/// a rejection into a protocol error that ends the connection. `None` means the local allocation
-/// failed (no format support, no plane fd); the caller falls back to shm for this source
-/// (amendment decision 4).
+/// Allocates a gbm buffer for `shape` and asks the compositor to import it; the answer reaches `id`'s
+/// params handler. Not `create_immed`, whose rejection ends the connection (#65). `None` falls back to shm.
 pub fn allocate(
     support: &DmabufSupport,
     dmabuf: &zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
@@ -288,11 +285,9 @@ impl DmabufSwapchain {
         self.front.map_or(0, |front| if self.reuse { front } else { 1 - front })
     }
 
-    /// Ensures the back slot matches `wanted`, reallocating through `alloc` if it does not. Any
-    /// buffer a reallocation discards is returned so the caller can queue its texture for a
-    /// canvas-current free. `false` means the allocation failed; `true` covers one still awaiting
-    /// `created`, whose [`Self::back`] is `None` until then. A replaced pending allocation is not
-    /// destroyed here: its answer still arrives, and [`Self::answer`] reports it stale.
+    /// Ensures the back slot matches `wanted`, reallocating through `alloc` if it does not, and returns the
+    /// buffer that discards, whose texture the caller frees. `false` means the allocation failed; `true`
+    /// covers one still awaiting `created`, whose [`Self::back`] is `None` until then.
     pub fn ensure_back(
         &mut self,
         wanted: DmabufShape,

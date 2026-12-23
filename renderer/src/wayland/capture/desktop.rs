@@ -234,7 +234,8 @@ pub(super) fn stage(
     known: &mut Vec<u8>,
     read: &mut Read,
 ) -> bool {
-    let Some((rows, size, stride)) = negotiated.rows() else { return false };
+    let size = negotiated.size();
+    let Some((rows, stride)) = negotiated.rows() else { return false };
     let (moved, skipped) = read.take(known, rows, size, stride);
     if !moved {
         return skipped;

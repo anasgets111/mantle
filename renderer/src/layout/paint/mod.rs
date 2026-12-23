@@ -281,6 +281,19 @@ impl Draw {
     }
 }
 
+/// Calls `f` with every [`Draw::Capture`] and the matrix around it.
+fn each_capture(commands: &[DrawCmd], matrix: node::Affine, f: &mut impl FnMut(&DrawCmd, node::Affine)) {
+    for command in commands {
+        match &command.draw {
+            Draw::Capture { .. } => f(command, matrix),
+            Draw::Transformed { matrix: inner, commands } => {
+                each_capture(commands, node::compose_affine(matrix, *inner), f)
+            }
+            draw => draw.nested().into_iter().for_each(|nested| each_capture(nested, matrix, f)),
+        }
+    }
+}
+
 /// Walks `commands` for a draw `matches`, a group before its subtree.
 /// Shared by [`DisplayList::draws_any_of`] and [`DisplayList::captures_any_of`], which differ only
 /// in which `Draw` variant and field they compare.
@@ -356,43 +369,30 @@ impl DisplayList {
         )
     }
 
+    /// Whether a `capture` in this list goes on landing frames.
+    pub(crate) fn draws_a_live_capture(&self) -> bool {
+        any_draw_matches(&self.commands, |draw| matches!(draw, Draw::Capture { live: Some(_), .. }))
+    }
+
     /// Every `capture` node in this list, for `wayland::App::sync_captures` (ADR-0248):
     /// which sources to keep requesting, which to stop, and by what pacing and output.
     pub fn capture_nodes(&self, out: &mut Vec<CaptureNode>) {
-        fn walk(commands: &[DrawCmd], out: &mut Vec<CaptureNode>) {
-            for command in commands {
-                match &command.draw {
-                    Draw::Capture { node, target, live, paint_cursor, region, .. } => {
-                        out.push(CaptureNode {
-                            node: *node,
-                            target: target.clone(),
-                            live: *live,
-                            paint_cursor: *paint_cursor,
-                            region: *region,
-                        });
-                    }
-                    draw => draw.nested().into_iter().for_each(|nested| walk(nested, out)),
-                }
+        each_capture(&self.commands, node::IDENTITY_AFFINE, &mut |command, _| {
+            if let Draw::Capture { node, target, live, paint_cursor, region, .. } = &command.draw {
+                let (target, live, paint_cursor, region) = (target.clone(), *live, *paint_cursor, *region);
+                out.push(CaptureNode { node: *node, target, live, paint_cursor, region });
             }
-        }
-        walk(&self.commands, out)
+        })
     }
 
     /// Every `capture` in this list with its box, `fit` and enclosing matrix: the size its picture is read at.
     pub fn capture_boxes(&self) -> Vec<(NodeId, LogicalRect, Fit, node::Affine)> {
-        fn walk(commands: &[DrawCmd], matrix: node::Affine, out: &mut Vec<(NodeId, LogicalRect, Fit, node::Affine)>) {
-            for command in commands {
-                match &command.draw {
-                    Draw::Capture { node, fit, .. } => out.push((*node, command.rect, *fit, matrix)),
-                    Draw::Transformed { matrix: inner, commands } => {
-                        walk(commands, node::compose_affine(matrix, *inner), out)
-                    }
-                    draw => draw.nested().into_iter().for_each(|nested| walk(nested, matrix, out)),
-                }
-            }
-        }
         let mut out = Vec::new();
-        walk(&self.commands, node::IDENTITY_AFFINE, &mut out);
+        each_capture(&self.commands, node::IDENTITY_AFFINE, &mut |command, matrix| {
+            if let Draw::Capture { node, fit, .. } = &command.draw {
+                out.push((*node, command.rect, *fit, matrix));
+            }
+        });
         out
     }
 
