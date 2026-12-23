@@ -468,29 +468,25 @@ impl TextPainter {
         self.retired_layers.clear();
         let mut retired_ids = Vec::new();
         let paints = self.paints;
-        let mut kept_layers = Vec::with_capacity(self.layers.len());
-        for (on, kept, images, clamped, used, mut held) in std::mem::take(&mut self.layers) {
-            if on == surface {
-                if holds(&kept) {
-                    held = paints;
-                    kept_layers.push((on, kept, images, clamped, used, held));
-                } else {
-                    retired_ids.extend(images.0.into_iter().chain([images.1]));
-                    if let Draw::Layer { shader: None, silhouette: false, commands, .. } = kept.draw {
-                        self.retired_layers.push(commands);
-                    }
-                }
-            } else {
-                kept_layers.push((on, kept, images, clamped, used, held));
+        let gone = self.layers.extract_if(.., |(on, kept, .., held)| {
+            let ours = on == surface;
+            let stays = !ours || holds(kept);
+            if ours && stays {
+                *held = paints;
+            }
+            !stays
+        });
+        for (_, kept, (casts, content), ..) in gone {
+            retired_ids.extend(casts.into_iter().chain([content]));
+            if let Draw::Layer { shader: None, silhouette: false, commands, .. } = kept.draw {
+                self.retired_layers.push(commands);
             }
         }
-        self.layers = kept_layers;
-        let (kept_sources, retired_sources): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.sources).into_iter().partition(|(on, _, commands, ..)| {
-                on != surface || self.retired_layers.iter().any(|retired| retired == commands)
-            });
-        self.sources = kept_sources;
-        retired_ids.extend(retired_sources.into_iter().map(|(_, _, _, id, _)| id));
+        // After the layers: a source outlives only the layer that just retired.
+        let gone = self.sources.extract_if(.., |(on, _, commands, ..)| {
+            on == surface && !self.retired_layers.iter().any(|retired| retired == commands)
+        });
+        retired_ids.extend(gone.map(|(_, _, _, id, _)| id));
         self.pooled(retired_ids.into_iter())
     }
 
@@ -628,14 +624,12 @@ impl TextPainter {
 
     /// Returns one paint's offscreens to the pool and deletes the sizes [`stalest`] picks.
     pub fn recycle_scratch(&mut self, surface: &str, used: impl IntoIterator<Item = (ImageId, (usize, usize))>) {
+        for (id, size) in used {
+            self.return_scratch(surface, id, size);
+        }
         let (now, mine) = self.coming(surface);
         self.paints = now;
         self.painted.insert(surface.to_owned(), mine);
-        for (id, size) in used {
-            let entry = self.scratch.entry((surface.to_owned(), size)).or_insert((now, mine, Vec::new()));
-            (entry.0, entry.1) = (now, mine);
-            entry.2.push(id);
-        }
         for key in stalest(&self.scratch, now, &self.painted) {
             for id in self.scratch.remove(&key).into_iter().flat_map(|(.., free)| free) {
                 self.delete_scratch(id);
@@ -658,17 +652,13 @@ impl TextPainter {
     /// to sweep its own, and an idle shell paints too little for [`LAYER_PAINTS`] to age them: a
     /// full-screen lock with a blur held 50 MiB after unlock. The GL context must be current.
     pub fn release_surface(&mut self, surface: &str) {
-        let (gone, kept): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.layers).into_iter().partition(|(on, ..)| on == surface);
-        self.layers = kept;
-        let (gone_sources, kept_sources): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.sources).into_iter().partition(|(on, ..)| on == surface);
-        self.sources = kept_sources;
-        let layers = gone.into_iter().flat_map(|(.., (casts, content), _, _, _)| casts.into_iter().chain([content]));
-        let sources = gone_sources.into_iter().map(|(_, _, _, id, _)| id);
+        let layers = self.layers.extract_if(.., |(on, ..)| on == surface);
+        let layers = layers.flat_map(|(_, _, (casts, content), ..)| casts.into_iter().chain([content]));
+        let sources = self.sources.extract_if(.., |(on, ..)| on == surface).map(|(_, _, _, id, _)| id);
+        let gone: Vec<_> = layers.chain(sources).collect();
         self.painted.remove(surface);
         self.drawn_boxes.retain(|(on, ..)| on != surface);
-        for id in layers.chain(sources) {
+        for id in gone {
             self.delete_scratch(id);
         }
         self.release_pool(surface);
