@@ -6080,6 +6080,8 @@ Deferred: joining a window to its live capture on the protocol path.
 
 **Amends ADR-0056 decision 2 and ADR-0117 decision 2.**
 
+Amendment, ADR-0433: sway and mango ids carry the capture id after a colon; the generic counter is `wlr3:`.
+
 ## 0248. `capture` is a node, a live preview of one output through screencopy
 
 Quickshell's `ScreencopyView` renders a compositor screencopy stream into an item. This is the same
@@ -7475,6 +7477,8 @@ shows again; output topology changes cannot revive a closed window whose address
 
 Amends ADR-0248's deferred window capture, decision 3's retry trigger and the dma-buf amendment's
 opaque-alpha import rule. The existing dma-buf double buffer remains shared by both targets.
+
+Amendment, ADR-0433: sway, mango and niri windows are captured too, and none while the session is locked.
 
 ## 0299. An idle threshold resume reports its cause, distinguishing input from inhibitors
 
@@ -9774,3 +9778,20 @@ or a leave after a `wl_display.sync` answers means a second try with the other. 
 sends `popup_done` after a drag, so the engine closes a grabbing popup itself. The picture is the node
 drawn without its transform: a buffer sized to the transformed box would still cut shadows and blurs.
 Not built: the FileTransfer portal for sandboxed receivers, move, touch and tablet drags.
+
+Amendment, ADR-0433: asking for the session lock ends a drag, and none starts until it is gone.
+
+## 0433. Window ids carry the capture id, and a locked session captures no window
+
+`capture { window = id }` needs the window's ext-foreign-toplevel identifier, while `mantle.windows`
+ids came from each compositor's own IPC (#13, #16). niri's identifier is its window id already. sway
+1.12 and mango 0.17 report both, so their ids are `native:capture`; an empty half means the
+compositor gave none, and capture refuses it rather than guess. Two windows with the same title and
+app id always showed the right one. Rejected: a second Lua field, which spells one window twice;
+matching by title or app id; cropping the output, which shows whatever covers the window.
+
+sway and niri go on serving windows while the session is locked, so a `capture` on a lock surface
+showed them live. From the lock's request until it ends, Rust pauses every window capture, drops its
+picture, and ends a drag, whose picture niri draws over the lock. It is a privacy rule, so there is no
+opt-out. Output capture is untouched: a lock screen may blur the desktop it took before locking.
+Not built: labwc and river, which report nothing exact until wlr-protocols !141.
