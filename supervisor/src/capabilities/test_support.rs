@@ -1,7 +1,6 @@
 //! Test helpers shared across capabilities.
 //!
-//! Capability-specific fixtures stay local. `pub(crate)` because `polkit`, outside `capabilities`,
-//! needs the same [`p2p_pair`].
+//! Capability-specific fixtures stay local.
 
 use tokio::io::AsyncBufReadExt;
 use tokio::net::UnixStream;

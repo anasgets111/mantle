@@ -13,6 +13,7 @@ use shared::{Capability, SecureAction, SupervisorFrame, debug, error, info, noti
 
 use crate::capabilities::lock::session::{Debt, LockPhase, RelockReason};
 use crate::capabilities::lock::{self, LockController};
+use crate::capabilities::polkit::agent::AgentRequest;
 use crate::capabilities::polkit::{self, Answer, PolkitController};
 use crate::capabilities::{Capabilities, Signal};
 use crate::generation::{
@@ -21,7 +22,6 @@ use crate::generation::{
 };
 use crate::memory;
 use crate::pam_worker;
-use crate::polkit::AgentRequest;
 use crate::process::registry::{LiveProcesses, reap_processes, take_generation};
 use crate::snapshot::{Published, push_snapshot};
 use crate::socket;

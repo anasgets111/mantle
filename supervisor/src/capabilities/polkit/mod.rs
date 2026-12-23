@@ -1,8 +1,10 @@
 //! `mantle.polkit`: polkitd's pending challenge and the dialog's one action (ADR-0114).
 //!
-//! `crate::polkit` owns D-Bus; this owns the config state and held reply. Like `lock`, `main.rs`
+//! [`agent`] owns D-Bus; this owns the config state and held reply. Like `lock`, `main.rs`
 //! builds and pushes it because the bus callback, `secure_submit` frame, and PAM answer all land
 //! in that loop.
+
+pub mod agent;
 
 pub use shared::state::polkit::{PolkitIdentity, PolkitState};
 
@@ -11,7 +13,7 @@ use tokio::sync::oneshot;
 
 use crate::capabilities::conversation::{Dialogue, Heard, PamFields};
 use crate::pam_worker::Conversation;
-use crate::polkit::{AgentError, BeginAuthenticationCall, unix_user_uids};
+use agent::{AgentError, BeginAuthenticationCall, unix_user_uids};
 use shared::action::PolkitAction;
 use shared::state::conversation::{PamNotice, PamPrompt};
 

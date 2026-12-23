@@ -145,7 +145,7 @@ paths = ["supervisor/src/capabilities/lock"]
 [[box]]
 name = "Polkit"
 group = "sup_auth"
-paths = ["supervisor/src/polkit.rs", "supervisor/src/capabilities/polkit.rs"]
+paths = ["supervisor/src/capabilities/polkit"]
 
 [[box]]
 name = "PAM"

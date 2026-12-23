@@ -29,7 +29,7 @@ pub struct InstallStep {
 }
 
 /// Privileged upgrade command. Backends use `pkexec`, routing the prompt to Mantle's polkit agent
-/// (`crate::polkit`) instead of a terminal.
+/// (`capabilities::polkit`) instead of a terminal.
 pub struct InstallCommand {
     pub program: String,
     pub arguments: Vec<String>,
