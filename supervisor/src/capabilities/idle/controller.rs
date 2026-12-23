@@ -14,7 +14,7 @@ use super::inhibit::{
     apply_inhibit, apply_release_inhibit, cleanup_generation_inhibit,
 };
 use super::notify::{
-    ListenerId, NotifyState, cancel_threshold_entry, cleanup_generation_thresholds, connect_wayland_idle,
+    ListenerId, LiveNotify, NotifyState, cancel_threshold_entry, cleanup_generation_thresholds, connect_wayland_idle,
     register_threshold_entry, spawn_idle_event_forwarder, take_unused_listeners,
 };
 use super::state::{IdleState, foreign_blockers};
@@ -298,15 +298,30 @@ impl IdleController {
         self.pending.lock().expect("mutex poisoned").retain(|&queued| queued != (generation_id, sec));
         let notify = self.notify.read().expect("rwlock poisoned");
         let NotifyState::Live(live) = &*notify else { return };
-        {
+        cancel_threshold_entry(&mut live.registry.lock().expect("mutex poisoned").fanout, generation_id, sec);
+        self.destroy_unused_listeners(live);
+        self.gate.lock().expect("mutex poisoned").forget_threshold(generation_id, sec);
+    }
+
+    /// Reap-only: see [`take_unused_listeners`].
+    fn destroy_unused_listeners(&self, live: &LiveNotify) {
+        let listening = {
             let mut registry = live.registry.lock().expect("mutex poisoned");
             let registry = &mut *registry;
-            cancel_threshold_entry(&mut registry.fanout, generation_id, sec);
             for listener in take_unused_listeners(&mut registry.fanout, &mut registry.listeners) {
                 listener.destroy();
             }
+            !registry.listeners.is_empty()
+        };
+        // With none left, no raw event can arrive and the forwarder's sweep never runs, so a
+        // `true` published before the reap would stand for the session. Nothing is watching, which
+        // is not the same evidence as an inhibitor, but it is the answer that does not strand a
+        // config reporting the compositor as holding the session awake.
+        if !listening
+            && let Some(next) = self.published.lock().expect("mutex poisoned").set_wayland_inhibited(Some(false))
+        {
+            let _ = self.state_tx.send(next);
         }
-        self.gate.lock().expect("mutex poisoned").forget_threshold(generation_id, sec);
     }
 
     /// `idle:inhibit(reason)` (ADR-0032): refcount decision, `Inhibit` call, and
@@ -352,24 +367,8 @@ impl IdleController {
     /// last holder. Uses the same `state` lock as inhibit/release, serializing reload races.
     pub async fn reset_registrations(&self, generation_id: u32) {
         self.reset_thresholds(generation_id);
-        // Destroying listeners is reap-only: see `take_unused_listeners`.
-        let mut listening = true;
         if let NotifyState::Live(live) = &*self.notify.read().expect("rwlock poisoned") {
-            let mut registry = live.registry.lock().expect("mutex poisoned");
-            let registry = &mut *registry;
-            for listener in take_unused_listeners(&mut registry.fanout, &mut registry.listeners) {
-                listener.destroy();
-            }
-            listening = !registry.listeners.is_empty();
-        }
-        // With none left, no raw event can arrive and the forwarder's sweep never runs, so a
-        // `true` published before the reap would stand for the session. Nothing is watching, which
-        // is not the same evidence as an inhibitor, but it is the answer that does not strand a
-        // config reporting the compositor as holding the session awake.
-        if !listening
-            && let Some(next) = self.published.lock().expect("mutex poisoned").set_wayland_inhibited(Some(false))
-        {
-            let _ = self.state_tx.send(next);
+            self.destroy_unused_listeners(live);
         }
         // Also not in `reset_thresholds`: an in-place reload keeps the generation id and its
         // listeners, and the compositor never resends `idled`, so the gate's entries still belong
@@ -525,6 +524,37 @@ pub(super) mod tests {
 
     pub(in super::super) async fn taken(locks: &mut UnboundedReceiver<Inhibited>) -> std::io::PipeReader {
         within(locks.recv()).await.expect("logind was asked for a lock").1
+    }
+
+    /// A hold seen by the last threshold would otherwise read as one for the rest of the session.
+    #[tokio::test]
+    async fn cancelling_the_last_threshold_ends_a_wayland_hold() {
+        let (client, _server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let connection = wayland_client::Connection::from_socket(client).unwrap();
+        let queue_handle = connection.new_event_queue().handle();
+        let registry = connection.display().get_registry(&queue_handle, ());
+        let live = LiveNotify {
+            notifier: registry.bind(1, 2, &queue_handle, ()),
+            seat: registry.bind(2, 1, &queue_handle, ()),
+            connection,
+            queue_handle,
+            registry: Arc::default(),
+        };
+        let (mut controller, _locks, _logind) = controller().await;
+        let (state_tx, mut states) = unbounded_channel();
+        controller.state_tx = state_tx;
+        *controller.notify.write().unwrap() = NotifyState::Live(live);
+        for sec in [5, 60] {
+            controller.register_threshold(1, sec);
+        }
+        assert!(controller.published.lock().unwrap().set_wayland_inhibited(Some(true)).unwrap().inhibited);
+
+        controller.cancel_threshold(1, 5);
+        assert!(states.try_recv().is_err(), "the 60s threshold still watches");
+        controller.cancel_threshold(1, 60);
+        assert!(!states.try_recv().expect("the hold's end is published").inhibited);
+        controller.cancel_threshold(1, 60);
+        assert!(states.try_recv().is_err(), "once");
     }
 
     /// The lock's read end reads EOF once logind sees the lock released.

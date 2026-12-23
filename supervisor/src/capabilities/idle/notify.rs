@@ -179,6 +179,9 @@ impl Dispatch<ExtIdleNotificationV1, ListenerId> for WaylandThreadState {
     }
 }
 
+#[cfg(test)]
+wayland_client::delegate_noop!(WaylandThreadState: ignore wl_registry::WlRegistry);
+
 #[derive(Default)]
 pub(crate) struct NotifyRegistry {
     pub(crate) fanout: HashMap<Duration, Vec<u32>>,
