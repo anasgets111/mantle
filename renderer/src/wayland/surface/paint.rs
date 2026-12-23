@@ -390,7 +390,9 @@ impl App {
         }
         // Mesa keeps the 1x1 back buffer `release_still_backgrounds` cleared through a resize, and the
         // next swap would show it stretched over the screen: only a new EGL surface drops it.
-        if let Some(bound) = self.surfaces[index].bound.take_if(|bound| bound.size == RELEASED) {
+        if let Some(bound) =
+            self.surfaces[index].bound.take_if(|bound| bound.size == RELEASED && (width, height) != RELEASED)
+        {
             self.destroy_window_surface(&surface_id, bound);
         }
         // A single-pixel background panel can acquire other content without remapping; EGL has no prior frame.
