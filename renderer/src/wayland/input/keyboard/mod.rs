@@ -30,11 +30,17 @@ pub(super) enum FieldTarget {
     Plain {
         /// Node identity lets paint find it across passes that move it (ADR-0099).
         id: layout::scene::NodeId,
-        on_change: Option<Function>,
-        on_submit: Option<Function>,
-        on_cancel: Option<Function>,
+        callbacks: PlainCallbacks,
         escape: Escape,
     },
+}
+
+/// The callbacks a plain field declares.
+#[derive(Debug, Clone, Default)]
+pub(super) struct PlainCallbacks {
+    pub(super) on_change: Option<Function>,
+    pub(super) on_submit: Option<Function>,
+    pub(super) on_cancel: Option<Function>,
 }
 
 /// The `textfield` a press focuses (ADR-0050 decision 4, ADR-0092): a `secure_submit` table makes it
@@ -61,18 +67,15 @@ fn field_target(path: &[&layout::ResolvedNode], disabled_too: bool) -> Option<Fi
     // Refused by `resolve_declared` unless a function, so an error here cannot happen.
     use node::fields::textfield;
     let properties = &field.properties;
-    let on_change = textfield::on_change.read(properties).ok().flatten();
-    let on_submit = textfield::on_submit.read(properties).ok().flatten();
-    if on_change.is_none() && on_submit.is_none() {
+    let callbacks = PlainCallbacks {
+        on_change: textfield::on_change.read(properties).ok().flatten(),
+        on_submit: textfield::on_submit.read(properties).ok().flatten(),
+        on_cancel: textfield::on_cancel.read(properties).ok().flatten(),
+    };
+    if callbacks.on_change.is_none() && callbacks.on_submit.is_none() {
         return None;
     }
-    Some(FieldTarget::Plain {
-        id: field.id,
-        on_change,
-        on_submit,
-        on_cancel: textfield::on_cancel.read(properties).ok().flatten(),
-        escape: *escape,
-    })
+    Some(FieldTarget::Plain { id: field.id, callbacks, escape: *escape })
 }
 
 /// Focused plain `textfield`, its Lua callbacks, and readable draft (ADR-0092).
@@ -100,9 +103,7 @@ pub(in crate::wayland) struct FocusedTextField {
     pub(super) goal_x: Option<(f32, u64)>,
     /// A caret at a mid-word wrap belongs to the row it ends, not the next ([`crate::layout::field_rows::row_of`]).
     pub(super) upstream: bool,
-    pub(super) on_change: Option<Function>,
-    pub(super) on_submit: Option<Function>,
-    pub(super) on_cancel: Option<Function>,
+    pub(super) callbacks: PlainCallbacks,
     pub(super) escape: Escape,
 }
 
@@ -579,7 +580,7 @@ impl App {
     fn surface_escape_handler(&self, repeat: bool) -> Option<(String, Function)> {
         let plain = self.focus.text_field.as_ref().filter(|field| self.text_field_takes_keys(field)).map(|field| {
             let composing = self.text_input.composing(&field.surface_id, field.id).is_some();
-            focus::plain_escape(field.escape, !field.buffer.is_empty(), composing, field.on_cancel.is_some())
+            focus::plain_escape(field.escape, !field.buffer.is_empty(), composing, field.callbacks.on_cancel.is_some())
         });
         let secure = self.focus.secure.as_ref().map(|field| {
             let cancels = self
@@ -723,9 +724,7 @@ pub(in crate::wayland) mod tests {
             click: None,
             goal_x: None,
             upstream: false,
-            on_change: None,
-            on_submit: None,
-            on_cancel: None,
+            callbacks: PlainCallbacks::default(),
             escape: Escape::Clear,
         }
     }

@@ -343,7 +343,7 @@ impl FocusedTextField {
                     action,
                     shift,
                     self.escape,
-                    self.on_cancel.is_some(),
+                    self.callbacks.on_cancel.is_some(),
                 );
                 if edit.changed
                     && !edit.cancelled

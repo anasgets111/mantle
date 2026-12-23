@@ -120,7 +120,7 @@ pub(super) fn requested_focus(
     target: FieldTarget,
     previous: Option<&FocusedTextField>,
 ) -> FocusedTextField {
-    let FieldTarget::Plain { id, on_change, on_submit, on_cancel, escape } = target else {
+    let FieldTarget::Plain { id, callbacks, escape } = target else {
         unreachable!("requested_focus takes plain targets")
     };
     let retained = previous.filter(|field| field.surface_id == surface_id && field.id == id);
@@ -137,9 +137,7 @@ pub(super) fn requested_focus(
         click: None,
         goal_x: None,
         upstream: false,
-        on_change,
-        on_submit,
-        on_cancel,
+        callbacks,
         escape,
     }
 }
@@ -151,12 +149,12 @@ pub(super) fn requested_focus(
 fn refresh_callbacks(field: &mut FocusedTextField, tree: Option<&layout::ResolvedNode>) -> bool {
     let Some(path) = tree.and_then(|tree| layout::hit::path_to_node(tree, field.id)) else { return true };
     let live = field_target(&path, true);
-    (field.on_change, field.on_submit, field.on_cancel) = (None, None, None);
-    if let Some(FieldTarget::Plain { on_change, on_submit, on_cancel, escape, .. }) = &live {
-        (field.on_change, field.on_submit, field.on_cancel) = (on_change.clone(), on_submit.clone(), on_cancel.clone());
-        field.escape = *escape;
+    let masked = matches!(live, Some(FieldTarget::Masked { .. }));
+    field.callbacks = PlainCallbacks::default();
+    if let Some(FieldTarget::Plain { callbacks, escape, .. }) = live {
+        (field.callbacks, field.escape) = (callbacks, escape);
     }
-    !matches!(live, Some(FieldTarget::Masked { .. }))
+    !masked
 }
 
 /// Whether a plain field takes the keys arriving now. A masked field armed anywhere in scope takes
@@ -165,14 +163,6 @@ fn refresh_callbacks(field: &mut FocusedTextField, tree: Option<&layout::Resolve
 /// draft survives, as when the surface loses the keyboard (ADR-0108).
 fn plain_field_takes_keys(typing: bool, its_surface_is_in_scope: bool, a_masked_field_is_armed: bool) -> bool {
     typing && its_surface_is_in_scope && !a_masked_field_is_armed
-}
-
-/// The three callbacks one plain-field edit may deliver. Grouped so [`deliver_plain_edit`] takes an
-/// argument per idea rather than one per callback.
-struct PlainCallbacks {
-    on_change: Option<Function>,
-    on_submit: Option<Function>,
-    on_cancel: Option<Function>,
 }
 
 /// Delivers one plain-field edit's callbacks in the order a config can rely on (ADR-0189), with
@@ -574,14 +564,8 @@ impl App {
             self.focus_text_field(None);
             return;
         }
-        let (text, on_change, on_submit, on_cancel, surface_id, field_id) = (
-            field.buffer.clone(),
-            field.on_change.clone(),
-            field.on_submit.clone(),
-            field.on_cancel.clone(),
-            field.surface_id.clone(),
-            field.id,
-        );
+        let (text, callbacks, surface_id, field_id) =
+            (field.buffer.clone(), field.callbacks.clone(), field.surface_id.clone(), field.id);
         // A passed-up key changes neither text nor caret, so it needs no repaint.
         if edit.passed {
             return;
@@ -603,13 +587,7 @@ impl App {
         if edit.changed {
             self.fit_field(&surface_id, field_id);
         }
-        deliver_plain_edit(
-            self.client.lua(),
-            &surface_id,
-            edit,
-            text,
-            PlainCallbacks { on_change, on_submit, on_cancel },
-        );
+        deliver_plain_edit(self.client.lua(), &surface_id, edit, text, callbacks);
     }
 }
 
@@ -649,38 +627,37 @@ mod tests {
         let stale = lua.create_function(|_, _: String| Ok(())).unwrap();
         let mut field = FocusedTextField {
             id: node.id,
-            on_change: Some(stale.clone()),
-            on_submit: Some(stale),
+            callbacks: PlainCallbacks { on_change: Some(stale.clone()), on_submit: Some(stale), on_cancel: None },
             escape: Escape::Pass,
             ..draft(0, "typed")
         };
         assert!(refresh_callbacks(&mut field, Some(&tree)), "a plain node keeps its focus");
         let live = node::fields::textfield::on_submit.read(&node.properties).unwrap();
-        assert!(live.is_some() && field.on_submit == live, "on_submit is the node's own");
-        assert!(field.on_change.is_none(), "the node declares no on_change");
+        assert!(live.is_some() && field.callbacks.on_submit == live, "on_submit is the node's own");
+        assert!(field.callbacks.on_change.is_none(), "the node declares no on_change");
         assert_eq!(field.escape, Escape::Clear);
 
         let other = lua.create_function(|_, _: String| Ok(())).unwrap();
         let rebuilt = tree_with(&lua, vec![with_property(plain_textfield(&lua), "on_change", Value::Function(other))]);
         assert!(refresh_callbacks(&mut field, Some(&rebuilt)), "so does a node not found");
-        assert!(field.on_submit == live, "a tree without the field's node keeps what it had");
+        assert!(field.callbacks.on_submit == live, "a tree without the field's node keeps what it had");
         assert_eq!(field.buffer, "typed", "the draft is not the callbacks' to touch");
 
         // The node is still there but declares neither callback: Enter must not reach the old one.
         let mut bare = textfield(&lua, None);
         bare.id = field.id;
         refresh_callbacks(&mut field, Some(&tree_with(&lua, vec![bare])));
-        assert!(field.on_submit.is_none(), "a node that dropped on_submit calls nothing");
+        assert!(field.callbacks.on_submit.is_none(), "a node that dropped on_submit calls nothing");
 
         // A signal turned the node masked under a plain focus: typed keys must never reach Lua.
-        field.on_change = Some(lua.create_function(|_, _: String| Ok(())).unwrap());
+        field.callbacks.on_change = Some(lua.create_function(|_, _: String| Ok(())).unwrap());
         let mut masked = textfield(&lua, Some(secure_submit_table(&lua, "lock", "authenticate")));
         masked.id = field.id;
         assert!(
             !refresh_callbacks(&mut field, Some(&tree_with(&lua, vec![masked]))),
             "a node turned masked drops the plain focus"
         );
-        assert!(field.on_change.is_none(), "and hears no keys through it meanwhile");
+        assert!(field.callbacks.on_change.is_none(), "and hears no keys through it meanwhile");
     }
 
     /// ADR-0189. A submit clears the buffer and reports that clearing through `on_change("")`. If
@@ -731,16 +708,10 @@ mod tests {
             })
             .unwrap();
         let mut field = draft(1, "");
-        field.on_change = Some(on_change);
+        field.callbacks.on_change = Some(on_change);
         for action in [KeyAction::Append("a"), KeyAction::Append("b"), KeyAction::Undo, KeyAction::Redo] {
             let edit = field.edit(action, false, None, true);
-            deliver_plain_edit(
-                &lua,
-                &field.surface_id,
-                edit,
-                field.buffer.clone(),
-                PlainCallbacks { on_change: field.on_change.clone(), on_submit: None, on_cancel: None },
-            );
+            deliver_plain_edit(&lua, &field.surface_id, edit, field.buffer.clone(), field.callbacks.clone());
         }
         assert_eq!(field.history.undo.len(), 1, "plain typing is one undo step");
         assert!(field.edit(KeyAction::Submit, false, None, true).submitted);
@@ -830,9 +801,7 @@ mod tests {
             "panel@TEST".into(),
             FieldTarget::Plain {
                 id: layout::scene::NodeId::test(999),
-                on_change: None,
-                on_submit: None,
-                on_cancel: None,
+                callbacks: PlainCallbacks::default(),
                 escape: Escape::Clear,
             },
             Some(&previous),

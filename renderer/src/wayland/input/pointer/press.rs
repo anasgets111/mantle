@@ -117,7 +117,7 @@ pub(super) fn press_chooses_focus(
             (Some(FocusedField { surface_id: instance_id.to_string(), id, target }), None)
         }
         // Re-pressing the same field resumes its draft (ADR-0108).
-        Some(FieldTarget::Plain { id, on_change, on_submit, on_cancel, escape }) => {
+        Some(FieldTarget::Plain { id, callbacks, escape }) => {
             let resumed = focused_text_field.filter(|field| field.id == id);
             let resumed_selection = resumed.as_ref().map(|field| field.selection);
             let primary = click.is_some();
@@ -157,9 +157,7 @@ pub(super) fn press_chooses_focus(
                     click: click.filter(|_| !extend),
                     goal_x: None,
                     upstream: upstream && selection.1 == caret,
-                    on_change,
-                    on_submit,
-                    on_cancel,
+                    callbacks,
                     escape,
                 }),
             )
@@ -184,6 +182,7 @@ mod tests {
     use super::super::target::clickable;
     use super::*;
     use crate::layout::node::MoveTween;
+    use crate::wayland::input::keyboard::PlainCallbacks;
     use crate::wayland::input::keyboard::tests::draft;
     use crate::wayland::input::tests::hit_node;
 
@@ -198,9 +197,7 @@ mod tests {
             |name: &'static str| Some(lua.create_function(move |lua, ()| lua.globals().set("fired", name)).unwrap());
         FieldTarget::Plain {
             id: layout::scene::NodeId::test(id),
-            on_change: handler("change"),
-            on_submit: handler("submit"),
-            on_cancel: None,
+            callbacks: PlainCallbacks { on_change: handler("change"), on_submit: handler("submit"), on_cancel: None },
             escape: Escape::Clear,
         }
     }
@@ -319,7 +316,7 @@ mod tests {
         // `prune_text_field_focus` keys liveness off this, so the draft's stale surface would drop
         // what was typed.
         assert_eq!(plain.surface_id, "notification_area@eDP-1", "the press names the surface");
-        plain.on_change.unwrap().call::<()>(()).unwrap();
+        plain.callbacks.on_change.unwrap().call::<()>(()).unwrap();
         assert_eq!(lua.globals().get::<String>("fired").unwrap(), "change", "the handlers kept their slots");
         assert!(masked.is_none());
 
