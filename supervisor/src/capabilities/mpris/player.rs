@@ -67,6 +67,8 @@ pub(super) fn ordered_players(registry: &PlayerRegistry) -> Vec<PlayerState> {
 /// How long after a `PlaybackStatus` change to read `Position` again.
 const POSITION_RECHECK_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// What `resync` answers, and what it falls back to: owned, so a fallback moves rather than clones.
+#[derive(Default)]
 struct Resynced {
     state: PlayerState,
     identity: TrackIdentity,
@@ -83,15 +85,6 @@ fn resolved_player_identity(read: Option<String>, previous: Option<&PlayerState>
     }
 }
 
-/// `resync`'s fallback fields: the three cached values relevant to degradation, not
-/// `player`/`forwarder`, which it never changes. Owned, so a fallback moves rather than clones.
-#[derive(Default)]
-struct Previous {
-    state: PlayerState,
-    identity: TrackIdentity,
-    trackid: Option<String>,
-}
-
 /// Builds every `PlayerState` field from what `changes` holds and a live `Position`, folding in
 /// `previous` for track identity caching (`album_art_path`/`length`, ADR-0036). Reads both
 /// interfaces whole first when `changes` asks for it. Always succeeds; a property never read
@@ -101,7 +94,7 @@ async fn resync(
     player: &MprisPlayerProxy<'static>,
     root: &MprisRootProxy<'static>,
     changes: &Changes,
-    previous: Option<Previous>,
+    previous: Option<Resynced>,
 ) -> Resynced {
     if std::mem::take(&mut changes.lock().refetch) {
         let (player, root) = tokio::join!(get_all::<Props>(player.inner()), get_all::<Props>(root.inner()));
@@ -153,8 +146,8 @@ async fn resync(
         resolve_position(raw_position, previous_state, same_track, play_state, bus_name);
     // An unread property keeps the previous value; a first resync starts from these.
     let first =
-        || Previous { state: PlayerState { volume: 100.0, rate: 1.0, ..Default::default() }, ..Default::default() };
-    let Previous { mut state, identity, trackid } = previous.unwrap_or_else(first);
+        || Resynced { state: PlayerState { volume: 100.0, rate: 1.0, ..Default::default() }, ..Default::default() };
+    let Resynced { mut state, identity, trackid } = previous.unwrap_or_else(first);
     state.id = player_id(bus_name).to_string();
     state.identity = player_identity;
     state.play_state = play_state;
@@ -395,7 +388,7 @@ fn spawn_player_forwarder(
                 recheck_at = None;
             }
 
-            let previous = registry.lock().expect("mutex poisoned").get(&bus_name).map(|entry| Previous {
+            let previous = registry.lock().expect("mutex poisoned").get(&bus_name).map(|entry| Resynced {
                 state: entry.last_known.clone(),
                 identity: entry.track_identity.clone(),
                 trackid: entry.cached_trackid.clone(),
@@ -509,7 +502,7 @@ mod identity_tests {
             &crate::capabilities::test_support::properties(&[("xesam:title", zbus::zvariant::Value::from("Song"))]),
         ))
         .track_identity();
-        let previous = Previous { state: state.clone(), identity: identity.clone(), trackid: Some("/t/1".into()) };
+        let previous = Resynced { state: state.clone(), identity: identity.clone(), trackid: Some("/t/1".into()) };
         let after = resync("org.mpris.MediaPlayer2.test", &player, &root, &Changes::new(), Some(previous)).await;
         assert_eq!((after.state, after.identity, after.trackid.as_deref()), (state, identity, Some("/t/1")));
         // A first resync that reads nothing starts at full volume and normal rate, not at zero.
@@ -716,7 +709,7 @@ mod resync_tests {
         let root = bind_mpris::<MprisRootProxy>(&connection, NAME).await.unwrap();
         // The flags the fixture answers `false` start `true`, so one left unread shows.
         let flags = PlayerState { can_go_previous: true, can_play: true, can_raise: true, ..PlayerState::default() };
-        let previous = Previous { state: flags, ..Previous::default() };
+        let previous = Resynced { state: flags, ..Resynced::default() };
         let Resynced { state, trackid, .. } = resync(NAME, &player, &root, &Changes::new(), Some(previous)).await;
         let expected = PlayerState {
             id: "fixture".into(),
