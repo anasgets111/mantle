@@ -1020,6 +1020,24 @@ mod tests {
         }
     }
 
+    /// No other surface has to paint for a destroyed one's captures to end.
+    #[test]
+    fn a_destroyed_surface_ends_its_captures_and_leaves_the_others() {
+        let mut w = Wire::over(
+            r#"local function bar(id) return panel { id = id, layer = "top", output = "TEST", width = 100, height = 32,
+                    child = capture { output = "TEST", live = true, width = 9, height = 9 } } end
+                return { bar("kept"), bar("closed") }"#,
+        );
+        for index in 0..2 {
+            w.app.painted_for_test(index);
+        }
+        w.app.sync_captures();
+        assert_eq!(w.app.captures.sources.len(), 2);
+        let closed = w.app.surfaces.iter().position(|s| s.surface_id == "closed@TEST").unwrap();
+        w.app.drop_role_object(closed);
+        assert_eq!(w.app.captures.sources.len(), 1);
+    }
+
     /// A closed window's id may be reused, so its preview stays stopped through a lock, whether it closed
     /// before or during it.
     #[test]

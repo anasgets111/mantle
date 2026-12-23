@@ -40,6 +40,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 - Fixed: a scroll that Lua reads no longer jumps back before it coasts when the fingers lift from a touchpad together with their last move.
 - Fixed: an update check that times out no longer leaves partial downloads in the runtime directory or a stray `faked` process. The next check removes downloads left by earlier ones.
 - Fixed: `mantle.updates` counts install steps when `pacman.conf` sets `VerbosePkgLists`, instead of staying at 0 of 0.
+- Fixed: a `capture` stops when the surface showing it closes. Before, it kept capturing until another surface repainted.
 
 ## 0.17.2 - 2026-12-20
 

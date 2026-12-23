@@ -664,6 +664,8 @@ impl App {
         // No paint may follow to cancel the decodes only this surface asked for.
         self.image_cache.begin_paint();
         self.trim_images();
+        // Nor to end the captures only it showed.
+        self.sync_captures();
         if matches!(self.surfaces[index].role, TrackedRole::Window { .. }) {
             crate::lua::toplevel::publish(self.client.lua(), &self.surfaces[index].surface_id, Default::default());
         }
