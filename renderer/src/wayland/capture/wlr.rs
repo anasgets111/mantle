@@ -3,15 +3,16 @@
 use wayland_client::protocol::wl_output::Transform;
 use wayland_client::{Dispatch, WEnum};
 
-use super::shm::{negotiate_buffer, pick_format};
+use super::shm::{negotiate_buffer, pick_format, pixel_bytes};
 use super::*;
 use crate::image::capture::quarter_turn;
 
 /// wlr-screencopy's `Buffer` event, checked before it is trusted: an unsupported format would
-/// silently corrupt colours (`bgrx_to_rgba` assumes BGRX), and a stride narrower than the copy
-/// assumes (`width * 4`) would panic slicing `stage_landed`'s rows.
+/// silently corrupt colours, and a stride narrower than its rows would read past them, as would one off the
+/// 4 bytes GL counts rows in. Packed RGB is widened first, so any stride will do.
 fn wlr_buffer_valid(format: wl_shm::Format, width: u32, stride: u32) -> bool {
-    pick_format(&[format]).is_some() && stride >= width.saturating_mul(4)
+    let least = width.saturating_mul(pixel_bytes(format));
+    pick_format(&[format]).is_some() && stride >= least && (stride.is_multiple_of(4) || pixel_bytes(format) == 3)
 }
 
 /// The transform a wlr buffer still carries, given its output's and its upright extent: the
@@ -229,6 +230,7 @@ mod tests {
             assert_eq!(w.app.capture_cache.poll(), [ID]);
             assert!(w.source().captured && w.wlr().damage.is_empty());
 
+            w.read();
             let next = frame(&mut w);
             assert_eq!(w.requests(manager), [(0, f), (0, next)], "an uncapped source asks again");
             w.send(next, 0, &[XRGB, 1, 3, 4]);
@@ -286,11 +288,27 @@ mod tests {
         assert_eq!(wlr_transform(Transform::_90, (301, 300), Some(square), portrait), Transform::Normal, "near square");
     }
 
+    /// A `region` may be any width, so packed RGB rows may end off 4 bytes; 32-bit ones never do.
+    #[test]
+    fn a_stride_must_hold_its_rows_and_only_packed_rgb_may_leave_it_unaligned() {
+        let [packed, xrgb] = [wl_shm::Format::Bgr888, wl_shm::Format::Xrgb8888];
+        for (format, stride, valid) in [
+            (packed, 9, true),
+            (packed, 12, true),
+            (packed, 8, false),
+            (xrgb, 12, true),
+            (xrgb, 13, false),
+            (xrgb, 8, false),
+        ] {
+            assert_eq!(wlr_buffer_valid(format, 3, stride), valid, "{format:?} {stride}");
+        }
+    }
+
     /// No usable shm offer at `buffer_done` fails the source, as `failed` does.
     #[test]
     fn a_frame_without_a_usable_shm_offer_fails_the_source() {
-        let bgr = wl_shm::Format::Bgr888 as u32;
-        let offers: [&[[u32; 4]]; 3] = [&[], &[[XRGB, 4, 2, 8]], &[[bgr, 4, 2, 16]]];
+        let unread = wl_shm::Format::Rgb565 as u32;
+        let offers: [&[[u32; 4]]; 3] = [&[], &[[XRGB, 4, 2, 8]], &[[unread, 4, 2, 16]]];
         for buffers in offers {
             let mut w = Wire::new(Protocol::Wlr, Some(f32::INFINITY));
             let f = frame(&mut w);
@@ -344,7 +362,7 @@ mod tests {
             assert_eq!(w.requests(f), [(2, into)], "{label}");
             assert_eq!(w.wlr().dmabuf_active, into_slot, "{label}");
             w.send(f, 2, &[0, 0, 0]);
-            assert_eq!(w.app.captures.pending_import == [ID], into_slot, "{label}");
+            assert_eq!(!w.source().shm, into_slot, "{label}");
             assert!(w.source().captured && !w.source().in_flight, "{label}");
             assert_eq!(w.app.capture_cache.transform(ID), Transform::_90, "{label}");
         }

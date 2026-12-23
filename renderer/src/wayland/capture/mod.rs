@@ -1,18 +1,19 @@
 //! `capture` node protocol client (ADR-0248): ext-image-copy-capture-v1 first, wlr-screencopy
 //! fallback or for a `region`. Hand-dispatched beside SCTK, like ADR-0009's text-input-v3. dma-buf negotiation
-//! (ADR-0248 amendment) and texture lifecycle live in `gpu`, using `wayland::dmabuf`.
+//! (ADR-0248 amendment) lives in `gpu`, using `wayland::dmabuf`; `picture` reads landed frames for a paint.
 //!
 //! Only the decision functions and teardown are unit tested; the rest is thin
 //! protocol translation a mock isn't worth writing.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use femtovg::ImageId;
 use khronos_egl as khr;
 use wayland_client::globals::GlobalList;
-use wayland_client::protocol::{wl_output, wl_shm};
-use wayland_client::{Connection, Proxy, QueueHandle, delegate_noop};
+use wayland_client::protocol::{wl_callback, wl_output, wl_shm};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, delegate_noop};
 use wayland_protocols::ext::image_capture_source::v1::client::{
     ext_image_capture_source_v1, ext_output_image_capture_source_manager_v1,
 };
@@ -32,18 +33,19 @@ use crate::layout::scene::NodeId;
 
 use super::App;
 use super::dmabuf::{DmabufShape, DmabufSwapchain, FormatModifier};
-use super::egl::EglState;
+use super::egl::{EglState, Fence};
 
 mod desktop;
 mod ext;
 mod gpu;
+mod picture;
 mod shm;
 mod windows;
 mod wlr;
 
-pub(super) use gpu::import_ready_dmabufs;
-use gpu::{DmabufOffer, DmabufProbe, land_dmabuf_frame};
-use shm::{NegotiatedBuffer, stage_landed};
+use gpu::{DmabufOffer, DmabufProbe};
+pub(super) use picture::read_landed;
+use shm::NegotiatedBuffer;
 
 /// The capture protocols this compositor offers, bound once at startup (ADR-0248 decision 1).
 struct Backend {
@@ -76,6 +78,9 @@ fn next_request_at(last_request: Option<Instant>, fps: f32) -> Option<Instant> {
     last_request.map(|last| last + Duration::from_secs_f32(1.0 / fps))
 }
 
+/// How long a request may keep the buffer a picture must be read from again before it is taken back.
+const RESIZE_AFTER: Duration = Duration::from_millis(50);
+
 /// The grid slot a request made at `now` takes: its due time, so a late wake does not stretch the
 /// period, or `now` once over a period late, so a stall does not burst.
 fn request_slot(last_request: Option<Instant>, fps: f32, now: Instant) -> Instant {
@@ -105,8 +110,8 @@ struct ExtProto {
     /// without a new `Done` (amendment decision 4).
     shm_negotiated: Option<(u32, u32, wl_shm::Format)>,
     buffer: Option<NegotiatedBuffer>,
-    /// A `Done` that arrived while `frame` was outstanding, applied once it lands (amendment
-    /// decision 6).
+    /// A `Done` that arrived while `frame` was outstanding or unread, applied by the next request
+    /// (amendment decision 6).
     pending_done: Option<DoneOffer>,
     damage: Vec<DamageRect>,
     dmabuf_formats: Vec<FormatModifier>,
@@ -185,6 +190,18 @@ struct CaptureSource {
     /// An `input = "desktop"` source's desktop unmixed so far (premultiplied BGRA): its frames
     /// are unmixed, not drawn.
     desktop: Option<Vec<u8>>,
+    /// The damage of a frame that landed and no paint has read yet, empty for all of it. Its buffer is the
+    /// source's only full-size one, so nothing more is requested until then.
+    unread: Option<Vec<DamageRect>>,
+    /// The last frame landed in the shm buffer, not the dma-buf one.
+    shm: bool,
+    /// Still reading the buffer that the next frame goes into.
+    fence: Option<Rc<Fence>>,
+    /// Shown at another size than its picture's while the compositor holds the buffer to read it from. An
+    /// unchanged source never gives it back, so [`RESIZE_AFTER`] the request it is taken back.
+    resized: bool,
+    /// Its frame was destroyed to take the buffer back. The compositor lets go before it answers this.
+    taking: Option<wl_callback::WlCallback>,
 }
 
 impl CaptureSource {
@@ -205,7 +222,36 @@ impl CaptureSource {
             dmabuf: DmabufSwapchain::default(),
             dmabuf_state: DmabufState::Untried,
             desktop: None,
+            unread: None,
+            shm: false,
+            fence: None,
+            resized: false,
+            taking: None,
         }
+    }
+
+    /// Whether its full-size buffer holds a frame a paint has yet to read, or will, or the GPU is reading one.
+    fn reading(&self) -> bool {
+        self.unread.is_some() || self.taking.is_some() || self.fence.as_ref().is_some_and(|fence| !fence.passed())
+    }
+
+    fn parked(&self) -> bool {
+        matches!(&self.proto, Some(Proto::Ext(ext)) if ext.pending_done.is_some())
+    }
+
+    /// When it may request its next frame; `None` waits for an event or a paint.
+    fn next_request(&self, now: Instant) -> Option<Instant> {
+        if self.unread.is_some() || self.taking.is_some() {
+            return None;
+        }
+        if self.in_flight {
+            return self.last_request.filter(|_| self.resized).map(|last| last + RESIZE_AFTER);
+        }
+        if self.reading() {
+            return Some(now + Duration::from_millis(1));
+        }
+        let paced = next_request_at(self.last_request, self.live.unwrap_or(f32::INFINITY));
+        Some(paced.filter(|_| !self.parked()).unwrap_or(now))
     }
 
     /// Node IDs survive target replacement; only the current protocol objects may change it.
@@ -231,10 +277,10 @@ pub(super) struct CaptureRegistry {
     /// `None` means this compositor cannot build a dma-buf `wl_buffer` at all.
     dmabuf_manager: Option<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1>,
     dmabuf_probe: DmabufProbe,
-    /// Nodes whose current front buffer has no texture yet; drained once the canvas's GL context
-    /// is current (ADR-0039), by `import_ready_dmabufs`.
-    pending_import: Vec<NodeId>,
-    /// Textures and `EGLImage`s a discarded buffer left behind, freed at the same point.
+    /// Every shm frame is uploaded here to be read into its picture; as large as the largest.
+    scratch: Option<ImageId>,
+    /// Textures and `EGLImage`s a discarded buffer left behind, freed once the canvas's GL context is
+    /// current (ADR-0039).
     pending_free: Vec<(khr::Image, ImageId, glow::NativeTexture)>,
     /// Each placed desktop read, by node (`desktop::Read`).
     desktops: HashMap<NodeId, desktop::Read>,
@@ -257,7 +303,7 @@ impl CaptureRegistry {
             warned_no_backend: HashSet::new(),
             dmabuf_manager,
             dmabuf_probe: DmabufProbe::default(),
-            pending_import: Vec::new(),
+            scratch: None,
             pending_free: Vec::new(),
             desktops: HashMap::new(),
             warned_locked: false,
@@ -268,7 +314,6 @@ impl CaptureRegistry {
         if let Some(mut source) = self.sources.remove(&id) {
             self.pending_free.extend(source.dmabuf.take_textures());
             destroy_proto(source.proto);
-            self.pending_import.retain(|pending| *pending != id);
             cache.forget(id);
         }
     }
@@ -301,7 +346,7 @@ impl CaptureRegistry {
     fn stop(&mut self, id: NodeId, cache: &mut CaptureCache) {
         let Some(source) = self.sources.get_mut(&id) else { return };
         destroy_proto(source.proto.take());
-        source.in_flight = false;
+        (source.in_flight, source.taking) = (false, None);
         if source.target.is_output() {
             source.deferred = source.live.is_some() && !source.failed;
             return;
@@ -314,7 +359,7 @@ impl CaptureRegistry {
     fn pause_window(&mut self, id: NodeId, cache: &mut CaptureCache) {
         let Some(source) = self.sources.get_mut(&id) else { return };
         destroy_proto(source.proto.take());
-        source.in_flight = false;
+        (source.in_flight, source.taking) = (false, None);
         self.pending_free.extend(source.dmabuf.take_textures());
         source.dmabuf = DmabufSwapchain::default();
         if matches!(source.dmabuf_state, DmabufState::Shaped(_)) {
@@ -322,7 +367,8 @@ impl CaptureRegistry {
         }
         source.captured = false;
         source.deferred = false;
-        self.pending_import.retain(|pending| *pending != id);
+        source.unread = None;
+        source.fence = None;
         cache.forget(id);
     }
 
@@ -335,11 +381,8 @@ impl CaptureRegistry {
 
     /// The soonest a deferred source's cap allows its next request, for the loop's poll timeout.
     pub(super) fn next_request_deadline(&self) -> Option<Instant> {
-        self.sources
-            .values()
-            .filter(|source| source.deferred)
-            .filter_map(|source| next_request_at(source.last_request, source.live?))
-            .min()
+        let now = Instant::now();
+        self.sources.values().filter(|source| source.deferred).filter_map(|source| source.next_request(now)).min()
     }
 
     /// Gives a failed source another chance: an output topology change is the case decision 3's
@@ -413,32 +456,42 @@ impl App {
             };
             self.capture_cache.set_crop(id, crop);
             let source = &self.captures.sources[&id];
-            if !source.failed && !source.in_flight && (node.live.is_some() || !source.captured) {
+            let wants = if source.in_flight {
+                source.resized && source.taking.is_none()
+            } else {
+                node.live.is_some() || !source.captured || source.parked()
+            };
+            if !source.failed && wants {
                 self.request_when_due(id);
             }
         }
+        self.free_captures();
     }
 
     /// Requests `id`'s next frame now if its cap allows, else defers it to
     /// [`CaptureRegistry::next_request_deadline`].
     fn request_when_due(&mut self, id: NodeId) {
         let Some(source) = self.captures.sources.get_mut(&id) else { return };
-        let fps = source.live.unwrap_or(f32::INFINITY);
-        source.deferred = next_request_at(source.last_request, fps).is_some_and(|at| at > Instant::now());
-        if !source.deferred {
-            self.request_frame(id);
+        let now = Instant::now();
+        source.deferred = source.next_request(now).is_none_or(|at| at > now);
+        if source.deferred {
+            return;
         }
+        // Only a resized picture asks while a frame is out. A new session would not do: wlroots gives an
+        // unchanged window's second one no frame.
+        if source.in_flight {
+            source.resized = false;
+            destroy_frame(source.proto.as_mut());
+            source.taking = Some(self.conn.display().sync(&self.queue_handle, id));
+            return;
+        }
+        self.request_frame(id);
     }
 
     /// Requests every deferred frame whose cap now allows it. Called once per loop turn.
     pub(super) fn request_due_captures(&mut self) {
-        let deferred: Vec<NodeId> = self
-            .captures
-            .sources
-            .iter()
-            .filter(|(_, source)| source.deferred && source.live.is_some())
-            .map(|(id, _)| *id)
-            .collect();
+        let deferred: Vec<NodeId> =
+            self.captures.sources.iter().filter(|(_, source)| source.deferred).map(|(id, _)| *id).collect();
         for id in deferred {
             self.request_when_due(id);
         }
@@ -493,15 +546,16 @@ impl App {
         {
             session.destroy();
         }
-        let existing_session = match &source.proto {
-            Some(Proto::Ext(ext)) => ext.session.clone(),
+        let existing_session = match &mut source.proto {
+            Some(Proto::Ext(ext)) => ext.session.clone().map(|session| (session, ext.pending_done.take())),
             _ => None,
         };
         let qh = self.queue_handle.clone();
 
-        if let Some(session) = existing_session {
-            self.create_ext_frame(id, &session);
-            return;
+        match existing_session {
+            Some((_, Some(offer))) => return self.apply_ext_done(id, offer),
+            Some((session, None)) => return self.create_ext_frame(id, &session),
+            None => {}
         }
 
         match (protocol, &self.captures.backend) {
@@ -574,14 +628,47 @@ fn unsupported(target: &CaptureTarget, has_windows: bool) -> String {
 
 /// Destroys an outstanding frame before its session: left alive, its `Failed` would reach whatever
 /// source takes the same `NodeId` next.
-fn destroy_proto(proto: Option<Proto>) {
+fn destroy_proto(mut proto: Option<Proto>) {
+    destroy_frame(proto.as_mut());
+    if let Some(Proto::Ext(ExtProto { session: Some(session), .. })) = proto {
+        session.destroy();
+    }
+}
+
+fn destroy_frame(proto: Option<&mut Proto>) {
     match proto {
         Some(Proto::Ext(ext)) => {
-            ext.frame.iter().for_each(ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1::destroy);
-            ext.session.iter().for_each(ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1::destroy);
+            ext.damage.clear();
+            ext.transform = None;
+            ext.frame.take().iter().for_each(ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1::destroy);
         }
-        Some(Proto::Wlr(wlr)) => wlr.frame.iter().for_each(zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1::destroy),
+        Some(Proto::Wlr(wlr)) => {
+            wlr.damage.clear();
+            wlr.frame.take().iter().for_each(zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1::destroy);
+        }
         None => {}
+    }
+}
+
+/// The buffer of a destroyed frame is back, holding the last frame that landed: the next paint reads it again.
+///
+/// ponytail: niri and Hyprland let go of the frame, not of a copy they already gave the GPU, and only Mesa makes
+/// the read wait for that. Upgrade path: hold the read back a few ms, if a torn preview shows up on NVIDIA.
+impl Dispatch<wl_callback::WlCallback, NodeId> for App {
+    fn event(
+        app: &mut Self,
+        proxy: &wl_callback::WlCallback,
+        _: wl_callback::Event,
+        id: &NodeId,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let Some(source) = app.captures.sources.get_mut(id) else { return };
+        if source.taking.take_if(|taking| taking == proxy).is_some() {
+            source.in_flight = false;
+            source.unread = Some(Vec::new());
+            app.capture_cache.invalidate(*id);
+        }
     }
 }
 
@@ -613,42 +700,52 @@ fn fail_source(captures: &mut CaptureRegistry, id: &NodeId) {
     source.failed = true;
 }
 
-/// A frame landed: drop its handle, then hand the dmabuf or the shm pixels to the cache. Shared by the ext and wlr `Ready` handlers.
+/// A frame landed: drops its handle, and leaves the frame for the next paint to read. One whose dma-buf is
+/// drawn as it is needs no reading. Shared by the ext and wlr `Ready` handlers.
 fn land_ready_frame(captures: &mut CaptureRegistry, cache: &mut CaptureCache, id: &NodeId) {
     let Some(source) = captures.sources.get_mut(id) else { return };
-    let dmabuf = match source.proto.as_mut() {
+    let (dmabuf, damage, buffer) = match source.proto.as_mut() {
         Some(Proto::Ext(ext)) => {
             ext.frame = None;
-            source.dmabuf_state.shape().is_some()
+            (source.dmabuf_state.shape().is_some(), std::mem::take(&mut ext.damage), &mut ext.buffer)
         }
         Some(Proto::Wlr(wlr)) => {
             wlr.frame = None;
-            wlr.dmabuf_active
+            (wlr.dmabuf_active, std::mem::take(&mut wlr.damage), &mut wlr.buffer)
         }
-        None => false,
-    };
-    if dmabuf {
-        return land_dmabuf_frame(captures, cache, id);
-    }
-    let (damage, buffer) = match source.proto.as_mut() {
-        Some(Proto::Ext(ext)) => (std::mem::take(&mut ext.damage), ext.buffer.as_mut()),
-        Some(Proto::Wlr(wlr)) => (std::mem::take(&mut wlr.damage), wlr.buffer.as_mut()),
         None => return,
     };
-    if let Some(negotiated) = buffer {
+    source.captured = true;
+    source.in_flight = false;
+    source.resized = false;
+    source.shm = !dmabuf;
+    if dmabuf {
+        // The other path's full-size buffer.
+        *buffer = None;
+        source.dmabuf.advance();
+        if cache.borrows(*id)
+            && let Some((image, shape)) = source.dmabuf.front().and_then(|front| Some((front.image()?, front.shape())))
+        {
+            let size = (shape.width, shape.height);
+            cache.install(*id, image, size, size, false);
+            return cache.invalidate(*id);
+        }
+    } else if let Some(negotiated) = buffer {
+        negotiated.landed = true;
         match (source.desktop.as_mut(), captures.desktops.get_mut(id)) {
             // A settled desktop drops to the idle rate; the repaint a change causes restores it.
             (Some(known), Some(read)) => {
                 if !desktop::stage(cache, *id, negotiated, known, read) {
                     source.live = Some(desktop::DESKTOP_IDLE_FPS);
                 }
+                return;
             }
-            (Some(_), None) => {}
-            (None, _) => stage_landed(cache, *id, negotiated, damage, source.target.is_output()),
+            (Some(_), None) => return,
+            (None, _) => {}
         }
     }
-    source.captured = true;
-    source.in_flight = false;
+    source.unread = Some(damage);
+    cache.invalidate(*id);
 }
 
 /// A frame failed on `buffer_constraints` (a resize): the `Done` parked behind it is a
@@ -662,6 +759,8 @@ fn constraints_changed(captures: &mut CaptureRegistry, id: &NodeId) -> Option<Do
     let offer = ext.pending_done.take();
     // The offer's frame keeps `in_flight` until it lands.
     source.in_flight = offer.is_some();
+    // Its buffer is new, so there is no frame in it to take back.
+    source.resized = false;
     offer
 }
 
@@ -707,7 +806,7 @@ mod tests {
         }
 
         /// `config`'s app with every capture protocol but the window ones bound.
-        fn over(config: &str) -> Self {
+        pub(super) fn over(config: &str) -> Self {
             let (mut app, _dir, queue, mock) = App::test_app_with_wire(config);
             let qh = app.queue_handle.clone();
             let registry = app.registry_state.registry().clone();
@@ -731,6 +830,13 @@ mod tests {
         pub(super) fn send(&mut self, object: u32, opcode: u16, args: &[u32]) {
             let payload: Vec<u8> = args.iter().flat_map(|arg| arg.to_ne_bytes()).collect();
             self.mock.send(object, opcode, &payload);
+            self.settle();
+        }
+
+        /// What a paint that read the landed frame, and the loop's next turn, do.
+        pub(super) fn read(&mut self) {
+            self.source_mut().unread = None;
+            self.app.request_due_captures();
             self.settle();
         }
 
@@ -806,7 +912,7 @@ mod tests {
             warned_no_backend: HashSet::new(),
             dmabuf_manager: None,
             dmabuf_probe: DmabufProbe::Pending,
-            pending_import: Vec::new(),
+            scratch: None,
             pending_free: Vec::new(),
             desktops: HashMap::new(),
             warned_locked: false,
@@ -824,11 +930,9 @@ mod tests {
         let mut node = capture_node(NodeId::test(7), CaptureTarget::Output("DP-1".into()), Some(30.0));
         assert!(registry.reconcile_source(&node, Some(Protocol::Wlr), &mut cache).is_some());
         registry.sources.get_mut(&node.node).unwrap().captured = true;
-        registry.pending_import.push(node.node);
         node.target = CaptureTarget::Window("0xa11ce".into());
         assert!(registry.reconcile_source(&node, None, &mut cache).is_none());
         assert!(registry.sources.is_empty());
-        assert!(registry.pending_import.is_empty());
         assert_eq!(cache.poll(), [node.node]);
         assert!(registry.reconcile_source(&node, None, &mut cache).is_none());
         assert!(cache.poll().is_empty(), "an unsupported target cannot create a repaint loop");
@@ -964,6 +1068,7 @@ mod tests {
     /// drops its picture, and none starts, on the lock or elsewhere, until the lock is gone.
     #[test]
     fn no_window_is_captured_or_kept_while_this_shell_holds_the_lock() {
+        let (_egl, mut painter) = crate::layout::paint::test_painter(8, 8).expect("a picture needs headless EGL");
         for denied in [false, true] {
             let mut w = Wire::over(
                 r#"local function preview() return capture { window = "8:7f3a", live = true, width = 9, height = 9 } end
@@ -989,10 +1094,21 @@ mod tests {
             let (node, true) = window(&w).expect("a preview") else { panic!("not capturing") };
             // Only dropping the picture resets it.
             w.app.capture_cache.set_transform(node, wl_output::Transform::_180);
+            let image = crate::image::capture::empty_image(painter.canvas_mut(), (8, 8)).unwrap();
+            w.app.capture_cache.install(node, image, (64, 64), (8, 8), true);
+            let shape = DmabufShape { width: 64, height: 64, format: FormatModifier { fourcc: 0, modifier: 0 } };
+            let params = w.dmabuf.create_params(&w.app.queue_handle.clone(), node);
+            let source = w.app.captures.sources.get_mut(&node).unwrap();
+            source.dmabuf = DmabufSwapchain::pending_for_test(shape, params);
+            source.dmabuf.advance();
+            source.unread = Some(Vec::new());
 
             w.app.set_session_lock(&qh, shared::SetSessionLock { locked: true, id: 1 });
             assert_eq!(window(&w), Some((node, false)), "asking is enough: `locked` may arrive after the first frame");
             assert_eq!(w.app.capture_cache.transform(node), wl_output::Transform::Normal, "its picture is gone");
+            assert!(w.app.capture_cache.get(node).is_none() && w.app.capture_cache.owes_free());
+            let source = &w.app.captures.sources[&node];
+            assert!(source.dmabuf.front().is_none() && source.unread.is_none(), "and so is its full-size frame");
             assert!(w.app.captures.sources.values().any(|s| s.target.is_output() && s.in_flight), "outputs go on");
             assert!(w.app.captures.warned_locked);
             w.app.painted_for_test(lock);

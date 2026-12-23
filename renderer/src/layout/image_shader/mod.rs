@@ -31,10 +31,12 @@ mod blend;
 mod blur;
 mod contract;
 mod program;
+mod shrink;
 mod state;
 
 pub use blend::{BlendPass, PRESENT};
 pub use blur::BlurPass;
+pub use shrink::Shrink;
 
 use rustc_hash::FxHashMap as HashMap;
 use std::path::{Path, PathBuf};
@@ -169,6 +171,8 @@ pub struct ShaderStage {
     blur: Option<Option<Blur>>,
     /// `blend::BLEND`, built on first use, in `fade`'s shape.
     blending: Option<Option<blend::Blending>>,
+    /// `shrink::SHRINK`, built on first use, in `fade`'s shape.
+    shrinking: Option<Option<shrink::Shrinking>>,
     /// What [`Self::content`] and [`Self::blend`] draw through, created on first use.
     framebuffer: Option<glow::Framebuffer>,
     /// A 1x1 transparent image standing in for an `images` entry with none.

@@ -87,6 +87,13 @@ and remains stopped until the target changes or the node hides and shows again. 
 output change cannot revive a closed window's ID. A one-shot captures the current frame; use
 `live` to follow opening animations.
 
+Each capture shows a picture averaged down to its size on screen, so small text stays legible. It also
+keeps one full-size buffer, which it reads again when the node changes size, a `live = false` still
+included. When a live capture of a source that is not changing grows, its picture stretches for at least
+50 ms before a sharp one replaces it. A capture shown at half its source's area or more draws the frame
+itself from two buffers. Nothing limits how many captures show at once, and each frees its memory when it
+hides.
+
 A `region` prefers `wlr-screencopy`, which crops at the source. Through `ext-image-copy-capture-v1`
 the engine crops instead. On a rotated or flipped output, ext draws upright. `wlr-screencopy` names no
 transform: a quarter-turned buffer, flipped or not, draws upright, since its shape shows which way
@@ -111,6 +118,7 @@ shape, so they draw as the compositor sends it.
 | :--- | :--- |
 | Nothing draws | Give it a size; check `output` against `mantle.screens` names; check `mantle log` for a missing-protocol warning |
 | The preview is frozen | `live` is `false`, which ignores changes inside the window or output. Set `true` or a frame rate |
+| Nothing draws, and the log says the compositor offers no format it can read | It offers neither a dma-buf nor an `XRGB8888`, `ARGB8888` or `BGR888` shared-memory buffer. Run the compositor on another renderer, such as `WLR_RENDERER=vulkan` on sway |
 | `live = 0` is refused | Use `false` for a single frame |
 | An output turned 180 degrees or only flipped, or a square `region` on a turned output, draws upside down, mirrored or sideways | The compositor sends `wlr-screencopy` buffers untransformed (niri, Pinnacle). Without `region` the engine uses `ext-image-copy-capture-v1` where offered, which reports the transform |
 | `region = { width = 100, height = 100 }` is refused | All four keys are required |

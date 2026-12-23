@@ -118,6 +118,39 @@ impl EglState {
     }
 }
 
+/// Passes once the GPU has run every GL command given before it. Asking needs no current context.
+pub struct Fence(egl::EGLDisplay, egl::EGLSync);
+
+impl Fence {
+    /// `None` where the driver makes none, once those commands have finished.
+    pub fn new(egl: &EglState, gl: &glow::Context) -> Option<Fence> {
+        use egl::api::EGL1_5;
+        let display = egl.display.as_ptr();
+        // SAFETY: `display` is live and the caller's GL context, which `gl` is, current on it.
+        let sync = unsafe { egl::Static.eglCreateSync(display, egl::SYNC_FENCE as egl::Enum, &egl::ATTRIB_NONE) };
+        if sync == egl::NO_SYNC {
+            // SAFETY: as above.
+            unsafe { glow::HasContext::finish(gl) };
+            return None;
+        }
+        Some(Fence(display, sync))
+    }
+
+    pub fn passed(&self) -> bool {
+        use egl::api::EGL1_5;
+        // SAFETY: the sync lives until `Drop`. No timeout, so this never waits.
+        unsafe { egl::Static.eglClientWaitSync(self.0, self.1, 0, 0) != egl::TIMEOUT_EXPIRED }
+    }
+}
+
+impl Drop for Fence {
+    fn drop(&mut self) {
+        use egl::api::EGL1_5;
+        // SAFETY: the display outlives every capture, and nothing else holds the sync.
+        unsafe { egl::Static.eglDestroySync(self.0, self.1) };
+    }
+}
+
 fn config_attrib(display: egl::Display, config: egl::Config, attribute: egl::Int) -> Result<egl::Int, String> {
     use egl::api::EGL1_0;
     let mut value = 0;

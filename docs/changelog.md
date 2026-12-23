@@ -40,6 +40,7 @@ Touchscreens work, files can be dragged out of the shell, and window previews re
 - **`on_drop` and `drop_hover`** work on a seat with a pointer and no keyboard.
 - **`palette.quantize`** uses any cached thumbnail that covers `rescale` instead of decoding the whole image. Its colours can shift slightly.
 - **An `icon` with a relative path** as its `name`, which draws nothing, now logs the missing-icon warning.
+- **`capture`** averages each frame down to the size it is shown at, so text in a small preview of a large window stays legible instead of breaking up. See [capture](nodes/capture.md).
 
 ### Fixed
 
@@ -51,6 +52,8 @@ Touchscreens work, files can be dragged out of the shell, and window previews re
 - **`mantle.idle.inhibited`** returns to `false` when the last threshold is cancelled while an app holds idle off through the compositor.
 - **`mantle.workspaces` (Hyprland)** follows a workspace whose id `hl.workspace.change_id` changes, instead of keeping the old id until another workspace or window event.
 - **`capture`** stops when the surface showing it closes, instead of running until another surface repaints.
+- **Several `capture` nodes** show at once. A preview no longer stays blank because other captures already fill the texture budget.
+- **`capture` (sway on NVIDIA)** draws without a GPU buffer under sway's default renderer, instead of staying blank. Where a compositor offers no format the engine can read, the log says so.
 - **`capture` with `live = false`** draws its picture when the GPU refuses the shared buffer, instead of staying blank.
 - **Scrolling** no longer jumps back when fingers lift from a touchpad, if Lua reads the scroll offset.
 - **Emoji** in a `text` or `textfield` fade with `opacity`, instead of staying fully opaque.

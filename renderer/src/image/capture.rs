@@ -6,12 +6,11 @@ use std::collections::HashMap;
 use femtovg::renderer::OpenGl;
 use femtovg::rgb::FromSlice;
 use femtovg::{Canvas, ImageFlags, ImageId, ImageSource, Transform2D};
-use shared::warn;
 use wayland_client::protocol::wl_output::Transform;
 
 use crate::geometry::LogicalRect;
 use crate::image::{Fit, fitted_rect};
-use crate::layout::node::CaptureTarget;
+use crate::layout::node::{Affine, CaptureTarget, IDENTITY_AFFINE, compose_affine};
 use crate::layout::scene::NodeId;
 
 /// One damaged rectangle in physical buffer pixels.
@@ -60,17 +59,9 @@ pub(crate) fn upload_plan(rects: &[DamageRect], full: DamageRect) -> Vec<DamageR
     rects
 }
 
-/// wl_shm's `Argb8888`/`Xrgb8888` are BGRX in memory on a little-endian machine; femtovg wants
-/// RGBA. Outputs and XRGB buffers are opaque; an ARGB window keeps its premultiplied alpha.
-///
-/// ponytail: only these two formats are ever requested (`wayland::capture`'s format pick).
-pub(crate) fn bgrx_to_rgba(pixels: &mut [u8], opaque: bool) {
-    for pixel in pixels.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-        if opaque {
-            pixel[3] = 0xFF;
-        }
-    }
+/// wl_shm's `Argb8888` is BGRA in memory on a little-endian machine; femtovg wants RGBA.
+fn bgra_to_rgba(pixels: &mut [u8]) {
+    pixels.as_chunks_mut::<4>().0.iter_mut().for_each(|pixel| pixel.swap(0, 2));
 }
 
 /// `region`, in an output's logical pixels, as fractions of that output's frame, clipped to it
@@ -166,27 +157,59 @@ pub(crate) fn placement(
     Some((fill, LogicalRect { x: 0.0, y: 0.0, width: w, height: h }, Some(matrix)))
 }
 
-/// Pixels a capture source landed, awaiting upload once a GL context is current (ADR-0039).
-/// `pixels` covers rows `[y_offset, y_offset + pixels.len() / (width * 4))`; the caller sends only
-/// the damaged band unless the size changed or nothing was reported, when it is the whole frame.
-pub struct PendingFrame {
-    pub has_alpha: bool,
-    pub width: u32,
-    pub height: u32,
-    pub y_offset: u32,
-    pub pixels: Vec<u8>,
-    pub damage: Vec<DamageRect>,
+/// The size, up to the frame's own `full`, a capture is read at: what [`placement`] draws the whole frame
+/// over, in the pixels of a target under `matrix`. `full` from half its area up, where a smaller picture
+/// saves little and the frame can be drawn as it is.
+pub(crate) fn shown_size(
+    box_rect: LogicalRect,
+    full: (u32, u32),
+    crop: Option<LogicalRect>,
+    fit: Fit,
+    transform: Transform,
+    matrix: Affine,
+) -> (u32, u32) {
+    let Some((_, at, turn)) = placement(box_rect, full.0, full.1, crop, fit, transform) else { return (1, 1) };
+    // Along the buffer's own axes: under a quarter turn, an uneven scale stretches the other one.
+    let [a, b, c, d, ..] = compose_affine(matrix, turn.map_or(IDENTITY_AFFINE, |turn| turn.0));
+    let axis = |length: f32, scale: f32, full: u32| (length * scale).round().max(1.0).min(full as f32) as u32;
+    let (width, height) = (axis(at.width, a.hypot(b), full.0), axis(at.height, c.hypot(d), full.1));
+    if u64::from(width) * u64::from(height) * 2 >= u64::from(full.0) * u64::from(full.1) {
+        return full;
+    }
+    (width, height)
 }
 
-fn rgba_bytes(width: u32, height: u32) -> usize {
-    width as usize * height as usize * 4
+/// The part of a `size` picture that a change to `rect` of its `full` frame reaches, and the part of the
+/// frame which that part reads, a pixel wider for the bilinear reads at its edge.
+pub(crate) fn covering(rect: DamageRect, full: (u32, u32), size: (u32, u32)) -> (DamageRect, DamageRect) {
+    let axis = |at: u32, length: u32, full: u32, size: u32| {
+        let ratio = f64::from(full) / f64::from(size);
+        let first = (f64::from(at.saturating_sub(1)) / ratio).floor();
+        let last = (f64::from(at + length + 1) / ratio).ceil().min(f64::from(size));
+        let from = ((first * ratio).floor() - 1.0).max(0.0);
+        let to = ((last * ratio).ceil() + 1.0).min(f64::from(full));
+        ((first as u32, (last - first) as u32), (from as u32, (to - from) as u32))
+    };
+    let (x, from_x) = axis(rect.x, rect.width, full.0, size.0);
+    let (y, from_y) = axis(rect.y, rect.height, full.1, size.1);
+    let part = |x: (u32, u32), y: (u32, u32)| DamageRect { x: x.0, y: y.0, width: x.1, height: y.1 };
+    (part(x, y), part(from_x, from_y))
+}
+
+/// A desktop read's whole frame, premultiplied BGRA, awaiting upload once a GL context is current
+/// (ADR-0039).
+pub struct PendingFrame {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
 }
 
 struct Entry {
     image: ImageId,
-    width: u32,
-    height: u32,
-    bytes: usize,
+    /// The captured frame's size, which places it.
+    full: (u32, u32),
+    /// The texture's own, `full` or the size it is shown at.
+    size: (u32, u32),
     /// False for a dma-buf texture, which its swapchain slot owns and reuses.
     owned: bool,
 }
@@ -199,9 +222,6 @@ pub struct CaptureCache {
     entries: HashMap<NodeId, Entry>,
     pending: HashMap<NodeId, PendingFrame>,
     to_free: Vec<ImageId>,
-    texture_budget: usize,
-    /// Nodes already warned over budget; cleared once a frame fits again.
-    over_budget_warned: std::collections::HashSet<NodeId>,
     /// Nodes [`Self::stage`] was called for since the last [`Self::poll`]: the repaint cue, since a
     /// staged frame changes no `Draw::Capture` field for `DisplayList` equality to notice.
     landed: Vec<NodeId>,
@@ -257,45 +277,6 @@ impl CaptureCache {
         self.transforms.get(&node).copied().unwrap_or(Transform::Normal)
     }
 
-    pub fn set_texture_budget(&mut self, budget: usize) {
-        self.texture_budget = budget;
-    }
-
-    /// Copies completed shm pixels, stripping row padding before the canvas-current upload.
-    pub(crate) fn stage_shm(
-        &mut self,
-        node: NodeId,
-        buffer: &[u8],
-        (width, height): (u32, u32),
-        stride: usize,
-        has_alpha: bool,
-        mut damage: Vec<DamageRect>,
-    ) {
-        // Pending patches and borrowed textures cannot be the base of a partial shm update.
-        if self.pending.contains_key(&node)
-            || self
-                .entries
-                .get(&node)
-                .is_none_or(|entry| !entry.owned || (entry.width, entry.height) != (width, height))
-        {
-            damage = vec![DamageRect::full(width, height)];
-        }
-        let (y0, y1) = if damage.is_empty() {
-            (0, height)
-        } else {
-            let lo = damage.iter().map(|r| r.y).min().unwrap_or(0).min(height);
-            let hi = damage.iter().map(|r| r.y.saturating_add(r.height).min(height)).max().unwrap_or(height).max(lo);
-            (lo, hi)
-        };
-        let row_bytes = width as usize * 4;
-        let mut pixels = Vec::with_capacity(row_bytes * (y1 - y0) as usize);
-        for row in y0..y1 {
-            let start = row as usize * stride;
-            pixels.extend_from_slice(&buffer[start..start + row_bytes]);
-        }
-        self.stage(node, PendingFrame { has_alpha, width, height, y_offset: y0, pixels, damage });
-    }
-
     /// Replaces whichever frame is still waiting: a source landing faster than it paints only
     /// shows the latest.
     pub(crate) fn stage(&mut self, node: NodeId, frame: PendingFrame) {
@@ -308,41 +289,44 @@ impl CaptureCache {
         std::mem::take(&mut self.landed)
     }
 
-    /// Whether `bytes` fits the shared budget alongside everything else charged to it, less
-    /// `node`'s own current entry (about to be replaced). Warns once per node while it does not,
-    /// shared by [`Self::install_texture`] and [`Self::upload_landed`]. Nothing evicts another capture
-    /// to make room; past the ceiling a fresh source is refused.
-    fn admits(&mut self, node: NodeId, bytes: usize, width: u32, height: u32) -> bool {
-        let others = self.resident_bytes() - self.entries.get(&node).map_or(0, |e| e.bytes);
-        if super::budget::admits(others as u64, bytes as u64, self.texture_budget as u64) {
-            self.over_budget_warned.remove(&node);
-            return true;
-        }
-        if self.over_budget_warned.insert(node) {
-            warn!(
-                "a capture texture ({bytes} bytes at {width}x{height}) does not fit the {} byte texture budget; \
-                 dropping this frame",
-                self.texture_budget
-            );
-        }
-        false
+    /// Whether `node`'s texture is a `size` one of a `full` frame, `owned` or a dma-buf's.
+    pub(crate) fn holds(&self, node: NodeId, full: (u32, u32), size: (u32, u32), owned: bool) -> bool {
+        // A frame drawn as it is and a picture of one differ in more than size: only the first is swizzled.
+        self.entries
+            .get(&node)
+            .is_some_and(|e| e.owned == owned && e.size == size && (e.full == e.size) == (full == size))
     }
 
-    /// Installs a texture `wayland::dmabuf` already imported (ADR-0248 amendment): no pixels move
-    /// through here, since dma-buf capture uploads nothing. `false` means it did not fit the
-    /// texture budget and was not installed, same as a CPU frame dropped in [`Self::upload_landed`].
-    pub fn install_texture(&mut self, node: NodeId, image: ImageId, width: u32, height: u32) -> bool {
-        let bytes = rgba_bytes(width, height);
-        if !self.admits(node, bytes, width, height) {
-            return false;
-        }
-        if let Some(old) = self.entries.insert(node, Entry { image, width, height, bytes, owned: false })
+    /// Whether `node` draws a dma-buf's own texture.
+    pub(crate) fn borrows(&self, node: NodeId) -> bool {
+        self.entries.get(&node).is_some_and(|entry| !entry.owned)
+    }
+
+    /// Draws `node` from `image`, a `size` texture of its `full` frame. No repaint cue: a paint calls it.
+    pub(crate) fn install(&mut self, node: NodeId, image: ImageId, full: (u32, u32), size: (u32, u32), owned: bool) {
+        if let Some(old) = self.entries.insert(node, Entry { image, full, size, owned })
             && old.owned
         {
             self.to_free.push(old.image);
         }
-        self.invalidate(node);
-        true
+    }
+
+    /// `node`'s own `size` texture of a `full` frame, made if it has none.
+    pub(crate) fn picture(
+        &mut self,
+        canvas: &mut Canvas<OpenGl>,
+        node: NodeId,
+        full: (u32, u32),
+        size: (u32, u32),
+    ) -> Option<ImageId> {
+        if self.holds(node, full, size, true) {
+            let entry = self.entries.get_mut(&node)?;
+            entry.full = full;
+            return Some(entry.image);
+        }
+        let image = empty_image(canvas, size)?;
+        self.install(node, image, full, size, true);
+        Some(image)
     }
 
     /// Drops a node's texture and any pixels still waiting for one. Freed at the next
@@ -351,7 +335,6 @@ impl CaptureCache {
         self.invalidate(node);
         self.targets.remove(&node);
         self.pending.remove(&node);
-        self.over_budget_warned.remove(&node);
         self.crops.remove(&node);
         self.transforms.remove(&node);
         if let Some(entry) = self.entries.remove(&node)
@@ -362,115 +345,51 @@ impl CaptureCache {
     }
 
     pub fn get(&self, node: NodeId) -> Option<(ImageId, u32, u32)> {
-        self.entries.get(&node).map(|entry| (entry.image, entry.width, entry.height))
+        self.entries.get(&node).map(|entry| (entry.image, entry.full.0, entry.full.1))
     }
 
-    pub fn resident_bytes(&self) -> usize {
-        self.entries.values().map(|entry| entry.bytes).sum()
+    pub(crate) fn owes_free(&self) -> bool {
+        !self.to_free.is_empty()
     }
 
-    /// Frees textures [`Self::forget`] queued, then uploads every staged frame. The one place any
-    /// of this touches `canvas` (ADR-0039).
+    /// Frees textures [`Self::forget`] queued, then uploads every staged frame (ADR-0039).
     pub fn upload_landed(&mut self, canvas: &mut Canvas<OpenGl>) {
         for image in self.to_free.drain(..) {
             canvas.delete_image(image);
         }
         let pending: Vec<(NodeId, PendingFrame)> = self.pending.drain().collect();
         for (node, mut frame) in pending {
-            bgrx_to_rgba(&mut frame.pixels, !frame.has_alpha);
-            let bytes = rgba_bytes(frame.width, frame.height);
-            if !self.admits(node, bytes, frame.width, frame.height) {
-                continue;
-            }
-            // A dma-buf swapchain slot owns a `!owned` entry's texture, so shm never writes into it.
-            let needs_new_texture =
-                self.entries.get(&node).is_none_or(|e| (e.width, e.height) != (frame.width, frame.height) || !e.owned);
-            if needs_new_texture {
-                if frame.y_offset != 0 || frame.pixels.len() != bytes {
-                    continue;
-                }
-                if let Some(old) = self.entries.remove(&node)
-                    && old.owned
-                {
-                    canvas.delete_image(old.image);
-                }
-                let source = ImageSource::from(femtovg::imgref::Img::new(
-                    frame.pixels.as_rgba(),
-                    frame.width as usize,
-                    frame.height as usize,
-                ));
-                let Ok(image) = canvas.create_image(source, ImageFlags::PREMULTIPLIED) else { continue };
-                self.entries
-                    .insert(node, Entry { image, width: frame.width, height: frame.height, bytes, owned: true });
-                continue;
-            }
-            let Some(entry) = self.entries.get(&node) else { continue };
-            let stride = frame.width as usize * 4;
-            for rect in upload_plan(&frame.damage, DamageRect::full(frame.width, frame.height)) {
-                let (x, y, w, h) = (rect.x as usize, rect.y as usize, rect.width as usize, rect.height as usize);
-                let local_y = y - frame.y_offset as usize;
-                let mut patch = Vec::new();
-                let pixels = if w * 4 == stride {
-                    &frame.pixels[local_y * stride..][..h * stride]
-                } else {
-                    patch.reserve_exact(w * h * 4);
-                    for row in local_y..local_y + h {
-                        let start = row * stride + x * 4;
-                        patch.extend_from_slice(&frame.pixels[start..start + w * 4]);
-                    }
-                    &patch
-                };
-                let source = ImageSource::from(femtovg::imgref::Img::new(pixels.as_rgba(), w, h));
-                let _ = canvas.update_image(entry.image, source, x, y);
-            }
+            bgra_to_rgba(&mut frame.pixels);
+            let size = (frame.width, frame.height);
+            let Some(image) = self.picture(canvas, node, size, size) else { continue };
+            let pixels = femtovg::imgref::Img::new(frame.pixels.as_rgba(), size.0 as usize, size.1 as usize);
+            let _ = canvas.update_image(image, ImageSource::from(pixels), 0, 0);
         }
     }
+}
+
+pub(crate) fn empty_image(canvas: &mut Canvas<OpenGl>, (width, height): (u32, u32)) -> Option<ImageId> {
+    let flags = ImageFlags::PREMULTIPLIED;
+    canvas.create_image_empty(width as usize, height as usize, femtovg::PixelFormat::Rgba8, flags).ok()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Nothing refuses a capture for its size: a preview must not go blank because others are shown.
     #[test]
-    fn shm_staging_keeps_pending_damage_and_recovers_from_dmabuf() {
-        use crate::layout::paint::{init_headless_egl, text_painter};
-        use crate::text::shaping::ShapingHandle;
-        let instance = init_headless_egl(8, 8).expect("capture regression requires headless EGL");
-        let shaping = ShapingHandle::spawn();
-        let mut painter = text_painter(&instance, &shaping, 8, 8).unwrap();
-        let canvas = painter.canvas_mut();
-        let node = NodeId::test(1);
+    fn every_capture_shows_however_many_there_are() {
+        let (_egl, mut painter) = crate::layout::paint::test_painter(8, 8).expect("captures need headless EGL");
         let mut cache = CaptureCache::default();
-        cache.set_target(node, CaptureTarget::Window("0xa11ce".into()));
-        let mut pixels = [0; 36]; // Two pixels per row, with four padding bytes.
-        let damage = |y| vec![DamageRect { x: 0, y, width: 2, height: 1 }];
-        cache.stage_shm(node, &pixels, (2, 3), 12, true, vec![]);
-        cache.upload_landed(canvas);
-
-        pixels[..8].copy_from_slice(&[0, 0, 255, 255].repeat(2));
-        cache.stage_shm(node, &pixels, (2, 3), 12, true, damage(0));
-        pixels[24..32].copy_from_slice(&[255, 0, 0, 255].repeat(2));
-        cache.stage_shm(node, &pixels, (2, 3), 12, true, damage(2));
-        let pending = &cache.pending[&node];
-        assert_eq!(pending.damage, [DamageRect::full(2, 3)], "both unpainted changes must reach the texture");
-        assert_eq!(pending.y_offset, 0);
-        assert_eq!(&pending.pixels[..8], &pixels[..8]);
-        assert_eq!(&pending.pixels[16..24], &pixels[24..32]);
-        cache.upload_landed(canvas);
-
-        cache.stage_shm(node, &pixels, (2, 3), 12, true, damage(1));
-        assert_eq!(cache.pending[&node].y_offset, 1, "ordinary frames still copy only damaged rows");
-        assert_eq!(cache.pending[&node].pixels.len(), 8);
-        cache.upload_landed(canvas);
-
-        let native = canvas.create_image_empty(2, 3, femtovg::PixelFormat::Rgba8, ImageFlags::empty()).unwrap();
-        assert!(cache.install_texture(node, native, 2, 3));
-        cache.stage_shm(node, &pixels, (2, 3), 12, true, damage(2));
-        assert_eq!(cache.pending[&node].damage, [DamageRect::full(2, 3)], "shm must replace the borrowed texture");
-        assert_eq!(cache.pending[&node].pixels.len(), 24);
-        cache.upload_landed(canvas);
-        assert_ne!(cache.get(node).unwrap().0, native);
-        canvas.delete_image(native);
+        for n in 1..=3 {
+            let image = painter.canvas_mut().create_image_empty(8, 8, femtovg::PixelFormat::Rgba8, ImageFlags::empty());
+            cache.install(NodeId::test(n), image.unwrap(), (8, 8), (8, 8), true);
+            assert!(cache.get(NodeId::test(n)).is_some() && !cache.borrows(NodeId::test(n)), "capture {n}");
+        }
+        let (image, ..) = cache.get(NodeId::test(1)).unwrap();
+        cache.install(NodeId::test(4), image, (8, 8), (8, 8), false);
+        assert!(cache.borrows(NodeId::test(4)), "a dma-buf's own texture");
     }
 
     #[test]
@@ -488,16 +407,6 @@ mod tests {
         ] {
             assert_eq!(upload_plan(&rects, full), expected, "{case}");
         }
-    }
-
-    #[test]
-    fn bgrx_to_rgba_swaps_the_colour_channels_and_forces_opaque_only_for_bgrx() {
-        let mut argb = [10, 20, 30, 40, 0, 0, 0, 0];
-        bgrx_to_rgba(&mut argb, false);
-        assert_eq!(argb, [30, 20, 10, 40, 0, 0, 0, 0], "an ARGB window keeps its premultiplied alpha");
-        let mut bgrx = vec![0x10, 0x20, 0x30, 0x00, 0xAA, 0xBB, 0xCC, 0x7F];
-        bgrx_to_rgba(&mut bgrx, true);
-        assert_eq!(bgrx, vec![0x30, 0x20, 0x10, 0xFF, 0xCC, 0xBB, 0xAA, 0xFF]);
     }
 
     fn rect(x: f32, y: f32, width: f32, height: f32) -> LogicalRect {
@@ -558,6 +467,58 @@ mod tests {
             };
             assert_eq!(land(at.x, at.y), top_left, "{transform:?} top-left");
             assert_eq!(land(at.x + at.width, at.y), top_right, "{transform:?} top-right");
+        }
+    }
+
+    /// The picture has the buffer's own width and height as they show, whichever way the compositor turned
+    /// it and however unevenly the node is scaled on top.
+    #[test]
+    fn a_picture_is_read_at_the_size_its_buffer_shows_at() {
+        // 4x along x, 2x along y, then a turn, which changes no length.
+        let turn = [0.6, 0.8, -0.8, 0.6, 5.0, 5.0];
+        let matrix = compose_affine(turn, [4.0, 0.0, 0.0, 2.0, 0.0, 0.0]);
+        for transform in TRANSFORMS {
+            let turned = quarter_turn(transform);
+            let full = if turned { (1000, 3000) } else { (3000, 1000) };
+            let shown = |box_rect, crop, fit| shown_size(box_rect, full, crop, fit, transform, matrix);
+            // The upright 3:1 frame in a 30x30 box is 30x10, so 120x20 on screen.
+            let expected = if turned { (20, 120) } else { (120, 20) };
+            assert_eq!(shown(rect(0.0, 0.0, 30.0, 30.0), None, Fit::Contain), expected, "{transform:?}");
+            let expected = if turned { (60, 360) } else { (360, 60) };
+            assert_eq!(shown(rect(0.0, 0.0, 30.0, 30.0), None, Fit::Cover), expected, "{transform:?} cover");
+            let left_half = Some(rect(0.0, 0.0, 0.5, 1.0));
+            let expected = if turned { (60, 240) } else { (240, 60) };
+            assert_eq!(shown(rect(0.0, 0.0, 30.0, 30.0), left_half, Fit::Stretch), expected, "{transform:?} region");
+        }
+        let plain = |width| {
+            let (fit, transform) = (Fit::Contain, Transform::Normal);
+            shown_size(rect(0.0, 0.0, width, width), (100, 100), None, fit, transform, IDENTITY_AFFINE)
+        };
+        assert_eq!([plain(0.0), plain(70.0), plain(71.0), plain(900.0)], [(1, 1), (70, 70), (100, 100), (100, 100)]);
+    }
+
+    /// Every picture pixel whose average holds a changed one is drawn, from pixels that are all there.
+    #[test]
+    fn a_change_covers_each_picture_pixel_it_reaches_and_all_they_read() {
+        for (full, size) in [(64, 8), (64, 10), (100, 33), (7, 7), (5000, 3)] {
+            for (at, width) in (0..full.min(100)).flat_map(|at| [(at, 1), (at, (full - at).min(9))]) {
+                let rect = DamageRect { x: at, y: 0, width, height: 1 };
+                let (part, from) = covering(rect, (full, 1), (size, 1));
+                let ratio = f64::from(full) / f64::from(size);
+                for x in 0..size {
+                    let (left, right) = (f64::from(x) * ratio, f64::from(x + 1) * ratio);
+                    let drawn = (part.x..part.x + part.width).contains(&x);
+                    assert!(
+                        drawn || right <= f64::from(at) || left >= f64::from(at + width),
+                        "{full}->{size} {at}: {x}"
+                    );
+                    // A pixel more on each side for the bilinear reads there.
+                    let there = f64::from(from.x) <= (left - 1.0).max(0.0)
+                        && f64::from(from.x + from.width) >= (right + 1.0).min(f64::from(full));
+                    assert!(!drawn || there, "{full}->{size} {at}: {x} reads past {from:?}");
+                }
+                assert!(from.x + from.width <= full && part.x + part.width <= size);
+            }
         }
     }
 }

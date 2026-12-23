@@ -1,4 +1,4 @@
-//! Capture dma-buf negotiation, swapchain landing and GL texture lifecycle.
+//! Capture dma-buf negotiation and allocation.
 
 use wayland_client::Dispatch;
 use wayland_client::protocol::wl_buffer::WlBuffer;
@@ -166,73 +166,6 @@ impl Dispatch<ZwpLinuxBufferParamsV1, NodeId> for App {
     ]);
 }
 
-/// Imports every dma-buf frame that landed with no texture yet, and frees any texture a discarded
-/// buffer left behind. Must run with the canvas's GL context current (ADR-0039); a free function,
-/// not an `App` method, so `wayland::surface::paint_surface` can call it while its own borrow of
-/// `self.text_painter` supplies `canvas`.
-pub(in crate::wayland) fn import_ready_dmabufs(
-    captures: &mut CaptureRegistry,
-    capture_cache: &mut CaptureCache,
-    egl: Option<&EglState>,
-    gl: Option<&glow::Context>,
-    canvas: &mut femtovg::Canvas<femtovg::renderer::OpenGl>,
-) {
-    if let (Some(egl), Some(gl)) = (egl, gl) {
-        for freed in std::mem::take(&mut captures.pending_free) {
-            dmabuf::free_texture(egl, gl, canvas, freed);
-        }
-    }
-    let pending = std::mem::take(&mut captures.pending_import);
-    if pending.is_empty() {
-        return;
-    }
-    let (Some(egl), Some(gl)) = (egl, gl) else { return };
-    let CaptureRegistry { sources, dmabuf_probe, .. } = captures;
-    let DmabufProbe::Supported(support) = dmabuf_probe else { return };
-    for id in pending {
-        let Some(source) = sources.get_mut(&id) else { continue };
-        let opaque = source.target.is_output();
-        let Some(buffer) = source.dmabuf.front_mut() else { continue };
-        if dmabuf::import(support, egl, gl, canvas, buffer, opaque).is_none() {
-            source.fail_dmabuf("failed to import a dma-buf texture");
-            // Nothing was shown, so a `live = false` source still owes its picture.
-            source.captured = false;
-            continue;
-        }
-        if let Some(image) = buffer.image() {
-            let shape = buffer.shape();
-            capture_cache.install_texture(id, image, shape.width, shape.height);
-        }
-    }
-}
-
-/// A dma-buf frame landed for `id`: advances its swapchain (the buffer just filled becomes the
-/// front) and either repoints `capture_cache` at its already-imported texture, or queues the
-/// import for the next canvas-current pass (ADR-0039, ADR-0248 amendment decision 3). The front
-/// slot's `ImageId` changes on every landed frame, alternating between the two slots, so
-/// `capture_cache` is repointed every time, not only on the first import.
-pub(super) fn land_dmabuf_frame(captures: &mut CaptureRegistry, capture_cache: &mut CaptureCache, id: &NodeId) {
-    let Some(source) = captures.sources.get_mut(id) else { return };
-    // Nothing uploads on this path, so the damage the compositor still sends is dropped.
-    match source.proto.as_mut() {
-        Some(Proto::Ext(ext)) => ext.damage.clear(),
-        Some(Proto::Wlr(wlr)) => wlr.damage.clear(),
-        None => {}
-    }
-    source.dmabuf.advance();
-    source.captured = true;
-    source.in_flight = false;
-    match source.dmabuf.front().and_then(|front| Some((front.image()?, front.shape()))) {
-        Some((image, shape)) => {
-            capture_cache.install_texture(*id, image, shape.width, shape.height);
-        }
-        None => {
-            captures.pending_import.push(*id);
-            capture_cache.invalidate(*id);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::tests::{ID, Wire, buffer, frame, offer};
@@ -291,6 +224,7 @@ mod tests {
         // next server id; `attach_buffer` is frame request 1.
         let completed = w.pending_slot(SHAPE);
         let source = w.source_mut();
+        assert!(std::mem::take(&mut source.failed), "rejected with no shm offer to fall back to");
         let shm_negotiated = Some((4, 4, wl_shm::Format::Xrgb8888));
         source.proto =
             Some(Proto::Ext(ExtProto { session: Some(session.clone()), shm_negotiated, ..Default::default() }));
@@ -331,13 +265,44 @@ mod tests {
         }
         w.app.capture_cache.poll();
         w.send(landing, 3, &[]);
-        assert_eq!(w.app.captures.pending_import, [ID]);
+        assert!(w.source().unread.is_some() && !w.source().shm);
         assert!(w.app.capture_cache.get(ID).is_none());
         assert_eq!(w.app.capture_cache.poll(), [ID], "an idle surface must paint before it can import");
 
+        assert!(w.source_mut().dmabuf.keep_front().is_none());
+        w.read();
+        let next = frame(&w);
+        assert_eq!(w.requests(next)[0], (1, 0xff00_0000), "read into a picture, its buffer takes the next frame");
+        w.send(next, 3, &[]);
+        assert!(w.source().dmabuf.front().is_some() && !w.source().dmabuf.reuse, "unread again");
+
+        w.read();
         let next = frame(&w);
         assert!(matches!(w.source().dmabuf_state, DmabufState::Failed), "the other slot cannot allocate");
         assert_eq!(w.requests(next), [(1, buffer(&w)), (2, 0), (3, 0)], "shm from the cached offer");
-        assert_eq!(w.app.captures.pending_import, [ID], "the landed front still awaits its import");
+    }
+
+    /// The front buffer is lent out again only once it was read into a picture, and is no frame to read once
+    /// another shape replaces it.
+    #[test]
+    fn the_next_frame_takes_the_other_slot_until_the_front_one_was_read() {
+        let mut w = Wire::new(Protocol::Ext, None);
+        w.pending_slot(SHAPE);
+        let dmabuf = &mut w.source_mut().dmabuf;
+        dmabuf.advance();
+        assert!(!dmabuf.ensure_back(SHAPE, || None).0, "the other slot is empty");
+        assert!(dmabuf.front().is_some(), "still drawn");
+
+        dmabuf.keep_front();
+        assert!(dmabuf.ensure_back(SHAPE, || None).0, "the same buffer");
+        assert!(dmabuf.front().is_some(), "readable until the next frame");
+        let (ready, old) = dmabuf.ensure_back(DmabufShape { width: 8, ..SHAPE }, || None);
+        assert!(!ready && old.is_some() && dmabuf.front().is_none());
+
+        w.pending_slot(SHAPE);
+        let dmabuf = &mut w.source_mut().dmabuf;
+        dmabuf.advance();
+        dmabuf.advance();
+        assert!(dmabuf.ensure_back(SHAPE, || None).0, "back to the first slot");
     }
 }

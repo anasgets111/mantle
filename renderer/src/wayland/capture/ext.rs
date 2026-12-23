@@ -2,7 +2,7 @@
 
 use wayland_client::{Dispatch, WEnum};
 
-use super::shm::{keep_supported, negotiate_buffer};
+use super::shm::{keep_supported, negotiate_buffer, stride};
 use super::*;
 
 impl Dispatch<ext_image_capture_source_v1::ExtImageCaptureSourceV1, NodeId> for App {
@@ -28,11 +28,9 @@ impl Dispatch<ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1, N
         _: &QueueHandle<Self>,
     ) {
         use ext_image_copy_capture_session_v1::Event;
-        let Some(CaptureSource { proto: Some(Proto::Ext(ext)), target, .. }) =
-            state.captures.sources.get_mut(id).filter(|source| source.owns(proxy))
-        else {
-            return;
-        };
+        let Some(source) = state.captures.sources.get_mut(id).filter(|source| source.owns(proxy)) else { return };
+        let reading = source.reading();
+        let CaptureSource { proto: Some(Proto::Ext(ext)), target, .. } = source else { return };
         match event {
             Event::BufferSize { width, height } => {
                 let format = ext.negotiating.and_then(|(_, _, format)| format);
@@ -58,8 +56,10 @@ impl Dispatch<ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1, N
                 };
                 let dmabuf_formats = std::mem::take(&mut ext.dmabuf_formats);
                 let offer = DoneOffer { width, height, shm_format, dmabuf_formats };
-                if ext.frame.is_some() {
+                // A new size replaces the buffer a frame is out for, or still read from.
+                if ext.frame.is_some() || reading {
                     ext.pending_done = Some(offer);
+                    source.deferred |= reading;
                     return;
                 }
                 state.apply_ext_done(*id, offer);
@@ -107,14 +107,7 @@ impl Dispatch<ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1, NodeI
                     state.capture_cache.set_transform(*id, transform);
                 }
                 land_ready_frame(&mut state.captures, &mut state.capture_cache, id);
-                let pending = state.captures.sources.get_mut(id).and_then(|source| match source.proto.as_mut() {
-                    Some(Proto::Ext(ext)) => ext.pending_done.take(),
-                    _ => None,
-                });
-                match pending {
-                    Some(offer) => state.apply_ext_done(*id, offer),
-                    None => state.request_next_if_live(*id),
-                }
+                state.request_next_if_live(*id);
             }
             Event::Failed { reason } => {
                 proxy.destroy();
@@ -172,6 +165,7 @@ impl App {
             frame.attach_buffer(buffer.wl_buffer());
             frame.damage_buffer(0, 0, shape.width as i32, shape.height as i32);
             frame.capture();
+            source.in_flight = true;
             if let Some(Proto::Ext(ext)) = source.proto.as_mut() {
                 ext.frame = Some(frame);
             }
@@ -186,24 +180,28 @@ impl App {
         if ext.buffer.is_none()
             && let Some((width, height, format)) = ext.shm_negotiated
         {
-            ext.buffer = negotiate_buffer(&self.shm, None, width, height, width.saturating_mul(4), format);
+            ext.buffer = negotiate_buffer(&self.shm, None, width, height, stride(width, format), format);
         }
         let Some(negotiated) = ext.buffer.as_ref() else {
-            // The first `Done` has not landed; it creates the frame once it does.
             frame.destroy();
             source.in_flight = false;
+            if !std::mem::replace(&mut source.failed, true) {
+                let name = source.target.name();
+                warn!("capture on `{name}` paused: the compositor offers no dma-buf or shm format it can read");
+            }
             return;
         };
         frame.attach_buffer(negotiated.buffer.wl_buffer());
         frame.damage_buffer(0, 0, negotiated.width as i32, negotiated.height as i32);
         frame.capture();
         ext.frame = Some(frame);
+        source.in_flight = true;
     }
 
     /// Negotiates and, if nothing is in flight, requests a frame from one `Done` batch (ADR-0248
-    /// amendment decision 1). Called directly for a fresh session's first `Done`, and from
-    /// `Ready`/`Failed` for one deferred while a frame was outstanding.
-    fn apply_ext_done(&mut self, id: NodeId, offer: DoneOffer) {
+    /// amendment decision 1). Called directly for a fresh session's first `Done`, and for one
+    /// parked behind a frame once that failed or was read.
+    pub(super) fn apply_ext_done(&mut self, id: NodeId, offer: DoneOffer) {
         let DoneOffer { width, height, shm_format, dmabuf_formats } = offer;
         let qh = self.queue_handle.clone();
         let negotiation = DmabufOffer { id, width, height, offered: &dmabuf_formats };
@@ -217,7 +215,7 @@ impl App {
                 ext.buffer = None;
             } else if let Some((width, height, format)) = ext.shm_negotiated {
                 let existing = ext.buffer.take();
-                ext.buffer = negotiate_buffer(&self.shm, existing, width, height, width.saturating_mul(4), format);
+                ext.buffer = negotiate_buffer(&self.shm, existing, width, height, stride(width, format), format);
             }
         }
         let session = self.captures.sources.get(&id).and_then(|s| match &s.proto {
@@ -264,6 +262,8 @@ mod tests {
             assert_eq!(w.app.capture_cache.transform(ID), wl_output::Transform::_90);
             assert!(w.app.capture_cache.poll().contains(&ID), "{live:?}: the frame is staged");
             assert!(w.ext().damage.is_empty() && w.ext().transform.is_none());
+            assert_eq!(w.requests(s).len(), 1, "{live:?}: its buffer holds the unread frame");
+            w.read();
             let source = w.source();
             assert!(source.captured);
             assert_eq!((source.in_flight, source.deferred), (again, live == Some(0.001)), "{live:?}");
@@ -278,13 +278,71 @@ mod tests {
         offer(&mut w, 4, 2);
         let s = session(&w);
         w.send(frame(&w), 3, &[]);
-        w.app.request_due_captures();
-        w.settle();
+        w.read();
         assert_eq!(w.requests(s).len(), 1, "not before its cap");
         w.source_mut().live = Some(f32::INFINITY);
         w.app.request_due_captures();
         w.settle();
         assert_eq!(w.requests(s).len(), 2, "the loop requests a due source");
+    }
+
+    /// A `live = false` capture takes a new picture when its source resizes, once the last one is read.
+    #[test]
+    fn a_still_is_captured_again_when_its_source_resizes() {
+        let mut w = Wire::new(Protocol::Ext, None);
+        let s = session(&w);
+        offer(&mut w, 4, 2);
+        w.send(frame(&w), 3, &[]);
+        offer(&mut w, 8, 2);
+        assert_eq!(w.requests(s).len(), 1, "its first picture is still unread");
+        w.read();
+        assert_eq!((w.requests(s).len(), w.ext().buffer.as_ref().unwrap().width), (2, 8));
+        w.send(frame(&w), 3, &[]);
+        w.read();
+        assert_eq!(w.requests(s).len(), 2, "and only then");
+        offer(&mut w, 16, 2);
+        assert_eq!((w.requests(s).len(), w.ext().buffer.as_ref().unwrap().width), (3, 16), "idle, at once");
+        assert!(w.source().in_flight, "so no paint reads the buffer meanwhile");
+    }
+
+    /// A buffer taken back is read before a new size may replace it; a source that ends first forgets it.
+    #[test]
+    fn a_resize_waits_for_the_buffer_that_was_taken_back() {
+        let taken = |w: &mut Wire| {
+            offer(w, 4, 2);
+            w.send(frame(w), 3, &[]);
+            w.read();
+            let source = w.source_mut();
+            (source.resized, source.last_request) = (true, Some(Instant::now() - RESIZE_AFTER));
+            w.app.request_when_due(ID);
+            assert!(w.source().in_flight && w.ext().frame.is_none(), "nothing reads it before the answer");
+            assert_eq!(w.source().next_request(Instant::now()), None, "nor is it asked for twice");
+        };
+        let mut w = Wire::new(Protocol::Ext, Some(f32::INFINITY));
+        let s = session(&w);
+        taken(&mut w);
+        // The new size's `done`, on the wire before the answer.
+        if let Some(Proto::Ext(ext)) = &mut w.source_mut().proto {
+            ext.negotiating = Some((8, 2, Some(wl_shm::Format::Xrgb8888)));
+        }
+        w.send(s, 4, &[]);
+        assert_eq!((w.requests(s).len(), w.ext().buffer.as_ref().unwrap().width), (2, 4));
+        assert!(w.source().unread.is_some() && !w.source().in_flight, "back, and unread");
+        assert_eq!(w.source().next_request(Instant::now()), None);
+        let source = w.source_mut();
+        (source.live, source.last_request) = (Some(0.001), Some(Instant::now()));
+        w.read();
+        assert_eq!(
+            (w.requests(s).len(), w.ext().buffer.as_ref().unwrap().width),
+            (3, 8),
+            "a new size does not wait for the cap"
+        );
+
+        let mut w = Wire::new(Protocol::Ext, Some(f32::INFINITY));
+        taken(&mut w);
+        w.app.captures.stop(ID, &mut w.app.capture_cache);
+        w.settle();
+        assert!(w.source().unread.is_none() && w.source().proto.is_none());
     }
 
     /// A `done` that arrives with a frame out is applied once that frame lands, or once it fails on
@@ -299,6 +357,7 @@ mod tests {
         offer(&mut w, 8, 2);
         assert_eq!((w.requests(s).len(), buffer(&w)), (1, b1), "parked behind the outstanding frame");
         w.send(f1, 3, &[]);
+        w.read();
         let (f2, b2) = (frame(&w), buffer(&w));
         assert_ne!(b2, b1);
         assert_eq!(w.ext().buffer.as_ref().unwrap().width, 8);

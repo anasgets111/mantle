@@ -77,7 +77,6 @@ pub fn run(
     let screens = app.screens(None);
     let outputs = geometries_from(&screens);
     app.image_cache.set_texture_budget(output::texture_budget(&screens));
-    app.capture_cache.set_texture_budget(output::texture_budget(&screens));
     app.client.set_screens(screens_payload(&screens));
     let specs = app.client.run_startup_evaluation();
     // A failed one may have stopped before naming its file.

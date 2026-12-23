@@ -985,7 +985,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_capture_target_change_never_paints_the_old_targets_pixels() {
-        use crate::image::capture::{DamageRect, PendingFrame};
+        use crate::image::capture::PendingFrame;
         let instance = init_headless_egl(64, 64).expect("capture regression requires headless EGL");
         let lua = Lua::new();
         let shaping = ShapingHandle::spawn();
@@ -1008,26 +1008,15 @@ pub(crate) mod tests {
         assert_eq!(old.node, sources[0].node);
         let mut captures = CaptureCache::default();
         captures.set_target(old.node, old.target.clone());
-        captures.stage(
-            old.node,
-            PendingFrame {
-                has_alpha: false,
-                width: 64,
-                height: 64,
-                y_offset: 0,
-                pixels: [0, 0, 255, 255].repeat(64 * 64),
-                damage: vec![DamageRect::full(64, 64)],
-            },
-        );
+        captures.stage(old.node, PendingFrame { width: 64, height: 64, pixels: [0, 0, 255, 255].repeat(64 * 64) });
         let mut images = ImageCache::inline();
         let region = [PhysicalRect { x0: 0, y0: 0, x1: 64, y1: 64 }];
         execute("preview", &mut painter, &mut images, &mut captures, &before, 1.0, (64.0, 64.0), &region, None);
         assert_eq!(pixel_at(painter.canvas_mut(), 32, 32), (255, 0, 0, 255));
         // A buffer red on its left, blue on its right, turned 90: its left is the upright top.
         let row = [[0, 0, 255, 255].repeat(32), [255, 0, 0, 255].repeat(32)].concat();
-        let full = vec![DamageRect::full(64, 64)];
         let pixels = row.repeat(64);
-        let frame = PendingFrame { has_alpha: false, width: 64, height: 64, y_offset: 0, pixels, damage: full };
+        let frame = PendingFrame { width: 64, height: 64, pixels };
         captures.stage(old.node, frame);
         captures.set_transform(old.node, wayland_client::protocol::wl_output::Transform::_90);
         execute("preview", &mut painter, &mut images, &mut captures, &before, 1.0, (64.0, 64.0), &region, None);
@@ -1150,7 +1139,7 @@ pub(crate) mod tests {
 
     #[test]
     fn svg_text_draws_through_images_icons_and_masks_with_paths_and_window_capture() {
-        use crate::image::capture::{DamageRect, PendingFrame};
+        use crate::image::capture::PendingFrame;
         let instance = init_headless_egl(64, 64).expect("SVG integration test requires headless EGL");
         let config = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/shots/fonts/fonts.conf");
         let shaping = ShapingHandle::spawn_with(Some(config));
@@ -1195,14 +1184,7 @@ pub(crate) mod tests {
                 captures.set_target(source.node, source.target);
                 captures.stage(
                     source.node,
-                    PendingFrame {
-                        has_alpha: true,
-                        width: 64,
-                        height: 64,
-                        y_offset: 0,
-                        pixels: [0, 0, 255, 255].repeat(64 * 64),
-                        damage: vec![DamageRect::full(64, 64)],
-                    },
+                    PendingFrame { width: 64, height: 64, pixels: [0, 0, 255, 255].repeat(64 * 64) },
                 );
             }
             let regions = [PhysicalRect { x0: 0, y0: 0, x1: 64, y1: 64 }];

@@ -1140,7 +1140,7 @@ mod tests {
     /// surface clear there (a stale opaque copy of the desktop would freeze).
     #[test]
     fn a_desktop_shader_presents_only_what_differs_from_the_desktop() {
-        use crate::image::capture::{DamageRect, PendingFrame};
+        use crate::image::capture::PendingFrame;
         use crate::layout::node::CaptureTarget;
         let dir = tempfile::tempdir().unwrap();
         let Some((instance, mut painter)) = test_painter(64, 32) else { return };
@@ -1183,17 +1183,7 @@ mod tests {
             } else {
                 [[100, 100, 100, 255].repeat(32 * 16), [0, 0, 0, 255].repeat(32 * 16)].concat()
             };
-            captures.stage(
-                node,
-                PendingFrame {
-                    has_alpha: true,
-                    width: 32,
-                    height: 32,
-                    y_offset: 0,
-                    pixels,
-                    damage: vec![DamageRect::full(32, 32)],
-                },
-            );
+            captures.stage(node, PendingFrame { width: 32, height: 32, pixels });
             let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
             let whole = PhysicalRect { x0: 0, y0: 0, x1: 64, y1: 32 };
             let _ = execute(

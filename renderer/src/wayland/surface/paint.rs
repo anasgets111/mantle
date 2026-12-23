@@ -471,16 +471,13 @@ impl App {
         }
 
         if let Some(painter) = self.text_painter.as_mut() {
-            // The context is current from `make_current` above: this is the one point a dma-buf
-            // texture may be imported (ADR-0039, ADR-0248 amendment), and it must run before
-            // `execute` reads `capture_cache` for this paint.
-            super::capture::import_ready_dmabufs(
-                &mut self.captures,
-                &mut self.capture_cache,
-                self.egl.as_ref(),
-                self.gl.as_deref(),
-                painter.canvas_mut(),
-            );
+            // The context is current from `make_current` above, and this must run before `execute` reads
+            // `capture_cache` for this paint (ADR-0039, ADR-0248 amendment).
+            if let Some(gl) = self.gl.as_deref() {
+                let gl = (gl, &mut self.shader_stage);
+                let (captures, cache) = (&mut self.captures, &mut self.capture_cache);
+                super::capture::read_landed(captures, cache, self.egl.as_ref(), gl, painter.canvas_mut(), &list);
+            }
             // The context is current from `make_current` above, so a config shader can take a
             // cross this frame; without one every cross falls back to the dissolve (ADR-0184).
             let shaders = self.gl.as_ref().map(|gl| layout::paint::Shaders { gl, stage: &mut self.shader_stage });

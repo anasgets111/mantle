@@ -211,7 +211,6 @@ impl App {
         // Before the early return: an output arriving during the startup burst changes what the
         // cache may hold even though nothing else here runs yet.
         self.image_cache.set_texture_budget(texture_budget(&screens));
-        self.capture_cache.set_texture_budget(texture_budget(&screens));
         self.captures.clear_failures();
         if !self.client.set_screens(screens_payload(&screens)) || !self.startup_complete {
             // Seed from the initial output burst; `startup_complete` gates the rest.

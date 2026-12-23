@@ -270,19 +270,22 @@ pub fn free_texture(
     let _ = egl.destroy_image(image);
 }
 
-/// A capture source's double buffer (ADR-0248 amendment decision 3): the compositor writes into
-/// the back slot while the front slot's texture is what `image::capture::CaptureCache` draws.
+/// A capture source's buffers (ADR-0248 amendment decision 3). Drawn as they are, there are two: the
+/// compositor writes into the back slot while `image::capture::CaptureCache` draws the front one's
+/// texture. Once a picture is read from the front one, that one is enough.
 #[derive(Default)]
 pub struct DmabufSwapchain {
     slots: [Option<DmabufBuffer>; 2],
     front: Option<usize>,
+    /// The front slot was read into a picture, so the next frame goes there.
+    pub(super) reuse: bool,
     /// The params of the back slot's allocation still awaiting `created`/`failed`, and that slot.
     pub(super) pending: Option<(zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1, usize)>,
 }
 
 impl DmabufSwapchain {
     fn back_index(&self) -> usize {
-        self.front.map_or(0, |front| 1 - front)
+        self.front.map_or(0, |front| if self.reuse { front } else { 1 - front })
     }
 
     /// Ensures the back slot matches `wanted`, reallocating through `alloc` if it does not. Any
@@ -298,6 +301,9 @@ impl DmabufSwapchain {
         let index = self.back_index();
         if self.slots[index].as_ref().map(DmabufBuffer::shape) == Some(wanted) {
             return (true, None);
+        }
+        if self.front == Some(index) {
+            self.front = None;
         }
         match alloc() {
             Some((fresh, params)) => {
@@ -337,6 +343,19 @@ impl DmabufSwapchain {
     /// previous front becomes the back for the next request.
     pub fn advance(&mut self) {
         self.front = Some(self.back_index());
+        self.reuse = false;
+    }
+
+    /// Nothing draws the front slot: the next frame may take it, and the other slot goes. In slot 0, which
+    /// a swapchain with no front fills next. Returns the dropped slot's texture.
+    pub fn keep_front(&mut self) -> Option<(egl::Image, ImageId, glow::NativeTexture)> {
+        if self.front == Some(1) {
+            self.slots.swap(0, 1);
+        }
+        self.front = self.front.and(Some(0));
+        self.reuse = true;
+        self.pending = None;
+        self.slots[1].take().and_then(|mut other| other.take_texture())
     }
 
     pub fn front(&self) -> Option<&DmabufBuffer> {
@@ -361,7 +380,7 @@ impl DmabufSwapchain {
         params: zwp_linux_buffer_params_v1::ZwpLinuxBufferParamsV1,
     ) -> Self {
         let buffer = DmabufBuffer { bo: None, wl_buffer: None, shape, texture: None };
-        DmabufSwapchain { slots: [Some(buffer), None], front: None, pending: Some((params, 0)) }
+        DmabufSwapchain { slots: [Some(buffer), None], front: None, reuse: false, pending: Some((params, 0)) }
     }
 }
 

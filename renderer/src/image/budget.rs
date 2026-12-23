@@ -74,14 +74,13 @@ impl<'a> Charge<'a> {
     }
 }
 
-/// Whether `bytes` fits a pool of `limit` with `in_flight` already charged; the texture budget
-/// uses it too (ADR-0182, ADR-0248 decision 6).
+/// Whether `bytes` fits a pool of `limit` with `in_flight` already charged.
 ///
 /// Pure so the rule is testable without threads, which is where the deadlock would be. An empty
 /// pool admits any size. `decode_within_limits` has already refused any output past
 /// [`DECODE_POOL_BYTES`], so a larger charge runs only alone, and no decode waits on waiters that
 /// are all waiting on it.
-pub(super) fn admits(in_flight: u64, bytes: u64, limit: u64) -> bool {
+fn admits(in_flight: u64, bytes: u64, limit: u64) -> bool {
     in_flight == 0 || in_flight + bytes <= limit
 }
 

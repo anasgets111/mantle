@@ -240,17 +240,7 @@ pub(super) fn stage(
         return skipped;
     }
     let (width, height) = (read.size().0 as u32, read.size().1 as u32);
-    cache.stage(
-        id,
-        PendingFrame {
-            has_alpha: true,
-            width,
-            height,
-            y_offset: 0,
-            pixels: filled(known, width as usize),
-            damage: Vec::new(),
-        },
-    );
+    cache.stage(id, PendingFrame { width, height, pixels: filled(known, width as usize) });
     true
 }
 

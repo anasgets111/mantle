@@ -15,7 +15,7 @@ mod canvas;
 pub(crate) use build::build;
 pub use build::{FieldFocus, build_with_control};
 #[cfg(test)]
-pub(crate) use canvas::tests::{init_headless_egl, test_gl, text_painter};
+pub(crate) use canvas::tests::{init_headless_egl, test_gl, test_painter, text_painter};
 pub use canvas::{DrawnImage, Shaders, execute, flush};
 
 pub(crate) fn compose_preedit(
@@ -376,6 +376,24 @@ impl DisplayList {
             }
         }
         walk(&self.commands, out)
+    }
+
+    /// Every `capture` in this list with its box, `fit` and enclosing matrix: the size its picture is read at.
+    pub fn capture_boxes(&self) -> Vec<(NodeId, LogicalRect, Fit, node::Affine)> {
+        fn walk(commands: &[DrawCmd], matrix: node::Affine, out: &mut Vec<(NodeId, LogicalRect, Fit, node::Affine)>) {
+            for command in commands {
+                match &command.draw {
+                    Draw::Capture { node, fit, .. } => out.push((*node, command.rect, *fit, matrix)),
+                    Draw::Transformed { matrix: inner, commands } => {
+                        walk(commands, node::compose_affine(matrix, *inner), out)
+                    }
+                    draw => draw.nested().into_iter().for_each(|nested| walk(nested, matrix, out)),
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.commands, node::IDENTITY_AFFINE, &mut out);
+        out
     }
 
     /// Every `input = "desktop"` backdrop in this list and the area it reads, in buffer pixels:
