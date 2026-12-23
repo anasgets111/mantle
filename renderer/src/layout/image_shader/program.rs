@@ -149,6 +149,7 @@ impl ShaderStage {
     ///
     /// The context is current.
     pub(super) unsafe fn link(&mut self, gl: &glow::Context, path: &Path, fragment: &str) -> Option<glow::Program> {
+        self.compiled = true;
         // SAFETY: caller's contract. Every object created here is deleted on the paths that fail
         // after creating it, and by `destroy` at teardown.
         unsafe {

@@ -173,6 +173,8 @@ pub struct ShaderStage {
     framebuffer: Option<glow::Framebuffer>,
     /// A 1x1 transparent image standing in for an `images` entry with none.
     blank: Option<ImageId>,
+    /// The driver's compiler ran since the app last released it.
+    pub compiled: bool,
 }
 
 impl ShaderStage {

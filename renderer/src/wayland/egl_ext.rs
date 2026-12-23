@@ -106,6 +106,14 @@ pub fn set_damage_region(
     load_if(instance, display, "EGL_KHR_partial_update", "eglSetDamageRegionKHR")
 }
 
+pub type ReleaseShaderCompiler = unsafe extern "system" fn();
+
+/// GLES 2's `glReleaseShaderCompiler`, which `glow` does not wrap.
+pub fn release_shader_compiler(instance: &egl::Instance<egl::Static>) -> Option<ReleaseShaderCompiler> {
+    // SAFETY: the C prototype takes and returns nothing.
+    unsafe { load(instance, "glReleaseShaderCompiler") }
+}
+
 /// The entry points a dma-buf import needs, resolved once against the live EGL display.
 pub struct DmabufEntryPoints {
     query_display_attrib: QueryDisplayAttribExt,

@@ -419,7 +419,10 @@ impl App {
                 height,
                 self.shaping.clone(),
             ) {
-                Ok(painter) => self.text_painter = Some(painter),
+                Ok(painter) => {
+                    self.text_painter = Some(painter);
+                    self.shader_stage.compiled = true;
+                }
                 Err(e) => {
                     log_bind_failure(&surface_id, "FemtoVG init", e);
                     self.exit = true;
@@ -485,6 +488,16 @@ impl App {
                     .surface(&surface_id)
                     .is_some_and(|tree| tree.needs_frames(std::time::Instant::now(), &mut None));
             }
+        }
+        // Mesa keeps about 6 MB of built-in functions from the first compile until told to drop them;
+        // the next compile loads them again.
+        if std::mem::take(&mut self.shader_stage.compiled)
+            && let Some(release) = egl.release_shader_compiler
+        {
+            // SAFETY: the context is current from `make_current` above, and linked programs do not
+            // need the compiler.
+            unsafe { release() };
+            self.trim.request(Instant::now());
         }
         self.captures.read_presented(self.gl.as_deref(), &list, surface_rect);
         // Straight after this surface's `execute` and before any other paint runs, which is what

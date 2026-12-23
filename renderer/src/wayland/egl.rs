@@ -38,6 +38,7 @@ pub struct EglState {
     pub swap_with_damage: Option<super::egl_ext::SwapBuffersWithDamage>,
     /// Tells a tiling GPU what a partial repaint redraws, so it reloads only the rest (ADR-0258).
     pub set_damage_region: Option<super::egl_ext::SwapBuffersWithDamage>,
+    pub release_shader_compiler: Option<super::egl_ext::ReleaseShaderCompiler>,
     /// Keeps alive the `wl_display` EGL holds a raw pointer to.
     _connection: wayland_client::Connection,
 }
@@ -185,8 +186,18 @@ pub fn init(connection: &wayland_client::Connection) -> Result<EglState, String>
 
     let swap_with_damage = super::egl_ext::swap_buffers_with_damage(&instance, display);
     let set_damage_region = super::egl_ext::set_damage_region(&instance, display);
+    let release_shader_compiler = super::egl_ext::release_shader_compiler(&instance);
     let _connection = connection.clone();
-    Ok(EglState { instance, display, config, context, swap_with_damage, set_damage_region, _connection })
+    Ok(EglState {
+        instance,
+        display,
+        config,
+        context,
+        swap_with_damage,
+        set_damage_region,
+        release_shader_compiler,
+        _connection,
+    })
 }
 
 fn query_config_attribs(display: egl::Display, config: egl::Config) -> Result<ConfigAttribs, String> {
