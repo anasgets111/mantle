@@ -8,6 +8,7 @@ pub mod apt;
 pub mod backend;
 pub mod controller;
 pub mod dnf;
+mod install;
 pub mod pacman;
 pub mod reboot;
 
