@@ -4979,6 +4979,8 @@ Rejected: a `session` capability wrapping these in the Supervisor. It moves one 
 from Lua to Rust and costs a second place that decides compositor identity, plus a capability whose
 whole job is running two commands.
 
+Amendment, ADR-0435: display power is `mantle.outputs:power` and `power_all`. Logout stays in config.
+
 ## 0207. A Renderer file splits by concern when its tests can move with the code
 
 ADR-0076's follow-up kept Renderer files whole. `wayland/input.rs` then held 1,557 production and
@@ -9810,3 +9812,23 @@ thresholds and a `drag_axis`, until a config needs one. Horizontal scrolling has
 because `on_wheel` would be called with 0 steps, which a handler testing `steps > 0` takes for down.
 Cost: a finger never hovers, so sway and mango lose the hover their pointer emulation gave it.
 Hyprland never sends `cancel`, so there a taken finger's drag lasts until the next touch.
+
+## 0435. Screen changes are undone unless kept
+
+`mantle.outputs` changes a screen's mode, scale and on or off state (#9). A config cannot do this
+safely itself: a bad mode hides the button that would undo it, and a countdown in Lua dies with the
+Renderer. So the Supervisor holds it, and journals what it owes for the next Mantle in the session.
+
+1. A `set` is undone after 15 s without `keep`. The time is fixed.
+2. An undo is owed only while the unconfirmed change shows. It ends when a later read shows the old
+   state, or anything else, which is then someone else's change and wins. After about five tries in a
+   minute it stops with an `error`. "Never drop an undo" was tried first: one the screen refused was
+   retried forever.
+3. No action of ours, nor an unplug after it, leaves only dark or blanked screens, unless blanking them
+   all was the request. This is hard-coded: Lua cannot fix a desktop nobody can see.
+4. `keep` writes Mantle's own file, at a path the config names, and never the compositor's config.
+   Mantle applies it at start, on a plug-in and after a config reload.
+
+Rejected: an include file in each compositor's syntax, four formats to write and one line the user has
+to add; and trusting a reply, since niri and Hyprland answer `ok` to a mode the screen never takes.
+Known: `power` does nothing on niri, which blanks only all screens. A blanking is not in the journal.
