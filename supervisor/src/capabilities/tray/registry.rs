@@ -14,6 +14,7 @@ use zbus::names::{BusName, OwnedUniqueName};
 use zbus::zvariant::OwnedObjectPath;
 
 use crate::capabilities::{get_property, shm_icons};
+use crate::task::AbortOnDrop;
 
 use super::MAX_ITEMS;
 use super::admission::{admit_waiting, enforce_menu_budget, record_at_cap, remaining_menu_budget};
@@ -34,8 +35,8 @@ pub(super) struct ItemEntry {
     /// First-registration sequence used by [`ordered_items`], so `HashMap` iteration order never
     /// reshuffles the tray.
     registered: u64,
-    properties_forwarder: JoinHandle<()>,
-    menu_forwarder: JoinHandle<()>,
+    /// Its property and menu signals.
+    forwarders: [AbortOnDrop; 2],
 }
 
 #[derive(Default)]
@@ -191,8 +192,8 @@ pub(super) async fn register_item(
         let properties_forwarder = spawn_item_signal_forwarder(item.clone(), signals, k, r, e);
         let (k, r, e) = (key.clone(), registry.clone(), events.clone());
         let menu_forwarder = spawn_menu_signal_forwarder(&item, new_menu, menu.clone(), updates, k, r, e);
-        let mut entry =
-            ItemEntry { item, menu, last_known: tray_item, registered: 0, properties_forwarder, menu_forwarder };
+        let forwarders = [properties_forwarder, menu_forwarder].map(AbortOnDrop);
+        let mut entry = ItemEntry { item, menu, last_known: tray_item, registered: 0, forwarders };
         entry.registered = match guard.items.get(&key) {
             // Same key means re-registration, so keep its place. A restart gets a new unique name
             // and key, so it is a new item.
@@ -202,8 +203,7 @@ pub(super) async fn register_item(
         guard.items.insert(key, entry)
     };
     if let Some(previous) = previous {
-        previous.properties_forwarder.abort();
-        previous.menu_forwarder.abort();
+        drop(previous.forwarders);
         if let Some(kept) = &kept_snapshot {
             cleanup_replaced_icons(&previous.last_known, kept);
         }
@@ -453,8 +453,7 @@ pub(super) fn spawn_name_owner_changed_forwarder(
                 let item_id = format!("{}{}", unique_name.as_str(), object_path.as_str());
                 debug!("tray item {} disconnected", item_id);
                 departed.push(item_id);
-                entry.properties_forwarder.abort();
-                entry.menu_forwarder.abort();
+                drop(entry.forwarders);
                 // Remove all three variant files (ADR-0074). Reconnecting apps get a new unique
                 // name, so stale PNGs otherwise pile up for the rest of the session (logind clears
                 // $XDG_RUNTIME_DIR only when the user's last session ends).
@@ -493,8 +492,7 @@ pub(super) mod tests {
             menu: None,
             last_known: TrayItem { id: id.to_string(), ..TrayItem::default() },
             registered,
-            properties_forwarder: tokio::spawn(std::future::ready(())),
-            menu_forwarder: tokio::spawn(std::future::ready(())),
+            forwarders: [(); 2].map(|()| AbortOnDrop(tokio::spawn(std::future::ready(())))),
         }
     }
 
