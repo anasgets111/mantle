@@ -23,7 +23,7 @@ use zbus::zvariant::{OwnedValue, Value};
 pub use zbus_polkit::policykit1::{AuthorityProxy, Subject};
 
 use crate::capabilities::bind_uncached;
-use crate::capabilities::lock::logind::{Login1SessionProxy, resolve_session_path};
+use crate::capabilities::logind::{Login1SessionProxy, resolve_session_path};
 
 /// Agent-side protocol error. Dismissing the dialog returns
 /// `org.freedesktop.PolicyKit1.Error.Cancelled`.

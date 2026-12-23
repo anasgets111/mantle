@@ -8,8 +8,8 @@
 //! static calls.
 //!
 //! **One flat child module per roster entry.** Shared names cover `shared::Capability`,
-//! `mantle.<name>`, and command `capability`. Shared helpers live in `dbus`, `sysfs`,
-//! `time` and `publish`; `polkit` lives in `crate::polkit`, and `shm_icons` beside its two consumers (ADR-0076).
+//! `mantle.<name>`, and command `capability`. Shared helpers live beside them, such as `dbus`, `logind`,
+//! `sysfs`, `time` and `publish`; `polkit` lives in `crate::polkit`, and `shm_icons` beside its two consumers (ADR-0076).
 
 pub use dbus::*;
 pub use latest_writes::{LatestWrites, Writer};
@@ -36,6 +36,7 @@ pub mod keyboard;
 mod latest_writes;
 mod lifecycle;
 pub mod lock;
+pub(crate) mod logind;
 pub mod mpris;
 pub mod network;
 pub mod notifications;

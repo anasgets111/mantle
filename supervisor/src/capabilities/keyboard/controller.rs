@@ -15,7 +15,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::compositor::{Compositor, CompositorKind, backend_or_unsupported};
 
-use super::super::brightness::controller::set_brightness;
+use super::super::logind::set_brightness;
 use super::super::read_parsed;
 use super::super::scale::{raw_from_percent, read_percent};
 use super::locks::{find_leds, watch_locks};

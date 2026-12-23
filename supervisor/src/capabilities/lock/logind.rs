@@ -21,52 +21,7 @@ use shared::{error, warn};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use crate::capabilities::bind;
-use crate::capabilities::idle::inhibit::Login1ManagerProxy;
-
-/// `default_path` is logind's `session/auto`, the caller's own session; `SessionBridge` overrides it.
-#[zbus::proxy(
-    interface = "org.freedesktop.login1.Session",
-    default_service = "org.freedesktop.login1",
-    default_path = "/org/freedesktop/login1/session/auto"
-)]
-pub(crate) trait Login1Session {
-    #[zbus(property, name = "Id")]
-    fn id(&self) -> zbus::Result<String>;
-
-    #[zbus(name = "SetBrightness")]
-    fn set_brightness(&self, subsystem: &str, name: &str, brightness: u32) -> zbus::Result<()>;
-
-    /// `loginctl show-session`'s `LockedHint`; settable only by the session owner.
-    #[zbus(name = "SetLockedHint")]
-    fn set_locked_hint(&self, locked: bool) -> zbus::Result<()>;
-
-    #[zbus(signal, name = "Lock")]
-    fn lock(&self) -> zbus::Result<()>;
-
-    #[zbus(signal, name = "Unlock")]
-    fn unlock(&self) -> zbus::Result<()>;
-}
-
-/// This process's logind session path. Prefer `env_session_id` (`$XDG_SESSION_ID`), then `"auto"`;
-/// they differ only when the variable was inherited from elsewhere, and there the explicit session
-/// name wins.
-///
-/// Takes the env value as a parameter so tests avoid `set_var`, which races concurrent env readers
-/// and is `unsafe` in Rust 2024.
-pub(crate) async fn resolve_session_path(
-    connection: &zbus::Connection,
-    env_session_id: Option<&str>,
-) -> Result<zbus::zvariant::OwnedObjectPath, String> {
-    let manager = Login1ManagerProxy::new(connection).await.map_err(|err| format!("logind is unreachable: {err}"))?;
-    let mut tried = String::new();
-    if let Some(id) = env_session_id.filter(|id| !id.is_empty()) {
-        match manager.get_session(id).await {
-            Ok(path) => return Ok(path),
-            Err(err) => tried = format!("XDG_SESSION_ID={id}: {err}; "),
-        }
-    }
-    manager.get_session("auto").await.map_err(|err| format!("{tried}auto: {err}"))
-}
+use crate::capabilities::logind::{Login1SessionProxy, resolve_session_path};
 
 /// logind session bridge. Holds the hint sender; both directions run as spawned tasks.
 pub struct SessionBridge {

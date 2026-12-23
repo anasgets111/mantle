@@ -311,10 +311,10 @@ mod tests {
     use tokio::sync::mpsc::unbounded_channel;
 
     use super::super::controller::tests::{controller, released, taken};
-    use super::super::inhibit::tests::REFUSED;
     use super::super::state::IdleState;
     use super::BusInhibit::*;
     use super::*;
+    use crate::capabilities::logind::tests::REFUSED;
     use crate::capabilities::test_support::{private_bus, within};
 
     async fn screensaver(client: &zbus::Connection) -> zbus::Proxy<'static> {

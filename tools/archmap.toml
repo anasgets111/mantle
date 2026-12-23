@@ -176,11 +176,12 @@ paths = ["supervisor/src/capabilities"]
 [[box]]
 name = "Capability helpers"
 group = "sup_caps"
-note = "D-Bus decoding and binding, sysfs reads, backoff, publish, latest-write slots, scales, file URLs, icon PNGs"
+note = "D-Bus decoding and binding, logind, sysfs reads, backoff, publish, latest-write slots, scales, file URLs, icon PNGs"
 paths = ["supervisor/src/capabilities/dbus.rs", "supervisor/src/capabilities/sysfs.rs",
   "supervisor/src/capabilities/time.rs", "supervisor/src/capabilities/publish.rs",
   "supervisor/src/capabilities/scale.rs", "supervisor/src/capabilities/file_url.rs",
-  "supervisor/src/capabilities/shm_icons.rs", "supervisor/src/capabilities/latest_writes.rs"]
+  "supervisor/src/capabilities/shm_icons.rs", "supervisor/src/capabilities/latest_writes.rs",
+  "supervisor/src/capabilities/logind.rs"]
 
 [[box]]
 name = "Network"

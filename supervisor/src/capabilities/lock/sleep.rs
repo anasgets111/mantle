@@ -9,7 +9,7 @@ use shared::warn;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 
-use crate::capabilities::idle::inhibit::{INHIBIT_WHO, Login1ManagerProxy};
+use crate::capabilities::logind::{INHIBIT_WHO, Login1ManagerProxy};
 
 /// Longest a suspend waits for the lock, under logind's default `InhibitDelayMaxSec` of 5 s.
 pub const LOCK_BEFORE_SLEEP: Duration = Duration::from_secs(3);
@@ -75,7 +75,7 @@ mod tests {
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
     use super::*;
-    use crate::capabilities::idle::inhibit::tests::StubLogin1Manager;
+    use crate::capabilities::logind::tests::StubLogin1Manager;
     use crate::capabilities::test_support::{p2p_pair_serving, poll_until, within};
 
     type Inhibited = ((String, String, String, String), std::io::PipeReader);

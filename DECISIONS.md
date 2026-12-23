@@ -1696,6 +1696,9 @@ files.
 
 Amendment, ADR-0207: a Renderer file may split by concern where its tests move with the code;
 the `layout/scene.rs` pass stays whole.
+
+Amendment, 2026-12-24: one exception to point 3, `capabilities/logind.rs`. Five capabilities call
+logind, and its proxies sat inside `idle` and `lock`, so the others imported from a sibling.
 ## 0077. The layout math is taffy's, not this crate's
 
 Supersedes ADR-0023's hand-written arrangement, one-pass and descendant-positioning choices, but not

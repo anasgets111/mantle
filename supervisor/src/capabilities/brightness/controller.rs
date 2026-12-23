@@ -11,7 +11,7 @@ use tokio::io::unix::AsyncFd;
 use tokio::sync::mpsc::UnboundedSender;
 use udev::MonitorSocket;
 
-use super::super::lock::logind::Login1SessionProxy;
+use super::super::logind::set_brightness;
 use super::super::scale::{raw_from_percent, read_percent};
 use super::super::{publish, read_attr, read_parsed, udev_watch};
 
@@ -40,12 +40,6 @@ fn select_backlight_device(backlight_root: &Path) -> Option<(PathBuf, i32)> {
         .min_by(|(dir_a, _), (dir_b, _)| {
             device_type_rank(dir_a).cmp(&device_type_rank(dir_b)).then_with(|| dir_a.cmp(dir_b))
         })
-}
-
-/// `Session.SetBrightness(subsystem, name, raw)` on logind's `session/auto`. Built per write because
-/// writes are rare; `keyboard` reuses it for LEDs.
-pub(crate) async fn set_brightness(bus: &zbus::Connection, subsystem: &str, name: &str, raw: u32) -> zbus::Result<()> {
-    Login1SessionProxy::new(bus).await?.set_brightness(subsystem, name, raw).await
 }
 
 /// The device [`select_backlight_device`] chose. Its `max_brightness` and sysfs directory do not
@@ -87,7 +81,7 @@ impl super::super::Writer for BrightnessController {
 
 impl BrightnessController {
     /// `backlight_root` (default `/sys/class/backlight`) is injected for tests. `system_bus` is
-    /// the Supervisor's existing connection used by [`Login1SessionProxy`]. Until a usable device
+    /// the Supervisor's existing connection used by [`set_brightness`]. Until a usable device
     /// exists nothing is published (see `brightness/mod.rs`); the watch picks up one added later.
     pub fn new(backlight_root: PathBuf, system_bus: zbus::Connection, events: UnboundedSender<()>) -> Self {
         let controller = Self { state: Arc::default(), device: Arc::default(), system_bus, writes: Default::default() };

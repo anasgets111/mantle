@@ -105,40 +105,10 @@ pub fn cleanup_generation_inhibit(counts: &mut HashMap<u32, u32>, generation_id:
     total_before > 0 && total_after == 0
 }
 
-#[zbus::proxy(
-    interface = "org.freedesktop.login1.Manager",
-    default_service = "org.freedesktop.login1",
-    default_path = "/org/freedesktop/login1"
-)]
-pub(crate) trait Login1Manager {
-    /// `"auto"` resolves the caller's own session.
-    #[zbus(name = "GetSession")]
-    fn get_session(&self, session_id: &str) -> zbus::Result<zbus::zvariant::OwnedObjectPath>;
-
-    #[zbus(name = "Inhibit")]
-    fn inhibit(&self, what: &str, who: &str, why: &str, mode: &str) -> zbus::Result<zbus::zvariant::OwnedFd>;
-
-    /// Current `block` inhibitors, colon-separated, e.g. `"idle:handle-power-key"`. A real,
-    /// change-notified property lets one watch cover every holder, including this shell (ADR-0139).
-    #[zbus(property, name = "BlockInhibited")]
-    fn block_inhibited(&self) -> zbus::Result<String>;
-
-    /// Every held inhibitor's `what`, `who`, `why`, `mode`, `uid`, and `pid`. Called once per
-    /// `BlockInhibited` change, never on a timer (ADR-0139/ADR-0141).
-    #[zbus(name = "ListInhibitors")]
-    fn list_inhibitors(&self) -> zbus::Result<Vec<super::state::InhibitorRow>>;
-
-    /// `true` just before suspend or hibernate, which then waits for `delay` inhibitors to close;
-    /// `false` on resume.
-    #[zbus(signal, name = "PrepareForSleep")]
-    fn prepare_for_sleep(&self, start: bool) -> zbus::Result<()>;
-}
-
 /// ADR-0032 fixes `what`/`who`/`mode`; only `mode = "block"` stops systemd's auto-suspend-on-idle,
 /// while `delay` merely postpones it.
 pub(crate) const INHIBIT_WHAT: &str = "idle";
 pub(crate) const SLEEP_INHIBIT_WHAT: &str = "sleep";
-pub(crate) const INHIBIT_WHO: &str = "mantle";
 pub(crate) const INHIBIT_MODE: &str = "block";
 
 /// KDE's screen locker registered both object paths, and clients have expected one or the other
@@ -254,8 +224,9 @@ impl LiveInhibit {
 }
 
 #[cfg(test)]
-pub(in crate::capabilities) mod tests {
+pub(in crate::capabilities::idle) mod tests {
     use super::*;
+    use crate::capabilities::logind::INHIBIT_WHO;
 
     /// What the portal sends: no application name, a reason worth drawing.
     fn hold(why: &str) -> IdleInhibitor {
@@ -346,35 +317,6 @@ pub(in crate::capabilities) mod tests {
         assert!(apply_bus_release(&mut state, cookie, ":1.42").expect("a live cookie"));
     }
 
-    /// A reason the stub logind refuses, as a real one does on a denied polkit check.
-    pub(in crate::capabilities::idle) const REFUSED: &str = "refused";
-
-    /// Stand-in for logind's `org.freedesktop.login1.Manager`. Its lock is a fresh pipe's write end;
-    /// the read end goes to the test with the call, and reads EOF once every copy of the lock closes.
-    pub(in crate::capabilities) struct StubLogin1Manager {
-        pub(in crate::capabilities) calls:
-            tokio::sync::mpsc::UnboundedSender<((String, String, String, String), std::io::PipeReader)>,
-    }
-
-    #[zbus::interface(name = "org.freedesktop.login1.Manager")]
-    impl StubLogin1Manager {
-        #[zbus(name = "Inhibit")]
-        fn inhibit(
-            &self,
-            what: String,
-            who: String,
-            why: String,
-            mode: String,
-        ) -> zbus::fdo::Result<zbus::zvariant::OwnedFd> {
-            if why == REFUSED {
-                return Err(zbus::fdo::Error::AccessDenied(why));
-            }
-            let (lock, held) = std::io::pipe().expect("a pipe to stand in for the lock");
-            let _ = self.calls.send(((what, who, why, mode), lock));
-            Ok(std::os::fd::OwnedFd::from(held).into())
-        }
-    }
-
     /// logind's `BlockInhibited`, its holders a foreign idle hold, this shell's own idle hold, a
     /// sleep block hold, and a sleep delay hold. Interior mutability on `blocked` lets a test emit
     /// a `BlockInhibited` change.
@@ -385,10 +327,7 @@ pub(in crate::capabilities) mod tests {
 
     impl HeldLogind {
         pub(in crate::capabilities::idle) fn new(blocked: &'static str) -> Self {
-            Self {
-                blocked: std::sync::Mutex::new(blocked),
-                fail_list: std::sync::atomic::AtomicBool::new(false),
-            }
+            Self { blocked: std::sync::Mutex::new(blocked), fail_list: std::sync::atomic::AtomicBool::new(false) }
         }
     }
 
@@ -400,7 +339,7 @@ pub(in crate::capabilities) mod tests {
         }
 
         #[zbus(name = "ListInhibitors")]
-        fn list_inhibitors(&self) -> zbus::fdo::Result<Vec<super::super::state::InhibitorRow>> {
+        fn list_inhibitors(&self) -> zbus::fdo::Result<Vec<crate::capabilities::logind::InhibitorRow>> {
             if self.fail_list.load(std::sync::atomic::Ordering::Relaxed) {
                 return Err(zbus::fdo::Error::Failed("list unavailable".into()));
             }

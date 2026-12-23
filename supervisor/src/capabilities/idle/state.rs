@@ -14,8 +14,7 @@
 
 pub use shared::state::idle::{IdleInhibitor, IdleState};
 
-/// One `Manager.ListInhibitors` row: `what`, `who`, `why`, `mode`, `uid`, `pid`.
-pub(crate) type InhibitorRow = (String, String, String, String, u32, u32);
+use crate::capabilities::logind::{INHIBIT_WHO, InhibitorRow};
 
 /// Cap on a holder's `who` and `why`, which any session-bus or system-bus client supplies. Like a
 /// tray title, they are drawn, never matched.
@@ -39,13 +38,11 @@ pub(crate) fn inhibitor(who: &str, why: &str) -> IdleInhibitor {
 /// counts. `what` uses [`super::gate::blocks`], keeping the drawn list and gate's decision
 /// identical.
 ///
-/// Compare `who` with [`super::inhibit::INHIBIT_WHO`], not pid: the Supervisor holds the fd and
+/// Compare `who` with [`INHIBIT_WHO`], not pid: the Supervisor holds the fd and
 /// logind records this process's pid either way.
 pub(crate) fn foreign_blockers(rows: &[InhibitorRow], target: &str) -> Vec<IdleInhibitor> {
     rows.iter()
-        .filter(|(what, who, _, mode, _, _)| {
-            mode == "block" && super::gate::blocks(what, target) && who != super::inhibit::INHIBIT_WHO
-        })
+        .filter(|(what, who, _, mode, _, _)| mode == "block" && super::gate::blocks(what, target) && who != INHIBIT_WHO)
         .take(MAX_LISTED_INHIBITORS)
         .map(|(_, who, why, _, _, _)| inhibitor(who, why))
         .collect()
@@ -61,7 +58,7 @@ mod tests {
 
     #[test]
     fn only_a_foreign_block_mode_inhibitor_for_the_target_is_listed() {
-        let own = super::super::inhibit::INHIBIT_WHO;
+        let own = INHIBIT_WHO;
         // (case, target, what, who, why, mode, listed): this shell's own hold is excluded, an empty why is kept.
         for (case, target, what, who, why, mode, listed) in [
             ("block idle", "idle", "idle", "mpv", "Playing video", "block", true),

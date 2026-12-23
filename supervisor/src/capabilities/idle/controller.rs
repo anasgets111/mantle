@@ -10,14 +10,15 @@ use wayland_client::Proxy;
 use super::bus::{BusInhibit, BusLease};
 use super::gate::{IdleGate, blocks};
 use super::inhibit::{
-    INHIBIT_MODE, INHIBIT_WHAT, INHIBIT_WHO, InhibitState, LiveInhibit, Login1ManagerProxy, SLEEP_INHIBIT_WHAT,
-    apply_inhibit, apply_release_inhibit, cleanup_generation_inhibit,
+    INHIBIT_MODE, INHIBIT_WHAT, InhibitState, LiveInhibit, SLEEP_INHIBIT_WHAT, apply_inhibit, apply_release_inhibit,
+    cleanup_generation_inhibit,
 };
 use super::notify::{
     ListenerId, LiveNotify, NotifyState, cancel_threshold_entry, cleanup_generation_thresholds, connect_wayland_idle,
     register_threshold_entry, spawn_idle_event_forwarder, take_unused_listeners,
 };
 use super::state::{IdleState, foreign_blockers};
+use crate::capabilities::logind::{INHIBIT_WHO, Login1ManagerProxy};
 
 /// Bound for [`connect_wayland_idle`]'s `spawn_blocking` task (see [`IdleController::new`]). A
 /// local niri roundtrip is well under one second; 5s leaves headroom while bounding the genuine
@@ -496,8 +497,9 @@ pub(super) mod tests {
     use tokio::io::AsyncReadExt;
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-    use super::super::inhibit::tests::{HeldLogind, StubLogin1Manager};
+    use super::super::inhibit::tests::HeldLogind;
     use super::*;
+    use crate::capabilities::logind::tests::StubLogin1Manager;
     use crate::capabilities::test_support::{envelope, p2p_pair_serving, poll_until, within};
     use serde_json::json;
 
