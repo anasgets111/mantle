@@ -12,8 +12,7 @@ use std::time::Duration;
 
 use shared::framing::{read_json_frame, write_json_frame};
 use shared::{
-    CONTROL_CLIENT_GENERATION, Call, CallOutcome, ConnectionHandshake, Declared, RendererFrame, SetState,
-    SupervisorFrame,
+    CONTROL_CLIENT_GENERATION, Call, CallOutcome, CallResult, ConnectionHandshake, Declared, RendererFrame, SetState,
 };
 use tokio::net::UnixStream;
 
@@ -24,6 +23,14 @@ use tokio::net::UnixStream;
 /// not that the handler is still thinking. Expiring says "outcome unknown", never "nothing
 /// happened" -- the call may well have run.
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The one `SupervisorFrame` a control client is sent. Reading the whole enum would compile a decoder
+/// for every frame the Renderer takes into this binary, for nothing.
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", content = "data")]
+enum Answer {
+    CallResult(CallResult),
+}
 
 /// Connects, handshakes as the control client, sends `frame` and returns its answer.
 ///
@@ -38,15 +45,11 @@ fn ask(instance_dir: &Path, frame: RendererFrame, name: &str) -> Result<CallOutc
             .map_err(|err| format!("cannot reach the shell at {}: {err} (is mantle running?)", path.display()))?;
         write_json_frame(&mut stream, &ConnectionHandshake::new(CONTROL_CLIENT_GENERATION)).await?;
         write_json_frame(&mut stream, &frame).await?;
-        let answer = tokio::time::timeout(CALL_TIMEOUT, read_json_frame::<_, SupervisorFrame>(&mut stream))
-            .await
-            .map_err(|_| {
+        let Answer::CallResult(result) =
+            tokio::time::timeout(CALL_TIMEOUT, read_json_frame::<_, Answer>(&mut stream)).await.map_err(|_| {
                 format!("the shell did not answer `{name}` within {}s; it may still have run", CALL_TIMEOUT.as_secs())
             })??;
-        match answer {
-            SupervisorFrame::CallResult(result) => Ok(result.outcome),
-            other => Err(format!("the shell answered `{name}` with {other:?} instead of a result").into()),
-        }
+        Ok(result.outcome)
     })
 }
 
@@ -116,6 +119,7 @@ mod tests {
     use shared::framing::{read_frame_blocking, write_frame_blocking};
 
     use super::*;
+    use shared::SupervisorFrame;
 
     /// Answers one control connection in `dir` with `outcome`; joins to the frame it was sent.
     fn serve_once(dir: &Path, outcome: CallOutcome) -> std::thread::JoinHandle<RendererFrame> {
