@@ -373,12 +373,12 @@ pub fn run(
             // that reports; see `memory_profile`.
             memory.maybe_report(|| census(&app));
         }
-        if app.exit {
-            break;
-        }
         // Never under the read guard below: NVIDIA's EGL makes a Wayland roundtrip for the new size, and
         // that waits for the guard's own thread to read.
         app.release_still_backgrounds();
+        if app.exit {
+            break;
+        }
         // This is the flush that actually caught the log out: it propagated, `run` returned, and
         // `App`'s destructor then drove EGL into a compositor that was gone.
         match event_queue.flush() {
