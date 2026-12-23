@@ -29,7 +29,7 @@ show needs no visible button to undo. The countdown survives a reload and a Rend
 does not change back is asked again for a minute, and `error` says so meanwhile and when Mantle gives up.
 What you or another program changed since is left alone.
 
-When the last lit screen is unplugged, Mantle lights one that it had turned off or that `power` had blanked.
+When the last lit screen is unplugged, Mantle lights those it had turned off or `power` had blanked.
 One kept off goes off again once another is lit.
 
 <!-- reference -->

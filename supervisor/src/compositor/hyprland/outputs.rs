@@ -58,10 +58,8 @@ impl Monitor {
         let modes: Vec<Mode> = self.available_modes.iter().filter_map(|text| listed_mode(text)).collect();
         let exact = Mode { width: self.width, height: self.height, refresh: millihertz(self.refresh_rate) };
         // Spelled as in the list, so a config can compare the two.
-        let same = |mode: &&Mode| {
-            (mode.width, mode.height) == (exact.width, exact.height) && mode.refresh.abs_diff(exact.refresh) <= 10
-        };
-        let mode = Some(modes.iter().find(same).copied().unwrap_or(exact)).filter(|mode| mode.width > 0);
+        let mode =
+            Some(modes.iter().find(|mode| mode.same(exact)).copied().unwrap_or(exact)).filter(|mode| mode.width > 0);
         Head {
             name: self.name.clone(),
             description: self.description.clone(),
@@ -76,11 +74,10 @@ impl Monitor {
         }
     }
 
-    /// Whether automatic placement put it here. Leaving the position out then keeps what a rule of this name
-    /// says, `auto-left` included, and without one it stays automatic. Hyprland puts pinned screens first and
-    /// each other one right of all before it, so pinning one would move its neighbours.
-    /// ponytail: no reply says which screens are pinned. One pinned by `desc:` right where automatic placement
-    /// would have it, between two others, moves to the right end until the next config reload.
+    /// Whether automatic placement put it here: right of all before it, pinned ones first. Its position is
+    /// then left out, since pinning it would move its neighbours.
+    /// ponytail: a guess, as no reply says which are pinned. One pinned by `desc:` exactly there moves to the
+    /// right end until the next config reload.
     fn placed(&self, all: &[Monitor]) -> bool {
         // Where Hyprland says a monitor is that it never placed.
         if (self.x, self.y) == (-1, -1) {
@@ -102,9 +99,8 @@ impl Monitor {
 
     /// `hl.monitor` merges into a rule with the same `output`, but replaces one the user wrote with
     /// `desc:` or as a catch-all, so the rest of the screen's settings go along.
-    /// ponytail: `reserved`, `vrr`, `icc`, `sdr_eotf`, `supports_*` and the HDR luminance fields are in no reply (`vrr`
-    /// only as on or off now, not as the rule). They are lost there until the next config reload, an undo
-    /// included.
+    /// ponytail: `reserved`, `vrr`, `icc`, `sdr_eotf`, `supports_*` and the HDR luminance fields are in no
+    /// reply, so they are lost there until the next config reload.
     fn rule(&self, change: Change, all: &[Monitor]) -> Option<String> {
         if !plain_connector(&self.name) {
             return None;

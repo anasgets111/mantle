@@ -314,6 +314,8 @@ mod tests {
         assert!(scale(1.0045).holds(&head()) && !scale(1.006).holds(&head()));
         let refresh = |refresh| Change { mode: Some(mode(2560, 1440, refresh)), ..Change::default() };
         assert!(refresh(59_961).holds(&head()) && !refresh(59_962).holds(&head()));
+        let unnamed = Head { mode: Some(mode(2560, 1440, 0)), ..head() };
+        assert!(refresh(0).holds(&head()) && refresh(59_951).holds(&unnamed), "a virtual screen's");
         assert!(!Change { mode: Some(mode(2560, 1080, 59_951)), ..Change::default() }.holds(&head()));
         let off = Change { enabled: Some(false), ..refresh(143_998) };
         assert!(!off.holds(&head()));

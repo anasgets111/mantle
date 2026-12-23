@@ -7,7 +7,7 @@ mod kept;
 mod model;
 mod wlr;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
@@ -92,10 +92,7 @@ impl OutputsController {
             let Some(journal) = journal_path() else { return warn!("no $XDG_RUNTIME_DIR; screen settings disabled") };
             let Some(wlr) = Wlr::connect(messages.clone()) else { return };
             let live = Live { wlr, messages, compositor };
-            if let Some(dir) = journal.parent() {
-                journal::sweep(dir, &journal, Path::new("/proc"));
-            }
-            let mut engine = Engine::new(live, journal, crate::compositor::instance(), Instant::now());
+            let mut engine = Engine::new(live, journal, Instant::now());
             let mut stopping = None;
             loop {
                 // Never disconnected: the Wayland thread and `Live` hold senders as long as the process runs.

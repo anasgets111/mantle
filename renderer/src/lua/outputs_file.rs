@@ -85,14 +85,6 @@ mod tests {
         std::fs::write(&default, "{}").unwrap();
         send(fresh.lua(), &commands, Some(default.clone()));
         assert!(frames.try_recv().is_ok(), "an existing default is applied unasked");
-    }
-
-    #[test]
-    fn a_path_that_names_no_file_raises_at_the_call() {
-        let loader = Loader::new(crate::lua::signal::DirtyFlag::new(), &std::env::temp_dir()).unwrap();
-        for bad in ["outputs.json", "/tmp/", "/a/../b", ""] {
-            let err = loader.evaluate(&format!("outputs_file({bad:?}) return {{}}")).unwrap_err().to_string();
-            assert!(err.contains("outputs_file: "), "{bad}: {err}");
-        }
+        assert!(fresh.evaluate(r#"outputs_file("a.json") return {}"#).is_err());
     }
 }

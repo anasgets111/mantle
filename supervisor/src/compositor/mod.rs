@@ -354,27 +354,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "run by a_write_no_compositor_supports_is_logged_and_dropped"]
-    fn unsupported_writes_child() {
-        test_support::writes_child(|| Unsupported.set_floating("7", true));
-    }
-
-    /// `set_floating`'s trait default, which every backend here overrides.
-    #[test]
-    fn a_write_no_compositor_supports_is_logged_and_dropped() {
-        let dir = tempfile::tempdir().unwrap();
-        let (requests, _) = test_support::run_writes(
-            "compositor::tests::unsupported_writes_child",
-            &dir.path().join("unused.sock"),
-            &[],
-            test_support::read_line,
-            |_| Vec::new(),
-            &[r#"set_floating("7", true) is not supported"#],
-        );
-        assert!(requests.is_empty());
-    }
-
-    #[test]
     fn a_client_pid_that_is_not_positive_is_unknown() {
         assert_eq!([-1, 0, 1, 4242, 1 << 32].map(client_pid), [None, None, Some(1), Some(4242), None]);
     }

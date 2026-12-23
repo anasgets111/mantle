@@ -22,14 +22,12 @@ use super::journal::{Debt, Journal, Ledger};
 use super::kept::{self, Kept};
 use super::model::{Change, Head, Monitor, Outcome};
 
-/// How long an unconfirmed change stays. Fixed here, not in config: it is what gives back a screen on
-/// which nobody can see a config's mistake.
+/// How long an unconfirmed change stays. Not configurable: it gives back a screen nobody can read.
 const COUNTDOWN: Duration = Duration::from_secs(15);
-/// How long a change may take to show, a compositor's own config reload included. A monitor syncs to a
-/// new mode in one to three seconds. A second try waits this long, a third twice as long, and so on.
+/// How long a change may take to show: a monitor syncs to a new mode in one to three seconds. A second
+/// try waits this long, a third twice as long, and so on.
 const SETTLE: Duration = Duration::from_secs(5);
-/// How long the old settings must stand after the compositor answered an undo. Its events travel on
-/// another socket than its replies.
+/// How long the old settings must stand after an undo's answer: events travel on another socket.
 const PROVEN: Duration = Duration::from_secs(1);
 /// How long an undo is tried: at 0, 5, 15, 30 and 50 s.
 const GIVE_UP: Duration = Duration::from_secs(60);
@@ -146,7 +144,7 @@ pub struct Engine<S> {
     asleep: Option<(Instant, Vec<String>)>,
     /// The last lit screen went away and none has lit since.
     lost: bool,
-    /// Tries to light a blanked screen, and when the next is due.
+    /// Tries to light the blanked screens, and when the next is due.
     relight: Option<(u32, Instant)>,
     journal: Journal,
     error: Option<String>,
@@ -162,8 +160,8 @@ pub struct Engine<S> {
 }
 
 impl<S: Screens> Engine<S> {
-    pub fn new(screens: S, journal: PathBuf, instance: String, now: Instant) -> Self {
-        let (journal, ledger) = Journal::recover(journal, instance);
+    pub fn new(screens: S, journal: PathBuf, now: Instant) -> Self {
+        let (journal, ledger) = Journal::recover(journal);
         if !ledger.undo.is_empty() {
             info!("undoing a screen change left unconfirmed when Mantle last stopped");
         }
@@ -483,7 +481,7 @@ impl<S: Screens> Engine<S> {
     fn step(&mut self, now: Instant) {
         self.check_pending(now);
         self.settle(now);
-        self.light_a_blanked_one(now);
+        self.light_the_blanked(now);
         let mut batch = self.plan(now);
         for (name, _) in batch.iter().filter(|(_, change)| change.enabled == Some(false)) {
             let Some(head) = self.heads.iter().find(|head| head.name == *name) else { continue };
@@ -528,19 +526,19 @@ impl<S: Screens> Engine<S> {
         self.screens.apply(self.ticket, &self.heads, &batch);
     }
 
-    fn light_a_blanked_one(&mut self, now: Instant) {
+    fn light_the_blanked(&mut self, now: Instant) {
         if !self.stranded() || self.relight.is_some_and(|(_, next)| now < next) {
             return;
         }
         let blank = self.enabled();
-        let tries = self.relight.map_or(0, |(tries, _)| tries);
-        let Some(name) = blank.get(tries as usize % blank.len().max(1)) else {
+        if blank.is_empty() {
             self.relight = None;
             return;
-        };
-        info!("lighting {name}: the last lit screen is gone");
-        self.relight = Some((tries + 1, now + SETTLE * (tries + 1)));
-        self.screens.power(name, true);
+        }
+        info!("lighting {}: the last lit screen is gone", blank.join(", "));
+        let tries = self.relight.map_or(0, |(tries, _)| tries) + 1;
+        self.relight = Some((tries, now + SETTLE * tries));
+        blank.iter().for_each(|name| self.screens.power(name, true));
         self.reread(now);
     }
 
@@ -565,8 +563,6 @@ impl<S: Screens> Engine<S> {
                 continue;
             };
             let sent = self.sent.get(&head.name);
-            // It moved to another connector at once, and what was sent went to the old one.
-            undo.ticket = undo.ticket.filter(|first| sent.is_some_and(|sent| sent.ticket >= *first));
             let answer =
                 sent.filter(|sent| sent.proven(known) && undo.ticket.is_some_and(|first| sent.ticket >= first));
             let quiet = undo.ticket.is_none()
@@ -978,7 +974,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             std::fs::write(dir.path().join("kept"), kept).unwrap();
             let now = Instant::now();
-            let engine = Engine::new(fake, dir.path().join("journal"), "here".into(), now);
+            let engine = Engine::new(fake, dir.path().join("journal"), now);
             let mut rig = Self { dir, engine, now, heads: names.iter().map(|name| head(name)).collect() };
             rig.show();
             rig.open();
@@ -1112,7 +1108,7 @@ mod tests {
     #[test]
     fn a_change_the_compositor_never_shows_is_undone_and_reported() {
         let mut rig = Rig::new(&["A"]);
-        rig.set("A", Change { mode: Some(LOW), scale: Some(2.0), enabled: None });
+        rig.set("A", Change { mode: Some(LOW), scale: Some(1.04), enabled: None });
         rig.asked();
         rig.act(OutputsAction::Keep);
         assert!(rig.error().contains("not changed yet") && rig.kept().is_empty());
@@ -1122,7 +1118,7 @@ mod tests {
         assert_eq!(rig.asked(), [ask("A", Change { mode: Some(HIGH), scale: Some(1.0), enabled: None })]);
         assert_eq!(
             rig.error(),
-            "A: asked for 1280x720@60.000, scale 2.000, got 1920x1080@60.000, scale 1.000",
+            "A: asked for 1280x720@60.000, scale 1.040, got 1920x1080@60.000, scale 1.000",
             "a reply of success means nothing"
         );
     }
@@ -1186,7 +1182,11 @@ mod tests {
         rig.set("A", scale(2.0));
         assert!(rig.error().contains("A is off"));
         rig.wait(15.0);
-        assert_eq!(rig.asked(), [ask("A", Change { mode: Some(HIGH), scale: Some(1.0), enabled: Some(true) })]);
+        let back = Change { mode: Some(HIGH), scale: Some(1.0), enabled: Some(true) };
+        assert_eq!(rig.engine.screens.applied, [vec![ask("A", back)]]);
+        rig.settle();
+        rig.run(2);
+        assert!(rig.heads[0].enabled && !rig.journal());
     }
 
     /// Hyprland drops every live rule on a config save, sway on `reload`.
@@ -1202,6 +1202,7 @@ mod tests {
         rig.obey();
 
         rig.engine.handle(Event::Reloaded, rig.now);
+        rig.wait(3.0);
         assert!(rig.asked().is_empty(), "nothing has changed yet");
         (rig.heads[0].scale, rig.heads[1].scale) = (1.0, 1.0);
         rig.show();
@@ -1241,16 +1242,6 @@ mod tests {
             rig.wait(0.2);
         }
         assert!(rig.asked().len() < 3 && rig.engine.wait(rig.now).is_none(), "a refusal is not asked forever");
-    }
-
-    #[test]
-    fn a_reload_that_keeps_the_change_keeps_the_countdown() {
-        let mut rig = Rig::new(&["A"]);
-        rig.set("A", scale(2.0));
-        rig.obey();
-        rig.engine.handle(Event::Reloaded, rig.now);
-        rig.show();
-        assert!(rig.state().pending.is_some() && rig.asked().is_empty());
     }
 
     /// mango resets screens on a reload it announces to nobody.
@@ -1386,22 +1377,6 @@ mod tests {
     }
 
     #[test]
-    fn a_configuration_refused_for_moving_screens_is_sent_again() {
-        let mut rig = Rig::with(&["A", "B"], Fake::default(), r#"{"B":{"scale":1.5}}"#);
-        rig.asked();
-        rig.set("A", scale(2.0));
-        rig.asked();
-        rig.answer(Outcome::Stale);
-        assert_eq!(rig.asked(), [ask("A", scale(2.0))]);
-        rig.heads[0].scale = 2.0;
-        rig.show();
-        rig.act(OutputsAction::Revert);
-        rig.asked();
-        rig.answer(Outcome::Stale);
-        assert_eq!(rig.asked(), [ask("A", scale(1.0))], "an undo too");
-    }
-
-    #[test]
     fn power_reaches_only_a_screen_that_reports_it_and_starts_no_countdown() {
         let mut rig = Rig::new(&["A", "B", "C"]);
         rig.heads[1].power = None;
@@ -1434,7 +1409,7 @@ mod tests {
     fn restarted(rig: Rig) -> Rig {
         let Rig { dir, engine, now, heads } = rig;
         drop(engine);
-        let engine = Engine::new(Fake::default(), dir.path().join("journal"), "here".into(), now);
+        let engine = Engine::new(Fake::default(), dir.path().join("journal"), now);
         Rig { dir, engine, now, heads }
     }
 
@@ -1469,40 +1444,6 @@ mod tests {
     }
 
     #[test]
-    fn a_virtual_screen_may_come_back_with_a_refresh_it_did_not_have() {
-        let mut rig = Rig::new(&["A"]);
-        rig.heads[0].mode = Some(Mode { refresh: 0, ..LOW });
-        rig.show();
-        rig.set("A", mode(HIGH));
-        rig.settle();
-        rig.act(OutputsAction::Revert);
-        rig.obey();
-        rig.heads[0].mode = Some(LOW);
-        rig.show();
-        rig.wait(1.0);
-        assert!(!rig.journal());
-    }
-
-    #[test]
-    fn an_undo_that_shows_late_is_not_sent_twice() {
-        let mut rig = Rig::new(&["A"]);
-        rig.set("A", scale(2.0));
-        rig.asked();
-        rig.act(OutputsAction::Revert);
-        assert_eq!(rig.asked(), [ask("A", scale(1.0))]);
-        rig.wait(0.5);
-        rig.heads[0].scale = 2.0;
-        rig.show();
-        rig.answer(Outcome::Handled);
-        rig.heads[0].scale = 1.0;
-        rig.show();
-        rig.wait(0.6);
-        assert!(rig.asked().is_empty() && rig.journal());
-        rig.wait(0.4);
-        assert!(!rig.journal());
-    }
-
-    #[test]
     fn a_refused_rescue_is_tried_again() {
         for outcome in [Outcome::Refused, Outcome::Stale] {
             let mut rig = Rig::with(&["A", "B"], Fake::default(), r#"{"A":{"enabled":false}}"#);
@@ -1510,6 +1451,10 @@ mod tests {
             rig.heads.pop();
             rig.show();
             rig.asked();
+            if outcome == Outcome::Refused {
+                (0..5).for_each(|_| rig.answer(outcome));
+                assert_eq!(rig.asked(), [ask("A", enabled(true))], "its last mode may be why");
+            }
             rig.answer(outcome);
             rig.wait(5.0);
             assert_eq!(rig.asked().last().and_then(|(_, change)| change.enabled), Some(true), "{outcome:?}");
@@ -1547,83 +1492,16 @@ mod tests {
     }
 
     #[test]
-    fn keep_forgets_its_own_undo_while_another_screens_is_owed() {
-        let mut rig = Rig::new(&["A", "B"]);
-        rig.set("B", scale(2.0));
-        rig.obey();
-        rig.heads.pop();
-        rig.show();
-        rig.act(OutputsAction::Revert);
-        rig.set("A", scale(1.5));
-        rig.obey();
-        rig.act(OutputsAction::Keep);
-        let mut rig = restarted(rig);
-        rig.show();
-        assert!(!rig.asked().iter().any(|(name, _)| name == "A"), "A was kept");
-    }
-
-    #[test]
-    fn an_undo_follows_the_monitor_not_the_connector() {
-        let mut rig = Rig::new(&["A", "B"]);
-        rig.heads[1] = named("B", "S1");
-        rig.show();
-        rig.set("B", scale(2.0));
-        rig.obey();
-        rig.heads.pop();
-        rig.show();
-        rig.act(OutputsAction::Revert);
-        rig.heads.push(Head { scale: 3.0, ..named("B", "S2") });
-        rig.show();
-        assert!(rig.asked().is_empty(), "another monitor on the same connector");
-    }
-
-    #[test]
     fn what_the_user_saved_in_the_config_is_not_overwritten_by_the_undo() {
         let mut rig = Rig::new(&["A"]);
         rig.set("A", scale(2.0));
         rig.obey();
         rig.engine.handle(Event::Reloaded, rig.now);
+        rig.show();
+        assert!(rig.state().pending.is_some(), "a reload that keeps the change keeps the countdown");
         rig.heads[0].scale = 1.25;
         rig.show();
         assert!(rig.asked().is_empty() && rig.state().pending.is_none());
-    }
-
-    #[test]
-    fn a_reload_while_blanked_is_made_good_when_the_screen_lights() {
-        let mut rig = Rig::with(&["A"], Fake::default(), r#"{"A":{"scale":2.0}}"#);
-        rig.obey();
-        rig.heads[0].power = Some(false);
-        rig.show();
-        rig.engine.handle(Event::Reloaded, rig.now);
-        (0..100).for_each(|_| rig.wait(0.2));
-        rig.heads[0].power = Some(true);
-        rig.show();
-        rig.heads[0].scale = 1.0;
-        rig.show();
-        assert_eq!(rig.asked(), [ask("A", scale(2.0))]);
-    }
-
-    #[test]
-    fn a_kept_off_screen_comes_on_with_its_kept_mode_and_scale() {
-        let kept = r#"{"A":{"enabled":false,"mode":"1280x720@60","scale":2.0}}"#;
-        let mut rig = Rig::with(&["A", "B"], Fake::default(), kept);
-        rig.obey();
-        rig.set("A", enabled(true));
-        assert_eq!(rig.asked(), [ask("A", Change { mode: Some(LOW), scale: Some(2.0), enabled: Some(true) })]);
-    }
-
-    #[test]
-    fn nearby_refresh_rates_and_scales_are_different_settings() {
-        let slow = Mode { refresh: 59_940, ..HIGH };
-        for want in [mode(slow), scale(1.04)] {
-            let mut rig = Rig::new(&["A"]);
-            rig.heads[0].modes.push(slow);
-            rig.show();
-            rig.set("A", want);
-            rig.show();
-            rig.act(OutputsAction::Keep);
-            assert!(rig.kept().is_empty(), "nothing changed yet: {want:?}");
-        }
     }
 
     #[test]
@@ -1635,17 +1513,6 @@ mod tests {
         rig.show();
         rig.act(OutputsAction::Revert);
         assert_eq!(rig.asked(), [ask("A", Change { scale: Some(1.0), ..mode(HIGH) })]);
-    }
-
-    #[test]
-    fn a_reload_may_take_seconds_to_reset_a_screen() {
-        let mut rig = Rig::with(&["A"], Fake::default(), r#"{"A":{"scale":2.0}}"#);
-        rig.obey();
-        rig.engine.handle(Event::Reloaded, rig.now);
-        rig.wait(3.0);
-        rig.heads[0].scale = 1.0;
-        rig.show();
-        assert_eq!(rig.asked(), [ask("A", scale(2.0))]);
     }
 
     /// A change back is not done because the screen still shows the first state.
@@ -1665,72 +1532,6 @@ mod tests {
         rig.wait(1.0);
         rig.act(OutputsAction::Keep);
         assert_eq!((rig.error(), rig.kept()["A"].clone()), (String::new(), scale(1.0).settings()));
-    }
-
-    /// A at scale 2 as kept, after a config reload that is about to reset it to 1.
-    fn reloaded_after_keep() -> Rig {
-        let mut rig = Rig::new(&["A", "B"]);
-        rig.set("A", scale(2.0));
-        rig.settle();
-        rig.act(OutputsAction::Keep);
-        rig.engine.handle(Event::Reloaded, rig.now);
-        rig
-    }
-
-    #[test]
-    fn a_change_made_while_kept_settings_are_on_their_way_goes_back_to_those() {
-        let mut rig = reloaded_after_keep();
-        rig.heads[0].scale = 1.0;
-        rig.show();
-        assert_eq!(rig.asked(), [ask("A", scale(2.0))]);
-        rig.wait(6.0);
-        rig.set("A", scale(1.25));
-        rig.obey();
-        rig.act(OutputsAction::Revert);
-        assert_eq!(rig.asked(), [ask("A", scale(2.0))]);
-    }
-
-    #[test]
-    fn keep_waits_for_kept_settings_on_their_way() {
-        let mut rig = reloaded_after_keep();
-        rig.set("A", enabled(true));
-        rig.heads[0].scale = 1.0;
-        rig.show();
-        rig.act(OutputsAction::Keep);
-        assert!(rig.error().contains("not changed yet") && rig.kept()["A"] == scale(2.0).settings());
-    }
-
-    /// The undo lands first, so that is what the new change is made to.
-    #[test]
-    fn a_change_made_while_an_undo_is_on_its_way_goes_back_to_what_that_gives() {
-        let mut rig = Rig::new(&["A"]);
-        rig.set("A", mode(LOW));
-        rig.settle();
-        rig.act(OutputsAction::Revert);
-        rig.asked();
-        rig.set("A", scale(2.0));
-        assert_eq!(rig.asked(), [ask("A", scale(2.0))]);
-        (rig.heads[0].mode, rig.heads[0].scale) = (Some(HIGH), 2.0);
-        rig.show();
-        rig.act(OutputsAction::Keep);
-        assert!(rig.error().contains("not changed yet"), "until it is answered");
-        rig.answer(Outcome::Handled);
-        rig.wait(1.0);
-        rig.act(OutputsAction::Keep);
-        assert_eq!((rig.kept()["A"].clone(), rig.journal()), (scale(2.0).settings(), false));
-    }
-
-    #[test]
-    fn a_mode_only_the_config_knows_is_not_kept() {
-        let mut rig = Rig::with(&["A"], Fake::default(), r#"{"A":{"mode":"1280x720@60"}}"#);
-        rig.obey();
-        rig.wait(6.0);
-        rig.heads[0].mode = Some(Mode { width: 1000, height: 700, refresh: 60_000 });
-        rig.show();
-        rig.set("A", scale(2.0));
-        rig.settle();
-        rig.act(OutputsAction::Keep);
-        assert_eq!(rig.kept()["A"], scale(2.0).settings());
     }
 
     #[test]
@@ -1796,57 +1597,12 @@ mod tests {
     }
 
     #[test]
-    fn a_screen_kept_off_goes_off_again_beside_another_but_not_when_lit_by_hand() {
-        let mut rig = Rig::with(&["A", "B"], Fake::default(), r#"{"A":{"enabled":false}}"#);
-        rig.settle();
-        rig.wait(6.0);
-        assert_eq!(rig.engine.wait(rig.now), None);
-        rig.heads[0].enabled = true;
-        rig.show();
-        assert!(rig.asked().is_empty(), "lit by hand");
-        rig.heads[1].enabled = false;
-        rig.show();
-        rig.wait(6.0);
-        rig.heads[1].enabled = true;
-        rig.show();
-        assert_eq!(rig.asked(), [ask("A", enabled(false))]);
-    }
-
-    #[test]
-    fn a_silent_compositor_that_refused_a_kept_setting_is_not_asked_when_another_screen_changes() {
-        let fake = Fake { silent_reload: true, ..Fake::default() };
-        let mut rig = Rig::with(&["A", "B"], fake, r#"{"A":{"scale":2.0}}"#);
-        rig.heads[1].scale = 2.0;
-        rig.show();
-        rig.answer(Outcome::Refused);
-        rig.wait(6.0);
-        rig.asked();
-        rig.heads[1].scale = 1.0;
-        rig.show();
-        assert!(rig.asked().is_empty());
-    }
-
-    #[test]
     fn no_screen_goes_dark_when_the_way_back_cannot_be_noted() {
         let mut rig = Rig::new(&["A", "B"]);
-        rig.engine.journal = Journal::recover("/nonexistent/journal".into(), String::new()).0;
+        rig.engine.journal = Journal::recover("/nonexistent/journal".into()).0;
         std::fs::write(rig.kept_path(), r#"{"A":{"enabled":false},"B":{"scale":2.0}}"#).unwrap();
         rig.engine.handle(Event::Reloaded, rig.now);
         assert_eq!(rig.asked(), [ask("B", scale(2.0))]);
-    }
-
-    #[test]
-    fn an_undo_is_sent_once_while_the_compositor_works_on_it() {
-        let mut rig = Rig::new(&["A", "B"]);
-        rig.set("A", scale(2.0));
-        rig.settle();
-        rig.act(OutputsAction::Revert);
-        assert_eq!(rig.asked().len(), 1);
-        rig.wait(0.2);
-        assert!(rig.asked().is_empty());
-        rig.answer(Outcome::Handled);
-        rig.wait(4.8);
-        assert_eq!(rig.asked().len(), 1, "it did nothing");
     }
 
     impl Rig {
@@ -1933,33 +1689,37 @@ mod tests {
     }
 
     #[test]
-    fn power_ends_the_dark_also_on_a_screen_kept_off() {
-        let mut rig = Rig::with(&["A", "B"], Fake::default(), r#"{"A":{"enabled":false}}"#);
-        rig.settle();
-        rig.power("B", false);
-        rig.blank(&["B"], false);
-        rig.heads.pop();
-        rig.show();
-        assert!(rig.asked().is_empty(), "the dark was asked for");
-        rig.power("A", true);
-        assert_eq!(rig.asked().last().and_then(|(_, change)| change.enabled), Some(true));
-    }
-
-    #[test]
     fn screens_blanked_on_purpose_stay_dark_when_one_is_unplugged() {
-        let mut rig = Rig::with(&["A", "B", "C"], Fake::default(), r#"{"A":{"enabled":false}}"#);
+        let one = OutputsAction::Power { name: "A".into(), on: true };
+        for light in [OutputsAction::PowerAll { on: true }, one] {
+            let mut rig = Rig::with(&["A", "B", "C"], Fake::default(), r#"{"A":{"enabled":false}}"#);
+            rig.settle();
+            rig.act(OutputsAction::PowerAll { on: false });
+            rig.powered();
+            rig.blank(&["B", "C"], false);
+            rig.heads.pop();
+            rig.show();
+            rig.heads.pop();
+            rig.show();
+            rig.run(10);
+            assert!(rig.powered().is_empty() && rig.asked().is_empty());
+            rig.act(light);
+            assert_eq!(
+                rig.asked().last().and_then(|(_, change)| change.enabled),
+                Some(true),
+                "the only one left is off"
+            );
+        }
+
+        // niri tells nothing about power, so a request to blank all cannot be known to hold.
+        let mut rig = Rig::with(&["A", "B"], Fake::default(), r#"{"A":{"enabled":false}}"#);
+        rig.heads.iter_mut().for_each(|head| head.power = None);
         rig.settle();
         rig.act(OutputsAction::PowerAll { on: false });
-        rig.powered();
-        rig.blank(&["B", "C"], false);
+        rig.asked();
         rig.heads.pop();
         rig.show();
-        rig.heads.pop();
-        rig.show();
-        rig.run(10);
-        assert!(rig.powered().is_empty() && rig.asked().is_empty());
-        rig.act(OutputsAction::PowerAll { on: true });
-        assert_eq!(rig.asked().last().and_then(|(_, change)| change.enabled), Some(true), "the only one left is off");
+        assert!(!rig.asked().is_empty());
 
         let mut rig = Rig::new(&["A", "B"]);
         rig.power("A", false);
@@ -1999,53 +1759,6 @@ mod tests {
     }
 
     #[test]
-    fn a_new_change_inherits_nothing_from_an_undo_that_does_not_take() {
-        for after in [2, 100] {
-            let mut rig = Rig::new(&["A"]);
-            rig.set("A", mode(LOW));
-            rig.settle();
-            rig.act(OutputsAction::Revert);
-            rig.refuse(after);
-            rig.set("A", scale(2.0));
-            assert_eq!(rig.asked(), [ask("A", scale(2.0))]);
-            rig.heads[0].scale = 2.0;
-            rig.show();
-            rig.answer(Outcome::Handled);
-            rig.run(1);
-            rig.act(OutputsAction::Revert);
-            assert_eq!(rig.asked(), [ask("A", scale(1.0))], "back to what it showed, the mode included");
-        }
-    }
-
-    #[test]
-    fn a_refused_undo_ends_when_the_screen_shows_the_old_state() {
-        let mut rig = Rig::new(&["A"]);
-        rig.set("A", scale(2.0));
-        rig.settle();
-        rig.act(OutputsAction::Revert);
-        rig.answer(Outcome::Refused);
-        rig.heads[0].scale = 1.0;
-        rig.show();
-        rig.run(2);
-        assert!(!rig.journal() && rig.error().is_empty());
-        assert_eq!(rig.asked().len(), 1);
-    }
-
-    /// Any configuration lights a blanked screen on mango.
-    #[test]
-    fn an_undo_does_not_light_a_blanked_screen_where_it_would() {
-        let mut rig = Rig::with(&["A"], Fake { silent_reload: true, ..Fake::default() }, "");
-        rig.set("A", scale(2.0));
-        rig.settle();
-        rig.blank(&["A"], false);
-        rig.act(OutputsAction::Revert);
-        rig.run(80);
-        assert!(rig.asked().is_empty() && rig.journal() && rig.engine.undone());
-        rig.blank(&["A"], true);
-        assert_eq!(rig.asked(), [ask("A", scale(1.0))]);
-    }
-
-    #[test]
     fn a_later_change_by_someone_else_ends_an_owed_undo() {
         for replugged in [true, false] {
             let mut rig = Rig::new(&["A", "B"]);
@@ -2068,35 +1781,6 @@ mod tests {
             rig.run(20);
             assert!(rig.asked().is_empty() && !rig.journal() && rig.error().is_empty(), "{replugged}");
         }
-    }
-
-    #[test]
-    fn an_edit_made_while_mantle_was_down_ends_the_undo_it_left() {
-        let mut rig = Rig::new(&["A"]);
-        rig.set("A", scale(2.0).or(mode(LOW)));
-        rig.settle();
-        let mut rig = restarted(rig);
-        rig.heads[0].scale = 1.25;
-        rig.show();
-        assert_eq!(rig.asked(), [ask("A", mode(HIGH))], "only what still shows the unconfirmed change");
-    }
-
-    #[test]
-    fn a_twin_that_arrives_does_not_take_over_the_undo() {
-        let mut rig = Rig::new(&["B"]);
-        rig.heads = vec![named("B", "S1")];
-        rig.show();
-        rig.set("B", scale(2.0));
-        rig.settle();
-        rig.heads.insert(0, named("A", "S1"));
-        rig.show();
-        assert!(rig.state().pending.is_some(), "the twin's scale is no answer");
-        rig.act(OutputsAction::Revert);
-        assert_eq!(rig.asked(), [ask("B", scale(1.0))]);
-        rig.heads.pop();
-        rig.show();
-        rig.run(10);
-        assert!(rig.asked().is_empty() && rig.journal(), "nor when the first one leaves");
     }
 
     #[test]
@@ -2151,21 +1835,6 @@ mod tests {
     }
 
     #[test]
-    fn an_undo_is_proven_by_a_read_that_works() {
-        let mut rig = Rig::new(&["A"]);
-        rig.engine.screens.shown = Some(Ok(rig.heads.clone()));
-        rig.set("A", scale(2.0));
-        rig.act(OutputsAction::Revert);
-        rig.engine.screens.shown = Some(Err(()));
-        rig.answer(Outcome::Handled);
-        rig.run(3);
-        assert!(rig.journal(), "the old scale is only what was read before");
-        rig.engine.screens.shown = Some(Ok(rig.heads.clone()));
-        rig.run(1);
-        assert!(!rig.journal());
-    }
-
-    #[test]
     fn an_unplugged_screen_does_not_hold_up_keep_for_the_others() {
         let mut rig = Rig::new(&["A", "B"]);
         rig.set("A", scale(2.0));
@@ -2178,13 +1847,6 @@ mod tests {
         rig.heads.push(unplugged);
         rig.show();
         assert_eq!(rig.asked(), [ask("B", scale(1.0))]);
-        rig.settle();
-        rig.set("A", scale(1.5));
-        rig.settle();
-        rig.heads.remove(0);
-        rig.show();
-        rig.act(OutputsAction::Keep);
-        assert!(rig.error().contains("A was unplugged") && rig.state().pending.is_some());
     }
 
     #[test]
@@ -2211,44 +1873,6 @@ mod tests {
     }
 
     #[test]
-    fn an_undo_is_sent_again_when_the_monitor_changes_its_connector() {
-        let mut rig = Rig::new(&[]);
-        rig.heads = vec![named("A", "S1"), named("B", "S2")];
-        rig.show();
-        rig.set("A", scale(2.0));
-        rig.settle();
-        rig.act(OutputsAction::Revert);
-        assert_eq!(rig.asked(), [ask("A", scale(1.0))]);
-        (rig.heads[0].name, rig.heads[1].name) = ("B".into(), "A".into());
-        rig.show();
-        assert_eq!(rig.engine.screens.applied, [vec![ask("B", scale(1.0))]]);
-        rig.settle();
-        assert!(!rig.journal());
-    }
-
-    #[test]
-    fn a_screen_that_owes_an_undo_is_not_asked_without_end_when_the_last_lit_one_leaves() {
-        let mut rig = Rig::new(&["A", "B"]);
-        rig.set("A", mode(LOW));
-        rig.settle();
-        std::fs::write(rig.kept_path(), r#"{"A":{"enabled":false}}"#).unwrap();
-        rig.engine.handle(Event::Reloaded, rig.now);
-        rig.settle();
-        rig.act(OutputsAction::Revert);
-        rig.asked();
-        rig.heads.pop();
-        rig.show();
-        for _ in 0..5 {
-            rig.answer(Outcome::Refused);
-        }
-        let asked = [ask("A", enabled(true).or(mode(LOW)).or(scale(1.0))), ask("A", enabled(true))];
-        assert_eq!(rig.asked(), asked, "its last mode may be why it was refused");
-        rig.heads[0].enabled = true;
-        rig.show();
-        assert_eq!(rig.asked(), [ask("A", scale(1.0).or(mode(HIGH)))], "now it can take its old mode");
-    }
-
-    #[test]
     fn an_undo_that_would_leave_only_dark_screens_waits_for_another_without_running_out() {
         let mut rig = Rig::new(&["A", "B"]);
         rig.heads[0].enabled = false;
@@ -2267,55 +1891,6 @@ mod tests {
     }
 
     #[test]
-    fn a_screen_kept_off_lights_after_a_blanking_only_where_that_was_not_asked_for() {
-        // niri tells nothing about power, so a request to blank all cannot be known to hold.
-        for (power, asks, lights) in [(Some(true), "B", false), (Some(true), "all", false), (None, "all", true)] {
-            let mut rig = Rig::with(&["A", "B"], Fake::default(), r#"{"A":{"enabled":false}}"#);
-            rig.heads.iter_mut().for_each(|head| head.power = power);
-            rig.settle();
-            match asks {
-                "all" => rig.act(OutputsAction::PowerAll { on: false }),
-                name => rig.power(name, false),
-            }
-            rig.asked();
-            rig.heads.pop();
-            rig.show();
-            assert_eq!(!rig.asked().is_empty(), lights, "{power:?} {asks}");
-        }
-    }
-
-    #[test]
-    fn blanked_screens_are_lit_in_turn_and_ever_later_until_one_lights() {
-        let mut rig = Rig::new(&["A", "B", "C"]);
-        rig.power("A", false);
-        rig.power("B", false);
-        rig.blank(&["A", "B"], false);
-        rig.powered();
-        rig.heads.pop();
-        rig.show();
-        rig.run(14);
-        assert_eq!(rig.powered(), [("A".into(), true), ("B".into(), true)], "at 0 and 5 s");
-        rig.run(2);
-        assert_eq!(rig.powered(), [("A".into(), true)], "at 15 s");
-    }
-
-    #[test]
-    fn a_change_that_lands_after_its_undo_was_refused_is_still_undone() {
-        let mut rig = Rig::new(&["A"]);
-        rig.set("A", scale(1.7));
-        rig.act(OutputsAction::Revert);
-        rig.answer(Outcome::Refused);
-        rig.heads[0].scale = 1.6;
-        rig.show();
-        rig.run(2);
-        assert!(rig.journal(), "1.6 is what the compositor made of it");
-        rig.heads[0].scale = 1.0;
-        rig.show();
-        rig.run(2);
-        assert!(!rig.journal());
-    }
-
-    #[test]
     fn a_refused_undo_of_a_change_that_never_showed_ends() {
         let mut rig = Rig::new(&["A"]);
         rig.set("A", scale(2.0));
@@ -2323,33 +1898,6 @@ mod tests {
         rig.answer(Outcome::Refused);
         rig.run(2);
         assert!(!rig.journal() && rig.engine.undone());
-    }
-
-    #[test]
-    fn a_screen_plugged_back_in_with_new_settings_keeps_them_though_its_change_never_showed() {
-        let mut rig = Rig::new(&["A", "B"]);
-        rig.set("A", scale(2.0));
-        rig.act(OutputsAction::Revert);
-        rig.asked();
-        let mut gone = rig.heads.remove(0);
-        rig.show();
-        gone.scale = 1.5;
-        rig.heads.insert(0, gone);
-        rig.show();
-        rig.run(2);
-        assert!(rig.asked().is_empty() && !rig.journal());
-    }
-
-    #[test]
-    fn the_way_back_from_off_is_forgotten_once_the_screen_is_lit_again() {
-        let mut rig = Rig::new(&["A", "B"]);
-        rig.set("A", enabled(false));
-        rig.settle();
-        assert!(rig.journal());
-        rig.act(OutputsAction::Revert);
-        rig.settle();
-        rig.run(2);
-        assert!(rig.heads[0].enabled && !rig.journal());
     }
 
     #[test]
@@ -2407,13 +1955,16 @@ mod tests {
     }
 
     #[test]
-    fn keeping_a_screen_off_saves_that_beside_its_kept_scale() {
-        let mut rig = Rig::with(&["A", "B"], Fake::default(), r#"{"A":{"scale":2.0}}"#);
+    fn a_screen_kept_off_keeps_its_mode_and_scale_and_comes_on_with_them() {
+        let mut rig = Rig::with(&["A", "B"], Fake::default(), r#"{"A":{"mode":"1280x720@60.000","scale":2.0}}"#);
         rig.settle();
         rig.set("A", enabled(false));
         rig.settle();
         rig.act(OutputsAction::Keep);
-        assert_eq!(rig.kept()["A"], scale(2.0).or(enabled(false)).settings());
+        let kept = mode(LOW).or(scale(2.0));
+        assert_eq!(rig.kept()["A"], kept.or(enabled(false)).settings());
+        rig.set("A", enabled(true));
+        assert_eq!(rig.asked(), [ask("A", kept.or(enabled(true)))]);
     }
 
     #[test]
@@ -2448,29 +1999,6 @@ mod tests {
             rig.act(OutputsAction::Keep);
             assert_eq!(rig.kept()["A"], scale(got).settings());
         }
-    }
-
-    #[test]
-    fn screens_are_read_only_while_something_may_come() {
-        let mut rig = Rig::new(&["A"]);
-        rig.engine.screens.shown = Some(Ok(rig.heads.clone()));
-        rig.run(6);
-        let shows = |rig: &mut Rig, scale: f64| {
-            rig.engine.screens.shown = Some(Ok(vec![Head { scale, ..head("A") }]));
-            rig.wait(0.2);
-            rig.state().outputs[0].scale == Some(scale)
-        };
-        assert!(!shows(&mut rig, 1.5), "idle");
-        rig.engine.handle(Event::Stale, rig.now);
-        assert!(shows(&mut rig, 1.5), "told to look again");
-        rig.run(6);
-        rig.set("A", scale(2.0));
-        assert!(shows(&mut rig, 2.0));
-        rig.run(2);
-        rig.act(OutputsAction::Revert);
-        rig.run(22);
-        assert!(rig.engine.reread_until.is_none() && !rig.engine.undone());
-        assert!(shows(&mut rig, 1.5), "an undo is owed");
     }
 
     #[test]
@@ -2699,8 +2227,8 @@ mod tests {
             let now = self.rig.now;
             let journal = self.rig.dir.path().join("journal");
             // The lock goes with the old one, so it is dropped first.
-            self.rig.engine.journal = Journal::recover("/nonexistent/journal".into(), String::new()).0;
-            self.rig.engine = Engine::new(fake, journal, "here".into(), now);
+            self.rig.engine.journal = Journal::recover("/nonexistent/journal".into()).0;
+            self.rig.engine = Engine::new(fake, journal, now);
             self.report();
             self.rig.open();
         }

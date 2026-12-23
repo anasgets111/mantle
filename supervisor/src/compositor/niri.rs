@@ -564,22 +564,6 @@ mod tests {
     }
 
     #[test]
-    fn a_layout_change_moves_rows_only_when_a_column_or_tile_moved() {
-        let mut parts = Parts::default();
-        parts.apply(niri_ipc::Event::WindowsChanged {
-            windows: vec![window(2, "", "", true, false), window(3, "", "", false, false)],
-        });
-
-        // Both start at column 3, tile 1, 1920 wide.
-        assert!(!parts.moves_rows(&layouts_changed(&[(2, Some((3, 1)), 900.0), (3, Some((3, 1)), 901.0)])), "resize");
-        assert!(parts.moves_rows(&layouts_changed(&[(2, Some((3, 1)), 900.0), (3, Some((4, 1)), 1920.0)])), "column");
-        assert!(parts.moves_rows(&layouts_changed(&[(2, Some((3, 2)), 1920.0)])), "tile");
-        assert!(parts.moves_rows(&layouts_changed(&[(2, None, 1920.0)])), "left the columns");
-        assert!(!parts.moves_rows(&niri_ipc::Event::WindowFocusTimestampChanged { id: 2, focus_timestamp: None }));
-        assert!(parts.moves_rows(&niri_ipc::Event::WindowFocusChanged { id: Some(3) }));
-    }
-
-    #[test]
     fn follow_publishes_a_moved_column_and_stays_quiet_through_a_resize() {
         let lines = |changes: &[&[LayoutChange]]| {
             let opened = niri_ipc::Event::WindowsChanged { windows: vec![window(2, "", "", true, false)] };
@@ -595,6 +579,7 @@ mod tests {
         // The window opening and the closing stream signal once each.
         assert_eq!(signals(lines(&[&[(2, Some((3, 1)), 900.0)], &[(2, Some((3, 1)), 901.0)]])), 2);
         assert_eq!(signals(lines(&[&[(2, Some((3, 1)), 900.0)], &[(2, Some((1, 1)), 900.0)]])), 3);
+        assert_eq!(signals(lines(&[&[(2, Some((3, 2)), 900.0)], &[(2, None, 900.0)]])), 4, "tile, then no column");
     }
 
     #[test]
