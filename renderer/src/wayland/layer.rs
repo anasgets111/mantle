@@ -284,12 +284,11 @@ impl App {
         qh: &QueueHandle<App>,
         spec: &PanelSpec,
         instance: &SurfaceInstance,
-        outputs: &HashMap<String, wl_output::WlOutput>,
         visible: bool,
         measured: layout::LogicalSize,
     ) {
         // An empty name is `"active"`, which has no output to find (ADR-0246).
-        let output = outputs.get(&instance.output);
+        let output = self.wl_output_named(&instance.output);
         if output.is_none() && !instance.output.is_empty() {
             debug!(2; "instance {:?} names an output that has since gone; skipping", instance.instance_id);
             return;
@@ -322,7 +321,7 @@ impl App {
             );
             return;
         }
-        let (layer, scale) = match visible.then(|| self.spawn_panel_layer(qh, spec, output, size)) {
+        let (layer, scale) = match visible.then(|| self.spawn_panel_layer(qh, spec, output.as_ref(), size)) {
             Some((layer, scale)) => (Some(layer), scale),
             None => (None, super::scale::SurfaceScale::integer()),
         };
@@ -333,7 +332,7 @@ impl App {
             ..TrackedSurface::new(
                 TrackedRole::Panel {
                     layer,
-                    output: output.cloned(),
+                    output,
                     spec: spec.clone(),
                     output_size: instance.available,
                     measured,

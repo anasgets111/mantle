@@ -503,17 +503,6 @@ impl App {
         specs: &[SurfaceSpec],
         instances: &[SurfaceInstance],
     ) {
-        // Re-read outputs because this also runs after hotplug.
-        let outputs: HashMap<String, wl_output::WlOutput> = self
-            .output_state
-            .outputs()
-            .enumerate()
-            .filter_map(|(index, output)| {
-                let info = self.output_state.info(&output)?;
-                Some((super::output::output_name(index, info.name.as_deref()), output))
-            })
-            .collect();
-
         for instance in instances {
             let Some(roster) = specs.iter().find(|spec| spec.declared_id() == instance.declared_id) else {
                 debug!(2; "instance {:?} has no matching declaration; skipping", instance.instance_id);
@@ -542,10 +531,10 @@ impl App {
             });
 
             match &spec {
-                SurfaceSpec::Panel(panel) => self.create_panel(qh, panel, instance, &outputs, visible, measured),
+                SurfaceSpec::Panel(panel) => self.create_panel(qh, panel, instance, visible, measured),
                 SurfaceSpec::Window(window) => self.create_window(qh, window, instance, visible),
                 SurfaceSpec::Popup(popup) => self.create_popup(qh, popup, instance, visible),
-                SurfaceSpec::Lock(_) => self.create_lock(instance, &outputs),
+                SurfaceSpec::Lock(_) => self.create_lock(instance),
             }
         }
         // On monitor hotplug, give the newly advertised output its lock surface (ADR-0042), or

@@ -159,6 +159,14 @@ pub(super) fn geometries_from(screens: &[Screen]) -> Vec<OutputGeometry> {
 }
 
 impl App {
+    /// The output named `name`, resolved like `panel.output` (ADR-0246).
+    pub(super) fn wl_output_named(&self, name: &str) -> Option<wl_output::WlOutput> {
+        self.output_state.outputs().enumerate().find_map(|(index, output)| {
+            let info = self.output_state.info(&output)?;
+            (output_name(index, info.name.as_deref()) == name).then_some(output)
+        })
+    }
+
     /// Every connected output as [`Screen`]. A departing output is excluded because SCTK calls
     /// `output_destroyed` before removing it from `OutputState`, so `outputs()` still lists it.
     pub(super) fn screens(&self, departing: Option<&wl_output::WlOutput>) -> Vec<Screen> {

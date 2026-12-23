@@ -697,7 +697,7 @@ mod tests {
                     // The mock has no output globals; keep the instance id on a compositor-chosen output.
                     let mut instance = inst.clone();
                     instance.output.clear();
-                    app.create_panel(&qh, panel, &instance, &Default::default(), true, inst.available);
+                    app.create_panel(&qh, panel, &instance, true, inst.available);
                 }
                 SurfaceSpec::Popup(popup) => {
                     let visible = app.client.scene().surface(&inst.instance_id).is_some_and(|tree| tree.visible);

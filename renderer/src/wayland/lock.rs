@@ -96,15 +96,13 @@ impl App {
     /// The entry supports scene reloads and is how decision 3 detects a declared lock. `visible`
     /// is forbidden by `lock_spec`; retain the `wl_output` proxy because `get_lock_surface` needs
     /// it.
-    pub(super) fn create_lock(&mut self, instance: &SurfaceInstance, outputs: &HashMap<String, wl_output::WlOutput>) {
-        let Some(output) = outputs.get(&instance.output) else {
+    pub(super) fn create_lock(&mut self, instance: &SurfaceInstance) {
+        let Some(output) = self.wl_output_named(&instance.output) else {
             debug!(2; "instance {:?} names an output that has since gone; skipping", instance.instance_id);
             return;
         };
-        self.surfaces.push(TrackedSurface::new(
-            TrackedRole::Lock { output: output.clone(), surface: None },
-            instance.instance_id.clone(),
-        ));
+        self.surfaces
+            .push(TrackedSurface::new(TrackedRole::Lock { output, surface: None }, instance.instance_id.clone()));
     }
 
     /// Creates one lock surface per declared instance lacking one, only while a lock is held. It is
