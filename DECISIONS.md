@@ -9744,6 +9744,21 @@ closed surface's decodes are cancelled at teardown. Cost: a first draw is blank 
 blank on every switch, which trades the stall for a flash; an `async` option, which leaves the
 default freezing.
 
+## 0431. A secure field's slots are chosen at paint (extends ADR-0064)
+
+`mask_slots` draws a config's own nodes per typed character (#220). It builds `empty`, `filled` and
+`cursor` for every slot on each resolve, so the scene, and all Lua can read from it, is the same for
+any count; paint alone picks which show. Three rules keep it so. Paint builds every slot and drops the
+unlit ones, since building only the lit ones let list cost follow the count. A fade's frame callback
+repaints without a tick, because a tick can reach Lua and would time each key. Painting laid-out text
+never looks up a font, because a font that lands re-runs the config. Templates are raw copies checked
+against an allowlist of kinds and properties, so a new property is refused until someone checks it;
+one returns 64 nodes at most and a fade lasts 1 s at most. Levels are wiped with the secret.
+
+Known: rasterizing the lit slots still follows the count (12 plain slots: 95 µs dark, 122 µs lit), and
+`fade` spreads one key over several repaints. Both show in `os.clock()`.
+Rejected: a `filled` signal, or one node per typed character; both hand Lua the length.
+
 ## 0432. A drag out offers copies within the pipe's size, and retries niri's silent popup refusal
 
 `on_drag_out` returns the payload once the press has moved 8 px (#18), rather than being a bound
