@@ -4,7 +4,8 @@
 //! in terms of `WorkspaceRow`/`FocusedWindow`; this maps niri types and drives the loop.
 
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 
 use shared::{debug, warn};
@@ -136,16 +137,17 @@ impl Parts {
 
 /// Folds one event stream into the published state.
 fn follow(
-    socket: niri_ipc::socket::Socket,
+    mut stream: impl BufRead,
     publisher: &mut StatePublisher,
     windows_publisher: &mut WindowsPublisher,
     keyboard: &LayoutSink,
 ) -> End {
-    let mut read_event = socket.read_events();
+    let mut line = String::new();
     let mut parts = Parts::default();
     let mut layout_names = Vec::new();
     loop {
-        let event = match read_event() {
+        line.clear();
+        let event = match stream.read_line(&mut line).and_then(|_| Ok(serde_json::from_str(&line)?)) {
             Ok(event) => event,
             Err(err) if undecodable(&err) => {
                 warn!("skipped a niri event this niri-ipc cannot decode: {err}");
@@ -201,49 +203,54 @@ fn window_id(id: &str) -> Option<u64> {
     parsed
 }
 
-/// `$NIRI_SOCKET` with its event stream requested, ready for `read_events`. Blocks on niri's
-/// reply, so callers run it off the main task.
-fn niri_event_stream() -> std::io::Result<niri_ipc::socket::Socket> {
-    let mut socket = niri_ipc::socket::Socket::connect()?;
-    match socket.send(niri_ipc::Request::EventStream)? {
-        Ok(niri_ipc::Response::Handled) => Ok(socket),
-        Ok(other) => Err(std::io::Error::other(format!("unexpected reply to the niri EventStream request: {other:?}"))),
-        Err(msg) => Err(std::io::Error::other(format!("niri refused the EventStream request: {msg}"))),
-    }
+/// `$NIRI_SOCKET` with its event stream requested, ready for [`follow`]. Blocks on niri's reply, so
+/// callers run it off the main task. No timeout: events come whenever they do.
+fn niri_event_stream() -> std::io::Result<BufReader<UnixStream>> {
+    let path = socket_var(niri_ipc::socket::SOCKET_PATH_ENV).ok_or(std::io::ErrorKind::NotFound)?;
+    let mut stream = BufReader::new(UnixStream::connect(path)?);
+    let reply = ask(&mut stream, &niri_ipc::Request::EventStream)?;
+    accepted(&reply, "the EventStream request")?;
+    let _ = stream.get_ref().shutdown(std::net::Shutdown::Write);
+    Ok(stream)
 }
 
-/// One niri request on a fresh connection (`read_events` shuts down the event-stream socket's
-/// write half), through [`connect`]'s timeouts: `niri_ipc::socket::Socket` has no timeout API.
-/// The connect itself cannot stall on a unix socket short of a full backlog.
-pub(super) fn niri_request(path: &Path, request: &niri_ipc::Request) -> std::io::Result<String> {
-    let mut stream = connect(path)?;
-    let mut line = serde_json::to_string(request).map_err(std::io::Error::other)?;
-    line.push('\n');
-    stream.write_all(line.as_bytes())?;
+fn ask(stream: &mut BufReader<UnixStream>, request: &niri_ipc::Request) -> std::io::Result<String> {
+    let line = serde_json::to_string(request).map_err(std::io::Error::other)? + "\n";
+    stream.get_mut().write_all(line.as_bytes())?;
     let mut reply = String::new();
-    std::io::BufRead::read_line(&mut std::io::BufReader::new(stream), &mut reply)?;
+    stream.read_line(&mut reply)?;
     Ok(reply)
+}
+
+/// Niri's refusal as an error. Not `niri_ipc::Reply`: decoding every kind of answer is 100 KB of code.
+fn accepted(reply: &str, asked: &str) -> std::io::Result<()> {
+    serde_json::from_str::<Result<serde::de::IgnoredAny, String>>(reply)?
+        .map(drop)
+        .map_err(|refusal| std::io::Error::other(format!("niri refused {asked}: {refusal}")))
+}
+
+/// One niri request on a fresh connection (the event stream's write half is shut down), through
+/// [`connect`]'s timeouts. The connect itself cannot stall on a unix socket short of a full backlog.
+pub(super) fn niri_request(path: &Path, request: &niri_ipc::Request) -> std::io::Result<String> {
+    ask(&mut BufReader::new(connect(path)?), request)
 }
 
 /// Whether `id` sits in a column: `false` for a floating or unknown window.
 fn in_a_column(path: &Path, id: u64) -> std::io::Result<bool> {
-    let reply = niri_request(path, &niri_ipc::Request::Windows)?;
-    match serde_json::from_str::<niri_ipc::Reply>(&reply)? {
-        Ok(niri_ipc::Response::Windows(windows)) => {
-            Ok(windows.iter().any(|window| window.id == id && window.layout.pos_in_scrolling_layout.is_some()))
-        }
-        other => Err(std::io::Error::other(format!("unexpected reply to the niri Windows request: {other:?}"))),
+    #[derive(serde::Deserialize)]
+    struct Reply {
+        #[serde(rename = "Windows")]
+        windows: Vec<niri_ipc::Window>,
     }
+    let reply = niri_request(path, &niri_ipc::Request::Windows)?;
+    let Reply { windows } = serde_json::from_str::<Result<_, String>>(&reply)?.map_err(std::io::Error::other)?;
+    Ok(windows.iter().any(|window| window.id == id && window.layout.pos_in_scrolling_layout.is_some()))
 }
 
 /// One action, blocking; niri's refusal is an error.
 fn niri_act(path: &Path, action: niri_ipc::Action) -> std::io::Result<()> {
     let label = format!("{action:?}");
-    let reply = niri_request(path, &niri_ipc::Request::Action(action))?;
-    match serde_json::from_str::<niri_ipc::Reply>(&reply)? {
-        Ok(_) => Ok(()),
-        Err(refusal) => Err(std::io::Error::other(format!("niri refused {label}: {refusal}"))),
-    }
+    accepted(&niri_request(path, &niri_ipc::Request::Action(action))?, &label)
 }
 
 /// One niri action, fire-and-forget.
@@ -295,8 +302,8 @@ impl Compositor for Niri {
         keyboard: LayoutSink,
     ) {
         std::thread::spawn(move || {
-            keep_following("niri", RETRY_FIRST, niri_event_stream, |socket| {
-                follow(socket, &mut publisher, &mut windows_publisher, &keyboard)
+            keep_following("niri", RETRY_FIRST, niri_event_stream, |stream| {
+                follow(stream, &mut publisher, &mut windows_publisher, &keyboard)
             });
         });
     }
@@ -584,7 +591,7 @@ mod tests {
         win_rx: Option<tokio::sync::mpsc::UnboundedReceiver<()>>,
     }
 
-    /// Drives `follow` over a real `UnixListener` and `Socket::connect_to`, writing `lines` then
+    /// Drives `follow` over a real `UnixListener` and a `UnixStream`, writing `lines` then
     /// closing for EOF. Runs `follow` on a bounded thread so a broken EOF guard fails fast.
     fn run_follow(lines: Vec<String>, keep_ws: bool, keep_win: bool) -> FollowRun {
         let dir = tempfile::tempdir().unwrap();
@@ -618,7 +625,7 @@ mod tests {
         let mut windows_publisher = WindowsPublisher::new(win_state.clone(), win_tx, "niri");
         let keyboard = LayoutSink::new(Path::new(FIXTURE));
 
-        let socket = niri_ipc::socket::Socket::connect_to(&path).unwrap();
+        let socket = BufReader::new(UnixStream::connect(&path).unwrap());
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         let follow_keyboard = keyboard.clone();
         std::thread::spawn(move || {
