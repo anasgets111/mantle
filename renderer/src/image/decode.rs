@@ -362,7 +362,9 @@ pub(super) fn downscale_kept(
     size: (u32, u32),
     kept: (u32, u32),
 ) -> Result<::image::RgbaImage, String> {
-    use fast_image_resize::{FilterType, ResizeAlg, ResizeOptions, Resizer};
+    use fast_image_resize::{
+        FilterType, IntoImageView, IntoImageViewMut, PixelType, ResizeAlg, ResizeError, ResizeOptions, Resizer, pixels,
+    };
     let (width, height) = (kept.0.min(size.0), kept.1.min(size.1));
     // Multiplied before dividing, so an uncropped axis spans the source exactly.
     let source = |stored: u32, of: u32, edge: u32| f64::from(stored) * f64::from(edge) / f64::from(of);
@@ -378,7 +380,21 @@ pub(super) fn downscale_kept(
         .resize_alg(ResizeAlg::Convolution(FilterType::Bilinear))
         .crop(left, top, wide, high)
         .use_alpha(!opaque);
-    Resizer::new().resize(image, &mut scaled, &options).map_err(|err| err.to_string())?;
+    macro_rules! resize {
+        ($($pixel:ident)*) => {
+            match image.pixel_type() {
+                $(Some(PixelType::$pixel) => {
+                    match (image.image_view::<pixels::$pixel>(), scaled.image_view_mut::<pixels::$pixel>()) {
+                        (Some(from), Some(mut to)) => Resizer::new().resize_typed(&from, &mut to, &options),
+                        _ => Err(ResizeError::PixelTypesAreDifferent),
+                    }
+                })*
+                _ => Err(ResizeError::PixelTypesAreDifferent),
+            }
+        };
+    }
+    // Not `Resizer::resize`, which also compiles the float and `i32` types no enabled decoder returns.
+    resize!(U8 U8x2 U8x3 U8x4 U16 U16x2 U16x3 U16x4).map_err(|err| err.to_string())?;
     Ok(scaled.into_rgba8())
 }
 
