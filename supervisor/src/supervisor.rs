@@ -21,7 +21,7 @@ use crate::generation::{
     classify_departure, departure_report, unrespawnable,
 };
 use crate::memory;
-use crate::pam_worker;
+use crate::pam;
 use crate::process::registry::{LiveProcesses, reap_processes, take_generation};
 use crate::snapshot::{Published, push_snapshot};
 use crate::socket;
@@ -37,11 +37,11 @@ pub(crate) struct Supervisor {
     /// Lock capability, built here rather than in `Capabilities` (ADR-0052).
     pub(crate) lock: LockController,
     /// The lock's PAM conversation frames, tagged by conversation serial (ADR-0381).
-    pub(crate) pam_events_tx: pam_worker::Events,
+    pub(crate) pam_events_tx: pam::Events,
     /// Onscreen polkit challenge, built here like `lock` (ADR-0114).
     polkit: PolkitController,
     /// Polkit counterpart to `pam_events_tx`.
-    polkit_events_tx: pam_worker::Events,
+    polkit_events_tx: pam::Events,
 
     /// Persistent `$XDG_RUNTIME_DIR/mantle/session-locked-$WAYLAND_DISPLAY` marker (ADR-0060).
     pub(crate) locked_flag: lock::SessionLockedFlag,
@@ -89,10 +89,10 @@ pub(crate) struct Supervisor {
     /// a first `CanLock(false)` with no lock owed. Kept past the delay's timeout: it is also the
     /// sleep's lock intent.
     pub(crate) sleep_waits: Option<tokio::sync::oneshot::Sender<()>>,
-    /// Test hook replacing [`pam_worker::start_lock_conversation`] so tests never re-exec `/proc/self/exe`.
+    /// Test hook replacing [`pam::start_lock_conversation`] so tests never re-exec `/proc/self/exe`.
     #[cfg(test)]
-    pub(crate) pam_starter: Option<std::sync::Arc<dyn Fn(&'static str, u64) -> pam_worker::Conversation + Send + Sync>>,
-    /// Test hook overriding [`pam_worker::fingerprint_installed`] so tests never probe `/etc/pam.d`.
+    pub(crate) pam_starter: Option<std::sync::Arc<dyn Fn(&'static str, u64) -> pam::Conversation + Send + Sync>>,
+    /// Test hook overriding [`pam::fingerprint_installed`] so tests never probe `/etc/pam.d`.
     #[cfg(test)]
     pub(crate) fingerprint_installed: Option<bool>,
 }
@@ -108,8 +108,8 @@ impl Supervisor {
         lock: LockController,
         locked_flag: lock::SessionLockedFlag,
         session_bridge: lock::logind::SessionBridge,
-        pam_events_tx: pam_worker::Events,
-        polkit_events_tx: pam_worker::Events,
+        pam_events_tx: pam::Events,
+        polkit_events_tx: pam::Events,
         process_done_tx: tokio::sync::mpsc::UnboundedSender<(u32, u64)>,
     ) -> Self {
         // Read before boot registration; reading later would race it.
@@ -242,7 +242,7 @@ impl Supervisor {
         generation_id: u32,
     ) {
         let events = self.polkit_events_tx.clone();
-        let start = move |serial, uid, cookie| pam_worker::start_polkit_conversation(uid, cookie, serial, events);
+        let start = move |serial, uid, cookie| pam::start_polkit_conversation(uid, cookie, serial, events);
         if self.polkit.submit(request_id, secret, start) {
             self.push_polkit_state();
         } else {
@@ -555,7 +555,7 @@ pub(crate) mod tests {
         let seen = Arc::clone(&started);
         supervisor.pam_starter = Some(Arc::new(move |mode, serial| {
             seen.lock().unwrap().push((mode, serial));
-            pam_worker::Conversation::detached().0
+            pam::Conversation::detached().0
         }));
         supervisor.fingerprint_installed = Some(false);
         supervisor.authoritative.child.wait().await.unwrap();
@@ -591,7 +591,7 @@ pub(crate) mod tests {
     /// Answers the lock's running password conversation with success, as the worker does after a
     /// right password, and checks the PAM path took it.
     pub(crate) fn pam_succeeds(supervisor: &mut Supervisor, started: &Conversations) {
-        let serial = started.lock().unwrap().iter().rev().find(|(mode, _)| *mode == pam_worker::PASSWORD).unwrap().1;
+        let serial = started.lock().unwrap().iter().rev().find(|(mode, _)| *mode == pam::PASSWORD).unwrap().1;
         supervisor.record_pam_message(serial, shared::PamMessage::Outcome(shared::PamOutcome::Success));
         assert!(supervisor.lock.snapshot().unlocking, "the PAM answer must have been heard");
     }

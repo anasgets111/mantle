@@ -7,8 +7,8 @@ use shared::state::lock::FingerprintState;
 use shared::{info, warn};
 
 use super::state::{LockEvent, LockState, apply, may_authenticate};
-use crate::capabilities::conversation::{Dialogue, Heard, PamFields};
-use crate::pam_worker::Conversation;
+use crate::pam::Conversation;
+use crate::pam::conversation::{Dialogue, Heard, PamFields};
 use shared::action::LockAction;
 
 /// Owns [`LockState`], the `mantle.lock` payload, and the PAM conversations behind it. Which lock

@@ -64,7 +64,7 @@ On first read, registers as the authentication agent for `$XDG_SESSION_ID`'s ses
 `/org/mantle/PolicyKit1/AuthenticationAgent` with locale `en_US.UTF-8`. It registers again each
 time polkitd restarts, cancelling the challenge the old polkitd held. If another agent already answers, it stays
 off until polkitd restarts. polkitd accepts an answer only from uid 0, so the
-[PAM worker](../../supervisor/src/pam_worker.rs) hands the password to polkit's root helper at
+[PAM code](../../supervisor/src/pam/polkit_helper.rs) hands the password to polkit's root helper at
 `/run/polkit/agent-helper.socket`. The agent is [`polkit/agent.rs`](../../supervisor/src/capabilities/polkit/agent.rs).
 
 ## Gotchas

@@ -11,7 +11,7 @@ mod generation;
 mod instance;
 mod log;
 mod memory;
-mod pam_worker;
+mod pam;
 mod process;
 mod setup;
 mod snapshot;
@@ -240,8 +240,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let detached = is_detach_marker(take_marker(DETACHED_ENV).as_deref());
     let reexec_from = take_marker(REEXEC_ENV).and_then(|from| from.to_str()?.parse::<u32>().ok());
-    if std::env::var_os(pam_worker::WORKER_ENV).is_some() {
-        return pam_worker::run_worker();
+    if std::env::var_os(pam::WORKER_ENV).is_some() {
+        return pam::run_worker();
     }
     if let Some(pid) = std::env::var_os(memory::nvml::PID_ENV) {
         memory::nvml::run_child(&pid);

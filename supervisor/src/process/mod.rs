@@ -383,4 +383,92 @@ mod tests {
         crate::capabilities::test_support::poll_until(|| out.exists().then_some(())).await;
         assert_eq!(std::fs::read_to_string(&out).unwrap(), "set|unset");
     }
+
+    // ---- SELF_EXE (ADR-0161) ----
+
+    /// The child half of [`a_process_whose_binary_was_unlinked_can_still_spawn_itself`]. Inert
+    /// unless that test asks for it by name and sets the variable, so the ordinary suite skips it
+    /// rather than re-execing itself.
+    ///
+    /// Once stdin closes, the parent has unlinked the path this process was started from, so
+    /// `/proc/self/exe` here reads `... (deleted)`. That is the state a `pacman -Syu` leaves a
+    /// running shell in, and spawning through the link has to work anyway.
+    #[test]
+    fn self_exe_probe_child() {
+        if std::env::var_os("MANTLE_SELF_EXE_CHILD").is_none() {
+            return;
+        }
+        std::io::Read::read_to_end(&mut std::io::stdin(), &mut Vec::new()).expect("stdin closes after the unlink");
+        let own = std::fs::read_link("/proc/self/exe").expect("procfs names this process's binary");
+        assert!(
+            own.to_string_lossy().ends_with(" (deleted)"),
+            "the parent must have unlinked us first, or this proves nothing: {own:?}"
+        );
+
+        let ran = std::process::Command::new(SELF_EXE)
+            .args(["--exact", "a_name_no_test_here_has"])
+            .output()
+            .expect("a process whose binary was unlinked must still reach itself through the link");
+        assert!(ran.status.success(), "and the re-exec must run");
+    }
+
+    /// The bug end to end: unlink a running process's binary, then have it spawn itself the way
+    /// [`crate::pam`] does. Before [`SELF_EXE`] this was `current_exe()`, which hands
+    /// back a pathname with " (deleted)" on it, and the spawn failed with `ENOENT` while a locked
+    /// session waited on it.
+    ///
+    /// Hard-links rather than copies: same inode, no 250MB of I/O, and unlinking the new name is
+    /// what marks the child's `/proc/self/exe`.
+    #[tokio::test]
+    async fn a_process_whose_binary_was_unlinked_can_still_spawn_itself() {
+        let exe = std::env::current_exe().expect("the test binary");
+        let dir = tempfile::tempdir_in(exe.parent().expect("it lives somewhere")).expect("a dir beside it");
+        let stand_in = dir.path().join("stand-in");
+        std::fs::hard_link(&exe, &stand_in).expect("the same filesystem, so a link rather than a copy");
+
+        let child = tokio::process::Command::new(&stand_in)
+            .args(["--exact", "process::tests::self_exe_probe_child", "--nocapture"])
+            .env("MANTLE_SELF_EXE_CHILD", "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("the linked binary runs");
+
+        // Unlink while it runs, which is what an upgrade does.
+        std::fs::remove_file(&stand_in).expect("the name goes, the inode stays");
+
+        let done = tokio::time::timeout(std::time::Duration::from_secs(60), child.wait_with_output())
+            .await
+            .expect("the child must not hang")
+            .expect("and must report");
+        let out = format!("{}{}", String::from_utf8_lossy(&done.stdout), String::from_utf8_lossy(&done.stderr));
+        assert!(done.status.success(), "a process whose binary was unlinked must still spawn itself: {out}");
+        // A filter that matches nothing also exits zero, so the pass has to be a test that ran.
+        assert!(out.contains("1 passed"), "the child must have actually run the probe: {out}");
+    }
+
+    /// The other half: this process can spawn itself through [`SELF_EXE`] at all, using the
+    /// production helper. Selects no test by name, because the helper pipes stdio and a child that
+    /// fills its stdout pipe with output nobody reads deadlocks. `wait_with_output` drains it.
+    #[tokio::test]
+    async fn the_magic_link_spawns_this_test_binary_again() {
+        let child = spawn_group_leader_stdio_piped(
+            SELF_EXE,
+            &["--exact".to_string(), "a_name_no_test_here_has".to_string()],
+            &[("MANTLE_SELF_EXE_PROBE".to_string(), "1".to_string())],
+        );
+        let child = child.expect("spawning /proc/self/exe must work for a live process");
+        let done = tokio::time::timeout(std::time::Duration::from_secs(30), child.wait_with_output())
+            .await
+            .expect("the re-exec must not hang")
+            .expect("and must report a status");
+
+        assert!(done.status.success(), "the re-exec ran and selected no test");
+        assert!(
+            String::from_utf8_lossy(&done.stdout).contains("0 passed"),
+            "it was this test binary that ran again, not something else: {}",
+            String::from_utf8_lossy(&done.stdout)
+        );
+    }
 }

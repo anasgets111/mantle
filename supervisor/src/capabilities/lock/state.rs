@@ -86,7 +86,7 @@ pub fn may_authenticate(state: &LockState) -> bool {
     state.active && !state.authenticating && !state.unlocking
 }
 
-impl crate::capabilities::conversation::PamFields for LockState {
+impl crate::pam::conversation::PamFields for LockState {
     fn pam(&mut self) -> (&mut Option<PamPrompt>, &mut Vec<PamNotice>, &mut bool) {
         (&mut self.prompt, &mut self.messages, &mut self.authenticating)
     }

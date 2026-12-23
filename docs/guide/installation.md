@@ -141,4 +141,4 @@ include `common-*` where the others include `system-auth`.
 See also: [introduction](../introduction.md), [CLI](cli.md), [FAQ](faq.md).
 
 Source: [init](../../supervisor/src/setup.rs), [binaries](../../supervisor/src/generation.rs),
-[capability wiring](../../supervisor/src/capabilities/lifecycle.rs), [PAM worker](../../supervisor/src/pam_worker.rs).
+[capability wiring](../../supervisor/src/capabilities/lifecycle.rs), [PAM worker](../../supervisor/src/pam/worker.rs).

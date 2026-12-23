@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use shared::state::conversation::{PamNotice, PamPrompt};
 use shared::{PamMessage, PamNoticeKind, PamOutcome, Zeroizing};
 
-use crate::pam_worker::Conversation;
+use crate::pam::Conversation;
 
 /// The part of a capability's state a [`Dialogue`] owns: `prompt`, `messages`, `authenticating`.
 pub trait PamFields {

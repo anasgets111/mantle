@@ -27,7 +27,6 @@ pub mod battery;
 pub mod bluetooth;
 pub mod brightness;
 pub mod clock;
-pub mod conversation;
 mod dbus;
 pub(crate) mod file_url;
 pub mod folders;

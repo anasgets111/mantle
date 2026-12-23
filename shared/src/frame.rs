@@ -467,7 +467,7 @@ impl RendererFrame {
 /// [`PamMessage::Outcome`] on the worker's stdout (ADR-0028, ADR-0241). It crosses a different
 /// process boundary from `RendererFrame`/`SupervisorFrame`, so is not reused as one. There is no
 /// `OtherError`: spawn failure, pipe I/O, a wedged worker or an undecodable frame ends as
-/// `StartFailed` in `supervisor::pam_worker`.
+/// `StartFailed` in `supervisor::pam`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PamOutcome {
     Success,

@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use shared::{Capability, SupervisorFrame, debug, error, info};
 
-use crate::capabilities::conversation::Heard;
 use crate::capabilities::lock;
 use crate::generation::RESTART_COOLDOWN;
-use crate::pam_worker;
+use crate::pam;
+use crate::pam::conversation::Heard;
 use crate::send_frame_logged;
 use crate::snapshot::push_snapshot;
 use crate::supervisor::Supervisor;
@@ -236,7 +236,7 @@ impl Supervisor {
     }
 
     /// Starts the lock's worker for this session's user, in `mode`.
-    fn lock_starter(&self, mode: &'static str) -> impl FnOnce(u64) -> pam_worker::Conversation + use<> {
+    fn lock_starter(&self, mode: &'static str) -> impl FnOnce(u64) -> pam::Conversation + use<> {
         #[cfg(test)]
         let starter = self.pam_starter.clone();
         let events = self.pam_events_tx.clone();
@@ -245,13 +245,13 @@ impl Supervisor {
             if let Some(starter) = starter {
                 return starter(mode, serial);
             }
-            pam_worker::start_lock_conversation(nix::unistd::Uid::current().as_raw(), mode, serial, events)
+            pam::start_lock_conversation(nix::unistd::Uid::current().as_raw(), mode, serial, events)
         }
     }
 
     fn start_lock_authentication(&self) {
         if !self.sleeping {
-            self.lock.converse(self.lock_starter(pam_worker::PASSWORD));
+            self.lock.converse(self.lock_starter(pam::PASSWORD));
             self.listen_for_fingerprint();
         }
     }
@@ -259,18 +259,18 @@ impl Supervisor {
     /// Starts the lock's fingerprint conversation when its stack is installed (ADR-0382).
     fn listen_for_fingerprint(&self) {
         #[cfg(test)]
-        let installed = self.fingerprint_installed.unwrap_or_else(pam_worker::fingerprint_installed);
+        let installed = self.fingerprint_installed.unwrap_or_else(pam::fingerprint_installed);
         #[cfg(not(test))]
-        let installed = pam_worker::fingerprint_installed();
+        let installed = pam::fingerprint_installed();
         if installed {
-            self.lock.listen(self.lock_starter(pam_worker::FINGERPRINT));
+            self.lock.listen(self.lock_starter(pam::FINGERPRINT));
         }
     }
 
     /// Answers the lock's PAM prompt (ADR-0381). ADR-0042, ADR-0052: this and
     /// `record_pam_message` are the only unlock path.
     pub(crate) fn begin_lock_authentication(&mut self, secret: shared::Zeroizing<Vec<u8>>, generation_id: u32) {
-        if self.sleeping || !self.lock.submit(secret, self.lock_starter(pam_worker::PASSWORD)) {
+        if self.sleeping || !self.lock.submit(secret, self.lock_starter(pam::PASSWORD)) {
             debug!(
                 "generation {generation_id}'s secure_submit(lock, authenticate) arrived while authentication is unavailable or already in progress; dropping"
             );
@@ -351,7 +351,7 @@ impl Supervisor {
                 info!("pam answered {outcome:?} for lock conversation {serial}");
                 let succeeded = outcome == shared::PamOutcome::Success;
                 if !succeeded && prompted {
-                    self.lock.converse(self.lock_starter(pam_worker::PASSWORD));
+                    self.lock.converse(self.lock_starter(pam::PASSWORD));
                 }
                 // Push before scheduling: `unlocking` is now true, and the config cannot animate a
                 // window it has not been told about (ADR-0190).
@@ -811,7 +811,7 @@ mod tests {
         assert_eq!(sent(&mut frames), []);
         supervisor.resume_from_sleep();
         assert_eq!(started.lock().unwrap().len(), 4, "resume restarts both conversations");
-        let scan = started.lock().unwrap().iter().rev().find(|(mode, _)| *mode == pam_worker::FINGERPRINT).unwrap().1;
+        let scan = started.lock().unwrap().iter().rev().find(|(mode, _)| *mode == pam::FINGERPRINT).unwrap().1;
         supervisor.record_pam_message(scan, shared::PamMessage::Outcome(shared::PamOutcome::AuthFailed));
         supervisor.begin_lock_authentication(shared::Zeroizing::new(b"pw".to_vec()), 0);
         assert!(supervisor.lock.snapshot().authenticating, "after resume a submit reaches PAM");

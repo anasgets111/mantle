@@ -3,7 +3,7 @@
 #
 # - Rust: anything the crates compile or their tests read. `lua-meta/` and `share/starter/shell.lua`
 #   are `include_str!`'d.
-#   `pam_worker.rs` reads `packaging/pam.d`: that one subdirectory, not `packaging/` whole, which
+#   `pam/worker.rs` reads `packaging/pam.d`: that one subdirectory, not `packaging/` whole, which
 #   will hold files no test opens.
 # - Docs: `docs/**/*.md` and `docs/images/` are read only by the stub goldens and the docs-example
 #   test, so a docs-only commit runs those two, not the whole suite.

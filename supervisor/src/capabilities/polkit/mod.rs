@@ -11,8 +11,8 @@ pub use shared::state::polkit::{PolkitIdentity, PolkitState};
 use shared::{error, info, warn};
 use tokio::sync::oneshot;
 
-use crate::capabilities::conversation::{Dialogue, Heard, PamFields};
-use crate::pam_worker::Conversation;
+use crate::pam::Conversation;
+use crate::pam::conversation::{Dialogue, Heard, PamFields};
 use agent::{AgentError, BeginAuthenticationCall, unix_user_uids};
 use shared::action::PolkitAction;
 use shared::state::conversation::{PamNotice, PamPrompt};
@@ -87,7 +87,7 @@ impl PolkitController {
             // networked NSS backend appears.
             identities: uids
                 .into_iter()
-                .map(|uid| PolkitIdentity { uid, name: crate::pam_worker::username_for(uid).unwrap_or_default() })
+                .map(|uid| PolkitIdentity { uid, name: crate::pam::username_for(uid).unwrap_or_default() })
                 .collect(),
             ..PolkitState::default()
         };
