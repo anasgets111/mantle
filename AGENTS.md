@@ -117,6 +117,8 @@ The running shell is the user's desktop, and the user is often using it.
   test windows. Before any of them, read `docs/development/live.md`.
 - Never restart the agent app or start the shell straight from an agent shell: each has killed the
   agent itself.
+- Never run or suggest `mantle init` for the maintainer's config, even when `mantle check` says the
+  stubs differ: their LuaLS reads this checkout's `lua-meta/`, which `just stubs` updates.
 
 ## Skills
 
