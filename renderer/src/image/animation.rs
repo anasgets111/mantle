@@ -177,7 +177,7 @@ fn assemble(
     // The pixels for `rect` and where they land, both in the stored frame's coordinates. Scaling
     // the whole canvas and cutting the rect out of the result keeps resampling seam-free while what
     // is kept stays the size of the change; extracting from a scaled sub-rect would seam.
-    let extract = |canvas: &[u8], rect: (u32, u32, u32, u32)| {
+    let extract = |canvas: &mut Vec<u8>, rect: (u32, u32, u32, u32)| {
         if native {
             return Ok::<_, String>((read_rect(canvas, source_width, rect), rect));
         }
@@ -186,10 +186,13 @@ fn assemble(
             let kept = if cropped { crop_to_box(canvas, stored_width, stored_height, box_px) } else { None };
             kept.map_or_else(|| canvas.to_vec(), |kept| kept.0)
         } else {
-            let image = ::image::RgbaImage::from_raw(source_width, source_height, canvas.to_vec())
+            // Lent to `image` and taken back: a copy per frame is the whole source.
+            let image = ::image::RgbaImage::from_raw(source_width, source_height, std::mem::take(canvas))
                 .ok_or("canvas is not source_width * source_height * 4 bytes")?;
             let image = ::image::DynamicImage::ImageRgba8(image);
-            downscale_kept(&image, (stored_width, stored_height), (width, height))?.into_raw()
+            let scaled = downscale_kept(&image, (stored_width, stored_height), (width, height))?;
+            *canvas = image.into_rgba8().into_raw();
+            scaled.into_raw()
         };
         let mapped = map_rect(rect);
         Ok(if mapped == (0, 0, width, height) { (frame, mapped) } else { (read_rect(&frame, width, mapped), mapped) })
@@ -206,7 +209,7 @@ fn assemble(
         // a whole surface repaint, and 50 fps is already the ceiling that buys.
         let delay = delay.max(Duration::from_millis(20));
         if base.is_none() {
-            base = Some(extract(&canvas, whole)?.0);
+            base = Some(extract(&mut canvas, whole)?.0);
             delays.push(delay);
             if budget == 0 {
                 break;
@@ -215,7 +218,7 @@ fn assemble(
         }
         // A frame that changes nothing keeps its delay and costs no pixels; scaling the canvas for it would be work for nothing.
         let (pixels, rect) =
-            if changed.2 == 0 || changed.3 == 0 { (Vec::new(), (0, 0, 0, 0)) } else { extract(&canvas, changed)? };
+            if changed.2 == 0 || changed.3 == 0 { (Vec::new(), (0, 0, 0, 0)) } else { extract(&mut canvas, changed)? };
         // Resampling leaves the palette, so only a native delta can be indexed.
         let delta = if native { Delta::indexed(rect, pixels) } else { Delta { rect, pixels, palette: Vec::new() } };
         // At least a 64th of the canvas, because a frame costs a compare, and a scale off the native
