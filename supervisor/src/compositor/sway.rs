@@ -10,6 +10,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 
 use serde::Deserialize;
+use shared::state::windows::{join_id, native_id};
 use shared::{debug, warn};
 
 use super::{Compositor, End, client_pid, connect, focused_window, keep_following, lost, run_in_order, socket_var};
@@ -50,6 +51,8 @@ struct Node {
     #[serde(default)]
     pid: i64,
     app_id: Option<String>,
+    /// sway 1.11 and later.
+    foreign_toplevel_identifier: Option<String>,
     window_properties: Option<WindowProperties>,
     #[serde(default)]
     fullscreen_mode: u8,
@@ -92,7 +95,7 @@ fn collect_windows(
             .or_else(|| node.window_properties.as_ref().and_then(|props| props.class.clone()))
             .unwrap_or_default();
         out.push(WindowEntry {
-            id: node.id.to_string(),
+            id: join_id(node.id, node.foreign_toplevel_identifier.as_deref()),
             title: node.name.clone().unwrap_or_default(),
             app_id,
             workspace_id: workspace.map(str::to_string),
@@ -247,7 +250,7 @@ fn quoted_workspace(name: &str) -> Option<String> {
 
 /// `[con_id=N]` criteria; the id is parsed so a caller's string cannot add commands.
 fn criteria(id: &str) -> Option<String> {
-    let parsed = id.parse::<u64>().ok().map(|id| format!("[con_id={id}]"));
+    let parsed = native_id(id).parse::<u64>().ok().map(|id| format!("[con_id={id}]"));
     if parsed.is_none() {
         debug!("{id:?} is not a sway window id; ignored");
     }
@@ -454,15 +457,15 @@ mod tests {
       {"id":2,"type":"output","name":"eDP-1","nodes":[
         {"id":3,"type":"workspace","name":"1:web","nodes":[
           {"id":20,"type":"con","name":null,"nodes":[
-            {"id":21,"pid":812,"type":"con","name":"Docs","app_id":"firefox","fullscreen_mode":0,"focused":false,"urgent":false,"nodes":[],"floating_nodes":[]},
-            {"id":22,"type":"con","name":"term","app_id":"kitty","fullscreen_mode":0,"focused":true,"urgent":false,"nodes":[],"floating_nodes":[]}
+            {"id":21,"foreign_toplevel_identifier":"7f3a","pid":812,"type":"con","name":"Docs","app_id":"firefox","fullscreen_mode":0,"focused":false,"urgent":false,"nodes":[],"floating_nodes":[]},
+            {"id":22,"foreign_toplevel_identifier":"7f3b","type":"con","name":"term","app_id":"kitty","fullscreen_mode":0,"focused":true,"urgent":false,"nodes":[],"floating_nodes":[]}
           ],"floating_nodes":[]}],
          "floating_nodes":[
           {"id":23,"type":"floating_con","name":"calc","app_id":null,"window_properties":{"class":"Qalculate","instance":"q"},"fullscreen_mode":0,"focused":false,"urgent":true,"nodes":[],"floating_nodes":[]}]},
         {"id":4,"type":"workspace","name":"scratch \"x\"","nodes":[],"floating_nodes":[]}]},
       {"id":6,"type":"output","name":"DP-2","nodes":[
         {"id":5,"type":"workspace","name":"2","nodes":[
-          {"id":30,"type":"con","name":"movie","app_id":"mpv","fullscreen_mode":1,"focused":false,"urgent":false,"nodes":[],"floating_nodes":[]}],
+          {"id":30,"foreign_toplevel_identifier":null,"type":"con","name":"movie","app_id":"mpv","fullscreen_mode":1,"focused":false,"urgent":false,"nodes":[],"floating_nodes":[]}],
          "floating_nodes":[]}]}
     ],"floating_nodes":[]}"#;
 
@@ -486,11 +489,11 @@ mod tests {
         assert_eq!(
             summary,
             [
-                ("40", "pavucontrol", None, None, Some(true), Some(false)),
-                ("21", "firefox", Some("1:web"), Some("eDP-1"), Some(false), Some(false)),
-                ("22", "kitty", Some("1:web"), Some("eDP-1"), Some(false), Some(false)),
-                ("23", "Qalculate", Some("1:web"), Some("eDP-1"), Some(true), Some(false)),
-                ("30", "mpv", Some("2"), Some("DP-2"), Some(false), Some(true)),
+                ("40:", "pavucontrol", None, None, Some(true), Some(false)),
+                ("21:7f3a", "firefox", Some("1:web"), Some("eDP-1"), Some(false), Some(false)),
+                ("22:7f3b", "kitty", Some("1:web"), Some("eDP-1"), Some(false), Some(false)),
+                ("23:", "Qalculate", Some("1:web"), Some("eDP-1"), Some(true), Some(false)),
+                ("30:", "mpv", Some("2"), Some("DP-2"), Some(false), Some(true)),
             ]
         );
         assert!(windows[3].urgent && windows[2].focused);
@@ -507,7 +510,7 @@ mod tests {
         assert_eq!(rows[0].id, "1:web");
         assert_eq!((rows[0].number, rows[1].number), (Some(1), None));
         assert!(rows[0].is_active && rows[0].is_focused && rows[0].populated);
-        assert_eq!((rows[0].app_id.as_deref(), rows[0].window_id.as_deref()), (Some("kitty"), Some("22")));
+        assert_eq!((rows[0].app_id.as_deref(), rows[0].window_id.as_deref()), (Some("kitty"), Some("22:7f3b")));
         assert!(!rows[1].populated && rows[1].urgent);
         assert_eq!(rows[2].output.as_deref(), Some("DP-2"));
     }
@@ -624,13 +627,13 @@ mod tests {
     fn sway_writes_child() {
         crate::compositor::test_support::writes_child(|| {
             Sway.focus_workspace("2");
-            Sway.focus_window("7");
-            Sway.close_window("7");
+            Sway.focus_window("7:7f3a");
+            Sway.close_window("7:");
             Sway.set_fullscreen("7", true, Some(true));
             Sway.set_fullscreen("7", false, Some(false));
             Sway.set_floating("7", true);
             Sway.set_floating("7", false);
-            Sway.move_window("7", "web");
+            Sway.move_window("7:7f3a", "web");
             Sway.switch_layout(1);
             Sway.focus_window("x");
             Sway.set_maximized("7", true, None);

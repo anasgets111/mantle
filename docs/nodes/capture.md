@@ -1,9 +1,9 @@
 # capture
 
 A preview of an output or a window. Outputs use `ext-image-copy-capture-v1`, with
-`wlr-screencopy` as a fallback. Window capture currently requires Hyprland's toplevel address
-mapping and ext capture protocols. Without the required protocols it draws nothing and warns once
-per target.
+`wlr-screencopy` as a fallback. Windows need `ext-image-copy-capture-v1` with its toplevel source.
+Without the required protocols, or for a window with no capture ID, it draws nothing and warns once per
+target.
 
 A rounded preview of the first screen at up to 30 frames per second:
 
@@ -39,19 +39,20 @@ end)
 return capture { window = focused_window, live = 15, fit = "contain", width = 320, height = 180 }
 ```
 
-Window capture reads the toplevel itself, including when another window covers it. It does not
-crop an output. Pass the ID unchanged; names and titles are not identifiers.
+Window capture reads the toplevel itself, including when another window covers it or its workspace
+is hidden. It does not crop an output. Pass the ID unchanged; names and titles are not identifiers.
 
-| Windows backend | Window capture |
+| Compositor | Window capture |
 | :--- | :--- |
-| Hyprland | Supported when the mapping and ext toplevel capture protocols are advertised |
-| Niri | Unsupported. Its foreign-toplevel identifiers match its window IDs, but its ext capture implementation currently handles outputs only |
-| wlr | Unsupported. Mantle assigns connection-local window IDs; the protocol provides no exact mapping to the renderer's foreign-toplevel handles |
+| Hyprland | Yes, when it advertises the toplevel mapping and capture protocols |
+| sway | From 1.12 |
+| mango | From 0.17 |
+| niri | From the release after 26.04 |
+| labwc, river and others on the `wlr_foreign_toplevel` backend | No: nothing they report ties a window to its capture |
 
-Niri's [identifier implementation](https://github.com/niri-wm/niri/blob/1f03391ea644c2a43597de7f637269e26d1e1b49/src/window/mapped.rs)
-and [capture handler](https://github.com/niri-wm/niri/blob/1f03391ea644c2a43597de7f637269e26d1e1b49/src/handlers/image_copy_capture.rs)
-confirm these are separate requirements. Non-Hyprland window capture remains on the
-[roadmap](../roadmap.md).
+A `live` window preview keeps the app behind it drawing, hidden or not. On niri it also counts as a
+screencast of that window: `is-window-cast-target` rules match it, and only `block-out-from
+"screen-capture"` hides a window from it, not `"screencast"`. `live = false` is not a screencast.
 
 ## Properties
 
@@ -61,7 +62,7 @@ confirm these are separate requirements. Non-Hyprland window capture remains on 
 | Property | Type | Default | Behaviour |
 | :--- | :--- | :--- | :--- |
 | `output` | `string\|Bound` | `""` | Connector name, e.g. `"DP-1"`; `""` draws nothing. An unknown name draws nothing and warns once. Changing it starts a fresh capture |
-| `window` | `string\|Bound` | `""` | A `mantle.windows` entry's `id`; `""` draws nothing. Currently requires Hyprland's exact toplevel mapping and ext capture protocols. Cannot combine with a nonempty `output` or `region`. A closed window clears its preview |
+| `window` | `string\|Bound` | `""` | A `mantle.windows` entry's `id`; `""` draws nothing. Needs a compositor that captures windows. Cannot combine with a nonempty `output` or `region`. A closed window clears its preview |
 | `fit` | `"cover"\|"contain"\|"stretch"\|Bound` | `"cover"` | As on [`image`](image.md), without `"tile"` |
 | `live` | `boolean\|number\|Bound` | `false` | `false`: capture on show and on each target change. `true`: every frame, one in flight. A number: at most that many fps, `[0.001, 1000]`. Hiding the node or unmapping its surface drops the capture; showing starts a fresh one |
 | `region` | `Rect\|Bound`, `[0, 8192]` | The whole output | Part of the output in its logical px, placed by `fit` as the whole frame. Every key is required and in that range; the size is non-zero |
@@ -89,7 +90,7 @@ shape, so they draw as the compositor sends it.
 | Task | Answer |
 | :--- | :--- |
 | Preview a monitor | The first example above |
-| Preview a window | `window = entry.id` from `mantle.windows`; currently Hyprland only |
+| Preview a window | `window = entry.id` from `mantle.windows` |
 | Preview every monitor | A [`list`](list.md) over `mantle.screens`, `key` = the screen's `name`, one `capture` per item |
 | Show a part of the screen | `region = { x = 0, y = 0, width = 960, height = 540 }` |
 | Keep CPU low | Leave `live = false` for a still, or cap it: `live = 10` |

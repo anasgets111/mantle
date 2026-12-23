@@ -18,7 +18,8 @@ pub struct WindowsState {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct WindowEntry {
-    /// Opaque, backend-shaped id for the `windows` actions; compare it, never parse it.
+    /// Opaque, backend-shaped id for the `windows` actions and `capture.window`: compare it, never parse
+    /// it. One exception: on sway and mango `id:match("^%d+")` is the id `swaymsg` and `mmsg` take.
     pub id: String,
     /// Window title; empty when unset.
     pub title: String,
@@ -57,4 +58,42 @@ pub struct WindowEntry {
     pub pid: Option<u32>,
     /// Whether the window is asking for attention; always `false` on wlr, which has no such state.
     pub urgent: bool,
+}
+
+/// A window id on a backend whose own ids are not capture ids: `"<native>:<capture id>"`, where the
+/// capture id is an ext-foreign-toplevel-list identifier. A window without one keeps the colon, so
+/// neither half is ever taken for the other.
+pub fn join_id(native: impl std::fmt::Display, capture: Option<&str>) -> String {
+    format!("{native}:{}", capture.unwrap_or_default())
+}
+
+/// The half the compositor's commands take: all of an id without a colon.
+pub fn native_id(id: &str) -> &str {
+    id.split_once(':').map_or(id, |(native, _)| native)
+}
+
+/// The half a toplevel is captured by: all of an id without a colon, as on niri and Hyprland. `None`
+/// when the backend gave the window none.
+pub fn capture_id(id: &str) -> Option<&str> {
+    let capture = id.split_once(':').map_or(id, |(_, capture)| capture);
+    (!capture.is_empty()).then_some(capture)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_id_splits_at_its_first_colon_and_a_missing_half_is_never_guessed() {
+        assert_eq!((join_id(12, Some("a:b")), join_id("wlr8", None)), ("12:a:b".into(), "wlr8:".into()));
+        for (id, native, capture) in [
+            ("8", "8", Some("8")),
+            ("0xa11ce", "0xa11ce", Some("0xa11ce")),
+            ("12:a:b", "12", Some("a:b")),
+            ("12:", "12", None),
+            ("", "", None),
+        ] {
+            assert_eq!((native_id(id), capture_id(id)), (native, capture), "{id:?}");
+        }
+    }
 }

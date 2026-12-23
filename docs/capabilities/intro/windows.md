@@ -33,7 +33,9 @@ niri, Hyprland, sway and mango share the `workspaces` reader; any other composit
 A mango window's `workspace_id` is its lowest tag on its output (`nil` on the special tag).
 
 A flag a backend does not report is `nil`; an action it lacks is logged at debug level and dropped.
-On Hyprland, a window's `id` also feeds [`capture { window = id }`](../nodes/capture.md).
+A window's `id` also feeds [`capture { window = id }`](../nodes/capture.md), except on wlr. On sway and
+mango it is the compositor's own id, a colon, then the capture id, or `"12:"` for a window with none,
+which cannot be previewed. `id:match("^%d+")` is what `swaymsg` and `mmsg` take.
 
 ## How do I…
 

@@ -1,6 +1,7 @@
 //! [`WindowsController`]: `mantle.windows` state owner, write actions, and the compositor-neutral
 //! reduction. Backends build [`WindowEntry`] directly; [`StatePublisher::publish`] only sorts.
 
+use shared::state::windows::native_id;
 pub use shared::state::windows::{WindowEntry, WindowsState};
 
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -80,9 +81,10 @@ impl WindowsController {
     }
 
     /// `read`'s last published value for `id`; a toggle-only compositor writes only on a real change.
+    /// By the native half, as the compositor finds the window it writes to.
     fn current(&self, id: &str, read: impl Fn(&WindowEntry) -> Option<bool>) -> Option<bool> {
         let state = self.state.lock().expect("windows state mutex poisoned");
-        state.windows.iter().find(|window| window.id == id).and_then(read)
+        state.windows.iter().find(|window| native_id(&window.id) == native_id(id)).and_then(read)
     }
 
     pub fn focus(&self, id: &str) {
@@ -217,7 +219,8 @@ mod tests {
         // swapped field, a wrong window or a dropped argument changes the record.
         let five = WindowEntry { fullscreen: Some(false), maximized: Some(true), ..entry("5", None) };
         let six = WindowEntry { fullscreen: Some(true), maximized: Some(false), ..entry("6", None) };
-        let state = Arc::new(Mutex::new(WindowsState { source: "niri".to_string(), windows: vec![five, six] }));
+        let seven = WindowEntry { fullscreen: Some(true), ..entry("7:7f3a", None) };
+        let state = Arc::new(Mutex::new(WindowsState { source: "niri".to_string(), windows: vec![five, six, seven] }));
         let controller = WindowsController { state, backend: Backend::Compositor(recorder) };
         let dispatch = dispatcher(shared::Capability::Windows, super::super::dispatch, &controller);
 
@@ -227,6 +230,10 @@ mod tests {
         dispatch("close", vec![]);
         dispatch("set_fullscreen", vec!["5".into(), true.into()]);
         dispatch("set_fullscreen", vec!["5".into(), "yes".into()]);
+        // A compositor takes the native half alone, so its state must be found by it too.
+        for id in ["7", "7:", "7:7f3a"] {
+            dispatch("set_fullscreen", vec![id.into(), true.into()]);
+        }
         dispatch("set_maximized", vec!["5".into(), false.into()]);
         // The compositor gets an id no window has published, with nothing to toggle from.
         dispatch("set_maximized", vec!["9".into(), true.into()]);
@@ -246,6 +253,9 @@ mod tests {
                 "focus_window 5",
                 "close_window 6",
                 "set_fullscreen 5 true Some(false)",
+                "set_fullscreen 7 true Some(true)",
+                "set_fullscreen 7: true Some(true)",
+                "set_fullscreen 7:7f3a true Some(true)",
                 "set_maximized 5 false Some(true)",
                 "set_maximized 9 true None",
                 "move_window 6 2",

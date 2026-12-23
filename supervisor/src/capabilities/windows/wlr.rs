@@ -1,6 +1,7 @@
 //! `windows`' fallback for compositors with no `crate::compositor` module:
 //! `zwlr_foreign_toplevel_management_v1` on its own dedicated Wayland connection, hand-dispatched
-//! like `idle::notify`. `id` is this connection's own creation-order counter.
+//! like `idle::notify`. `id` is this connection's own creation-order counter: the protocol names no
+//! capture id, so `capture` cannot take it.
 //!
 //! ponytail: outputs are bound once at connect time; a monitor hotplugged afterward reports no
 //! name for windows that later enter it.
@@ -36,6 +37,11 @@ pub struct Wlr {
 }
 
 pub type Handle = Arc<Wlr>;
+
+/// The prefix keeps the counter from ever reading as one of niri's ids, which are numbers.
+fn window_id(counter: u64) -> String {
+    shared::state::windows::join_id(format_args!("wlr{counter}"), None)
+}
 
 /// Establishes the dedicated connection, binds `zwlr_foreign_toplevel_manager_v1` if advertised,
 /// and spawns its dispatch thread. `None` when the global is absent (this compositor has no
@@ -128,11 +134,11 @@ impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for ThreadState {
         let id = state.next_id;
         state.next_id += 1;
         state.handle_ids.insert(toplevel.clone(), id);
-        state.handles.lock().expect("wlr handles mutex poisoned").insert(id.to_string(), toplevel);
+        state.handles.lock().expect("wlr handles mutex poisoned").insert(window_id(id), toplevel);
         state.rows.insert(
             id,
             WindowEntry {
-                id: id.to_string(),
+                id: window_id(id),
                 title: String::new(),
                 app_id: String::new(),
                 workspace_id: None,
@@ -213,7 +219,7 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for ThreadState {
                 state.rows.remove(&id);
                 state.entered_outputs.remove(&id);
                 state.handle_ids.remove(proxy);
-                state.handles.lock().expect("wlr handles mutex poisoned").remove(&id.to_string());
+                state.handles.lock().expect("wlr handles mutex poisoned").remove(&window_id(id));
                 proxy.destroy();
                 state.publish();
             }
@@ -376,5 +382,10 @@ pub(super) mod tests {
             requests
         };
         (handle, read)
+    }
+
+    #[test]
+    fn a_window_id_names_no_capture() {
+        assert_eq!(window_id(8), "wlr8:");
     }
 }

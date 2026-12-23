@@ -31,6 +31,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking:` entry needs
 - Added: `on_drag_out` on any node drags files, links or text out of the shell into another app. It is called once, when a left press has moved more than 8 px, and returns `{ files, uris, text, picture, on_end }`, or `nil` for no drag. The node's picture follows the pointer unless `picture = false`. `on_end` gets `"dropped"` or `"cancelled"`. See [dragging out](guide/input.md#dragging-out).
 - Changed: `on_drop` and `drop_hover` work on a seat that has a pointer and no keyboard. Before, such a seat took no drops, and unplugging its only keyboard ended them.
 - Added: `textfield.mask_slots = { max, layout, empty, filled, cursor, fade }` draws your own nodes per typed character in a `secure_submit` field instead of `mask_character`, with a fade and a cursor on the next slot. Lua never learns the length.
+- Added: `capture { window = id }` previews windows on sway from 1.12, on mango from 0.17, and on niri from the release after 26.04, hidden workspaces included. Before, only Hyprland could.
+- Breaking: on sway and mango a window's `id` in `mantle.windows` (and `window_id` in `mantle.workspaces`) is now `"12:<capture id>"` instead of `"12"`, or `"12:"` when the compositor gives the window no capture id, and such a window cannot be previewed. On compositors without their own backend (labwc, river) it is `"wlr3:"` instead of `"3"`. Every `mantle.windows` action takes it unchanged. A config that passes it to `swaymsg` or `mmsg` itself must cut it first: `window.id:match("^%d+")`.
 
 ## 0.17.2 - 2026-12-20
 

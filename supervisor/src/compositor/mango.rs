@@ -11,6 +11,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 
 use serde::Deserialize;
+use shared::state::windows::{join_id, native_id};
 use shared::{debug, warn};
 
 use super::{
@@ -58,6 +59,8 @@ struct Clients {
 #[derive(Deserialize)]
 struct Client {
     id: u32,
+    /// mango 0.15 and later.
+    foreign_toplevel_id: Option<String>,
     #[serde(default)]
     pid: i64,
     #[serde(default)]
@@ -80,6 +83,12 @@ struct Client {
     is_minimized: bool,
     #[serde(default)]
     is_urgent: bool,
+}
+
+impl Client {
+    fn window_id(&self) -> String {
+        join_id(self.id, self.foreign_toplevel_id.as_deref())
+    }
 }
 
 fn workspace_id(output: &str, tag: u32) -> String {
@@ -107,7 +116,7 @@ fn workspace_rows(monitors: &[Monitor], clients: &[Client]) -> Vec<WorkspaceRow>
                 is_focused: is_active && monitor.active,
                 populated: tag.client_count > 0,
                 app_id: standing.map(|client| client.appid.clone()).filter(|id| !id.is_empty()),
-                window_id: standing.map(|client| client.id.to_string()),
+                window_id: standing.map(Client::window_id),
                 urgent: tag.is_urgent,
             });
         }
@@ -124,7 +133,7 @@ fn window_rows(clients: &[Client]) -> Vec<WindowEntry> {
             let output = Some(client.monitor.clone()).filter(|name| !name.is_empty());
             let tag = client.tags.iter().copied().filter(|&tag| tag > 0).min();
             WindowEntry {
-                id: client.id.to_string(),
+                id: client.window_id(),
                 title: client.title.clone(),
                 app_id: client.appid.clone(),
                 workspace_id: output.as_deref().zip(tag).map(|(output, tag)| workspace_id(output, tag)),
@@ -243,7 +252,7 @@ fn focus_command(id: &str) -> Option<String> {
 /// Windows are addressed by mango's numeric client id through the `client,<id>` suffix.
 fn window_command(function: &str, id: &str) -> Option<String> {
     // mango reads the id as a C int and, for anything outside 1..=i32::MAX, acts on the focused window.
-    Some(format!("{function} client,{}", id.parse::<i32>().ok().filter(|id| *id > 0)?))
+    Some(format!("{function} client,{}", native_id(id).parse::<i32>().ok().filter(|id| *id > 0)?))
 }
 
 fn dispatch_window(function: &str, id: &str, needed: impl FnOnce(&Path) -> bool + Send + 'static) {
@@ -362,7 +371,7 @@ impl Compositor for Mango {
     /// other. A toggle ends fullscreen or maximized and leaves the window floating, so tiling one that
     /// floats takes a second, after another read. mango ignores both while its overview is open.
     fn set_floating(&self, id: &str, floating: bool) {
-        let wanted = id.to_string();
+        let wanted = native_id(id).to_string();
         dispatch_window("togglefloating", id, move |path| {
             let differs = || {
                 let clients = read_clients(path)?;
@@ -401,11 +410,11 @@ mod tests {
 
     // Trimmed from `get all-clients` (`build_client_json`).
     const CLIENTS: &str = r#"{"clients":[
-        {"id":7,"pid":812,"title":"vim","appid":"kitty","monitor":"DP-9","tags":[1],"is_focused":false,"is_fullscreen":false,
+        {"id":7,"foreign_toplevel_id":"7f3a","pid":812,"title":"vim","appid":"kitty","monitor":"DP-9","tags":[1],"is_focused":false,"is_fullscreen":false,
          "is_floating":false,"is_maximized":false,"is_minimized":false,"is_urgent":false},
-        {"id":4,"title":"Docs","appid":"firefox","monitor":"DP-9","tags":[1,2],"is_focused":false,"is_fullscreen":false,
+        {"id":4,"foreign_toplevel_id":"7f3b","title":"Docs","appid":"firefox","monitor":"DP-9","tags":[1,2],"is_focused":false,"is_fullscreen":false,
          "is_floating":false,"is_maximized":false,"is_minimized":false,"is_urgent":true},
-        {"id":9,"title":"Player","appid":"","monitor":"eDP-1","tags":[2],"is_focused":true,"is_fullscreen":true,
+        {"id":9,"foreign_toplevel_id":"7f3c","title":"Player","appid":"","monitor":"eDP-1","tags":[2],"is_focused":true,"is_fullscreen":true,
          "is_floating":true,"is_maximized":false,"is_minimized":true,"is_urgent":false},
         {"id":2,"title":"Hidden","appid":"x","monitor":"eDP-1","tags":[0],"is_focused":false}]}"#;
 
@@ -437,9 +446,12 @@ mod tests {
     fn a_tag_reports_its_population_urgency_and_standing_window() {
         let rows = workspace_rows(&monitors(), &clients());
         let tag = |id: &str| rows.iter().find(|row| row.id == id).unwrap();
-        assert_eq!((tag("DP-9:1").app_id.as_deref(), tag("DP-9:1").window_id.as_deref()), (Some("firefox"), Some("4")));
+        assert_eq!(
+            (tag("DP-9:1").app_id.as_deref(), tag("DP-9:1").window_id.as_deref()),
+            (Some("firefox"), Some("4:7f3b"))
+        );
         assert!(tag("DP-9:2").urgent && tag("DP-9:2").populated);
-        assert_eq!((tag("eDP-1:2").app_id.as_deref(), tag("eDP-1:2").window_id.as_deref()), (None, Some("9")));
+        assert_eq!((tag("eDP-1:2").app_id.as_deref(), tag("eDP-1:2").window_id.as_deref()), (None, Some("9:7f3c")));
         assert!(!tag("eDP-1:3").populated && tag("eDP-1:3").window_id.is_none());
     }
 
@@ -447,8 +459,11 @@ mod tests {
     fn windows_map_their_lowest_tag_and_skip_the_special_tag() {
         let windows = window_rows(&clients());
         let ids: Vec<_> = windows.iter().map(|w| (w.id.as_str(), w.workspace_id.as_deref())).collect();
-        assert_eq!(ids, [("2", None), ("4", Some("DP-9:1")), ("7", Some("DP-9:1")), ("9", Some("eDP-1:2"))]);
-        let player = windows.iter().find(|w| w.id == "9").unwrap();
+        assert_eq!(
+            ids,
+            [("2:", None), ("4:7f3b", Some("DP-9:1")), ("7:7f3a", Some("DP-9:1")), ("9:7f3c", Some("eDP-1:2"))]
+        );
+        let player = windows.iter().find(|w| w.id == "9:7f3c").unwrap();
         assert_eq!(
             (player.fullscreen, player.floating, player.minimized, player.focused),
             (Some(true), Some(true), Some(true), true)
@@ -563,7 +578,7 @@ mod tests {
         crate::compositor::test_support::writes_child(|| {
             Mango.focus_workspace("eDP-1:2");
             Mango.focus_workspace("eDP-1:0");
-            Mango.focus_window("7");
+            Mango.focus_window("7:7f3a");
             Mango.close_window("7");
             Mango.set_fullscreen("7", true, Some(true));
             Mango.set_fullscreen("7", true, Some(false));
@@ -573,7 +588,7 @@ mod tests {
             Mango.set_floating("9", true);
             Mango.set_floating("9", false);
             Mango.set_floating("5", true);
-            Mango.set_floating("11", false);
+            Mango.set_floating("11:7f3d", false);
             Mango.set_floating("12", false);
             Mango.set_overview(true);
             Mango.set_overview(false);

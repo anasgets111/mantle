@@ -541,7 +541,7 @@ props! {
     mod capture(CAPTURE) {
         /// Connector name, e.g. `"DP-1"`; `""` draws nothing. An unknown name draws nothing and warns once. Changing it starts a fresh capture.
         output: Bound<Text> = absent(Lua(r#""""#));
-        /// A `mantle.windows` entry's `id`; `""` draws nothing. Currently requires Hyprland's exact toplevel mapping and ext capture protocols. Cannot combine with a nonempty `output` or `region`. A closed window clears its preview.
+        /// A `mantle.windows` entry's `id`; `""` draws nothing. Needs a compositor that captures windows. Cannot combine with a nonempty `output` or `region`. A closed window clears its preview.
         window: Bound<Text> = absent(Lua(r#""""#));
         /// As `image.fit`, without `"tile"`.
         ///

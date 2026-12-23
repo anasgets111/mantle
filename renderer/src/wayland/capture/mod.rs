@@ -368,12 +368,13 @@ impl App {
                     has_wlr.then_some(Protocol::Wlr)
                 }
                 CaptureTarget::Output(_) => pick_protocol(node.region.is_some(), has_ext, has_wlr),
-                CaptureTarget::Window(_) => has_windows.then_some(Protocol::Ext),
+                CaptureTarget::Window(id) => {
+                    (has_windows && shared::state::windows::capture_id(id).is_some()).then_some(Protocol::Ext)
+                }
             };
             let Some(protocol) = self.captures.reconcile_source(&node, protocol, &mut self.capture_cache) else {
-                let kind = if node.target.is_output() { "output" } else { "window" };
                 if self.captures.warned_no_backend.insert(node.target.clone()) {
-                    warn!("capture {kind} `{}` has no supported capture protocol; drawing nothing", node.target.name());
+                    warn!("capture {}; drawing nothing", unsupported(&node.target, has_windows));
                 }
                 continue;
             };
@@ -532,6 +533,16 @@ impl App {
             self.request_when_due(id);
         }
     }
+}
+
+/// Why no protocol captures `target`. With the window protocols there, only the id can be short of one.
+fn unsupported(target: &CaptureTarget, has_windows: bool) -> String {
+    let (kind, why) = match target {
+        CaptureTarget::Output(_) => ("output", "no supported capture protocol"),
+        CaptureTarget::Window(_) if has_windows => ("window", "no capture id from this compositor"),
+        CaptureTarget::Window(_) => ("window", "no supported capture protocol"),
+    };
+    format!("{kind} `{}` has {why}", target.name())
 }
 
 /// Destroys an outstanding frame before its session: left alive, its `Failed` would reach whatever
@@ -913,5 +924,14 @@ mod tests {
         }
         // ext frame `destroy` is opcode 0, session `destroy` 1, wlr frame `destroy` 1.
         assert_eq!(sent, vec![(ext_frame_id, 0), (session_id, 1), (wlr_frame_id, 1)]);
+    }
+
+    #[test]
+    fn a_refused_capture_says_whether_the_compositor_or_the_window_falls_short() {
+        let window = CaptureTarget::Window("12:".into());
+        assert_eq!(unsupported(&window, true), "window `12:` has no capture id from this compositor");
+        assert_eq!(unsupported(&window, false), "window `12:` has no supported capture protocol");
+        let output = CaptureTarget::Output("DP-1".into());
+        assert_eq!(unsupported(&output, true), "output `DP-1` has no supported capture protocol");
     }
 }

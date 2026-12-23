@@ -722,7 +722,7 @@
 ---@field floating? boolean Whether the window floats rather than tiles; `nil` on wlr.
 ---@field focused boolean Whether the window has keyboard focus.
 ---@field fullscreen? boolean Whether the window is fullscreen; `nil` on niri.
----@field id string Opaque, backend-shaped id for the `windows` actions; compare it, never parse it.
+---@field id string Opaque, backend-shaped id for the `windows` actions and `capture.window`: compare it, never parse it. One exception: on sway and mango `id:match("^%d+")` is the id `swaymsg` and `mmsg` take.
 ---@field maximized? boolean Whether the window is maximized; `nil` on niri and sway.
 ---@field minimized? boolean Whether the window is minimized; `nil` on niri, Hyprland and sway.
 ---@field output? string Connector name; `nil` when unknown. On wlr, the earliest-entered output the window is still on.
