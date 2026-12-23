@@ -103,9 +103,7 @@ impl App {
         let Some((signal, velocity)) = Fingers::feed(&mut self.finger_scroll, time, source, moved, stop) else {
             return;
         };
-        if !self.finger_scrolls(&signal) {
-            self.coast(&signal, velocity);
-        }
+        self.coast(&signal, velocity);
     }
 
     pub(super) fn coast(&mut self, signal: &Signal, velocity: f32) {

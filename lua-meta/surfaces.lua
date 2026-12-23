@@ -47,7 +47,6 @@
 ---@field files? string[] Absolute paths, sent as `file://` URIs. Whether they exist is not checked.
 ---@field uris? string[] Links such as `https://`, each with a scheme, sent after the files.
 ---@field text? string Plain text, for receivers that take no files or links.
----@field picture? boolean `false` drags without a picture. By default the node as it looks when the drag starts, without its `scale`, `rotate` or `translate`, follows the pointer.
 ---@field on_end? fun(result: "dropped"|"cancelled") Runs once when the drag ends, even if the node is gone or the config reloaded.
 ---@alias PopupAnchor "top"|"bottom"|"left"|"right"|"top_left"|"top_right"|"bottom_left"|"bottom_right"|"center"
 

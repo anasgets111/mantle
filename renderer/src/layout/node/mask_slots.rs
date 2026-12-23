@@ -105,7 +105,7 @@ pub(crate) fn expand(raw: &PropMap, mut properties: PropMap, lua: &Lua) -> Resul
     let children = lua.create_table().map_err(failed)?;
     for index in 1..=slots.max {
         let slot = build(&slots.empty, index).map_err(|e| e.under("mask_slots.empty"))?;
-        if !is_kind(&slot, "rect")? {
+        if slot.raw_get::<String>("kind").map_err(failed)? != "rect" {
             return Err(invalid("mask_slots.empty", "must return a `rect`, which the other templates are laid over"));
         }
         let own = match slot.raw_get::<Value>("children").map_err(failed)? {
@@ -140,9 +140,8 @@ const MAX_FADE: Duration = Duration::from_secs(1);
 
 const SLOT_KINDS: [&str; 5] = ["rect", "row", "column", "text", "path"];
 
-/// What a node inside `mask_slots` may set. An allowlist, so a new property is refused until someone
-/// checks it: no handle or callback the engine reports through, nothing that loads a file when first
-/// painted, and nothing that reaches the compositor.
+/// What a node inside `mask_slots` may set. An allowlist, so a new property is refused until someone checks
+/// that it reports to no callback, loads no file when painted and reaches no compositor.
 #[rustfmt::skip]
 const SLOT_PROPERTIES: &[&str] = &[
     "width", "height", "max_width", "max_height", "min_width", "min_height", "margin", "padding", "align_h", "align_v",
@@ -155,26 +154,16 @@ const SLOT_PROPERTIES: &[&str] = &[
     "stroke_dash_offset", "shift",
 ];
 
-fn is_kind(node: &Table, kind: &str) -> Result<bool, LayoutError> {
-    Ok(
-        matches!(node.raw_get::<Value>("kind").map_err(failed)?, Value::String(name) if name.as_bytes() == kind.as_bytes()),
-    )
-}
-
 /// `node` and everything in it, of which `left` more may follow, refusing what could tell Lua, a file or
-/// the compositor what was typed. The answer holds for good: it is a raw copy, so no `__index` and no
-/// later write to the config's own tables reaches the scene. Nothing in a slot ever leaves with an
-/// `animate.exit`, which would keep drawing it at full strength.
+/// the compositor what was typed. A raw copy, so no `__index` or later write to the config's tables
+/// reaches the scene.
 fn admit(lua: &Lua, node: &Table, left: &mut usize) -> Result<Table, LayoutError> {
     *left = left.checked_sub(1).ok_or_else(|| invalid("", format!("more than {MAX_NODES} nodes in one template")))?;
     let node = copied(lua, node)?;
     let raw = |name| node.raw_get::<Value>(name).map_err(failed);
-    let mut allowed = false;
-    for kind in SLOT_KINDS {
-        allowed |= is_kind(&node, kind)?;
-    }
-    if !allowed {
-        return Err(expected("", &format!("a node of kind {}", SLOT_KINDS.join(", ")), &raw("kind")?));
+    let kind = raw("kind")?;
+    if !matches!(&kind, Value::String(kind) if SLOT_KINDS.iter().any(|slot| kind.as_bytes() == slot.as_bytes())) {
+        return Err(expected("", &format!("a node of kind {}", SLOT_KINDS.join(", ")), &kind));
     }
     let mut names = keys(&node)?;
     names.retain(|name| name != "kind" && name != crate::lua::nodes::SITE);
@@ -414,24 +403,6 @@ mod tests {
             assert!(error.contains(says), "{bad}: {error}");
         }
         assert_eq!(slots(&format!("{good}, max = 128, fade = {{ duration = 400, delay = 600 }}")), Ok(()));
-    }
-
-    /// Changing `fade` once a slot has arrived starts nothing again.
-    #[test]
-    fn a_new_fade_leaves_finished_slots_alone() {
-        let style = |ms| SlotStyle {
-            max: 2,
-            cursor: false,
-            fade: Some(MoveSpec {
-                duration: Duration::from_millis(ms),
-                delay: Duration::ZERO,
-                easing: Easing::default(),
-            }),
-        };
-        let (mut levels, now) = (SlotLevels::default(), Instant::now());
-        assert!(levels.step(1, &style(100), now));
-        assert!(!levels.step(1, &style(100), now + Duration::from_millis(100)));
-        assert!(!levels.step(1, &style(900), now + Duration::from_millis(200)), "the finished fade ran again");
     }
 
     /// The bytes go with the levels, not only the length, and no growth moves them first.

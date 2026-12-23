@@ -120,7 +120,7 @@ pub struct App {
     /// every other unavailable compositor feature gets here.
     background_effect: BackgroundEffectState,
     /// Bound at the first `inhibit_shortcuts`; `None` inside when the compositor lacks it, logged then.
-    shortcuts_inhibit: std::cell::OnceCell<Option<ZwpKeyboardShortcutsInhibitManagerV1>>,
+    shortcuts_inhibit: Option<ZwpKeyboardShortcutsInhibitManagerV1>,
     /// Whether the manager announces `blur`. [`BackgroundEffectState`] holds the same bit, but only
     /// the current one, and `update_capabilities` needs the previous value to tell a change from a
     /// repeat. Only a change invalidates every surface's pushed region. A compositor may advertise
@@ -313,7 +313,7 @@ impl App {
             field_revision: 0,
             field_edits: 0,
             waker: waker.clone(),
-            shortcuts_inhibit: std::cell::OnceCell::new(),
+            shortcuts_inhibit: globals.bind(qh, 1..=1, ()).ok(),
             blur_supported: false,
             hyprland: false,
             session_lock: None,

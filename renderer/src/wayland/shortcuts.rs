@@ -1,10 +1,7 @@
 //! `inhibit_shortcuts`: one `zwp_keyboard_shortcuts_inhibitor_v1` per surface that asks.
 
-use shared::{debug, warn};
-use wayland_client::{Dispatch, delegate_noop};
-use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibitor_v1::{
-    Event, ZwpKeyboardShortcutsInhibitorV1,
-};
+use wayland_client::delegate_noop;
+use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibitor_v1::ZwpKeyboardShortcutsInhibitorV1;
 
 use super::*;
 use crate::layout::node::fields::shortcuts;
@@ -21,7 +18,7 @@ impl App {
         let asks = (self.client.scene().surface(&tracked.surface_id))
             .is_some_and(|tree| shortcuts::inhibit_shortcuts.read(&tree.properties).unwrap_or(false));
         let wanted = tracked.role.wl_surface().filter(|_| asks).and_then(|surface| {
-            let manager = self.shortcuts_inhibit.get_or_init(|| self.bind_shortcuts_inhibit()).as_ref()?;
+            let manager = self.shortcuts_inhibit.as_ref()?;
             Some((manager, surface, self.keyboard_seat()?))
         });
         let inhibitor = match (wanted, &tracked.shortcuts_inhibitor) {
@@ -40,34 +37,11 @@ impl App {
     pub(super) fn sync_shortcuts_inhibitors(&mut self) {
         (0..self.surfaces.len()).for_each(|index| self.sync_shortcuts_inhibitor(index));
     }
-
-    fn bind_shortcuts_inhibit(&self) -> Option<ZwpKeyboardShortcutsInhibitManagerV1> {
-        (self.registry_state.bind_one(&self.queue_handle, 1..=1, ()))
-            .inspect_err(|err| {
-                warn!("`inhibit_shortcuts` does nothing: no zwp_keyboard_shortcuts_inhibit_manager_v1 here ({err})")
-            })
-            .ok()
-    }
 }
 
 delegate_noop!(App: ZwpKeyboardShortcutsInhibitManagerV1);
-
-/// Logged only. Lua gets no signal for it: Hyprland always answers `active`, whatever its rules do.
-impl Dispatch<ZwpKeyboardShortcutsInhibitorV1, ()> for App {
-    fn event(
-        app: &mut Self,
-        proxy: &ZwpKeyboardShortcutsInhibitorV1,
-        event: Event,
-        _: &(),
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        let held = app.surfaces.iter().find(|tracked| tracked.shortcuts_inhibitor.as_ref() == Some(proxy));
-        let Some(tracked) = held else { return };
-        let state = if matches!(event, Event::Active) { "inhibited" } else { "restored" };
-        debug!("{}: compositor shortcuts {state}", tracked.surface_id);
-    }
-}
+// Hyprland always answers `active`, whatever its rules do, so Lua gets no signal for it.
+delegate_noop!(App: ignore ZwpKeyboardShortcutsInhibitorV1);
 
 #[cfg(test)]
 mod tests {
@@ -146,20 +120,5 @@ mod tests {
         assert_eq!(mock.inhibited().1, [0u32; 0], "the seat is gone");
         keyboard(&mut app, &mut queue, &mock, true);
         assert_eq!(mock.inhibited().1, [remapped, win], "its replacement has a keyboard");
-    }
-
-    #[test]
-    fn a_config_that_never_asks_never_binds_the_manager() {
-        for inhibit in [false, true] {
-            let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(&format!(
-                r#"return panel {{ id = "bar", layer = "top", output = "TEST", width = 100, height = 32,
-                    inhibit_shortcuts = {inhibit}, child = rect {{}} }}"#
-            ));
-            keyboard(&mut app, &mut queue, &mock, true);
-            app.apply_resolved_surface_state();
-            queue.roundtrip(&mut app).unwrap();
-            // `wl_registry.bind` of global 13; the registry is object 2.
-            assert_eq!(mock.requests.lock().unwrap().contains(&(2, 0, 13)), inhibit, "inhibit_shortcuts = {inhibit}");
-        }
     }
 }

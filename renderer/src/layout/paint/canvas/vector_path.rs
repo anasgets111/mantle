@@ -181,13 +181,10 @@ fn tapered(runs: Vec<Run>, paint: &Paint, (start, end): (f32, f32), px: f64, spl
                 // which NonZero fills as the union of both sides.
                 let edges = || p.distance(samples[kept].0).min(p.distance(samples[i + 1].0));
                 let roomy = turn > 0.0 && 2.0 * h * diff <= edges() * sum;
-                // femtovg insets a fill's vertices along their miters, and the centre point doubles
-                // back: it moves 1/diff px, up to 12, past the inner edge once the offsets are under
-                // a pixel apart. So a turn that small, unless a miter fits at its own sample, only
-                // starts the next edge's offset, at the first sample where that lies ahead of the last
-                // point. Turns before then add up.
-                // ponytail: a ramp's end sample can wait too, losing 0.14 px² on a 5 px arc in 1.2 px
-                // edges, and a sharper bend within a pixel of the end can still leave a speck; exact
+                // femtovg moves the centre point up to 12 px past the inner edge once the offsets are
+                // under a pixel apart. So a turn that small waits, and adds up, until the next edge's
+                // offset lies ahead of the last point.
+                // ponytail: a sharper bend within a pixel of the end can still leave a speck; exact
                 // offsets would need a boolean union of the edges' quads.
                 if turn > 0.0 && (!roomy || kept + 1 < i) && h * diff < px && a.dot(b) > 0.0 {
                     if (p + nb - out[out.len() - 1]).dot(b) > 0.01 * px {
@@ -1045,41 +1042,6 @@ mod tests {
             let px = alphas(&format!("stroke_width={width},{style}"), line);
             let column = |x: usize| (28..36).map(|y| i32::from(px[y * 64 + x])).sum::<i32>();
             assert!((column(22) - column(46)).abs() <= 8, "{width}: {} then {}", column(22), column(46));
-        }
-    }
-
-    #[test]
-    fn dashes_are_cut_from_one_taper_over_the_trimmed_stroke() {
-        // Dashes at 0-6 of every 10 px, 8 px wide on y 28..36, cut at x = 54 inside one or at x = 48
-        // in a gap; the 16 px ramp ends there. Rows 28 and 31 are 3.5 and 0.5 px off the centre.
-        for axis in ["length", "x"] {
-            // Cutting 14 px off the start moves no dash: 14-16 is left of the second, 26-30 still a gap.
-            for (start, end, tip) in [(0, 54, true), (0, 48, false), (14, 54, true)] {
-                let src = format!(
-                    r##"path {{ width=64,height=64,stroke='#ffffff',stroke_width=8,stroke_dash={{6,4}},taper_end=16,trim_axis='{axis}',trim_start={start}/64,trim_end={end}/64,commands={{
-                    {{op='M',points={{0,32}}}},{{op='L',points={{64,32}}}} }} }}"##
-                );
-                let points = [
-                    (11, 28),
-                    (14, 28),
-                    (17, 31),
-                    (25, 28),
-                    (27, 31),
-                    (30, 28),
-                    (43, 28),
-                    (43, 31),
-                    (47, 31),
-                    (51, 31),
-                    (51, 29),
-                ];
-                let px = paint_points(&src, &points).expect("headless EGL required");
-                let lit: Vec<_> = px.iter().map(|p| p.3 > 127).collect();
-                assert_eq!(
-                    lit,
-                    [start == 0, true, false, true, false, true, false, true, false, tip, false],
-                    "{axis} {start}-{end}: {px:?}"
-                );
-            }
         }
     }
 

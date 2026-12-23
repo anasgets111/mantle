@@ -71,10 +71,6 @@ impl MockWayland {
     /// `wl_registry` drops the seat and offers another, as unplugging a dock's input does.
     pub(in crate::wayland) fn replace_seat(&self) {
         self.send(2, 1, &8u32.to_ne_bytes());
-        self.add_seat();
-    }
-
-    pub(in crate::wayland) fn add_seat(&self) {
         let mut global = 14u32.to_ne_bytes().to_vec();
         push_wire_str(&mut global, "wl_seat");
         global.extend_from_slice(&7u32.to_ne_bytes());

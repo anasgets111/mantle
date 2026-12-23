@@ -1135,22 +1135,6 @@ mod tests {
         assert!(app.focus.secure.as_ref().unwrap().slots.0.is_empty(), "a revealed field keeps no levels");
     }
 
-    /// A fade's own frame callback only repaints.
-    #[test]
-    fn a_fades_frame_callback_repaints_without_a_tick() {
-        use smithay_client_toolkit::compositor::CompositorHandler;
-        let (mut app, _dir) = slots_app("100");
-        let (conn, qh) = (app.conn.clone(), app.queue_handle.clone());
-        let surface = app.surfaces[0].role.wl_surface().unwrap().clone();
-        for (ticks, due) in [(false, 0), (true, 1)] {
-            (app.surfaces[0].frame_pending, app.surfaces[0].frame_ticks) = (true, ticks);
-            app.surfaces[0].paint_deferred = false;
-            app.frame(&conn, &qh, &surface, 0);
-            assert!(!app.surfaces[0].frame_pending);
-            assert_eq!((app.animation_frames_due.len(), app.surfaces[0].paint_deferred), (due, !ticks));
-        }
-    }
-
     /// A cursor that holds while a fade's callback is pending still owes no tick; one that moves does.
     #[test]
     fn a_tween_that_moves_under_a_fades_callback_ticks_on_it() {

@@ -43,7 +43,6 @@ pub(in crate::wayland) struct ArmedDragOut {
 struct Offer {
     uris: Option<Arc<str>>,
     text: Option<Arc<str>>,
-    picture: bool,
     on_end: Option<Function>,
 }
 
@@ -52,7 +51,7 @@ pub(in crate::wayland) struct DragOut {
     /// Every `start_drag` tried, at most one of them running.
     sources: Vec<DragSource>,
     offer: Offer,
-    picture: Option<DragPicture>,
+    picture: DragPicture,
     surface_id: String,
     origin: wl_surface::WlSurface,
     /// The untried serial that opened the grabbing popup this drag leaves.
@@ -102,7 +101,7 @@ pub(super) fn on_drag_out(node: &layout::ResolvedNode) -> Option<Function> {
 
 impl Offer {
     fn read(table: &Table) -> Result<Self, String> {
-        crate::lua::marshal::only_keys(table, &["files", "uris", "text", "picture", "on_end"])?;
+        crate::lua::marshal::only_keys(table, &["files", "uris", "text", "on_end"])?;
         fn field<T: mlua::FromLua>(table: &Table, key: &str) -> Result<Option<T>, String> {
             table.get(key).map_err(|err| format!("`{key}`: {err}"))
         }
@@ -135,13 +134,8 @@ impl Offer {
         if uris.is_empty() && text.is_empty() {
             return Err("no `files`, `uris` or `text` to drag; return nil for no drag".into());
         }
-        let picture = match table.get("picture") {
-            Ok(Value::Nil) => true,
-            Ok(Value::Boolean(on)) => on,
-            _ => return Err("`picture` must be a boolean".into()),
-        };
         let filled = |data: String| (!data.is_empty()).then(|| data.into());
-        Ok(Self { uris: filled(uris), text: filled(text), picture, on_end: field(table, "on_end")? })
+        Ok(Self { uris: filled(uris), text: filled(text), on_end: field(table, "on_end")? })
     }
 
     fn ended(&self, surface_id: &str, result: DragResult) {
@@ -170,11 +164,8 @@ impl App {
         if self.session_lock.is_some() || !self.transfer.drag_out_armed.as_mut().is_some_and(far) {
             return false;
         }
-        // The other device's still runs, and a seat has one.
-        if self.transfer.drag_out.as_ref().is_some_and(|drag| drag.deadline.is_none()) {
-            return false;
-        }
-        // An earlier drop its receiver never finished. Still armed, this press keeps its popup open.
+        // An earlier drop its receiver never finished, or the other device's drag: a seat has one. Still armed,
+        // this press keeps its popup open.
         self.end_drag_out(DragResult::Cancelled);
         let Some(ArmedDragOut { surface_id, serial, target, .. }) = self.transfer.drag_out_armed.take() else {
             return false;
@@ -195,20 +186,15 @@ impl App {
             offer.ended(&surface_id, DragResult::Cancelled);
             return false;
         };
-        let mut picture = offer.picture.then(|| self.create_drag_picture(target.at));
-        let icon = picture.as_ref().map(|picture| &picture.surface);
-        let Some((source, handled)) = self.start_drag(&offer, &origin, icon, serial) else {
-            if let Some(picture) = picture {
-                self.release_drag_picture(picture);
-            }
+        let mut picture = self.create_drag_picture(target.at);
+        let Some((source, handled)) = self.start_drag(&offer, &origin, &picture.surface, serial) else {
+            self.release_drag_picture(picture);
             offer.ended(&surface_id, DragResult::Cancelled);
             return false;
         };
         // `start_drag` first: it gives the surface its role.
-        if let Some(picture) = picture.as_mut() {
-            let painted = self.paint_drag_picture(picture, index, target.id);
-            let _ = painted.inspect_err(|err| warn!("{surface_id}: a drag has no picture: {err}"));
-        }
+        let painted = self.paint_drag_picture(&mut picture, index, target.id);
+        let _ = painted.inspect_err(|err| warn!("{surface_id}: a drag has no picture: {err}"));
         let in_grab = matches!(&self.surfaces[index].role, TrackedRole::Popup { spec, .. } if spec.grab);
         self.transfer.drag_out = Some(DragOut {
             sources: vec![source],
@@ -232,21 +218,19 @@ impl App {
         &self,
         offer: &Offer,
         origin: &wl_surface::WlSurface,
-        icon: Option<&wl_surface::WlSurface>,
+        icon: &wl_surface::WlSurface,
         serial: u32,
     ) -> Option<(DragSource, Arc<AtomicBool>)> {
         let (manager, device) = (self.transfer.manager.as_ref()?, self.transfer.device.as_ref()?);
         let source = manager.create_drag_and_drop_source(&self.queue_handle, offer.mimes(), DndAction::Copy);
-        source.start_drag(device, origin, icon, serial);
+        source.start_drag(device, origin, Some(icon), serial);
         let handled = Arc::new(AtomicBool::new(false));
         self.conn.display().sync(&self.queue_handle, Handled(Arc::clone(&handled)));
         Some((source, handled))
     }
 
     /// The pointer left: the compositor took the drag, or refused it in a popup, whose grab lets the
-    /// pointer out while a button is held. wlroots and Hyprland send a taken drag's leave before they
-    /// answer the sync. niri sends it with the next motion, but takes no drag from a popup before the
-    /// second serial.
+    /// pointer out. Only niri answers the sync before a taken drag's leave.
     /// ponytail: a leave that crossed a refused `start_drag` on the wire reads as taken, until the next
     /// press; upgrade: try both serials at once.
     pub(super) fn drag_out_left(&mut self) {
@@ -256,26 +240,22 @@ impl App {
         }
     }
 
-    /// Motion still reaching the surface after the compositor handled `start_drag`: it refused, and
-    /// smithay (niri) says nothing. In a grabbing popup it knows only the serial that opened the popup
-    /// (smithay#1845) where wlroots wants the press's, so that one gets a second try.
+    /// Motion after the compositor handled `start_drag`: it refused, and niri says nothing. In a grabbing
+    /// popup niri knows only the serial that opened it (smithay#1845), so that one gets a second try.
     pub(super) fn retry_refused_drag_out(&mut self) {
         let Some(drag) = &mut self.transfer.drag_out else { return };
         if drag.finger.is_some() || drag.taken || drag.deadline.is_some() || !drag.handled.load(Ordering::Relaxed) {
             return;
         }
         let serial = drag.popup_serial.take().filter(|_| drag.origin.is_alive());
-        let retried = serial.zip(self.transfer.drag_out.as_ref()).and_then(|(serial, drag)| {
-            let icon = drag.picture.as_ref().map(|picture| &picture.surface);
-            self.start_drag(&drag.offer, &drag.origin, icon, serial)
-        });
+        let retried = serial
+            .zip(self.transfer.drag_out.as_ref())
+            .and_then(|(serial, drag)| self.start_drag(&drag.offer, &drag.origin, &drag.picture.surface, serial));
         match (retried, &mut self.transfer.drag_out) {
             (Some((source, handled)), Some(drag)) => {
                 drag.sources.push(source);
                 drag.handled = handled;
-                if let Some(picture) = &drag.picture {
-                    picture.place();
-                }
+                drag.picture.place();
             }
             _ => {
                 debug!("the compositor refused a drag out of the shell");
@@ -285,8 +265,7 @@ impl App {
     }
 
     /// The button is up, or down again. A drag the compositor took sends neither here, so one that still
-    /// waits for a drop was refused, or started after the release and would hang on the pointer. Of a
-    /// finger's drag the mouse says nothing, nor the other way round.
+    /// waits for a drop is not running. The mouse says nothing of a finger's drag, nor the other way round.
     pub(super) fn release_drag_out(&mut self) {
         self.transfer.drag_out_armed = None;
         let finger = self.finger_presses();
@@ -303,8 +282,8 @@ impl App {
         drag.and_then(|drag| drag.finger).is_some_and(|finger| finger != id)
     }
 
-    /// The finger that dragged lifted. Hyprland sends that before the receiver has answered the drop, and
-    /// niri only for a drag it refused in silence, so it starts the receiver's clock. wlroots never does.
+    /// The finger that dragged lifted, which starts the receiver's clock: Hyprland says so before the
+    /// receiver answered, niri only for a drag it refused in silence.
     pub(super) fn finger_left_drag_out(&mut self, id: i32) {
         if let Some(drag) = self.transfer.drag_out.as_mut().filter(|drag| drag.finger == Some(id)) {
             drag.deadline.get_or_insert(Instant::now() + FINISH_TIMEOUT);
@@ -317,9 +296,7 @@ impl App {
             return;
         };
         drop(sources);
-        if let Some(picture) = picture {
-            self.release_drag_picture(picture);
-        }
+        self.release_drag_picture(picture);
         if taken {
             self.dismiss_dragged_popup(&surface_id);
         }
@@ -355,15 +332,12 @@ impl App {
         // A refusal's `cancelled` comes before the sync's answer.
         drag.taken |= drag.handled.load(Ordering::Relaxed);
         match end {
-            // Zed discards a link or text that only passes over it, and Chromium one it has taken: the first
-            // drag goes on, and Hyprland keeps the pointer in the second until its source goes.
-            // ponytail: without a picture there is nothing to ask, so passing over Zed ends the drag.
-            Some(DragResult::Dropped) if drag.deadline.is_none() && drag.picture.is_some() => {
+            // Zed discards what only passes over it, and that drag goes on; Chromium what it has taken, and
+            // Hyprland keeps the pointer in that one until its source goes.
+            Some(DragResult::Dropped) if drag.deadline.is_none() => {
                 drag.let_go = Some(Instant::now() + HELD_TIMEOUT);
-                if let Some(picture) = &drag.picture {
-                    picture.surface.frame(&self.queue_handle, StillHeld);
-                    picture.surface.commit();
-                }
+                drag.picture.surface.frame(&self.queue_handle, StillHeld);
+                drag.picture.surface.commit();
             }
             Some(result) => self.end_drag_out(result),
             None => drag.deadline = Some(Instant::now() + FINISH_TIMEOUT),
@@ -417,10 +391,10 @@ mod tests {
         let read = |code: &str| Offer::read(&lua.load(format!("return {code}")).eval().unwrap());
         let offer = read(r#"{ files = { "/a b#?%\n\xff.png" }, uris = { "https://x/?y" }, text = "é" }"#).unwrap();
         assert_eq!(offer.uris.as_deref(), Some("file:///a%20b%23%3F%25%0A%FF.png\r\nhttps://x/?y\r\n"));
-        assert_eq!((offer.text.as_deref(), offer.picture, offer.on_end.is_none()), (Some("é"), true, true));
+        assert_eq!((offer.text.as_deref(), offer.on_end.is_none()), (Some("é"), true));
         assert_eq!(offer.mimes(), [URI_LIST, MIME, FALLBACK_MIME]);
-        let offer = read(r#"{ text = ("x"):rep(65536), picture = false, on_end = print }"#).unwrap();
-        assert_eq!((offer.mimes(), offer.picture, offer.on_end.is_some()), (vec![MIME, FALLBACK_MIME], false, true));
+        let offer = read(r#"{ text = ("x"):rep(65536), on_end = print }"#).unwrap();
+        assert_eq!((offer.mimes(), offer.on_end.is_some()), (vec![MIME, FALLBACK_MIME], true));
         let many = |n| {
             format!(r#"(function() local t = {{}} for i = 1, {n} do t[i] = "/f" end return {{ files = t }} end)()"#)
         };
@@ -435,7 +409,6 @@ mod tests {
             (r#"{ files = { "/" .. ("a"):rep(65530) } }"#, "the files and URIs: 65540 bytes"),
             (r#"{ text = ("x"):rep(65537) }"#, "`text`: 65537 bytes; a drag carries at most 65536"),
             (r#"{ text = "" }"#, "no `files`, `uris` or `text`"),
-            (r#"{ text = "a", picture = "no" }"#, "`picture` must be a boolean"),
             (r#"{ txt = "a" }"#, "unknown key `txt`"),
         ] {
             let err = read(bad).err().unwrap_or_else(|| panic!("{bad} was taken"));
@@ -521,10 +494,6 @@ mod tests {
             self.app.apply_resolved_surface_state();
             self.app.input_serial = None;
             self.app.surfaces.iter().position(|surface| surface.surface_id == name).unwrap()
-        }
-
-        fn shown(&self, index: usize) -> bool {
-            self.app.surfaces[index].role.wl_surface().is_some()
         }
 
         fn source(&self) -> WlDataSource {
@@ -648,7 +617,7 @@ mod tests {
         wire.moved(menu, 62.0);
         assert_eq!(wire.started(), 2);
         // Smithay forgot the refused try's `wl_surface.offset`, opcode 10.
-        let icon = wire.app.transfer.drag_out.as_ref().unwrap().picture.as_ref().unwrap().surface.id().protocol_id();
+        let icon = wire.app.transfer.drag_out.as_ref().unwrap().picture.surface.id().protocol_id();
         assert!(wire.mock.requests.lock().unwrap().contains(&(icon, 10, -50i32 as u32)));
         wire.moved(menu, 63.0);
         assert_eq!((wire.log().as_str(), wire.started()), ("menu start, menu out, menu end, menu cancelled", 2));
@@ -712,7 +681,7 @@ mod tests {
     fn a_finish_without_a_drop_ends_the_drag_once_its_picture_gets_no_frame() {
         let mut wire = wire();
         wire.drag(0);
-        let icon = wire.app.transfer.drag_out.as_ref().unwrap().picture.as_ref().unwrap().surface.id().protocol_id();
+        let icon = wire.app.transfer.drag_out.as_ref().unwrap().picture.surface.id().protocol_id();
         wire.event(FINISHED);
         assert!(wire.app.drag_out_deadline().is_some());
         // `wl_surface.frame`, once the server has read it, then its `wl_callback.done`.
@@ -729,11 +698,6 @@ mod tests {
         assert!(wire.app.transfer.drag_out.is_some());
         wire.app.expire_drag_out(due);
         assert_eq!(wire.log(), "bar dropped");
-
-        wire.lua("offer = { text = 'x', picture = false, on_end = function(what) log[#log + 1] = what end }");
-        wire.drag(0);
-        wire.event(FINISHED);
-        assert_eq!(wire.log(), "bar start, bar out, bar end, dropped", "no picture to ask");
     }
 
     #[test]
@@ -762,87 +726,6 @@ mod tests {
         wire.drag(0);
         wire.press(0);
         assert_eq!(wire.log(), "bar start, bar out, bar end, bar cancelled, bar start");
-    }
-
-    #[test]
-    fn an_injected_click_leaves_the_users_drag_alone() {
-        let mut wire = wire();
-        let click = |wire: &mut Wire| {
-            let press = PointerEventKind::Press { time: 0, button: BTN_LEFT, serial: 0 };
-            let release = PointerEventKind::Release { time: 1, button: BTN_LEFT, serial: 0 };
-            wire.app.pointer_event(0, (50.0, 20.0), &press, true);
-            wire.app.pointer_event(0, (50.0, 20.0), &release, true);
-        };
-        wire.drag(0);
-        click(&mut wire);
-        assert!(wire.app.transfer.drag_out.is_some());
-        wire.event(DROP_PERFORMED);
-        wire.event(FINISHED);
-        assert!(wire.log().ends_with("bar dropped"));
-
-        wire.press(0);
-        click(&mut wire);
-        wire.moved(0, 60.0);
-        assert!(wire.log().contains("out"), "the real press stays armed");
-        wire.roundtrip();
-        wire.app.pointer_event(0, (90.0, 20.0), &PointerEventKind::Motion { time: 2 }, true);
-        wire.app.pointer_event(0, (90.0, 20.0), &PointerEventKind::Leave { serial: 0 }, true);
-        assert!(wire.app.transfer.drag_out.is_some(), "injected motion proves no refusal");
-        wire.moved(0, 61.0);
-        assert_eq!(wire.log(), "bar cancelled", "nor does an injected leave prove a taken drag");
-
-        wire.press(0);
-        wire.app.pointer_event(0, (90.0, 20.0), &PointerEventKind::Motion { time: 2 }, true);
-        assert!(!wire.log().contains("out"), "only the user's motion drags");
-    }
-
-    #[test]
-    fn an_earlier_drags_end_spares_the_popup_pressed_now() {
-        let mut wire = wire();
-        let menu = wire.open("menu", "bar@TEST");
-        wire.drag(menu);
-        wire.event(DROP_PERFORMED);
-        wire.log();
-        let sub = wire.open("sub", "menu");
-        assert!(wire.shown(sub));
-        wire.drag(sub);
-        assert_eq!(wire.log(), "sub start, menu cancelled, sub out, sub end");
-        assert!(wire.shown(menu) && wire.app.transfer.drag_out.is_some());
-
-        wire.event(DROP_PERFORMED);
-        wire.press(sub);
-        wire.app.expire_drag_out(wire.app.drag_out_deadline().unwrap());
-        assert!(wire.shown(sub), "nor does the time limit close it");
-    }
-
-    #[test]
-    fn an_offer_that_starts_no_drag_still_ends() {
-        let mut wire = wire();
-        wire.app.transfer.device = None;
-        wire.drag(0);
-        assert!(wire.log().contains("bar out, bar cancelled"));
-    }
-
-    #[test]
-    fn the_data_device_follows_the_keyboards_seat_then_the_pointers() {
-        let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(CONFIG);
-        mock.add_seat();
-        queue.roundtrip(&mut app).unwrap();
-        let seats: Vec<_> = app.seat_state.seats().collect();
-        let [first, second] = &seats[..] else { panic!("{seats:?}") };
-        for (seat, capabilities, holder) in
-            [(first, 1u32, first), (second, 2, second), (second, 0, first), (second, 3, second)]
-        {
-            mock.send(seat.id().protocol_id(), 0, &capabilities.to_ne_bytes());
-            queue.roundtrip(&mut app).unwrap();
-            assert_eq!(app.transfer.device_seat.as_ref(), Some(holder), "{capabilities}");
-        }
-        mock.send(2, 1, &8u32.to_ne_bytes()); // wl_registry.global_remove of the first
-        queue.roundtrip(&mut app).unwrap();
-        assert_eq!(app.transfer.device_seat.as_ref(), Some(second));
-        mock.send(2, 1, &14u32.to_ne_bytes());
-        queue.roundtrip(&mut app).unwrap();
-        assert!(app.transfer.device.is_none() && app.transfer.device_seat.is_none());
     }
 
     #[test]

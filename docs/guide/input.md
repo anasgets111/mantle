@@ -313,11 +313,11 @@ what to offer. Released sooner, the press is a click.
 | `files` | Absolute paths, sent as `file://` URIs. Any path your user can name; whether it exists is not checked |
 | `uris` | Links such as `https://`, sent after the files. Each needs a scheme and no spaces |
 | `text` | Plain text. Next to `files` it is what a terminal or an editor without file drops takes |
-| `picture` | `false` for none. By default the node, as it looks when the drag starts and cut to its box, follows the pointer. It is drawn at its laid-out size and upright: `scale`, `rotate`, `translate` and a running `move` do not apply |
 | `on_end(result)` | Runs once: `"dropped"` when the receiver finished, else `"cancelled"`. Runs even if the node is gone or the config reloaded, but not after a Renderer crash |
 
 | Rule | Detail |
 | :--- | :--- |
+| Picture | The node, as it looks when the drag starts and cut to its box, follows the pointer. It is drawn at its laid-out size and upright: `scale`, `rotate`, `translate` and a running `move` do not apply |
 | No drag | Return `nil`. `on_drag` and `on_click` go on, and `on_drag_out` is not asked again for this press |
 | Click and `on_drag` | Once the drag starts, the click is off and a held `on_drag` gets its `"end"` |
 | Limits | 64 KiB of text, 64 KiB and 256 entries of files and links together. Anything over, a relative path or an unknown key starts no drag and logs why; nothing is cut |
@@ -329,8 +329,7 @@ what to offer. Released sooner, the press is a click.
 `"dropped"` is the receiver's word, not proof that it kept the data. On Hyprland it also comes from an
 app that let go of the drop without finishing it. A receiver that never answers is given 10 s after
 the drop, then the drag ends as `"cancelled"`. Hyprland does not announce the drop, so there such a
-drag has no time limit, and the pointer stays in it until the app answers or exits. Keep the picture
-there: with `picture = false`, crossing an app that refuses the drag can end it.
+drag has no time limit, and the pointer stays in it until the app answers or exits.
 A Flatpak app gets the path, but may lack the permission to open it.
 
 ```lua
@@ -582,7 +581,8 @@ where it is.
 The compositor keeps the keys it binds, so a keybind recorder never hears a shortcut already in use.
 `inhibit_shortcuts = true` on a [`panel`](../surfaces/panel.md) or [`window`](../surfaces/window.md)
 asks for those keys while that surface has the keyboard. They then reach `on_key` like any other key.
-A launcher or dialog does not need it: `keyboard_interactivity = "exclusive"` is enough.
+A launcher or dialog does not need it: `keyboard_interactivity = "exclusive"` is enough. It does nothing on a
+compositor without `zwp_keyboard_shortcuts_inhibit_manager_v1`.
 
 ```lua
 local recording = state("recording", false)

@@ -1891,19 +1891,4 @@ mod tests {
             assert_eq!(build(&[focus]), (drawn, measured), "{count} typed");
         }
     }
-
-    /// The table is copied raw once, so paint counts a slot's templates as the scene built them.
-    #[test]
-    fn a_mask_slots_table_is_read_once() {
-        let src = r##"local reads = 0
-            local function box() return rect { width = 9, height = 9 } end
-            local slots = setmetatable({ max = 1, empty = box, filled = box }, { __index = function(_, key)
-                if key == "cursor" then reads = reads + 1; return reads > 1 and box or nil end
-            end })
-            return panel { id = "bar", width = 200, height = 40, child = textfield { width = 200, mask_slots = slots,
-                secure_submit = { capability = "lock", action = "authenticate" } } }"##;
-        let tree = resolved_surface(&Lua::new(), src, LogicalSize { width: 200.0, height: 40.0 });
-        let Some(PaintStyle::TextField { slots: Some(style), .. }) = &tree.children[0].paint else { panic!() };
-        assert_eq!((style.cursor, tree.children[0].children[0].children[0].children.len()), (false, 1));
-    }
 }

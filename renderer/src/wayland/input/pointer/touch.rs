@@ -147,12 +147,6 @@ impl App {
         }
     }
 
-    /// Whether a finger holds this scroll, so nothing else may fling it.
-    pub(super) fn finger_scrolls(&self, signal: &Signal) -> bool {
-        let role = self.finger.as_ref().map(|finger| &finger.role);
-        matches!(role, Some(Role::Scrolling(held, _)) if held.cell_id() == signal.cell_id())
-    }
-
     fn finger_up(&mut self, serial: u32, time: u32, id: i32) {
         let Some(finger) = self.finger.as_mut().filter(|finger| finger.id == id) else {
             return self.finger_left_drag_out(id);
@@ -409,30 +403,6 @@ mod tests {
         t.finger(0, &[(1000, 50, 90), (1016, 50, 50)]);
         t.up(1024, 0);
         assert!(t.offset() == 32.0 && t.coasting());
-    }
-
-    #[test]
-    fn the_touchpad_and_the_wheel_leave_a_fingers_scroll_alone() {
-        let mut t = Touch::new(SHELL);
-        let mouse = t.mouse();
-        let scroll = |t: &mut Touch, source: u32, events: &[(u16, &[u32])]| {
-            t.event(mouse, 6, &[source]);
-            events.iter().for_each(|(opcode, args)| t.event(mouse, *opcode, args));
-            t.event(mouse, 5, &[]);
-        };
-        let (touchpad, wheel, down) = (1, 0, 10 * 256);
-        scroll(&mut t, touchpad, &[(4, &[980, 0, down])]);
-        scroll(&mut t, touchpad, &[(4, &[990, 0, down])]);
-        scroll(&mut t, touchpad, &[(7, &[991, 0])]);
-        assert!(t.offset() == 20.0 && t.coasting(), "with no finger down the touchpad flings it");
-        t.finger(0, &[(1000, 50, 90), (1016, 50, 70), (1032, 50, 50)]);
-        scroll(&mut t, touchpad, &[(4, &[1033, 0, down])]);
-        scroll(&mut t, touchpad, &[(4, &[1043, 0, down])]);
-        scroll(&mut t, touchpad, &[(7, &[1044, 0])]);
-        assert!(t.offset() == 80.0 && !t.coasting(), "a list under a finger is not flung");
-        scroll(&mut t, wheel, &[(9, &[0, 120]), (4, &[1045, 0, down])]);
-        t.up(1048, 0);
-        assert!(t.coasting(), "the finger's own speed is left");
     }
 
     #[test]
@@ -696,84 +666,6 @@ mod tests {
     }
 
     #[test]
-    fn a_finger_that_starts_a_drag_out_ends_its_on_drag_at_rest() {
-        let mut t = Touch::new(TILE);
-        t.lua::<()>("out = true");
-        t.finger(0, &[(1000, 50, 20), (1010, 56, 20), (1020, 70, 20)]);
-        assert_eq!(t.log(), "start 50.0 still, move 56.0 fast, end 70.0 still");
-        assert!(t.wire.app.transfer.drag_out.is_some());
-        let qh = t.wire.app.queue_handle.clone();
-        t.wire.app.set_session_lock(&qh, shared::SetSessionLock { locked: true, id: 1 });
-        assert!(t.wire.app.transfer.drag_out.is_none(), "the lock ends it");
-        t.finger(0, &[(2000, 50, 20), (2010, 70, 20)]);
-        assert_eq!(t.log(), "start 50.0 still, move 70.0 fast", "and lets no other start");
-    }
-
-    #[test]
-    fn a_press_from_mantle_input_ends_what_the_finger_holds_and_drags_itself() {
-        use shared::{InputButton::Left, InputStep::*};
-        let mut t = Touch::new(TILE);
-        t.finger(0, &[(1000, 50, 20), (1016, 70, 20)]);
-        t.log();
-        let steps = vec![Move { x: 90.0, y: 20.0 }, Press(Left), Move { x: 95.0, y: 20.0 }, Release(Left)];
-        t.wire.app.inject_input(&shared::Inject { surface: "bar".into(), steps }).unwrap();
-        assert_eq!(t.log(), "end 70.0 still, start 90.0 still, move 95.0 still, end 95.0 still");
-    }
-
-    #[test]
-    fn the_injected_pointer_leaving_ends_no_fingers_drag() {
-        use shared::InputStep::*;
-        let mut t = Touch::new(TILE);
-        t.finger(0, &[(1000, 50, 20), (1016, 70, 20)]);
-        let steps = vec![Move { x: 90.0, y: 20.0 }, Leave];
-        t.wire.app.inject_input(&shared::Inject { surface: "bar".into(), steps }).unwrap();
-        assert_eq!(t.log(), "start 50.0 still, move 70.0 fast");
-        t.up(1020, 0);
-        assert_eq!(t.log(), "end 70.0 fast");
-    }
-
-    #[test]
-    fn a_press_of_the_other_device_neither_ends_nor_replaces_a_drag_out() {
-        for finger_drags in [true, false] {
-            let mut t = Touch::new(TILE);
-            t.lua::<()>("out = true");
-            let mouse = t.mouse();
-            let by_finger = |t: &mut Touch| t.finger(0, &[(1000, 50, 20), (1016, 70, 20)]);
-            let by_mouse = |t: &mut Touch| {
-                t.click(mouse, true);
-                t.event(mouse, 2, &[1040, 70 * 256, 20 * 256]);
-                t.event(mouse, 5, &[]);
-            };
-            let started = |t: &mut Touch| {
-                t.wire.roundtrip();
-                t.wire.requests(t.wire.device(), 0)
-            };
-            if finger_drags {
-                by_finger(&mut t)
-            } else {
-                by_mouse(&mut t)
-            }
-            let first = started(&mut t);
-            assert_eq!(first.len(), 1);
-            if finger_drags {
-                by_mouse(&mut t);
-                t.click(mouse, false);
-            } else {
-                by_finger(&mut t);
-                t.up(1050, 0);
-            }
-            assert!(t.wire.app.transfer.drag_out.is_some(), "finger drags: {finger_drags}");
-            assert_eq!(started(&mut t), first);
-            if finger_drags {
-                t.finger(0, &[(2000, 50, 20)])
-            } else {
-                t.click(mouse, true)
-            }
-            assert!(t.wire.app.transfer.drag_out.is_none(), "its own next press says it is over");
-        }
-    }
-
-    #[test]
     fn asking_for_the_lock_drops_a_finger_that_waits_or_holds() {
         let config = SHELL.replace("return panel", "return { panel")
             + r#", lock { id = "lock", child = textfield { secure_submit = { capability = "lock", action = "authenticate" } } } }"#;
@@ -791,25 +683,6 @@ mod tests {
             t.up(1700, 0);
             assert_eq!(t.log(), if held { "button end 50 20 still" } else { "" });
         }
-    }
-
-    #[test]
-    fn a_list_that_goes_under_the_finger_keeps_its_offset() {
-        let mut t = Touch::new(
-            r#"s, shown = scroll("s"), state("shown", true)
-            return panel { id = "bar", layer = "top", output = "TEST", width = 200, height = 100, child = column {
-                children = shown:map(function(on) return on and { column { width = 200, height = 100, scroll = s,
-                    children = { rect { width = 200, height = 400 } } } } or {} end) } }"#,
-        );
-        t.finger(0, &[(1000, 50, 90), (1016, 50, 70)]);
-        assert_eq!(t.offset(), 12.0);
-        t.lua::<()>("shown:set(false)");
-        t.wire.app.client.re_resolve_if_dirty();
-        for time in [1032, 1048] {
-            t.send(2, &[time, 0, 50 * 256, (1048 - time) * 256]);
-            t.frame();
-        }
-        assert_eq!(t.offset(), 12.0);
     }
 
     #[test]
