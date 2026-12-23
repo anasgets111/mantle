@@ -33,6 +33,7 @@ pub enum Signal {
     Radio,
     Workspaces,
     Windows,
+    Outputs,
     Power,
     Applications,
     Folders,
@@ -142,6 +143,7 @@ capability_channels! {
         Radio => radio: (), Some(()) => Signal::Radio;
         Workspaces => workspaces: (), Some(()) => Signal::Workspaces;
         Windows => windows: (), Some(()) => Signal::Windows;
+        Outputs => outputs: (), Some(()) => Signal::Outputs;
         Power => power: (), Some(()) => Signal::Power;
         Applications => applications: (), Some(()) => Signal::Applications;
         Folders => folders: (), Some(()) => Signal::Folders;

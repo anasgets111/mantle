@@ -474,6 +474,7 @@ impl Supervisor {
         // Session processes are not in `self.processes`: they outlive generations by design, so
         // the per-generation sweep never sees them and this is their only reap.
         self.capabilities.reap_sessions().await;
+        self.capabilities.undo_unconfirmed_outputs().await;
         self.exit_code
     }
 }

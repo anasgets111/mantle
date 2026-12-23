@@ -20,6 +20,7 @@ use super::keyboard::{self, KeyboardController};
 use super::mpris::{self, MprisController};
 use super::network::{self, NetworkController};
 use super::notifications::{self, NotificationsController};
+use super::outputs::{self, OutputsController};
 use super::power::{self, PowerController};
 use super::privacy::PrivacyController;
 use super::processes::{self, ProcessesController};
@@ -57,6 +58,7 @@ pub struct Capabilities {
     radio: Option<RadioController>,
     workspaces: Option<WorkspacesController>,
     windows: Option<WindowsController>,
+    outputs: Option<OutputsController>,
     power: Option<PowerController>,
     clock: Option<ClockController>,
     applications: Option<ApplicationsController>,
@@ -80,7 +82,7 @@ pub struct Capabilities {
     /// `run_privacy_task` ever reads.
     privacy_tx: Option<watch::Sender<PrivacySources>>,
     privacy_sources: watch::Receiver<PrivacySources>,
-    /// `workspaces`, `windows` and `keyboard`'s shared compositor reader: whichever starts first
+    /// `workspaces`, `windows`, `keyboard` and `outputs`' shared compositor reader: whichever starts first
     /// spawns it, the others attach instead of opening another connection.
     compositor_reader: CompositorReader,
 }
@@ -90,6 +92,7 @@ struct CompositorReader {
     workspaces: Arc<Mutex<workspaces::controller::WorkspacesState>>,
     windows: Arc<Mutex<windows::controller::WindowsState>>,
     keyboard: keyboard::controller::LayoutSink,
+    reloads: ReloadBell,
     compositor: std::cell::OnceCell<Option<CompositorKind>>,
 }
 
@@ -121,6 +124,7 @@ impl Capabilities {
             radio: None,
             workspaces: None,
             windows: None,
+            outputs: None,
             power: None,
             clock: None,
             applications: None,
@@ -140,6 +144,7 @@ impl Capabilities {
                 workspaces: Arc::default(),
                 windows: Arc::default(),
                 keyboard: keyboard::controller::LayoutSink::new(std::path::Path::new(keyboard::xkb::RULES)),
+                reloads: ReloadBell::default(),
                 compositor: Default::default(),
             },
         };
@@ -166,7 +171,7 @@ impl Capabilities {
                     workspaces: workspaces_publisher,
                     windows: windows_publisher,
                     keyboard: self.compositor_reader.keyboard.clone(),
-                    reloads: ReloadBell::default(),
+                    reloads: self.compositor_reader.reloads.clone(),
                 });
             }
             kind
@@ -183,6 +188,13 @@ impl Capabilities {
     pub async fn reap_sessions(&self) {
         if let Some(processes) = &self.processes {
             processes.reap_all().await;
+        }
+    }
+
+    /// Undoes a screen change nobody kept, which would otherwise outlive the shell that asked.
+    pub async fn undo_unconfirmed_outputs(&self) {
+        if let Some(outputs) = &self.outputs {
+            outputs.stop().await;
         }
     }
 
@@ -445,6 +457,14 @@ impl Capabilities {
                     );
                 }
             }
+            // Its own Wayland connection, and the shared reader for config reloads.
+            Capability::Outputs => {
+                if self.outputs.is_none() {
+                    let compositor = self.ensure_compositor_reader();
+                    let (reloads, events) = (&self.compositor_reader.reloads, self.senders.outputs.clone());
+                    self.outputs = Some(OutputsController::new(compositor, reloads, events));
+                }
+            }
             // UPower supplies on_battery/energy_rate; power-profiles-daemon supplies profiles;
             // either may be missing (ADR-0053).
             Capability::Power => {
@@ -573,6 +593,7 @@ impl Capabilities {
             // Controller already filters compositor events to real changes.
             Signal::Workspaces => push_held!(Workspaces, self.workspaces),
             Signal::Windows => push_locked!(Windows, self.windows),
+            Signal::Outputs => push_locked!(Outputs, self.outputs),
             // Controller filters UPower's roughly once-per-minute EnergyRate repeats.
             Signal::Power => push_held!(Power, self.power),
             Signal::Applications => push_locked!(Applications, self.applications),
@@ -621,6 +642,7 @@ impl Capabilities {
             Capability::Radio => to!(self.radio, radio::dispatch),
             Capability::Workspaces => to!(self.workspaces, workspaces::dispatch),
             Capability::Windows => to!(self.windows, windows::dispatch),
+            Capability::Outputs => to!(self.outputs, outputs::dispatch),
             Capability::Power => to!(self.power, power::dispatch),
             Capability::Updates => to!(self.updates, updates::dispatch),
             Capability::Applications => to!(self.applications, applications::dispatch),

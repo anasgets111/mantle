@@ -81,6 +81,7 @@
   - [network](capabilities/network.md)
   - [network_profiles](capabilities/network_profiles.md)
   - [notifications](capabilities/notifications.md)
+  - [outputs](capabilities/outputs.md)
   - [polkit](capabilities/polkit.md)
   - [power](capabilities/power.md)
   - [privacy](capabilities/privacy.md)

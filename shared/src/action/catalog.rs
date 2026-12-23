@@ -780,6 +780,34 @@ pub enum WindowsAction {
 #[derive(Debug, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+pub enum OutputsAction {
+    /// Changes a connected screen at once and starts a 15 s countdown, after which it changes back unless
+    /// `keep` was called. More `set` calls join the countdown and restart it. A setting the screen does
+    /// not offer, or turning off the last lit screen, sets `error` and changes nothing.
+    Set {
+        #[serde(deserialize_with = "super::non_empty")]
+        name: String,
+        settings: crate::state::outputs::OutputSettings,
+    },
+    /// Ends the countdown and saves the changes, to apply again at every start, compositor config
+    /// reload and plug-in.
+    Keep,
+    /// Undoes the changes now.
+    Revert,
+    /// Lights or blanks one screen, at once, with no countdown and never saved. No-op on niri.
+    Power {
+        #[serde(deserialize_with = "super::non_empty")]
+        name: String,
+        on: bool,
+    },
+    /// Lights or blanks every enabled screen, at once, with no countdown and never saved. On niri any input
+    /// lights them again.
+    PowerAll { on: bool },
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 pub enum ClockAction {
     /// Sets the push interval, `1` second until this. Each push lands on a wall-clock multiple of
     /// it, and one lands at once.

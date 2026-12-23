@@ -378,12 +378,34 @@
 ---@field text? string Unescaped text; empty runs are omitted.
 ---@field underline? boolean Whether the run was inside `<u>`.
 
+---@class OutputEntry
+---One connected screen.
+---@field description string The compositor's description, usually make and model; may be empty.
+---@field enabled boolean `false` for a screen turned off by configuration, which `mantle.screens` leaves out.
+---@field mode? string The mode in use, spelled as in `modes`; `nil` while disabled.
+---@field modes string[] Modes the screen offers, `"2560x1440@143.998"` each, as `set` takes them. A virtual screen lists only its own and takes any other.
+---@field name string Connector name, e.g. `"eDP-1"`, as in `mantle.screens`. The actions take it.
+---@field power? boolean Whether the panel is lit; `nil` while disabled, and on niri, which only blanks all screens at once and does not say whether it has.
+---@field saved? OutputSettings What `keep` saved for this screen; `nil` when nothing is.
+---@field scale? number The scale in use; `nil` while disabled.
+
+---@class OutputSettings
+---Settings of one screen; an absent one is left as it is.
+---@field enabled? boolean `false` turns the screen off and moves its windows away; it goes with neither `mode` nor `scale`. `true` turns one that was kept off back on with its kept mode and scale.
+---@field mode? string `"WIDTHxHEIGHT"` or `"WIDTHxHEIGHT@HZ"`, one of the screen's `modes`. Without `@HZ`, the fastest.
+---@field scale? number `0.25` to `10`. The compositor may round it slightly.
+
 ---@class OutputWorkspaces
 ---One output's workspaces.
 ---@field active_workspace string `WorkspaceEntry.id` shown on this output.
 ---@field focused_workspace? string `WorkspaceEntry.id` with focus, present only on the focused output (ADR-0056).
 ---@field name string Connector name, e.g. `"eDP-1"`, as in `mantle.screens` and a panel's `output`.
 ---@field workspaces WorkspaceEntry[] Workspaces on this output: niri by position, Hyprland numbered ones by `number`, then named ones by name; mango's tags by number.
+
+---@class OutputsPending
+---Changes on screen that revert unless kept.
+---@field names string[] The screens changed.
+---@field seconds_left integer Whole seconds until they revert.
 
 ---@class PairedDevice
 ---@field blocked boolean BlueZ refuses every connection to or from the device until it is unblocked.
@@ -957,6 +979,13 @@
 ---@field source string `"niri"`, `"hyprland"`, `"sway"`, `"mango"`, or `"wlr_foreign_toplevel"`.
 ---@field windows WindowEntry[] Sorted by numeric `workspace_id`, then Hyprland named ones. Windows with a non-numeric id (sway names such as `1:web`, mango's `DP-1:3`) or none come last, in backend order.
 
+---@class OutputsState
+---`mantle.outputs` payload; `nil` until the compositor lists its screens, and on one without
+---wlr-output-management.
+---@field error? string Why the last `set` or `keep` failed or was undone, or which screen has not changed back yet, for showing to the user; `nil` when all is well. A countdown that runs out is no error.
+---@field outputs OutputEntry[] Every connected screen, disabled ones included, sorted by `name`.
+---@field pending? OutputsPending Changes waiting for `keep`; `nil` when there are none.
+
 ---@class NetworkProfilesState
 ---`mantle.network_profiles`' payload: saved NetworkManager profiles, pushed apart from `network` so a
 ---signal-strength change does not resend them. `mantle.network`'s `_profile` actions edit them.
@@ -1189,6 +1218,14 @@ local AppearanceCapability = {}
 ---@field move_to_index fun(self: WindowsCapability, id: string, index: integer) Moves the window's whole column to a 1-based position on its workspace and focuses the window. `0` counts as `1`, and an index past the end as the last. Ignores a floating window. niri only.
 ---@field set_floating fun(self: WindowsCapability, id: string, floating: boolean) Floats or tiles a window; no change when it already is. No-op on wlr.
 
+---[docs](https://anasgets111.github.io/mantle/capabilities/outputs.html)
+---@class OutputsCapability: Capability<OutputsState>, userdata
+---@field set fun(self: OutputsCapability, name: string, settings: OutputSettings) Changes a connected screen at once and starts a 15 s countdown, after which it changes back unless `keep` was called. More `set` calls join the countdown and restart it. A setting the screen does not offer, or turning off the last lit screen, sets `error` and changes nothing.
+---@field keep fun(self: OutputsCapability) Ends the countdown and saves the changes, to apply again at every start, compositor config reload and plug-in.
+---@field revert fun(self: OutputsCapability) Undoes the changes now.
+---@field power fun(self: OutputsCapability, name: string, on: boolean) Lights or blanks one screen, at once, with no countdown and never saved. No-op on niri.
+---@field power_all fun(self: OutputsCapability, on: boolean) Lights or blanks every enabled screen, at once, with no countdown and never saved. On niri any input lights them again.
+
 ---[docs](https://anasgets111.github.io/mantle/capabilities/network_profiles.html)
 ---@class NetworkProfilesCapability: ReadOnlyCapability<NetworkProfilesState>, userdata
 local NetworkProfilesCapability = {}
@@ -1260,6 +1297,7 @@ local AudioLevelsCapability = {}
 ---@field processes ProcessesCapability Programs declared with `session_process`: running state, start time and last exit.
 ---@field appearance AppearanceCapability Portal appearance settings: colour scheme, accent colour, contrast and reduced motion.
 ---@field windows WindowsCapability Open toplevel windows with title, app ID, workspace, output and state flags.
+---@field outputs OutputsCapability Every connected screen, disabled ones included: mode, scale and power, with changes that revert unless kept.
 ---@field network_profiles NetworkProfilesCapability Saved NetworkManager profiles and their IP and DNS settings; `mantle.network`'s `_profile` actions edit them.
 ---@field audio_levels AudioLevelsCapability Peak levels of the sinks and sources `mantle.audio:set_level_meters` names; `nil` before the first call this session.
 ---@field screens WatchedSignal<Screen[]> Connected outputs from the Renderer. `{}` rather than `nil` at first evaluation (ADR-0041). [docs](https://anasgets111.github.io/mantle/capabilities/index.html#renderer-members)

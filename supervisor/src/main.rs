@@ -406,7 +406,10 @@ async fn run_supervisor(
     // Every capability's channel/controller (ADR-0076). `capabilities` owns running capabilities
     // and senders; `signals` is the receiver this loop awaits. An unread capability's sender never
     // sends, so it never wakes the loop.
-    let (capabilities, mut signals) = Capabilities::new(connection.clone(), sound_tx, idle_signal_tx);
+    let (mut capabilities, mut signals) = Capabilities::new(connection.clone(), sound_tx, idle_signal_tx);
+    if capabilities::outputs::left_behind() {
+        capabilities.start(Capability::Outputs).await;
+    }
     let (icon_theme_tx, mut icon_themes) = tokio::sync::mpsc::unbounded_channel();
     capabilities::appearance::spawn_icon_theme(icon_theme_tx);
 

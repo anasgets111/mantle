@@ -117,6 +117,7 @@ pages. On the LuaLS library path, `mantle.audio:get().` completes fields and
 | [`network`](network.md) | Connectivity, Wi-Fi scan, join progress | Secured joins take the key through `secure_submit` |
 | [`network_profiles`](network_profiles.md) | Saved NetworkManager profiles with IP and DNS settings | Edited through `network`'s `_profile` actions |
 | [`notifications`](notifications.md) | The newest 200 notifications, do-not-disturb | Mantle is the notification daemon |
+| [`outputs`](outputs.md) | Screens, disabled ones included: mode, scale, on or off, power | A change reverts after 15 s unless kept |
 | [`polkit`](polkit.md) | The pending authentication request | Mantle is the polkit agent; the password goes through `secure_submit` |
 | [`power`](power.md) | Power profiles, on battery, power draw | |
 | [`privacy`](privacy.md) | Apps using the camera, microphone or screen capture | |

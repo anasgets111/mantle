@@ -151,6 +151,11 @@ pub fn xdg_dir(var: &str, home_relative: &str) -> Option<PathBuf> {
     xdg_dir_from(std::env::var_os(var), std::env::var_os("HOME"), home_relative)
 }
 
+/// Where `mantle.outputs:keep()` saves when the config calls no `outputs_file`.
+pub fn default_outputs_file() -> Option<PathBuf> {
+    xdg_dir("XDG_STATE_HOME", ".local/state").map(|dir| dir.join("mantle/outputs.json"))
+}
+
 /// `$XDG_DATA_HOME` then each absolute `$XDG_DATA_DIRS` entry. An empty or unset dirs value is
 /// `/usr/local/share:/usr/share`: a login shell often leaves the variable unset, and skipping
 /// `/usr/share` then finds nothing.

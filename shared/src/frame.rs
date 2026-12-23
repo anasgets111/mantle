@@ -69,7 +69,7 @@ impl ConnectionHandshake {
 /// fails until the bump is made and its recorded shape updated with it.
 /// `ConnectionHandshake`'s `generation_id` and `protocol` never change shape: they are how a
 /// mismatch is read at all.
-pub const PROTOCOL_VERSION: u32 = 4;
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// Control clients (`mantle set`, `mantle toggle`) use this `generation_id` in
 /// [`ConnectionHandshake`] (ADR-0112). It is not a generation: the Supervisor registers no
@@ -526,7 +526,7 @@ mod tests {
     /// when the frame types' diff shows no wire change; a needless bump makes a running `mantle`
     /// exit 76 on upgrade. Upgrade path for the schemars case: pin it to an exact version.
     #[cfg(feature = "schema")]
-    const WIRE_SHAPE: (u32, u64) = (4, 0x7bb5_d652_d51a_61d6);
+    const WIRE_SHAPE: (u32, u64) = (5, 0xf306_4f9b_e5a7_1748);
 
     /// `value` as JSON with sorted keys and no doc-comment descriptions, so a reworded comment, or
     /// a `serde_json` that keeps insertion order, leaves the shape alone.

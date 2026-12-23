@@ -22,9 +22,9 @@ pub use frame::{
 pub use malloc::Malloc;
 pub use paths::{
     CHECK_ENV, CONFIG_DIR_ENV, EXIT_COMPOSITOR_GONE, EXIT_COMPOSITOR_UNSUPPORTED, EXIT_PROTOCOL_MISMATCH,
-    GENERATION_ID_ENV, INSTANCE_DIR_ENV, PROFILE_ENV, VERBOSE_ENV, config_dir, control_socket_path, expand_home,
-    expand_tilde, folder_key, instance_dir, profile_interval, runtime_root, session_locked_flag_path, shell_lua_path,
-    xdg_data_dirs, xdg_dir,
+    GENERATION_ID_ENV, INSTANCE_DIR_ENV, PROFILE_ENV, VERBOSE_ENV, config_dir, control_socket_path,
+    default_outputs_file, expand_home, expand_tilde, folder_key, instance_dir, profile_interval, runtime_root,
+    session_locked_flag_path, shell_lua_path, xdg_data_dirs, xdg_dir,
 };
 pub use secure_action::SecureAction;
 pub use secure_buffer::SecureBuffer;

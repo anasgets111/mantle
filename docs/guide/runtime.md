@@ -198,6 +198,7 @@ return panel {
 | `mantle.idle` thresholds | Cleared, re-registered | Cleared | Gone |
 | `fonts { ... }` chain | Not re-read | Re-read | Gone |
 | `icon_theme` | Re-read; back to the desktop's theme when the call is gone | Re-read | Gone |
+| Unconfirmed `mantle.outputs:set` | Keeps counting down | Keeps counting down | Undone; after a crash or `SIGKILL`, by the next Mantle in the same compositor session |
 | Capability state (`mantle.<cap>`) | Unchanged | Replayed from the Supervisor's last snapshot | Gone |
 
 Top-level side effects run again on every reload. A top-level `timer` chain or long-running

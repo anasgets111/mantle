@@ -92,6 +92,7 @@ capabilities your config uses. Each capability page says what happens when its b
 | [`keyboard`](../capabilities/keyboard.md#backend) | Read access to the `/dev/input` keyboard; niri, Hyprland, sway or mango for layouts |
 | [`workspaces`](../capabilities/workspaces.md#backend) | niri, Hyprland, sway or mango |
 | [`windows`](../capabilities/windows.md#backend) | niri, Hyprland, sway or mango, else `wlr-foreign-toplevel-management-v1` |
+| [`outputs`](../capabilities/outputs.md#backend) | `zwlr_output_manager_v1`; `zwlr_output_power_manager_v1` for `power`, which niri lacks |
 | [`idle`](../capabilities/idle.md#backend) | `ext-idle-notify-v1`, logind |
 | [`lock`](../capabilities/lock.md#backend) | `ext-session-lock-v1`, logind, the Mantle PAM stack ([system files](#system-files)) |
 | [`polkit`](../capabilities/polkit.md#backend) | polkitd with its helper socket `/run/polkit/agent-helper.socket`, `$XDG_SESSION_ID` or logind, no other polkit agent running |
