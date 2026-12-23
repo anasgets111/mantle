@@ -738,7 +738,7 @@ fn wound(subpath: &[PathEl], hole: bool) -> BezPath {
 }
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{paint_points, pixel_at, test_painter};
+    use super::super::tests::{paint_points, painted, pixel_at, test_painter};
     use super::super::*;
     use super::*;
 
@@ -776,17 +776,14 @@ mod tests {
     /// fill covers everything else exactly once: no fold where an arc meets a straight edge.
     #[test]
     fn a_scooped_box_cuts_each_corner_in_and_fills_the_rest_once() {
-        let lua = Lua::new();
-        let Some((_, mut painter)) = test_painter(64, 64) else { return };
-
-        let root = resolved_surface(
-            &lua,
+        let Some(mut painter) = painted(
             r##"return panel { id = "bar", width = 64, height = 64, child = rect {
                 width = 40, height = 40, radius = 12, corner_shape = "scoop", background = "#FF000080",
             } }"##,
-            LogicalSize { width: 64.0, height: 64.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
+            (64, 64),
+        ) else {
+            return;
+        };
 
         for (x, y) in [(1, 1), (38, 1), (1, 38), (38, 38), (5, 5)] {
             assert_eq!(pixel_at(painter.canvas_mut(), x, y).3, 0, "({x}, {y}) is inside a scoop");
@@ -1021,18 +1018,15 @@ mod tests {
     /// of the dirty ones, so it fails against a plain `rounded_rect`.
     #[test]
     fn a_translucent_ground_at_half_radius_blends_once_not_twice() {
-        let lua = Lua::new();
-        let Some((_, mut painter)) = test_painter(96, 96) else { return };
-
         // Black at 42% over the panel's red: one blend is 255 * 0.58, two is 255 * 0.58^2 = 86.
-        let root = resolved_surface(
-            &lua,
+        let Some(mut painter) = painted(
             r##"return panel { id = "bar", width = 96, height = 96, background = "#FF0000FF", padding = { top = 20, left = 20 }, child = rect {
                 width = 33, height = 33, background = "#0000006B", radius = 16.5,
             } }"##,
-            LogicalSize { width: 96.0, height: 96.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
+            (96, 96),
+        ) else {
+            return;
+        };
         let image = painter.canvas_mut().screenshot().expect("screenshot reads back the pbuffer's own framebuffer");
 
         // The inscribed disc less four pixels, which clears the antialiased rim on every side.
@@ -1076,20 +1070,17 @@ mod tests {
     fn a_border_at_a_fractional_position_is_exactly_its_width_in_pixel_rows() {
         // (border width, padding.top, first white row)
         for (width, padding, first) in [(1usize, "10.3", 10usize), (4, "31.3", 31)] {
-            let lua = Lua::new();
-            let Some((_, mut painter)) = test_painter(64, 64) else { return };
-
-            let root = resolved_surface(
-                &lua,
+            let Some(mut painter) = painted(
                 &format!(
                     r##"return panel {{ id = "bar", width = 64, height = 64, background = "#FF0000FF", padding = {{ top = {padding} }}, child = rect {{
                     width = 30, height = 20, background = "#000000FF",
                     border_width = {{ top = {width} }}, border_color = {{ top = "#FFFFFFFF" }},
                 }} }}"##
                 ),
-                LogicalSize { width: 64.0, height: 64.0 },
-            );
-            paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
+                (64, 64),
+            ) else {
+                return;
+            };
 
             assert_eq!(pixel_at(painter.canvas_mut(), 15, first - 1), (255, 0, 0, 255), "{width}px: row above");
             for y in first..first + width {
@@ -1114,18 +1105,15 @@ mod tests {
     /// pixels and passes without any snapping.
     #[test]
     fn a_uniform_stroked_border_at_a_fractional_position_covers_whole_pixel_columns() {
-        let lua = Lua::new();
-        let Some((_, mut painter)) = test_painter(64, 64) else { return };
-
-        let root = resolved_surface(
-            &lua,
+        let Some(mut painter) = painted(
             r##"return panel { id = "bar", width = 64, height = 64, background = "#FF0000FF", padding = { top = 10, left = 10.3 }, child = rect {
                 width = 40, height = 40, background = "#000000FF",
                 radius = 8, border_width = 4, border_color = "#FFFFFFFF",
             } }"##,
-            LogicalSize { width: 64.0, height: 64.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
+            (64, 64),
+        ) else {
+            return;
+        };
 
         assert_eq!(
             pixel_at(painter.canvas_mut(), 9, 30),
@@ -1146,17 +1134,14 @@ mod tests {
     /// fill fringe must not bleed outside the box's left or right edge.
     #[test]
     fn a_per_edge_rounded_border_stays_inside_its_box() {
-        let lua = Lua::new();
-        let Some((_, mut painter)) = test_painter(136, 104) else { return };
-
-        let root = resolved_surface(
-            &lua,
+        let Some(mut painter) = painted(
             r##"return panel { id = "bar", width = 136, height = 104, background = "#FF0000FF", padding = 16,
                 child = rect { width = 104, height = 72, radius = 16, background = "#000000FF",
                     border_width = { bottom = 3 }, border_color = "#00FF00FF" } }"##,
-            LogicalSize { width: 136.0, height: 104.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
+            (136, 104),
+        ) else {
+            return;
+        };
         let canvas = painter.canvas_mut();
         for y in 70..88usize {
             assert_eq!(pixel_at(canvas, 15, y), (255, 0, 0, 255), "left outside box at y={y}");

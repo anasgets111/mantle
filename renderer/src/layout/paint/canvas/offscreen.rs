@@ -413,7 +413,7 @@ pub(super) fn apply_mask(
 mod tests {
     use mlua::Lua;
 
-    use super::super::tests::{paint_points, paint_with_selection, pixel_at, surface_96x64, test_gl, test_painter};
+    use super::super::tests::{paint_points, paint_with_selection, painted, pixel_at, surface_96x64, test_gl, test_painter};
     use super::super::{Shaders, execute, paint_tree};
     use super::{Draw, DrawCmd};
     use crate::geometry::PhysicalRect;
@@ -583,20 +583,17 @@ mod tests {
     /// compositing without `PREMULTIPLIED` multiplies the alpha in a second time.
     #[test]
     fn a_translucent_child_under_a_rounded_clip_blends_once() {
-        let lua = Lua::new();
-        let Some((_, mut painter)) = test_painter(96, 48) else { return };
-
         // Blue at 50% over the panel's red: one blend is 128 of each, two would be 64 blue.
-        let root = resolved_surface(
-            &lua,
+        let Some(mut painter) = painted(
             r##"return panel { id = "bar", width = 96, height = 48, background = "#FF0000FF",
                 padding = { top = 8, left = 8 }, child = rect {
                     width = 80, height = 32, radius = 16, clip = "rounded",
                     children = { rect { width = 30, height = "fill", background = "#0000FF80" } },
                 } }"##,
-            LogicalSize { width: 96.0, height: 48.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
+            (96, 48),
+        ) else {
+            return;
+        };
         let (r, _, b, _) = pixel_at(painter.canvas_mut(), 20, 24);
         assert!((126..=129).contains(&r) && (126..=129).contains(&b), "blended to ({r}, _, {b}, _), expected ~128");
     }
@@ -606,20 +603,17 @@ mod tests {
     /// a pill's outline most worth seeing.
     #[test]
     fn a_rounded_clips_border_paints_over_its_children() {
-        let lua = Lua::new();
-        let Some((_, mut painter)) = test_painter(96, 48) else { return };
-
-        let root = resolved_surface(
-            &lua,
+        let Some(mut painter) = painted(
             r##"return panel { id = "bar", width = 96, height = 48, background = "#FF0000FF",
                 padding = { top = 8, left = 8 }, child = rect {
                     width = 80, height = 32, radius = 16, clip = "rounded",
                     border_width = 4, border_color = "#00FF00FF",
                     children = { rect { width = 30, height = "fill", background = "#0000FFFF" } },
                 } }"##,
-            LogicalSize { width: 96.0, height: 48.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
+            (96, 48),
+        ) else {
+            return;
+        };
         assert_eq!(
             pixel_at(painter.canvas_mut(), 10, 24),
             (0, 255, 0, 255),
@@ -632,13 +626,9 @@ mod tests {
     /// is where the two coordinate systems have to agree.
     #[test]
     fn a_rounded_clip_hanging_off_its_parent_still_lands_where_it_belongs() {
-        let lua = Lua::new();
-        let Some((_, mut painter)) = test_painter(96, 48) else { return };
-
         // A 64-wide pill starting 40px into a 60px-wide parent, so its right 44px are cut away by
         // the parent's box and the group's clip runs (48, 8) to (108, 40) intersected to x < 68.
-        let root = resolved_surface(
-            &lua,
+        let Some(mut painter) = painted(
             r##"return panel { id = "bar", width = 96, height = 48, background = "#FF0000FF",
                 padding = { top = 8, left = 8 }, child = rect {
                     width = 60, height = 32, clip = "box", children = { rect {
@@ -646,9 +636,10 @@ mod tests {
                         children = { rect { width = 64, height = "fill", background = "#0000FFFF" } },
                     } },
                 } }"##,
-            LogicalSize { width: 96.0, height: 48.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
+            (96, 48),
+        ) else {
+            return;
+        };
         let canvas = painter.canvas_mut();
         assert_eq!(pixel_at(canvas, 60, 24), (0, 0, 255, 255), "inside the pill and inside the parent");
         assert_eq!(pixel_at(canvas, 50, 10), (255, 0, 0, 255), "the pill's left cap still rounds");

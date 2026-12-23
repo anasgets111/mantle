@@ -849,6 +849,14 @@ pub(crate) mod tests {
         Some((instance, painter))
     }
 
+    /// The surface `src` painted at `size`, whole and at scale 1; `None` skips the test without GL.
+    pub(super) fn painted(src: &str, size: (u32, u32)) -> Option<TextPainter> {
+        let (_, mut painter) = test_painter(size.0, size.1)?;
+        let root = resolved_surface(&Lua::new(), src, LogicalSize { width: size.0 as f32, height: size.1 as f32 });
+        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
+        Some(painter)
+    }
+
     /// `#RRGGBBAA` at logical `(x, y)` from `canvas.screenshot()` -- femtovg's own `screenshot`
     /// already does the GL readback and the row flip, so this harness needs no raw `glReadPixels`.
     /// `scale` here is always `1.0`, so logical and physical pixel coordinates coincide.
@@ -1856,18 +1864,15 @@ pub(crate) mod tests {
     /// its parent must not paint past the parent's own box.
     #[test]
     fn an_oversized_child_rect_is_clipped_to_its_parents_box() {
-        let lua = Lua::new();
-        let Some((_, mut painter)) = test_painter(80, 80) else { return };
-
-        let root = resolved_surface(
-            &lua,
+        let Some(mut painter) = painted(
             r##"return panel { id = "bar", width = 80, height = 80, background = "#FF00FFFF", padding = { top = 10, left = 10 }, child = rect {
                 width = 30, height = 30, background = "#000000FF", clip = "box", children = {
                     rect { background = "#00FF00FF", width = 60, height = 60 },
                 } } }"##,
-            LogicalSize { width: 80.0, height: 80.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
+            (80, 80),
+        ) else {
+            return;
+        };
 
         assert_eq!(pixel_at(painter.canvas_mut(), 15, 15), (0, 255, 0, 255));
         assert_eq!(pixel_at(painter.canvas_mut(), 50, 50), (255, 0, 255, 255));
