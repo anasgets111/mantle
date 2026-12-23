@@ -247,7 +247,7 @@ fn write_node_props(
 /// bytes live only in this frame: `Pod::from_bytes` borrows them and `set_param` reads that borrow
 /// into C, so dropping the `Vec` before the send would hand PipeWire a dangling pointer.
 fn with_pod(object: &pw::spa::pod::Value, what: std::fmt::Arguments, send: impl FnOnce(&pw::spa::pod::Pod)) {
-    let Some(bytes) = master::serialize_props(object) else {
+    let Some(bytes) = master::serialize_pod(object) else {
         debug!(2; "failed to serialize {what}; ignored");
         return;
     };

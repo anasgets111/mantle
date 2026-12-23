@@ -94,13 +94,13 @@ pub(super) fn mac_from_card_name(name: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::master::serialize_props;
+    use super::super::master::serialize_pod;
     use super::*;
 
     #[test]
     fn a_profile_object_names_the_index_and_asks_to_be_saved() {
         // Round-tripped through bytes, because those bytes are what `set_param` hands to C.
-        let bytes = serialize_props(&profile_object(3)).expect("a Profile object must serialize");
+        let bytes = serialize_pod(&profile_object(3)).expect("a Profile object must serialize");
         let (_, value) = pipewire::spa::pod::deserialize::PodDeserializer::deserialize_from::<Value>(&bytes)
             .expect("the bytes must read back as a pod");
         let Value::Object(object) = value else { panic!("a Profile must be an object") };

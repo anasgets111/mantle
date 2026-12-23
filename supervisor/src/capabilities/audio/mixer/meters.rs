@@ -14,7 +14,7 @@ use shared::{debug, warn};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::state::{DefaultDevice, MixerState};
-use crate::capabilities::audio::master::serialize_props;
+use crate::capabilities::audio::master::serialize_pod;
 use crate::capabilities::scale::percent_from_fraction;
 
 /// The shortest gap between two pushes: 30 a second.
@@ -171,7 +171,7 @@ fn open(
         id: pw::spa::param::ParamType::EnumFormat.as_raw(),
         properties: format.into(),
     });
-    let bytes = serialize_props(&object).ok_or(pw::Error::CreationFailed)?;
+    let bytes = serialize_pod(&object).ok_or(pw::Error::CreationFailed)?;
     let pod = Pod::from_bytes(&bytes).ok_or(pw::Error::CreationFailed)?;
     stream.connect(
         pw::spa::utils::Direction::Input,

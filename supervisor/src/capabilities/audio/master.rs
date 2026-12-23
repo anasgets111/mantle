@@ -259,9 +259,9 @@ pub(super) fn props_object_with_id(id: u32, channel_volumes: Option<Vec<f32>>, m
     Value::Object(Object { type_: spa_sys::SPA_TYPE_OBJECT_Props, id, properties })
 }
 
-/// Serializes [`props_object`]'s output into bytes for `Pod::from_bytes`; callers keep those
+/// Serializes a pod object into bytes for `Pod::from_bytes`; callers keep those
 /// bytes alive while the borrowed `&Pod` is in use.
-pub fn serialize_props(object: &Value) -> Option<Vec<u8>> {
+pub fn serialize_pod(object: &Value) -> Option<Vec<u8>> {
     let (cursor, _) = PodSerializer::serialize(std::io::Cursor::new(Vec::new()), object).ok()?;
     Some(cursor.into_inner())
 }
@@ -401,8 +401,8 @@ mod tests {
     #[test]
     fn a_serialized_props_object_reads_back_as_the_same_values() {
         // The write path hands these bytes to C; disagreement would make an accepted write no-op.
-        let bytes = serialize_props(&props_object(Some(vec![0.027, 0.027]), Some(true)))
-            .expect("a Props object must serialize");
+        let bytes =
+            serialize_pod(&props_object(Some(vec![0.027, 0.027]), Some(true))).expect("a Props object must serialize");
         let (_, value) = pipewire::spa::pod::deserialize::PodDeserializer::deserialize_from::<Value>(&bytes)
             .expect("the bytes must read back as a pod");
         let extracted = extract_sink_props(&value, false).expect("the round trip must still parse as sink props");
