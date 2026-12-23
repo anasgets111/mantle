@@ -246,11 +246,9 @@ pub fn run(
         if passed && (app.image_cache.has_node_clocks() || app.image_cache.holds_samplers()) {
             app.image_cache.forget_idle_node_clocks(app.client.scene());
         }
-        phases.mark_resolve();
-        phases.mark_resolve_split(app.client.take_resolve_split());
+        phases.mark_resolve(app.client.take_resolve_split());
         let ticked = if due.is_empty() { Vec::new() } else { app.client.tick_animations(&due, now) };
-        phases.mark_tick();
-        phases.mark_tick_split(app.client.take_tick_split());
+        phases.mark_tick(app.client.take_tick_split());
         let re_resolved = passed || !ticked.is_empty() || !scrolled.is_empty();
         app.apply_seeds();
         app.apply_text_requests();
@@ -327,8 +325,7 @@ pub fn run(
             turn::Repaint::Nothing => {}
         }
         app.finish_reload();
-        phases.mark_repaint();
-        phases.mark_repaint_split(app.take_repaint_split());
+        phases.mark_repaint(app.take_repaint_split());
         // Skip focus maintenance on a truly idle turn (ADR-0124): it walks the focused scope's trees
         // for fields.
         let active = dispatched || re_resolved || typed || !landed.is_empty();

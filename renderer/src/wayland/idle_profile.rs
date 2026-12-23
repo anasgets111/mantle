@@ -79,34 +79,21 @@ impl Phases {
         self.handlers = self.split();
     }
 
-    pub fn mark_resolve(&mut self) {
-        self.resolve = self.split();
+    /// `split` is the phase's breakdown, which `Scene` accumulated per instance while it ran.
+    pub fn mark_resolve(&mut self, split: crate::layout::scene::ResolveSplit) {
+        (self.resolve, self.resolve_split) = (self.split(), split);
     }
 
-    pub fn mark_tick(&mut self) {
-        self.tick = self.split();
-    }
-
-    /// The three-way breakdown of the phase `mark_resolve` just closed, which `Scene` accumulated
-    /// per instance while it ran.
-    pub fn mark_resolve_split(&mut self, split: crate::layout::scene::ResolveSplit) {
-        self.resolve_split = split;
-    }
-
-    pub fn mark_tick_split(&mut self, split: crate::layout::scene::TickSplit) {
-        self.tick_split = split;
+    pub fn mark_tick(&mut self, split: crate::layout::scene::TickSplit) {
+        (self.tick, self.tick_split) = (self.split(), split);
     }
 
     pub fn mark_surface_state(&mut self) {
         self.surface_state = self.split();
     }
 
-    pub fn mark_repaint(&mut self) {
-        self.repaint = self.split();
-    }
-
-    pub fn mark_repaint_split(&mut self, split: crate::wayland::surface::RepaintSplit) {
-        self.repaint_split = split;
+    pub fn mark_repaint(&mut self, split: crate::wayland::surface::RepaintSplit) {
+        (self.repaint, self.repaint_split) = (self.split(), split);
     }
 }
 
