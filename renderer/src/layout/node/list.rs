@@ -232,7 +232,7 @@ impl ListMemo {
 
     /// Adds what item `index`'s subtree read, and whether it dropped a value.
     pub fn item_read(&mut self, index: usize, cells: &[CellId], dropped: bool) {
-        extend_unique(&mut self.items[index].resolved, cells);
+        signal::add_unique(&mut self.items[index].resolved, cells);
         self.items[index].dropped = dropped;
     }
 
@@ -467,14 +467,6 @@ impl std::fmt::Debug for ListMemo {
     }
 }
 
-fn extend_unique(into: &mut Vec<CellId>, cells: &[CellId]) {
-    for cell in cells {
-        if !into.contains(cell) {
-            into.push(*cell);
-        }
-    }
-}
-
 /// `each(element)` as a node.
 fn build_item(each: &mlua::Function, element: &Value) -> Result<VirtualNode, LayoutError> {
     let built = each.call::<Value>(element).map_err(|e| invalid("each", crate::lua::describe(&e)))?;
@@ -598,7 +590,7 @@ fn item_key(
 ) -> Result<Result<mlua::LuaString, LayoutError>, LayoutError> {
     let frame = ComputedFrame::enter(lua);
     let key_value = key_fn.call::<Value>(element);
-    extend_unique(cells, &frame.finish());
+    signal::add_unique(cells, &frame.finish());
     let key_value = key_value.map_err(|e| invalid("key", crate::lua::describe(&e)))?;
     let Value::String(key_str) = key_value else {
         return Ok(Err(expected("key", "key(item) to return a string", &key_value)));

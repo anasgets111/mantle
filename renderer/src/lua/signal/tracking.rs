@@ -534,7 +534,7 @@ pub(crate) fn written_since(stamp: u64, cells: &[CellId]) -> bool {
 }
 
 /// Appends each of `cells` that `frame` does not hold yet.
-fn add_unique(frame: &mut Vec<CellId>, cells: &[CellId]) {
+pub(crate) fn add_unique(frame: &mut Vec<CellId>, cells: &[CellId]) {
     for &cell in cells {
         if !frame.contains(&cell) {
             frame.push(cell);
