@@ -173,22 +173,14 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for ThreadState {
         _qhandle: &QueueHandle<Self>,
     ) {
         let Some(&id) = state.handle_ids.get(proxy) else { return };
+        // Added and removed with its handle.
+        let Some(row) = state.rows.get_mut(&id) else { return };
         match event {
-            zwlr_foreign_toplevel_handle_v1::Event::Title { title } => {
-                if let Some(row) = state.rows.get_mut(&id) {
-                    row.title = title;
-                }
-            }
-            zwlr_foreign_toplevel_handle_v1::Event::AppId { app_id } => {
-                if let Some(row) = state.rows.get_mut(&id) {
-                    row.app_id = app_id;
-                }
-            }
+            zwlr_foreign_toplevel_handle_v1::Event::Title { title } => row.title = title,
+            zwlr_foreign_toplevel_handle_v1::Event::AppId { app_id } => row.app_id = app_id,
             zwlr_foreign_toplevel_handle_v1::Event::OutputEnter { output } => {
                 state.entered_outputs.entry(id).or_default().push(output.id());
-                if let Some(row) = state.rows.get_mut(&id)
-                    && row.output.is_none()
-                {
+                if row.output.is_none() {
                     // First output wins: `WindowEntry.output` is one connector, not a list.
                     row.output = state.outputs.get(&output.id()).cloned();
                 }
@@ -198,21 +190,16 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for ThreadState {
                     entered.retain(|entry| *entry != output.id());
                 }
                 let still_entered = state.entered_outputs.get(&id).and_then(|entered| entered.first());
-                let next = still_entered.and_then(|output_id| state.outputs.get(output_id)).cloned();
-                if let Some(row) = state.rows.get_mut(&id) {
-                    row.output = next;
-                }
+                row.output = still_entered.and_then(|output_id| state.outputs.get(output_id)).cloned();
             }
             zwlr_foreign_toplevel_handle_v1::Event::State { state: bits } => {
                 let (words, _) = bits.as_chunks::<4>();
                 let flags: Vec<u32> = words.iter().copied().map(u32::from_ne_bytes).collect();
                 let has = |wanted: zwlr_foreign_toplevel_handle_v1::State| flags.contains(&(wanted as u32));
-                if let Some(row) = state.rows.get_mut(&id) {
-                    row.focused = has(zwlr_foreign_toplevel_handle_v1::State::Activated);
-                    row.maximized = Some(has(zwlr_foreign_toplevel_handle_v1::State::Maximized));
-                    row.minimized = Some(has(zwlr_foreign_toplevel_handle_v1::State::Minimized));
-                    row.fullscreen = Some(has(zwlr_foreign_toplevel_handle_v1::State::Fullscreen));
-                }
+                row.focused = has(zwlr_foreign_toplevel_handle_v1::State::Activated);
+                row.maximized = Some(has(zwlr_foreign_toplevel_handle_v1::State::Maximized));
+                row.minimized = Some(has(zwlr_foreign_toplevel_handle_v1::State::Minimized));
+                row.fullscreen = Some(has(zwlr_foreign_toplevel_handle_v1::State::Fullscreen));
             }
             zwlr_foreign_toplevel_handle_v1::Event::Done => state.publish(),
             zwlr_foreign_toplevel_handle_v1::Event::Closed => {
