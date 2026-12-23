@@ -450,9 +450,8 @@ impl ItemMemo {
     }
 
     /// This item built again from the element and key it had, and its fresh memo.
-    pub fn rebuild(&self, properties: &PropMap, lua: &Lua) -> Result<(VirtualNode, ItemMemo), LayoutError> {
-        let each = list::each.read(properties)?.expect("`each` is required");
-        Self::keyed(lua, &each, self.element.clone(), self.key.clone())
+    pub fn rebuild(&self, each: &mlua::Function, lua: &Lua) -> Result<(VirtualNode, ItemMemo), LayoutError> {
+        Self::keyed(lua, each, self.element.clone(), self.key.clone())
     }
 }
 

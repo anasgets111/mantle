@@ -588,7 +588,7 @@ fn kept_items(
             (node::ItemPass::Resolve(site), Some(resolved)) => {
                 Some(VirtualNode { kind: kept.kind, properties: resolved.raw().clone(), site })
             }
-            _ => match item_memo.rebuild(properties, lua) {
+            _ => match item_memo.rebuild(&each, lua) {
                 Ok((node, _)) if node.kind != kept.kind || id(&node.properties) != id(&kept.properties) => {
                     return Ok(None);
                 }
