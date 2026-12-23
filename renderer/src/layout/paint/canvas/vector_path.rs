@@ -342,8 +342,16 @@ fn append(out: &mut Path, part: PathSeg, continues: bool) {
     }
 }
 
-/// Appends `parts` as one subpath.
-fn append_run(out: &mut Path, parts: Vec<PathSeg>) {
+/// Appends `parts` as one subpath, less a sliver at either end: a cut on a vertex can round to just
+/// past it, and femtovg draws no cap on an edge too short to have a direction.
+fn append_run(out: &mut Path, mut parts: Vec<PathSeg>) {
+    let sliver = |part: &PathSeg| part.start().distance(part.end()) < EPS && part.arclen(ACCURACY) < EPS;
+    if parts.len() > 1 && sliver(&parts[parts.len() - 1]) {
+        parts.pop();
+    }
+    if parts.len() > 1 && sliver(&parts[0]) {
+        parts.remove(0);
+    }
     for (i, part) in parts.into_iter().enumerate() {
         append(out, part, i > 0);
     }
@@ -498,7 +506,9 @@ fn flush(out: &mut Vec<Run>, dashes: &mut Vec<Piece>, kept: &mut Vec<(f64, f64)>
     kept.clear();
 }
 
-/// Pixels, past an f32 ulp (6e-5 at x = 1000), so an edge the band and the path round apart still matches.
+/// Pixels, past an f32 ulp (6e-5 at x = 1000) and far under a visible length. `inside` widens the
+/// band by it, so an edge the band and the path round apart still matches; `append_run` takes a
+/// shorter end segment for the rounding of a cut on a vertex.
 const EPS: f64 = 1e-3;
 
 /// The parameter ranges of `segment` with `lo <= x <= hi`, cut where its x crosses an edge.
@@ -935,6 +945,49 @@ mod tests {
             {op='M',points={8,40}},{op='L',points={39.9991455078125,40}}
         } }"##;
         assert_eq!(alphas(src, &[(20, 16), (20, 40)]), [255, 255]);
+    }
+
+    #[test]
+    fn a_cut_on_a_vertex_keeps_its_cap() {
+        // 40 px along +x, then 13 px at `turn`. A cut rounded to f32 lands up to 2e-6 px past the
+        // vertex, too short a last edge for femtovg to take a cap's direction from.
+        let all: Vec<_> = (0..64 * 64).map(|i| (i % 64, i / 64)).collect();
+        for (turn, cap) in
+            [30.0_f64, 60.0, 90.0, 120.0].into_iter().flat_map(|turn| [(turn, "round"), (turn, "square")])
+        {
+            let far = Point::new(48.0, 40.0) + Vec2::from_angle(turn.to_radians()) * 13.0;
+            let (near, far) = ("{8,40}".to_owned(), format!("{{{},{}}}", far.x, far.y));
+            for (from, to, cut, short) in [
+                (&near, &far, "trim_end=40/53", "trim_end=39.99/53"),
+                (&far, &near, "trim_start=13/53", "trim_start=13.01/53"),
+                (&near, &far, "stroke_dash={5.9,28.2,5.9,99}", "stroke_dash={5.9,28.2,5.89,99}"),
+                (&near, &far, "trim_axis='x',trim_end=0.75000005", "trim_axis='x',trim_end=47.99/64"),
+            ] {
+                // From 90 degrees on the second leg lies inside the band, so nothing is cut there.
+                if turn >= 90.0 && cut.contains("axis") {
+                    continue;
+                }
+                let shot = |style: &str| {
+                    let src = format!(
+                        r##"path {{ width=64,height=64,stroke='#ffffff',stroke_width=12,stroke_cap='{cap}',stroke_join='round',{style},commands={{
+                        {{op='M',points={from}}},{{op='L',points={{48,40}}}},{{op='L',points={to}}} }} }}"##
+                    );
+                    paint_points(&src, &all).expect("headless EGL required")
+                };
+                let (on, short) = (shot(cut), shot(short));
+                let lost = short.iter().zip(&on).map(|(short, on)| short.3.saturating_sub(on.3)).max();
+                assert!(lost < Some(20), "{cap}, {cut} at {turn}: {lost:?} of 255 lost");
+            }
+        }
+    }
+
+    #[test]
+    fn a_loop_back_to_its_start_is_no_sliver() {
+        let (a, b) = (Point::ZERO, Point::new(20.0, 0.0));
+        let turn = CubicBez::new(b, Point::new(40.0, -20.0), Point::new(40.0, 20.0), b);
+        let mut out = Path::new();
+        append_run(&mut out, vec![PathSeg::Line(Line::new(a, b)), PathSeg::Cubic(turn)]);
+        assert_eq!(segments(&out).len(), 2);
     }
 
     /// Every pixel's alpha of a 64 px white `path` with `style` and `commands`.
