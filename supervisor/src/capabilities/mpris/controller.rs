@@ -23,9 +23,8 @@ const UNKNOWN_PLAYER: &str = "no MPRIS player with that id is currently tracked"
 const NO_TRACK: &str = "/org/mpris/MediaPlayer2/TrackList/NoTrack";
 static NEXT_PLAYLIST_REQUEST: AtomicU64 = AtomicU64::new(1);
 
-/// No `events` field, unlike `TrayController` (ADR-0031): `control`/`seek`/`seek_relative` issue
-/// real D-Bus calls and never self-send a signal (ADR-0036); the next player event triggers the
-/// push. The channel belongs to [`super::watcher::spawn_discovery`] and is consumed at construction.
+/// `control`/`seek`/`seek_relative` issue real D-Bus calls and never send on `events` (ADR-0036):
+/// the next player event triggers the push. Only a stored playlist read sends here.
 #[derive(Clone)]
 pub struct MprisController {
     registry: super::player::PlayerRegistry,
@@ -78,13 +77,8 @@ impl MprisController {
             debug!("TrackList AddTrack for {id:?} ignored because CanEditTracks is false or unavailable");
             return;
         }
-        let Ok(after) = zbus::zvariant::ObjectPath::try_from(after) else {
-            debug!("TrackList AddTrack for {id:?} ignored because after_track is not an object path");
-            return;
-        };
-        if let Err(err) = proxy.add_track(uri, after, set_as_current).await {
-            debug!("TrackList AddTrack for {id:?} failed: {err}");
-        }
+        let Some(after) = object_path(id, "TrackList AddTrack", after) else { return };
+        log_failure(id, "TrackList AddTrack", proxy.add_track(uri, after, set_as_current).await);
     }
 
     pub async fn track_list_remove_track(&self, id: &str, track_id: &str) {
@@ -93,17 +87,12 @@ impl MprisController {
             debug!("TrackList RemoveTrack for {id:?} ignored because NoTrack is not removable");
             return;
         }
-        let Ok(track_id) = zbus::zvariant::ObjectPath::try_from(track_id) else {
-            debug!("TrackList RemoveTrack for {id:?} ignored because track_id is not an object path");
-            return;
-        };
+        let Some(track_id) = object_path(id, "TrackList RemoveTrack", track_id) else { return };
         if !matches!(property(proxy.inner(), "CanEditTracks").await, Ok(true)) {
             debug!("TrackList RemoveTrack for {id:?} ignored because CanEditTracks is false or unavailable");
             return;
         }
-        if let Err(err) = proxy.remove_track(track_id).await {
-            debug!("TrackList RemoveTrack for {id:?} failed: {err}");
-        }
+        log_failure(id, "TrackList RemoveTrack", proxy.remove_track(track_id).await);
     }
 
     pub async fn track_list_go_to(&self, id: &str, track_id: &str) {
@@ -112,25 +101,19 @@ impl MprisController {
             debug!("TrackList GoTo for {id:?} ignored because NoTrack is not a track");
             return;
         }
-        let Ok(track_id) = zbus::zvariant::ObjectPath::try_from(track_id) else {
-            debug!("TrackList GoTo for {id:?} ignored because track_id is not an object path");
-            return;
-        };
-        if let Err(err) = proxy.go_to(track_id).await {
-            debug!("TrackList GoTo for {id:?} failed: {err}");
-        }
+        let Some(track_id) = object_path(id, "TrackList GoTo", track_id) else { return };
+        log_failure(id, "TrackList GoTo", proxy.go_to(track_id).await);
     }
 
     pub async fn playlists_get(&self, id: &str, index: u32, count: u32, order: &str, reverse: bool) {
         let bus_name = service_name_for_id(id);
         let (proxy, request) = {
             let mut guard = self.registry.lock().expect("mutex poisoned");
-            let Some(entry) = guard.get_mut(&bus_name) else {
-                debug!("GetPlaylists for {id:?} failed: {}", UNKNOWN_PLAYER);
-                return;
-            };
-            let Some(proxy) = entry.playlists.clone() else {
-                debug!("GetPlaylists for {id:?} failed: {}", UNKNOWN_PLAYER);
+            let Some((entry, proxy)) = guard.get_mut(&bus_name).and_then(|entry| {
+                let proxy = entry.playlists.clone()?;
+                Some((entry, proxy))
+            }) else {
+                debug!("GetPlaylists for {id:?} failed: {UNKNOWN_PLAYER}");
                 return;
             };
             let request = NEXT_PLAYLIST_REQUEST.fetch_add(1, Ordering::Relaxed);
@@ -147,23 +130,22 @@ impl MprisController {
 
     pub async fn playlists_activate(&self, id: &str, playlist_id: &str) {
         let Some(proxy) = self.find(id, "ActivatePlaylist", |entry| entry.playlists.clone()) else { return };
-        let Ok(playlist_id) = zbus::zvariant::ObjectPath::try_from(playlist_id) else {
-            debug!("ActivatePlaylist for {id:?} ignored because playlist_id is not an object path");
-            return;
-        };
-        if let Err(err) = proxy.activate_playlist(playlist_id).await {
-            debug!("ActivatePlaylist for {id:?} failed: {err}");
-        }
+        let Some(playlist_id) = object_path(id, "ActivatePlaylist", playlist_id) else { return };
+        log_failure(id, "ActivatePlaylist", proxy.activate_playlist(playlist_id).await);
     }
 
     /// What `pick` clones out of `id`'s entry, under one lock. An unknown player, or one without
-    /// what `pick` wants, is `None`, logged under `action` unless that is empty.
+    /// what `pick` wants, is `None`, logged under `action`.
     fn find<T>(&self, id: &str, action: &str, pick: impl FnOnce(&PlayerEntry) -> Option<T>) -> Option<T> {
         let found = self.registry.lock().expect("mutex poisoned").get(&service_name_for_id(id)).and_then(pick);
-        if found.is_none() && !action.is_empty() {
+        if found.is_none() {
             debug!("{action} for {id:?} failed: {UNKNOWN_PLAYER}");
         }
         found
+    }
+
+    fn find_player(&self, id: &str, action: &str) -> Option<super::proxies::MprisPlayerProxy<'static>> {
+        self.find(id, action, |entry| Some(entry.player.clone()))
     }
 
     fn store_playlists(&self, bus_name: &str, request: u64, state: Option<PlaylistsState>) {
@@ -183,10 +165,7 @@ impl MprisController {
 
     pub async fn control(&self, id: &str, cmd: PlayerCommand) {
         debug!("control: player={id:?} cmd={cmd:?}");
-        let Some(player) = self.find_player(id) else {
-            debug!("send_command({id:?}, {cmd:?}) failed: {}", UNKNOWN_PLAYER);
-            return;
-        };
+        let Some(player) = self.find_player(id, "control") else { return };
         let result = match cmd {
             PlayerCommand::Play => player.play().await,
             PlayerCommand::Pause => player.pause().await,
@@ -195,9 +174,7 @@ impl MprisController {
             PlayerCommand::Previous => player.previous().await,
             PlayerCommand::Stop => player.stop().await,
         };
-        if let Err(err) = result {
-            debug!("send_command({id:?}, {cmd:?}) failed: {err}");
-        }
+        log_failure(id, "control", result);
     }
 
     pub async fn raise(&self, id: &str) {
@@ -209,10 +186,7 @@ impl MprisController {
 
     async fn call_root(&self, id: &str, raise: bool) {
         let Some(root) = self.find(id, "root action", |entry| Some(entry.root.clone())) else { return };
-        let result = if raise { root.raise().await } else { root.quit().await };
-        if let Err(err) = result {
-            debug!("root action for {id:?} failed: {err}");
-        }
+        log_failure(id, "root action", if raise { root.raise().await } else { root.quit().await });
     }
 
     pub async fn open_uri(&self, id: &str, uri: &str) {
@@ -220,10 +194,8 @@ impl MprisController {
             debug!("OpenUri rejected an invalid URI for {id:?}");
             return;
         }
-        let Some(player) = self.find(id, "OpenUri", |entry| Some(entry.player.clone())) else { return };
-        if let Err(err) = player.open_uri(uri).await {
-            debug!("OpenUri for {id:?} failed: {err}");
-        }
+        let Some(player) = self.find_player(id, "OpenUri") else { return };
+        log_failure(id, "OpenUri", player.open_uri(uri).await);
     }
 
     /// `value` is a percent; MPRIS `Volume` is a fraction.
@@ -232,40 +204,28 @@ impl MprisController {
             debug!("invalid volume for {id:?}");
             return;
         }
-        if let Some(p) = self.find_player(id)
-            && let Err(err) = p.set_volume(value / 100.0).await
-        {
-            debug!("set volume for {id:?} failed: {err}");
-        }
+        let Some(player) = self.find_player(id, "set volume") else { return };
+        log_failure(id, "set volume", player.set_volume(value / 100.0).await);
     }
     pub async fn set_rate(&self, id: &str, value: f64) {
-        let limits = self.find(id, "", |entry| Some((entry.last_known.minimum_rate, entry.last_known.maximum_rate)));
-        let within_limits = limits.is_none_or(|(minimum, maximum)| {
-            (minimum <= 0.0 || value >= minimum) && (maximum <= 0.0 || value <= maximum)
-        });
+        let pick = |entry: &PlayerEntry| {
+            Some((entry.player.clone(), entry.last_known.minimum_rate, entry.last_known.maximum_rate))
+        };
+        let Some((player, minimum, maximum)) = self.find(id, "set rate", pick) else { return };
+        let within_limits = (minimum <= 0.0 || value >= minimum) && (maximum <= 0.0 || value <= maximum);
         if !value.is_finite() || value <= 0.0 || !within_limits {
             debug!("invalid or unsupported rate for {id:?}");
             return;
         }
-        if let Some(p) = self.find_player(id)
-            && let Err(err) = p.set_rate(value).await
-        {
-            debug!("set rate for {id:?} failed: {err}");
-        }
+        log_failure(id, "set rate", player.set_rate(value).await);
     }
     pub async fn set_shuffle(&self, id: &str, value: bool) {
-        if let Some(p) = self.find_player(id)
-            && let Err(err) = p.set_shuffle(value).await
-        {
-            debug!("set shuffle for {id:?} failed: {err}");
-        }
+        let Some(player) = self.find_player(id, "set shuffle") else { return };
+        log_failure(id, "set shuffle", player.set_shuffle(value).await);
     }
     pub async fn set_loop_status(&self, id: &str, value: LoopStatus) {
-        if let Some(p) = self.find_player(id)
-            && let Err(err) = p.set_loop_status(value.as_str()).await
-        {
-            debug!("set LoopStatus for {id:?} failed: {err}");
-        }
+        let Some(player) = self.find_player(id, "set LoopStatus") else { return };
+        log_failure(id, "set LoopStatus", player.set_loop_status(value.as_str()).await);
     }
 
     /// `mpris:seek_relative(id, off)`: MPRIS `Seek`, which is relative already.
@@ -278,13 +238,8 @@ impl MprisController {
     /// to the next track. Clamping here would need a length we may not have (ADR-0036) and would
     /// silently differ from what every other MPRIS client does.
     pub async fn seek_relative(&self, id: &str, off: i64) {
-        let Some(player) = self.find_player(id) else {
-            debug!("seek_relative({id:?}, {off}) failed: {}", UNKNOWN_PLAYER);
-            return;
-        };
-        if let Err(err) = player.seek(off).await {
-            debug!("seek_relative({id:?}, {off}) failed: {err}");
-        }
+        let Some(player) = self.find_player(id, "seek_relative") else { return };
+        log_failure(id, "seek_relative", player.seek(off).await);
     }
 
     /// Converts an absolute `target` into the relative `Seek` a player without a usable trackid
@@ -307,7 +262,7 @@ impl MprisController {
     /// A live `Position` read. Never the cached snapshot: it dates from the last signal, so it is
     /// stale by however long the track has played since.
     async fn live_position(&self, id: &str) -> Option<i64> {
-        let player = self.find_player(id)?;
+        let player = self.find_player(id, "Position read")?;
         property(player.inner(), "Position")
             .await
             .inspect_err(|err| debug!("live Position read failed for {id:?}: {err}"))
@@ -318,46 +273,30 @@ impl MprisController {
     /// otherwise relative `Seek` from a live position because some players never report
     /// `mpris:trackid` (ADR-0036). State waits for real `Seeked`/`PropertiesChanged` signals.
     pub async fn seek(&self, id: &str, target_us: i64) {
-        let Some(context) = self.find_seek_context(id) else {
-            debug!("seek to {target_us} for {id:?} failed: {}", UNKNOWN_PLAYER);
-            return;
+        let pick =
+            |entry: &PlayerEntry| Some((entry.player.clone(), entry.cached_trackid.clone(), entry.last_known.length));
+        let Some((player, trackid, length)) = self.find(id, "seek", pick) else { return };
+        let target = clamp_seek_target(target_us, length);
+        // Some players never report `mpris:trackid`; `Player.Seek` takes a relative offset, so the
+        // absolute target has to be converted against a live position.
+        let result = match trackid.as_deref().and_then(|trackid| object_path(id, "SetPosition", trackid)) {
+            Some(path) => player.set_position(path, target).await,
+            None => self.seek_by_difference(id, &player, target).await,
         };
-        let target = clamp_seek_target(target_us, context.length);
-        let result = match context.trackid {
-            Some(trackid) => match zbus::zvariant::ObjectPath::try_from(trackid.as_str()) {
-                Ok(path) => context.player.set_position(path, target).await,
-                Err(err) => {
-                    debug!(
-                        "cached trackid {trackid:?} for {} isn't a valid object path, falling back to relative Seek: {err}",
-                        context.bus_name
-                    );
-                    self.seek_by_difference(id, &context.player, target).await
-                }
-            },
-            // Some players never report `mpris:trackid`; `Player.Seek` takes a relative offset, so
-            // the absolute target has to be converted against a live position.
-            None => self.seek_by_difference(id, &context.player, target).await,
-        };
-        if let Err(err) = result {
-            debug!("seek to {target} for {id:?} failed: {err}");
-        }
+        log_failure(id, "seek", result);
     }
+}
 
-    fn find_player(&self, id: &str) -> Option<super::proxies::MprisPlayerProxy<'static>> {
-        let bus_name = service_name_for_id(id);
-        self.registry.lock().expect("mutex poisoned").get(&bus_name).map(|entry| entry.player.clone())
-    }
+/// `path` as the object path `action` sends, or `None`, logged.
+fn object_path<'a>(id: &str, action: &str, path: &'a str) -> Option<zbus::zvariant::ObjectPath<'a>> {
+    zbus::zvariant::ObjectPath::try_from(path)
+        .inspect_err(|err| debug!("{action} for {id:?}: {path:?} is not an object path: {err}"))
+        .ok()
+}
 
-    fn find_seek_context(&self, id: &str) -> Option<SeekContext> {
-        let bus_name = service_name_for_id(id);
-        let guard = self.registry.lock().expect("mutex poisoned");
-        let entry = guard.get(&bus_name)?;
-        Some(SeekContext {
-            bus_name,
-            player: entry.player.clone(),
-            trackid: entry.cached_trackid.clone(),
-            length: entry.last_known.length,
-        })
+fn log_failure(id: &str, action: &str, result: zbus::Result<()>) {
+    if let Err(err) = result {
+        debug!("{action} for {id:?} failed: {err}");
     }
 }
 
@@ -375,14 +314,6 @@ fn valid_uri(uri: &str) -> bool {
             byte != b'%'
                 || uri.as_bytes().get(i + 1..i + 3).is_some_and(|escape| escape.iter().all(u8::is_ascii_hexdigit))
         })
-}
-
-/// [`MprisController::find_seek_context`]'s answer.
-struct SeekContext {
-    bus_name: String,
-    player: super::proxies::MprisPlayerProxy<'static>,
-    trackid: Option<String>,
-    length: Option<i64>,
 }
 
 #[cfg(test)]
