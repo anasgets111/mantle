@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use kurbo::{Affine, BezPath, Line, ParamCurveNearest, Point, Rect, Shape as _, Vec2};
 
-use super::shape::{Coord, SDF_LOOPS, SDF_POINTS, closed, place, winding};
+use super::shape::{Coord, SDF_LOOPS, SDF_POINTS, closed, place, recent, to_box, winding};
 use super::vector_path::COORD_MAX;
 use super::{LayoutError, invalid};
 use crate::geometry::LogicalRect;
@@ -125,20 +125,13 @@ impl Melt {
 
     /// From the parts' px at the origin to a box at `rect`.
     pub(super) fn placed(&self, rect: LogicalRect) -> Affine {
-        let s = f64::from(self.scale);
-        Affine::new([s, 0.0, 0.0, s, rect.x.into(), rect.y.into()])
+        to_box(self.scale, rect)
     }
 
     /// The trace for a box at `rect`, from the cache when its size was traced last or the time before.
     pub(super) fn traced(&self, rect: LogicalRect) -> Rc<Traced> {
         let size = (rect.width / self.scale, rect.height / self.scale);
-        let mut cache = self.traced.borrow_mut();
-        let same = |t: &&Rc<Traced>| (t.size.0 - size.0).abs() < 1e-3 && (t.size.1 - size.1).abs() < 1e-3;
-        let traced = cache.iter().find(same).cloned().unwrap_or_else(|| Rc::new(self.trace(size)));
-        cache.retain(|t| !Rc::ptr_eq(t, &traced));
-        cache.insert(0, traced.clone());
-        cache.truncate(2);
-        traced
+        recent(&self.traced, size, |traced| traced.size, || self.trace(size))
     }
 
     /// Every traced loop at `rect` (up to [`SDF_LOOPS`] biggest by area), simplified together until

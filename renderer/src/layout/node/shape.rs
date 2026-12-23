@@ -159,8 +159,26 @@ fn placed(path: &PathData, shares: &[[f32; 2]], size: (f32, f32), origin: (f32, 
     path.bez(origin, scale)
 }
 
+/// What `make` builds for `size`, from `cache` when it is one of the two sizes last asked for.
+pub(super) fn recent<T>(
+    cache: &RefCell<Vec<Rc<T>>>,
+    size: (f32, f32),
+    size_of: impl Fn(&T) -> (f32, f32),
+    make: impl FnOnce() -> T,
+) -> Rc<T> {
+    let mut cache = cache.borrow_mut();
+    let same = |held: (f32, f32)| (held.0 - size.0).abs() < 1e-3 && (held.1 - size.1).abs() < 1e-3;
+    let found = match cache.iter().position(|held| same(size_of(held))) {
+        Some(at) => cache.remove(at),
+        None => Rc::new(make()),
+    };
+    cache.insert(0, found.clone());
+    cache.truncate(2);
+    found
+}
+
 /// From a box of config px at the origin to one at `rect`, drawn `scale` times as large.
-fn to_box(scale: f32, rect: LogicalRect) -> Affine {
+pub(super) fn to_box(scale: f32, rect: LogicalRect) -> Affine {
     let s = f64::from(scale);
     Affine::new([s, 0.0, 0.0, s, rect.x.into(), rect.y.into()])
 }
@@ -201,14 +219,8 @@ impl Shape {
             return None;
         }
         let size = (rect.width / scale, rect.height / scale);
-        let mut cache = holes.0.borrow_mut();
-        let same = |h: &&Rc<Holed>| (h.size.0 - size.0).abs() < 1e-3 && (h.size.1 - size.1).abs() < 1e-3;
-        let holed = cache.iter().find(same).cloned();
-        let holed = holed.unwrap_or_else(|| Rc::new(Holed::new(&placed(path, shares, size, (0.0, 0.0), 1.0), size)));
-        cache.retain(|h| !Rc::ptr_eq(h, &holed));
-        cache.insert(0, holed.clone());
-        cache.truncate(2);
-        Some(holed)
+        let make = || Holed::new(&placed(path, shares, size, (0.0, 0.0), 1.0), size);
+        Some(recent(&holes.0, size, |holed| holed.size, make))
     }
 
     /// Each loop of the outline flattened to within `tolerance` px; a melt is already chords.
