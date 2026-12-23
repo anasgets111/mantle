@@ -15,6 +15,7 @@ use super::proxies::{
 };
 use super::{NetworkController, NetworkSignal};
 use crate::capabilities::{bind, bind_uncached, forward_until_closed};
+use crate::task::AbortOnDrop;
 use shared::{debug, error, warn};
 
 /// One resolved Wi-Fi device: its path for `AddAndActivateConnection2`, plus the `Device` and
@@ -42,8 +43,8 @@ pub(super) struct EthernetDevice {
 pub(super) struct Devices {
     pub(super) wifi: Vec<WifiDevice>,
     pub(super) ethernet: Vec<EthernetDevice>,
-    /// Aborted when the set is replaced, so a removed device's watchers stop with it.
-    pub(super) watchers: Vec<tokio::task::AbortHandle>,
+    /// Ended when the set is replaced, so a removed device's watchers stop with it.
+    pub(super) _watchers: Vec<AbortOnDrop>,
 }
 
 /// Binds every Wi-Fi and wired device from `GetAllDevices`. Unreadable devices are logged and
@@ -107,26 +108,24 @@ pub(super) async fn resolve_devices(
     Ok((wifi, ethernet))
 }
 
-/// Starts the per-device watchers for one device set and returns their abort handles.
+/// Starts the per-device watchers for one device set which end when dropped.
 pub(super) fn watch_devices(
     connection: &zbus::Connection,
     wifi: &[WifiDevice],
     ethernet: &[EthernetDevice],
     events: &UnboundedSender<NetworkSignal>,
-) -> Vec<tokio::task::AbortHandle> {
+) -> Vec<AbortOnDrop> {
     let mut watchers = Vec::new();
     for wifi in wifi {
-        watchers.push(
-            spawn_wifi_forwarder(connection.clone(), wifi.id.clone(), wifi.wireless.clone(), events.clone())
-                .abort_handle(),
-        );
-        watchers.push(spawn_device_state_forwarder(wifi.device.clone(), events.clone()).abort_handle());
+        let (id, wireless) = (wifi.id.clone(), wifi.wireless.clone());
+        watchers.push(AbortOnDrop(spawn_wifi_forwarder(connection.clone(), id, wireless, events.clone())));
+        watchers.push(AbortOnDrop(spawn_device_state_forwarder(wifi.device.clone(), events.clone())));
     }
     if wifi.is_empty() {
         debug!("no Wi-Fi device found; scan and access-point events wait for one to appear");
     }
     for device in ethernet {
-        watchers.push(spawn_device_state_forwarder(device.device.clone(), events.clone()).abort_handle());
+        watchers.push(AbortOnDrop(spawn_device_state_forwarder(device.device.clone(), events.clone())));
     }
     watchers
 }
@@ -316,12 +315,8 @@ impl NetworkController {
         debug!("device set changed: wifi={} ethernet={}", wifi.len(), ethernet.len());
         let watchers = watch_devices(&self.connection, &wifi, &ethernet, &self.events);
         let live: Vec<String> = wifi.iter().map(|device| device.id.clone()).collect();
-        let previous =
-            std::mem::replace(&mut *self.devices.lock().expect("mutex poisoned"), Devices { wifi, ethernet, watchers });
+        *self.devices.lock().expect("mutex poisoned") = Devices { wifi, ethernet, _watchers: watchers };
         self.access_points.lock().expect("mutex poisoned").retain(|id, _| live.contains(id));
-        for watcher in previous.watchers {
-            watcher.abort();
-        }
     }
 }
 

@@ -13,6 +13,7 @@ use tokio::sync::Notify;
 use super::metadata::{Metadata, TrackIdentity, parse_metadata};
 use super::proxies::{PATH, PLAYER, PLAYLISTS, ROOT, TRACK_LIST};
 use crate::capabilities::{Dict, DictFields, Hint};
+use crate::task::AbortOnDrop;
 use zbus::zvariant::OwnedObjectPath;
 
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
@@ -177,19 +178,10 @@ impl Changes {
     }
 }
 
-/// The task [`drain`] spawned, ended when this is dropped.
-pub(super) struct Drain(tokio::task::JoinHandle<()>);
-
-impl Drop for Drain {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
 /// Subscribes to every signal `bus_name`'s owner sends on the MPRIS object, in one stream so
 /// they stay in order, and takes each in a spawned task that awaits nothing else. Nothing is
 /// awaited between subscribing and spawning: a full queue nobody takes stalls the connection.
-pub(super) async fn drain(connection: &zbus::Connection, bus_name: &str) -> zbus::Result<(Arc<Changes>, Drain)> {
+pub(super) async fn drain(connection: &zbus::Connection, bus_name: &str) -> zbus::Result<(Arc<Changes>, AbortOnDrop)> {
     // A bus matches senders by unique name only; a peer is the only sender there is.
     let owner = if connection.is_bus() {
         Some(zbus::fdo::DBusProxy::new(connection).await?.get_name_owner(bus_name.try_into()?).await?)
@@ -210,5 +202,5 @@ pub(super) async fn drain(connection: &zbus::Connection, bus_name: &str) -> zbus
             }
         }
     });
-    Ok((changes, Drain(task)))
+    Ok((changes, AbortOnDrop(task)))
 }

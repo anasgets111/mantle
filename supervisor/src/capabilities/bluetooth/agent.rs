@@ -609,7 +609,12 @@ mod tests {
             .build()
             .await
             .unwrap();
-        let entry = DeviceEntry { mac: MAC.to_string(), device, battery: None, forwarder: tokio::spawn(async {}) };
+        let entry = DeviceEntry {
+            mac: MAC.to_string(),
+            device,
+            battery: None,
+            _forwarder: crate::task::AbortOnDrop(tokio::spawn(async {})),
+        };
         let devices = DeviceRegistry::default();
         devices.lock().unwrap().insert(dummy_device_path().into(), entry);
         (devices, caller, served)

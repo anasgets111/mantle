@@ -16,15 +16,16 @@ use super::BluetoothSignal;
 use super::agent::{PromptSlot, answer, register_with_bluez};
 use super::proxies::{Adapter1Proxy, Battery1Proxy, Device1Proxy, ObjectManagerStreams};
 use crate::capabilities::{bind, forward_until_closed};
+use crate::task::AbortOnDrop;
 
 /// One tracked `Device1`. Cache `mac` at registration so write actions resolve it with a
-/// synchronous `HashMap` scan, without `.await` in the hot path. Abort `forwarder` on
-/// `InterfacesRemoved` so it cannot poll a gone object.
+/// synchronous `HashMap` scan, without `.await` in the hot path. Dropped on
+/// `InterfacesRemoved`, which ends its forwarder so it cannot poll a gone object.
 pub(super) struct DeviceEntry {
     pub(super) mac: String,
     pub(super) device: Device1Proxy<'static>,
     pub(super) battery: Option<Battery1Proxy<'static>>,
-    pub(super) forwarder: JoinHandle<()>,
+    pub(super) _forwarder: AbortOnDrop,
 }
 
 pub(super) type DeviceRegistry = Arc<Mutex<HashMap<OwnedObjectPath, DeviceEntry>>>;
@@ -33,7 +34,7 @@ pub(super) type DeviceRegistry = Arc<Mutex<HashMap<OwnedObjectPath, DeviceEntry>
 pub(super) struct BoundAdapter {
     path: OwnedObjectPath,
     pub(super) proxy: Adapter1Proxy<'static>,
-    forwarder: tokio::task::AbortHandle,
+    _forwarder: AbortOnDrop,
 }
 
 /// The one adapter slot, filled and emptied by the `ObjectManager` forwarder.
@@ -58,20 +59,16 @@ async fn adopt_adapter(
         }
     };
     debug!("using adapter {path}");
-    let forwarder = spawn_adapter_signal_forwarder(proxy.clone(), events.clone()).abort_handle();
-    *slot.lock().expect("mutex poisoned") = Some(BoundAdapter { path, proxy, forwarder });
+    let forwarder = AbortOnDrop(spawn_adapter_signal_forwarder(proxy.clone(), events.clone()));
+    *slot.lock().expect("mutex poisoned") = Some(BoundAdapter { path, proxy, _forwarder: forwarder });
     let _ = events.send(BluetoothSignal::AdapterChanged);
 }
 
 /// Empties the slot when BlueZ removes the adapter in use, stops its forwarder, and pushes
 /// [`BluetoothSignal::AdapterChanged`]. Returns whether the tracked adapter was removed.
 fn release_adapter(slot: &AdapterSlot, path: &OwnedObjectPath, events: &UnboundedSender<BluetoothSignal>) -> bool {
-    let released = {
-        let mut bound = slot.lock().expect("mutex poisoned");
-        if bound.as_ref().is_some_and(|adapter| &adapter.path == path) { bound.take() } else { None }
-    };
-    if let Some(adapter) = released {
-        adapter.forwarder.abort();
+    let released = slot.lock().expect("mutex poisoned").take_if(|adapter| &adapter.path == path).is_some();
+    if released {
         info!("adapter {path} was removed");
         let _ = events.send(BluetoothSignal::AdapterChanged);
         return true;
@@ -113,15 +110,11 @@ async fn register_device(
     } else {
         None
     };
-    let forwarder = spawn_device_signal_forwarder(device.clone(), battery.clone(), events);
+    let forwarder = AbortOnDrop(spawn_device_signal_forwarder(device.clone(), battery.clone(), events));
     // BlueZ can emit a second `InterfacesAdded` for an existing path when GATT adds `Battery1`.
-    // Dropping a `JoinHandle` does not abort its task, so abort the prior forwarder or it fires
-    // twice.
-    let previous =
-        devices.lock().expect("mutex poisoned").insert(path, DeviceEntry { mac, device, battery, forwarder });
-    if let Some(previous) = previous {
-        previous.forwarder.abort();
-    }
+    // The replaced entry's forwarder ends with it.
+    let entry = DeviceEntry { mac, device, battery, _forwarder: forwarder };
+    devices.lock().expect("mutex poisoned").insert(path, entry);
 }
 
 /// Adopts an `Adapter1` and registers a `Device1` at `path`, given what `has` says BlueZ reports
@@ -200,12 +193,8 @@ pub(super) async fn hydrate(
 /// Forgets the adapter and every device and stops their forwarders: all of it belonged to a
 /// `bluetoothd` that has exited, which sends no `InterfacesRemoved` on the way out.
 fn reset(devices: &DeviceRegistry, adapter: &AdapterSlot) {
-    if let Some(bound) = adapter.lock().expect("mutex poisoned").take() {
-        bound.forwarder.abort();
-    }
-    for (_, entry) in devices.lock().expect("mutex poisoned").drain() {
-        entry.forwarder.abort();
-    }
+    adapter.lock().expect("mutex poisoned").take();
+    devices.lock().expect("mutex poisoned").clear();
 }
 
 /// Mutates `devices` and `adapter` until the streams end. Devices register on `InterfacesAdded`
@@ -261,10 +250,7 @@ pub(super) fn spawn_object_manager_forwarder(
                     let has_device = args.interfaces().iter().any(|i| i.as_str() == "org.bluez.Device1");
                     if has_device {
                         let path: OwnedObjectPath = args.object_path().to_owned().into();
-                        let removed_entry = devices.lock().expect("mutex poisoned").remove(&path);
-                        if let Some(entry) = removed_entry {
-                            entry.forwarder.abort();
-                        }
+                        devices.lock().expect("mutex poisoned").remove(&path);
                         if events.send(BluetoothSignal::DeviceRegistryChanged).is_err() { break; }
                     } else if args.interfaces().iter().any(|i| i.as_str() == "org.bluez.Battery1") {
                         let path: OwnedObjectPath = args.object_path().to_owned().into();

@@ -5,6 +5,7 @@ pub use shared::state::mpris::PlayerState;
 
 use crate::capabilities::scale::percent_from_fraction;
 use crate::capabilities::{Dict, get_all, get_property, sleep_until_opt, truncate_utf8_bytes};
+use crate::task::AbortOnDrop;
 use shared::state::mpris::LoopStatus;
 use shared::state::mpris::PlayState;
 
@@ -16,7 +17,7 @@ use futures_util::FutureExt;
 use shared::{debug, warn_first};
 use tokio::task::JoinHandle;
 
-use super::changes::{Changes, Drain, Props, drain};
+use super::changes::{Changes, Props, drain};
 use super::collections::{TrackListState, collections_forwarder, property, read_playlists, read_track_list};
 use super::metadata::{TrackIdentity, parse_metadata, resolve_album_art_path};
 use super::position::{publish_seeked_position, resolve_position};
@@ -44,10 +45,9 @@ pub(super) struct PlayerEntry {
     pub(super) playlist_request: u64,
     /// `None` only between insertion and forwarder spawn; the first resync fires on spawn, so
     /// insertion always comes first.
-    forwarder: Option<JoinHandle<()>>,
-    collections_forwarder: Option<JoinHandle<()>>,
+    forwarders: Option<[AbortOnDrop; 2]>,
     /// From the first command on: the player's queue and the task running it in order.
-    pub(super) commands: Option<(tokio::sync::mpsc::Sender<Command>, JoinHandle<()>)>,
+    pub(super) commands: Option<(tokio::sync::mpsc::Sender<Command>, AbortOnDrop)>,
 }
 
 /// One dispatched `mantle.mpris` action.
@@ -307,11 +307,11 @@ pub(super) async fn register_player(
         cached_trackid: trackid,
         playlist_revision: 0,
         playlist_request: 0,
-        forwarder: None,
-        collections_forwarder: None,
+        forwarders: None,
         commands: None,
     };
-    let previous = {
+    // A replaced entry's tasks end with it.
+    let _previous = {
         let mut guard = registry.lock().expect("mutex poisoned");
         if guard.len() >= MAX_PLAYERS && !guard.contains_key(&bus_name) {
             // Lost a race with a concurrent registration; the check above warned.
@@ -325,17 +325,6 @@ pub(super) async fn register_player(
         };
         guard.insert(bus_name.clone(), entry)
     };
-    if let Some(previous) = previous {
-        if let Some(handle) = previous.forwarder {
-            handle.abort();
-        }
-        if let Some(handle) = previous.collections_forwarder {
-            handle.abort();
-        }
-        if let Some((_, handle)) = previous.commands {
-            handle.abort();
-        }
-    }
 
     let forwarder = spawn_player_forwarder(
         bus_name.clone(),
@@ -346,16 +335,10 @@ pub(super) async fn register_player(
         events.clone(),
         refresh_tx,
     );
-    let collections_forwarder = crate::task::spawn(collections_forwarder);
-    match registry.lock().expect("mutex poisoned").get_mut(&bus_name) {
-        Some(entry) => entry.forwarder = Some(forwarder),
-        // A real NameOwnerChanged departure raced insertion; abort the new forwarder rather than
-        // leak an untracked, un-abortable task.
-        None => forwarder.abort(),
-    }
-    match registry.lock().expect("mutex poisoned").get_mut(&bus_name) {
-        Some(entry) => entry.collections_forwarder = Some(collections_forwarder),
-        None => collections_forwarder.abort(),
+    let forwarders = [forwarder, crate::task::spawn(collections_forwarder)].map(AbortOnDrop);
+    // Dropped, which ends them, when a real NameOwnerChanged departure raced insertion.
+    if let Some(entry) = registry.lock().expect("mutex poisoned").get_mut(&bus_name) {
+        entry.forwarders = Some(forwarders);
     }
     let _ = events.send(());
 }
@@ -374,7 +357,7 @@ fn spawn_player_forwarder(
     bus_name: String,
     player: MprisPlayerProxy<'static>,
     root: MprisRootProxy<'static>,
-    (changes, drain): (Arc<Changes>, Drain),
+    (changes, drain): (Arc<Changes>, AbortOnDrop),
     registry: PlayerRegistry,
     events: UnboundedSender<()>,
     collections_refresh: UnboundedSender<()>,
@@ -479,15 +462,7 @@ pub(super) fn unregister_player(registry: &PlayerRegistry, bus_name: &str, event
     let tracked = removed.is_some();
     if let Some(entry) = removed {
         debug!("MPRIS player departed: {bus_name}");
-        if let Some(handle) = entry.forwarder {
-            handle.abort();
-        }
-        if let Some(handle) = entry.collections_forwarder {
-            handle.abort();
-        }
-        if let Some((_, handle)) = entry.commands {
-            handle.abort();
-        }
+        drop(entry);
         let _ = events.send(());
     }
     tracked
@@ -914,8 +889,7 @@ pub(super) mod ordering_tests {
             cached_trackid: None,
             playlist_revision: 0,
             playlist_request: 0,
-            forwarder: None,
-            collections_forwarder: None,
+            forwarders: None,
             commands: None,
         }
     }

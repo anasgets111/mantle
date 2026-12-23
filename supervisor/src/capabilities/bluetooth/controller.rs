@@ -560,7 +560,12 @@ pub(crate) mod tests {
         let path = OwnedObjectPath::try_from(PATH).unwrap();
         let device = Device1Proxy::builder(&caller).path(path.clone()).unwrap().build().await.unwrap();
         let (controller, _receiver) = controller();
-        let entry = DeviceEntry { mac: "AA".into(), device, battery: None, forwarder: tokio::spawn(async {}) };
+        let entry = DeviceEntry {
+            mac: "AA".into(),
+            device,
+            battery: None,
+            _forwarder: crate::task::AbortOnDrop(tokio::spawn(async {})),
+        };
         controller.devices.lock().unwrap().insert(path, entry);
         (controller, counts, caller, served)
     }

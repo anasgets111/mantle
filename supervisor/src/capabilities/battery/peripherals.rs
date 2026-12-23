@@ -7,11 +7,11 @@ use futures_util::StreamExt;
 use shared::state::battery::{BatteryStatus, ChargeThreshold, PeripheralBattery};
 use shared::{debug, error};
 use tokio::sync::mpsc::UnboundedSender;
-use tokio::task::JoinHandle;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
 use super::controller::{DISPLAY_DEVICE, device_properties, from_upower, get};
 use crate::capabilities::{forward_until_closed, properties_proxy};
+use crate::task::AbortOnDrop;
 
 #[zbus::proxy(
     interface = "org.freedesktop.UPower",
@@ -32,13 +32,7 @@ pub(crate) trait UPower {
 
 struct Watch {
     properties: zbus::fdo::PropertiesProxy<'static>,
-    forwarder: JoinHandle<()>,
-}
-
-impl Drop for Watch {
-    fn drop(&mut self) {
-        self.forwarder.abort();
-    }
+    _forwarder: AbortOnDrop,
 }
 
 fn kind(number: u32) -> &'static str {
@@ -148,8 +142,8 @@ async fn watch(
 ) -> zbus::Result<Watch> {
     let properties = properties_proxy(connection, "org.freedesktop.UPower", path.clone()).await?;
     let stream = properties.receive_properties_changed().await?;
-    let forwarder = crate::task::spawn(forward_until_closed(stream, changed, ()));
-    Ok(Watch { properties, forwarder })
+    let forwarder = AbortOnDrop(crate::task::spawn(forward_until_closed(stream, changed, ())));
+    Ok(Watch { properties, _forwarder: forwarder })
 }
 
 /// ponytail: O(n) GetAll per change; above 32 devices, cache reads by path.

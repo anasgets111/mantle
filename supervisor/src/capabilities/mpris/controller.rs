@@ -14,6 +14,7 @@ use super::collections::{PlaylistsState, property, read_playlists};
 use super::metadata::clamp_seek_target;
 use super::player::PlayerEntry;
 use super::watcher::{service_name_for_id, spawn_discovery};
+use crate::task::AbortOnDrop;
 use shared::action::PlayerCommand;
 use shared::state::mpris::LoopStatus;
 
@@ -57,7 +58,8 @@ impl MprisController {
         };
         let (queue, _) = entry.commands.get_or_insert_with(|| {
             let (queue, mut commands) = tokio::sync::mpsc::channel::<super::player::Command>(32);
-            (queue, crate::task::spawn(futures_util::stream::poll_fn(move |cx| commands.poll_recv(cx)).for_each(|c| c)))
+            let run = futures_util::stream::poll_fn(move |cx| commands.poll_recv(cx)).for_each(|c| c);
+            (queue, AbortOnDrop(crate::task::spawn(run)))
         });
         if queue.try_send(command).is_err() && shared::log::first_failure(&format!("mpris-queue-{id}")) {
             shared::warn!("{id:?} has 32 commands waiting on it; refusing more until it answers");
@@ -672,6 +674,7 @@ mod tests {
             .as_ref()
             .expect("a command was queued")
             .1
+            .0
             .abort_handle()
     }
 

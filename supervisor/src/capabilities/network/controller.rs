@@ -194,7 +194,7 @@ impl NetworkController {
             connection,
             nm,
             settings,
-            devices: Arc::new(Mutex::new(Devices { wifi, ethernet, watchers })),
+            devices: Arc::new(Mutex::new(Devices { wifi, ethernet, _watchers: watchers })),
             access_points: Arc::new(Mutex::new(HashMap::new())),
             saved_ssids: Arc::default(),
             state: Arc::new(Mutex::new(NetworkState::default())),
