@@ -129,7 +129,7 @@ impl Supervisor {
         let generation = Some(self.authoritative.generation_id);
         !self.renderer_departed
             && self.hydrated == generation
-            && self.resolved == generation
+            && self.authoritative.can_lock.is_some()
             && self.killed != generation
     }
 
@@ -327,7 +327,6 @@ impl Supervisor {
     /// `RendererFrame::CanLock`; settles a sleep that waited on an unknown answer.
     // ponytail: a sleep settles on the first `CanLock`, before snapshots can show the field; upgrade: after hydration.
     pub(crate) fn record_can_lock(&mut self, can_lock: bool) {
-        self.resolved = Some(self.authoritative.generation_id);
         self.spawned_at = None;
         let unknown = self.authoritative.can_lock.replace(can_lock).is_none();
         match self.sleep_waits.take_if(|_| unknown) {

@@ -73,11 +73,9 @@ pub(crate) struct Supervisor {
     pub(crate) lock_wanted: bool,
     /// The last `SetSessionLock` id; never reused while this process runs.
     pub(crate) lock_id: u64,
-    /// The generations that replayed their snapshots and that reported `CanLock`. A lock goes out
-    /// once both are the authoritative one: after the replay (ADR-0058 decision 4), to a Wayland
-    /// thread that has resolved its config.
+    /// The generation that replayed its snapshots. A lock goes out once that is the authoritative
+    /// one (ADR-0058 decision 4) and its `can_lock` says it has resolved its config.
     pub(crate) hydrated: Option<u32>,
-    pub(crate) resolved: Option<u32>,
     /// Tracked `process.run` children (ADR-0026).
     pub(crate) processes: LiveProcesses,
     process_done_tx: tokio::sync::mpsc::UnboundedSender<(u32, u64)>,
@@ -149,7 +147,6 @@ impl Supervisor {
             lock_wanted: false,
             lock_id: 0,
             hydrated: None,
-            resolved: None,
             processes: HashMap::new(),
             process_done_tx,
             reaps: tokio::task::JoinSet::new(),
