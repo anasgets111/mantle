@@ -25,7 +25,7 @@ the whole-file `TextEdit` that comes back. One server for the whole run, because
 
 The `initialize` handshake is answered before the workspace has finished loading, and a `formatting`
 request sent into that window answers with `null` -- which is indistinguishable from "already
-formatted". Hence `READY_GRACE`: a small wait after `initialized`, once per run rather than per file.
+formatted". Hence `_wait_ready`: a snippet that needs formatting is sent until an edit comes back.
 """
 
 import glob
@@ -34,11 +34,6 @@ import os
 import subprocess
 import sys
 import time
-
-# What the server is given before the first file. Loading a workspace this size takes under a
-# second; the cost is paid once and a formatting request arriving early answers `null`, which reads
-# as "no changes" and would let an unformatted file through the gate.
-READY_GRACE = 3.0
 
 # A reply must arrive within this. The server is local and answers a formatting request in
 # milliseconds, so this is a deadlock backstop, not a budget.
@@ -82,7 +77,16 @@ class Server:
         self.next_id = 1
         self._request("initialize", {"processId": os.getpid(), "rootUri": "file://" + root, "capabilities": {}})
         self._notify("initialized", {})
-        time.sleep(READY_GRACE)
+        self._wait_ready(os.path.join(root, "luafmt-ready.lua"))
+
+    def _wait_ready(self, path):
+        """Return once the server formats `path`, a file that is only ever sent, never written."""
+        unformatted = "local  ready=1\n"
+        deadline = time.time() + REPLY_TIMEOUT
+        while self._one_pass(path, unformatted, 1) == unformatted:
+            if time.time() > deadline:
+                raise SystemExit(f"lua-language-server formatted nothing within {REPLY_TIMEOUT:.0f}s")
+            time.sleep(0.02)
 
     def _send(self, message):
         body = json.dumps(message).encode()
