@@ -29,7 +29,7 @@ Run the rows that match the change; combine rows across categories. Always run `
 ## The commit hook
 
 With staged and unstaged edits both present, `just check` sets tracked unstaged edits aside
-(untracked files stay). To check the working tree, run `just fmt-check test lint rustdoc lua types`.
+(untracked files stay). To check the working tree, run `just fmt-check rust lua types`.
 
 The commit is the gate: the hook (`just hooks`) runs, on the staged tree, the stub goldens plus
 fmt-check, test, lint and rustdoc for Rust paths, the docs-example test for docs, and `lua types`

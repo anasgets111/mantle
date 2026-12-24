@@ -74,7 +74,7 @@ demo-check:
 
 # Everything a change has to pass before it is done, on what would be committed.
 check:
-    {{locked}} just staged-only just unmutated fmt-check test lint rustdoc lua types
+    {{locked}} just staged-only just unmutated fmt-check rust lua types
 
 # Runs `command` on the staged tree. With both staged and unstaged edits, the unstaged ones are saved
 # as a patch, reverted, and re-applied on exit. A patch left by a killed run blocks the next.
@@ -107,6 +107,26 @@ test:
     {{locked}} cargo test --workspace
     __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json LIBGL_ALWAYS_SOFTWARE=1 MANTLE_REQUIRE_GL=1 \
         {{locked}} cargo test --workspace --quiet --bin mantle-renderer
+
+# `test`, `lint` and `rustdoc`, the last two beside the test run, which leaves most cores idle. The
+# tests build first, so two compiles never overlap. Their output prints only on failure.
+[doc('Tests, clippy and rustdoc, overlapped.')]
+rust:
+    {{locked}} just _rust
+
+[private]
+_rust:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    log=$(mktemp)
+    trap 'rm -f "$log"' EXIT
+    cargo test --workspace --no-run || exit 1
+    just lint rustdoc >"$log" 2>&1 &
+    side=$!
+    status=0
+    just test || status=1
+    wait "$side" || { cat "$log" >&2; status=1; }
+    exit "$status"
 
 lint:
     {{locked}} cargo clippy --workspace --all-targets -- -D warnings

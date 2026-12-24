@@ -70,7 +70,7 @@ before="$(generated)"
 status=0
 if $rust; then
     just fmt-check || fail "cargo fmt --check"
-    UPDATE_STUBS=1 MANTLE_REQUIRE_GL=1 just test lint rustdoc || status=$?
+    UPDATE_STUBS=1 MANTLE_REQUIRE_GL=1 just rust || status=$?
 elif $docs; then
     UPDATE_STUBS=1 cargo test --quiet --workspace -- the_generated_ every_lua_block_in_the_docs || status=$?
 fi
