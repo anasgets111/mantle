@@ -558,6 +558,7 @@ fn measure_leaf(
     style: &taffy::Style,
 ) -> taffy::LayoutOutput {
     // TODO(DioxusLabs/taffy#1166): remove `ceiling` and `clamp` once that PR ships in a release.
+    // 0.17 fixed only a row inside a row (taffy#1459), not one in a column or a stack.
     // taffy lets a `flex_shrink = 0` item's flex basis beat its own max size in an
     // intrinsic contribution (css-flexbox §9.9.3 clamps by min/max last), so a leaf measured
     // past `max_width` widened a content-sized row. Answering at the ceiling keeps the basis
@@ -1326,15 +1327,17 @@ pub(super) mod tests {
     /// so the elided caption sat at the left of a box twice its width.
     #[test]
     fn a_content_sized_row_takes_a_capped_text_at_its_ceiling() {
-        let (scene, _lua, _shaping, _surface) = applied(
-            r#"panel { id = "bar", child = row { align_h = "center", children = { row { children = {
-                rect { width = 10, height = 10 },
-                text { content = string.rep("wide title ", 40), max_width = 120, elide = "end" },
-            } } } } }"#,
-        );
-        let row = &scene.surface("bar@TEST").unwrap().children[0].children[0];
-        assert_eq!(row.children[1].rect.width, 120.0);
-        assert_eq!(row.rect.width, 130.0, "the row holds the 10 wide rect and the capped text");
+        for outer in ["row", "column", "rect"] {
+            let (scene, _lua, _shaping, _surface) = applied(&format!(
+                r#"panel {{ id = "bar", child = {outer} {{ align_h = "center", children = {{ row {{ children = {{
+                    rect {{ width = 10, height = 10 }},
+                    text {{ content = string.rep("wide title ", 40), max_width = 120, elide = "end" }},
+                }} }} }} }} }}"#
+            ));
+            let row = &scene.surface("bar@TEST").unwrap().children[0].children[0];
+            assert_eq!(row.children[1].rect.width, 120.0, "{outer}");
+            assert_eq!(row.rect.width, 130.0, "in a {outer}, the row holds the 10 wide rect and the capped text");
+        }
     }
 
     /// Found live: a content-sized `column` ignored its padding, so its children sat past its own edge.

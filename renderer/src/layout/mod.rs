@@ -1,5 +1,5 @@
 //! Retained layout scene, per `CONTEXT.md`'s "Retained scene" and "Retained-scene transaction"
-//! entries. `taffy` 0.14 owns sizing/positioning; this module owns identity and
+//! entries. `taffy` owns sizing/positioning; this module owns identity and
 //! reconciliation, the depth cap, once-per-node resolution, scroll writeback, and
 //! text elision (ADR-0077). `node` parses/resolves properties; `scene` applies them to the
 //! persistent tree: each generation's `Loader::evaluate` output reconciles into it on `apply`, not
