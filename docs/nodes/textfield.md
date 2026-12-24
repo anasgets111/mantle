@@ -156,9 +156,11 @@ textfield {
     secure_submit = { capability = "lock", action = "authenticate" },
     mask_slots = {
         max = 12,
-        layout = row { height = "fill", align_v = "center", spacing = 8 },
+        layout = row { height = "fill", spacing = 8 },
         fade = 120,
-        empty = function() return rect { width = 14, height = 14, radius = 7, background = "#313244" } end,
+        empty = function()
+            return rect { width = 14, height = 14, radius = 7, align_v = "center", background = "#313244" }
+        end,
         filled = function(index)
             return rect { width = 14, height = 14, radius = index % 2 == 0 and 3 or 7, background = "#cba6f7" }
         end,
@@ -174,7 +176,7 @@ textfield {
 | Key | Behaviour |
 | :--- | :--- |
 | `max` | How many slots, 1 to 128. Typing past it lights nothing more |
-| `layout` | The `rect`, `row` or `column` holding the slots, without `children`. Default: a wrapping `row` as wide as the field. In a `rect`, place each slot with its own `translate` or `margin` |
+| `layout` | The `rect`, `row` or `column` holding the slots, without `children`. Default: a wrapping `row` as wide as the field. In a taller `row`, centre the slots with `align_v` on `empty`'s `rect`, not on the row. In a `rect`, place each slot with its own `translate` or `margin` |
 | `empty(index)` | Slot `index`, always drawn. Returns a `rect` |
 | `filled(index)` | Drawn inside that `rect`, over its children, once the character is typed |
 | `cursor(index)` | Optional. Drawn the same way in the slot the next character fills, while the field has the keyboard. It moves at once, and its `animate` loop runs in step in every slot |
