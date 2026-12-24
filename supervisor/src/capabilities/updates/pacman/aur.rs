@@ -2,7 +2,7 @@
 //! install argv.
 
 use std::ffi::OsStr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use shared::state::updates::UpdateCandidate;
@@ -23,13 +23,84 @@ fn first_helper(path: &OsStr) -> Option<&'static str> {
     HELPERS.into_iter().find(|helper| program_is_in(path, helper))
 }
 
-/// `--noconfirm` also skips PKGBUILD review, and `--sudo pkexec` sends the elevation prompt to
-/// Mantle's polkit agent, since no terminal can take a `sudo` password. The sudo loop is forced off:
-/// pkexec has no `-v`, and yay retries a failed `-v` forever. yay colours its output even without a
-/// tty, so `--color never` keeps escape codes out of `install_log`.
-pub fn install_arguments(helper: &str) -> Vec<String> {
+/// Where polkit reads the packaged rules from and we can look: `/etc/polkit-1/rules.d` is closed to users.
+const RULES: [&str; 2] =
+    ["/usr/share/polkit-1/rules.d/50-mantle.rules", "/usr/local/share/polkit-1/rules.d/50-mantle.rules"];
+
+/// Whether [`RULES`] will let every later root step of `helper`'s update through: they cover `wheel`
+/// only, under systemd.
+pub fn rule_applies(helper: &str) -> bool {
+    let wheel = nix::unistd::Group::from_name("wheel").ok().flatten();
+    RULES.iter().any(|rule| Path::new(rule).exists())
+        && Path::new("/run/systemd/system").exists()
+        && wheel.is_some_and(|wheel| nix::unistd::getgroups().is_ok_and(|groups| groups.contains(&wheel.gid)))
+        && !(helper == "paru" && paru_config().is_some_and(drops_sudo_flags))
+}
+
+/// The config file paru reads, in its own order.
+fn paru_config() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("PARU_CONF") {
+        return Some(path.into());
+    }
+    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|path| path.is_absolute());
+    let config = config.or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".config")))?;
+    Some(config.join("paru/paru.conf")).filter(|path| path.exists()).or_else(|| Some("/etc/paru.conf".into()))
+}
+
+/// Whether paru's config sets `Chroot` or `LocalRepo`, whose root steps leave out `--sudoflags`, so
+/// they would run outside the unit the rule names.
+fn drops_sudo_flags(config: PathBuf) -> bool {
+    let mut files = vec![config];
+    let mut next = 0;
+    while let Some(file) = files.get(next) {
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        for line in text.lines() {
+            let (key, value) = line.split_once('=').unwrap_or((line, ""));
+            match key.trim() {
+                "Chroot" | "LocalRepo" => return true,
+                "Include" if !files.contains(&value.trim().into()) => files.push(value.trim().into()),
+                _ => {}
+            }
+        }
+        next += 1;
+    }
+    false
+}
+
+/// The helper's `-Syu`. `--noconfirm` also skips PKGBUILD review. No terminal can take a `sudo`
+/// password, so the helper elevates through polkit, and its sudo loop is forced off: neither program
+/// below has a `-v`, and yay retries a failed `-v` forever. yay colours its output even without a tty,
+/// so `--color never` keeps escape codes out of `install_log`.
+///
+/// With the `one_approval` rule, one `pkexec` starts the helper, still as the user, in a system unit,
+/// and the rule passes root steps asked for from inside it, however late (ADR-0436). Without the rule
+/// every step is a `pkexec`, whose kept approval runs out after 5 minutes.
+///
+/// The unit's shell copies this process's environment from `/proc`, since `--setenv` would show a proxy
+/// password in the process list. It also adds the options, so the command ends in `yay -Syu`: `pkexec`
+/// shows only a command's two ends in its prompt. `--pacman` is absolute so a `pacman` earlier in `PATH`
+/// never runs as root.
+pub fn install_arguments(helper: &str, one_approval: bool) -> Vec<String> {
     let no_sudo_loop = if helper == "yay" { "--sudoloop=false" } else { "--nosudoloop" };
-    ["-Syu", "--noconfirm", "--color", "never", "--sudo", "pkexec", no_sudo_loop].map(String::from).to_vec()
+    let options = format!("--noconfirm --color never {no_sudo_loop}");
+    if !one_approval {
+        let command = format!("LC_ALL=C {helper} -Syu {options} --sudo pkexec");
+        return command.split(' ').map(String::from).collect();
+    }
+    let run = "--quiet --collect --wait --pipe --expand-environment=no";
+    let step = format!("--unit=mantle-update-step --no-ask-password {run} --setenv=LC_ALL=C --setenv=HOME=/root");
+    let root = format!("--pacman /usr/bin/pacman --sudo /usr/bin/systemd-run --sudoflags '{step}'");
+    let script = format!(
+        r#"while IFS= read -rd '' v; do export "$v"; done <"/proc/$0/environ" 2>/dev/null
+export LC_ALL=C; exec "$@" {options} {root}"#
+    );
+    let (uid, pid) = (nix::unistd::getuid(), std::process::id());
+    let unit = format!(
+        "LC_ALL=C pkexec /usr/bin/systemd-run --unit=mantle-update --uid={uid} {run} \
+         -pNoNewPrivileges=yes -pOOMPolicy=continue -- /usr/bin/bash -c"
+    );
+    let command = [script, pid.to_string(), helper.to_string(), "-Syu".to_string()];
+    unit.split(' ').map(String::from).chain(command).collect()
 }
 
 /// AUR upgrades, as `helper -Qua` lists them against the synced `db_path`: the helper applies its
@@ -54,6 +125,19 @@ pub fn check(helper: &str, db_path: &Path) -> Result<Vec<UpdateCandidate>, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paru_config_whose_root_steps_drop_the_sudo_flags_is_spotted_through_its_includes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (own, shared) = (dir.path().join("own.conf"), dir.path().join("shared.conf"));
+        std::fs::write(&own, format!("[options]\n#Chroot\nInclude = {}\n", shared.display())).unwrap();
+        std::fs::write(&shared, format!("#LocalRepo\nInclude = {}\n", own.display())).unwrap();
+        assert!(!drops_sudo_flags(own.clone()), "commented out, and an include loop ends");
+        std::fs::write(&shared, "LocalRepo = /srv/aur\n").unwrap();
+        assert!(drops_sudo_flags(own));
+        std::fs::write(&shared, "Chroot\n").unwrap();
+        assert!(drops_sudo_flags(shared));
+    }
     use crate::capabilities::test_support::fake_program;
 
     #[test]

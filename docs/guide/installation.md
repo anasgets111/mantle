@@ -129,7 +129,7 @@ include `common-*` where the others include `system-auth`.
 | :--- | :--- | :--- |
 | `pam.d/mantle` | `/etc/pam.d/mantle` | Unlock uses the `login` stack, whose `pam_nologin` or `pam_shells` may refuse the right password. Polkit prompts use polkit's own stack either way |
 | `pam.d/mantle-fingerprint` | `/etc/pam.d/mantle-fingerprint` | The lock screen takes no fingerprint |
-| `polkit-1/rules.d/50-mantle-pacman.rules` | `/etc/polkit-1/rules.d/` | `updates` installs through pacman ask for a password on every `pkexec`; with it, a `wheel` user approves once per run |
+| `polkit-1/rules.d/50-mantle.rules` | `/usr/local/share/polkit-1/rules.d/` (needs polkit 126 and systemd 257), then restart the `polkit` service or reboot | An AUR update asks for the password at every root step; with it, a `wheel` user approves once per run, and until it ends any code in the packages it builds can [run as root](../capabilities/updates.md#backend) |
 
 ## Gotchas
 

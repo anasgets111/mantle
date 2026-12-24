@@ -3,8 +3,8 @@
 #
 # - Rust: anything the crates compile or their tests read. `lua-meta/` and `share/starter/shell.lua`
 #   are `include_str!`'d.
-#   `pam/worker.rs` reads `packaging/pam.d`: that one subdirectory, not `packaging/` whole, which
-#   will hold files no test opens.
+#   Tests read `packaging/pam.d` and `packaging/polkit-1`, not `packaging/` whole, which holds
+#   files no test opens.
 # - Docs: `docs/**/*.md` and `docs/images/` are read only by the stub goldens and the docs-example
 #   test, so a docs-only commit runs those two, not the whole suite.
 # - Lua: any `.lua`, `.luarc.json`, `.editorconfig`, or the formatter.
@@ -26,7 +26,7 @@ rust=false docs=false lua=false
 grep -qE '^docs/(.*\.md|images/.*)$' <<<"$staged" && docs=true
 # Not `grep -q` after a pipe: it exits on the first match, and pipefail reads the SIGPIPE as no match.
 if grep -vE '\.md$' <<<"$staged" |
-    grep -E '\.rs$|(^|/)Cargo\.(toml|lock)$|^rustfmt\.toml$|^\.cargo/|^(renderer|supervisor|shared|lua-meta)/|^packaging/pam\.d/|^share/starter/shell\.lua$' >/dev/null; then
+    grep -E '\.rs$|(^|/)Cargo\.(toml|lock)$|^rustfmt\.toml$|^\.cargo/|^(renderer|supervisor|shared|lua-meta)/|^packaging/(pam\.d|polkit-1)/|^share/starter/shell\.lua$' >/dev/null; then
     rust=true
 fi
 if grep -qE '\.lua$|(^|/)\.luarc\.json$|^\.editorconfig$|^tools/luafmt\.py$' <<<"$staged"; then

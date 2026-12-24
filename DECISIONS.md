@@ -6241,6 +6241,8 @@ mid-session needs a Supervisor restart.
 
 **Amends ADR-0034 and ADR-0134.**
 
+Amendment, ADR-0436: the rule file is now `50-mantle.rules`. With it installed, the helper runs in a system unit and `systemd-run` replaces `pkexec` for its root steps.
+
 ## 0251. A run without `-v` logs failures and the shell's lifecycle
 
 1. **The default is `Notice`, between `Warn` and `Info`.** `notice!` marks start, reload, respawn, and stop.
@@ -9852,3 +9854,22 @@ Renderer. So the Supervisor holds it, and journals what it owes for the next Man
 Rejected: an include file in each compositor's syntax, four formats to write and one line the user has
 to add; and trusting a reply, since niri and Hyprland answer `ok` to a mode the screen never takes.
 Known: `power` does nothing on niri, which blanks only all screens. A blanking is not in the journal.
+
+## 0436. An AUR update is one approval, scoped to a system unit
+
+polkit keeps an approval for 5 minutes and nothing renews it, so an AUR helper whose upgrade or build
+ran longer asked again and waited, often for hours. Now one `pkexec systemd-run` starts the helper, as
+the user, in `mantle-update.service`, and a rule passes the root steps it starts from there.
+
+1. The unit name is the proof of approval: only root can create a system unit. polkit reports a
+   caller's unit only when the caller reaches it over D-Bus, so steps use `systemd-run`. A step through
+   `pkexec` was tried first and refused.
+2. Code run by a PKGBUILD can take root through a step until the unit ends. It is about to be installed
+   as root anyway. `NoNewPrivileges` closes the setuid programs, and stopping the unit kills what a build
+   left behind.
+3. Without the rule, outside `wheel`, or with paru's `Chroot` or `LocalRepo`, whose root steps leave out
+   `--sudoflags`, the helper calls `pkexec` at every step as before.
+4. The unit must never get `Delegate=`: systemd would then let any process of the user join it.
+
+Rejected: raising polkit's `ExpirationSeconds`, which is global and still a timer; a root helper of our
+own passing commands to pacman, which is more privileged code for the same power.

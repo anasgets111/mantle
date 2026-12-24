@@ -7,6 +7,12 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+Fixes AUR updates that stopped to ask for a second password when they ran past 5 minutes. No config needs an edit.
+
+### Fixed
+
+- **AUR updates (`mantle.updates` with `aur = true`)** ask for your password once, however long they take. The Arch package installs the polkit rule this needs; from the tarball, [copy it](guide/installation.md#system-files). Until the update ends, code in the AUR packages it builds can run as root without asking ([details](capabilities/updates.md#backend)).
+
 ## 0.18.0 - 2026-12-24
 
 Adds touchscreen input, dragging out of the shell, screen settings (`mantle.outputs`), and window previews on sway, mango and niri.

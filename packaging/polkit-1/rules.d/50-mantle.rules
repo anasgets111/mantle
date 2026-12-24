@@ -1,0 +1,23 @@
+// Keeps the approval for 5 minutes when an AUR helper has to ask at every step (ADR-0250). pkexec's
+// subject is its caller, so the kept authorization covers only the helper process that asked. PATH
+// order decides which pacman path.
+polkit.addRule(function (action, subject) {
+    var program = action.lookup("program");
+    if (action.id == "org.freedesktop.policykit.exec" &&
+        (program == "/usr/bin/pacman" || program == "/usr/sbin/pacman") &&
+        subject.local && subject.active && subject.isInGroup("wheel")) {
+        return polkit.Result.AUTH_ADMIN_KEEP;
+    }
+});
+
+// One approval per AUR update, however long it takes (ADR-0436). Only root can create a system unit,
+// so a process in `mantle-update.service` belongs to an update an admin approved. Package builds run
+// in there too: like the packages they build, they are trusted with root until the unit ends.
+polkit.addRule(function (action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") == "mantle-update-step.service" && action.lookup("verb") == "start" &&
+        subject.system_unit == "mantle-update.service" && subject.no_new_privileges &&
+        subject.isInGroup("wheel")) {
+        return polkit.Result.YES;
+    }
+});

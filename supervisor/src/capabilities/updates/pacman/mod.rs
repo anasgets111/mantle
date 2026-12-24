@@ -55,15 +55,17 @@ impl Backend for PacmanBackend {
 
     /// Root upgrade against real `/etc/pacman.conf` and `/var/lib/pacman`. `pkexec` triggers
     /// Mantle's registered polkit agent instead of requiring a terminal. An active AUR helper runs
-    /// as the user instead and elevates itself (ADR-0250).
+    /// as the user instead and elevates itself (ADR-0250, ADR-0436).
     /// `LC_ALL=C` keeps the progress lines untranslated, and `pkexec` passes it on. It is set outside
     /// `pkexec` so the program polkit sees stays `pacman`, which the packaged rule matches.
     fn install_command(&self) -> InstallCommand {
-        let tail = match self.active_helper() {
-            Some(helper) => [vec![helper.to_string()], aur::install_arguments(helper)].concat(),
-            None => ["pkexec", "pacman", "-Syu", "--noconfirm", "--color", "never"].map(String::from).to_vec(),
+        let arguments = match self.active_helper() {
+            Some(helper) => aur::install_arguments(helper, aur::rule_applies(helper)),
+            None => {
+                ["LC_ALL=C", "pkexec", "pacman", "-Syu", "--noconfirm", "--color", "never"].map(String::from).to_vec()
+            }
         };
-        InstallCommand { program: "env".to_string(), arguments: [vec!["LC_ALL=C".to_string()], tail].concat() }
+        InstallCommand { program: "env".to_string(), arguments }
     }
 
     fn parse_install_step(&self, progress: &mut InstallStep, line: &str) -> bool {
@@ -121,6 +123,8 @@ fn check_against_the_sync_root(
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use super::*;
     use crate::capabilities::test_support::fake_program;
 
@@ -226,10 +230,44 @@ mod tests {
         assert_eq!(backend.install_command().arguments[1], "pkexec");
 
         assert_eq!(backend.set_aur(true), None);
-        let command = backend.install_command();
+        assert!(backend.install_command().arguments.contains(&"paru".to_string()));
+    }
+
+    #[test]
+    fn without_the_rule_the_helper_asks_through_pkexec_at_every_step() {
         assert_eq!(
-            command.arguments,
-            ["LC_ALL=C", "paru", "-Syu", "--noconfirm", "--color", "never", "--sudo", "pkexec", "--nosudoloop"]
+            aur::install_arguments("paru", false),
+            ["LC_ALL=C", "paru", "-Syu", "--noconfirm", "--color", "never", "--nosudoloop", "--sudo", "pkexec"]
         );
+    }
+
+    /// The unit names must be the ones the packaged rule trusts, and the unit must carry the
+    /// `NoNewPrivileges` it asks for, or an update fails at its first root step.
+    #[test]
+    fn with_the_rule_the_update_and_its_steps_run_in_the_units_the_rule_names() {
+        let command = aur::install_arguments("yay", true).join(" ");
+        let rule = include_str!("../../../../../packaging/polkit-1/rules.d/50-mantle.rules");
+        assert!(command.starts_with("LC_ALL=C pkexec /usr/bin/systemd-run --unit=mantle-update --uid="));
+        assert!(rule.contains(r#"subject.system_unit == "mantle-update.service" && subject.no_new_privileges"#));
+        assert!(command.contains(" -pNoNewPrivileges=yes "));
+        assert!(rule.contains(r#"action.lookup("unit") == "mantle-update-step.service""#));
+        assert!(command.contains(" --sudoflags '--unit=mantle-update-step --no-ask-password "));
+        assert!(command.ends_with(" yay -Syu"), "the end is what the password prompt shows");
+    }
+
+    #[test]
+    fn the_unit_gets_this_process_environment_without_it_showing_in_the_arguments() {
+        let arguments = aur::install_arguments("yay", true);
+        let script = &arguments[arguments.iter().position(|argument| argument == "-c").unwrap() + 1];
+        let mut child = Command::new("sleep").arg("60").env("PROXY", "a 'b\n$c").env("LC_ALL", "x").spawn().unwrap();
+        let printed = Command::new("bash")
+            .args(["-c", script, &child.id().to_string()])
+            .args(["bash", "-c", r#"printf '%s|' "$PROXY" "$LC_ALL" "${@: -2}""#, "helper"])
+            .env_clear()
+            .output();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let printed = String::from_utf8(printed.unwrap().stdout).unwrap();
+        assert!(printed.starts_with("a 'b\n$c|C|--sudoflags|--unit=mantle-update-step "), "{printed}");
     }
 }

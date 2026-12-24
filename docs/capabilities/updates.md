@@ -93,12 +93,16 @@ verified in containers only, untested on a Fedora or Ubuntu install for now.
 | :--- | :--- | :--- | :--- |
 | Check | `checkupdates` (pacman-contrib, which needs `fakeroot`) syncs the repo databases into `~/.cache/mantle/pacman`, signatures included | Metadata goes to your cache (`~/.cache/libdnf5`) | Package lists download to `~/.cache/mantle/apt` |
 | AUR | With `aur = true`, `<aur_helper> -Qua` lists the AUR upgrades against the synced databases, under the helper's own config (IgnorePkg, devel packages). `aur_helper` is `paru`, else `yay` | None: `aur_helper` is `nil`, `aur` only sets `aur_error` | Same as dnf |
-| Install | `env LC_ALL=C pkexec pacman -Syu --noconfirm --color never`, or `env LC_ALL=C <aur_helper> -Syu --noconfirm --color never --sudo pkexec` with `aur` on | `pkexec env LC_ALL=C dnf upgrade -y --refresh` | `pkexec env LC_ALL=C DEBIAN_FRONTEND=noninteractive sh -c "apt-get update && apt-get -y ... upgrade --with-new-pkgs"`; a changed config file keeps your copy |
+| Install | `env LC_ALL=C pkexec pacman -Syu --noconfirm --color never`, or `<aur_helper> -Syu --noconfirm --color never` with `aur` on: as you, in a system service one `pkexec` starts, whose root steps go through `systemd-run`. Without its [polkit rule](../guide/installation.md#system-files), the helper runs directly and calls `pkexec` at every root step | `pkexec env LC_ALL=C dnf upgrade -y --refresh` | `pkexec env LC_ALL=C DEBIAN_FRONTEND=noninteractive sh -c "apt-get update && apt-get -y ... upgrade --with-new-pkgs"`; a changed config file keeps your copy |
 | Progress | pacman's `(2/5) upgrading name` lines; nothing while downloading, since pacman draws no progress without a tty | `[ 4/12] Upgrading name-...` lines. The total also counts removals of the old versions and, on dnf5, two setup steps; dnf5 cuts a long name to fit its column | Each `Setting up name` line against the `4 upgraded, 1 newly installed` summary; `0` while downloading |
 
 Every check runs as you and leaves the system's package databases untouched. `pkexec` asks the
-session's polkit agent; the [polkit rule](../guide/installation.md#install) makes that one approval
-per run for `wheel` users of pacman, and dnf and apt install in one `pkexec` call, so one prompt.
+session's polkit agent, once per install: pacman, dnf and apt each install in one `pkexec` call, and
+an AUR helper's root steps are covered by its [polkit rules](../guide/installation.md#system-files)
+for `wheel` users. Until the install ends, code in the AUR packages it builds can run as root without
+asking, even if their build fails. An installed package could already do that, but `--noconfirm` skips
+the PKGBUILD review, so turn `aur` on only for packages you trust. Setuid programs such as `sudo` do not
+work inside those builds. With `Chroot` or `LocalRepo` set, paru keeps asking through `pkexec`.
 `reboot_required` mirrors `/run/mantle-reboot-required` through an inotify watch on `/run`, whatever
 the manager.
 

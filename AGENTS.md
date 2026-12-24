@@ -19,7 +19,7 @@ cited only as the why behind behavior the code confirms.
 | `lua-meta/` | LuaLS stubs for config authors (generated) |
 | `demo/director/` | Demo shell that records the README video |
 | `share/starter/` | Minimal `shell.lua`, embedded in the engine; used by `just run` and `just types` |
-| `packaging/` | Package definitions, PAM stack, pacman polkit rule |
+| `packaging/` | Package definitions, PAM stack, pacman polkit rules |
 | `tools/` | Lua formatter, mdBook preprocessor, architecture map (`archmap.*`), `heavy-shell/` benchmark config |
 | `.githooks/` | `pre-commit`, installed by `just hooks` |
 | `.github/workflows/` | `docs.yml` publishes the book; `release.yml` builds packages |
