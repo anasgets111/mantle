@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+## 0.18.1 - 2026-12-24
+
 Fixes AUR updates that stopped to ask for a second password when they ran past 5 minutes. No config needs an edit.
 
 ### Fixed
