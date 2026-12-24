@@ -283,7 +283,7 @@ fn set_generic(db: &mut Database, name: &str, family: &str) {
 const VARIANTS: [(&str, &str); 3] =
     [("bold", "weight=bold"), ("italic", "slant=italic"), ("bold italic", "weight=bold:slant=italic")];
 
-fn ask_variants(name: &str) -> [Option<Child>; 3] {
+fn ask_variants(name: &str) -> [Option<Asked>; 3] {
     VARIANTS.map(|(_, pattern)| ask(&format!("{name}:{pattern}")))
 }
 
@@ -301,7 +301,7 @@ fn ask_variants(name: &str) -> [Option<Child>; 3] {
 fn load_variants(
     db: &mut Database,
     name: &str,
-    asked: [Option<Child>; 3],
+    asked: [Option<Asked>; 3],
     resolved_family: &str,
     loaded_paths: &mut HashSet<PathBuf>,
     registered: &[FaceInfo],
@@ -373,7 +373,7 @@ fn system_primary(db: &Database) -> Option<String> {
 /// A subprocess is preferred today for two reasons: it adds no new crate to this workspace, and
 /// fontconfig's own configuration file is the system's declared font policy -- a better default
 /// than "first face in scan order", which is what this whole module replaces.
-fn fc_match(name: &str, asked: Option<Child>) -> Option<(PathBuf, String)> {
+fn fc_match(name: &str, asked: Option<Asked>) -> Option<(PathBuf, String)> {
     let (path, families) = answer(asked)?;
 
     // A chain entry may be a whole fontconfig pattern, `Family:weight=bold`: the family is the part
@@ -395,8 +395,50 @@ fn fc_match_raw(pattern: &str) -> Option<(PathBuf, String)> {
     answer(ask(pattern))
 }
 
-/// Starts `fc-match` for `pattern`; [`answer`] waits for it.
-fn ask(pattern: &str) -> Option<Child> {
+#[cfg(test)]
+use memo::{Asked, answer, ask};
+#[cfg(not(test))]
+use {Child as Asked, read_match as answer, start_match as ask};
+
+/// Asks `fc-match` each question once per test process: the suite starts some 800 workers, and each
+/// asks the same six.
+#[cfg(test)]
+mod memo {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex};
+
+    use super::*;
+
+    type Answer = Option<(PathBuf, String)>;
+    /// The `fonts.conf` in force and the pattern.
+    type Question = (Option<PathBuf>, String);
+    static ANSWERS: LazyLock<Mutex<HashMap<Question, Answer>>> = LazyLock::new(Mutex::default);
+
+    pub(super) enum Asked {
+        Known(Answer),
+        Started(Question, Child),
+    }
+
+    pub(super) fn ask(pattern: &str) -> Option<Asked> {
+        let question = (FONTCONFIG_FILE.with_borrow(Clone::clone), pattern.to_string());
+        let known = ANSWERS.lock().unwrap().get(&question).cloned();
+        known.map(Asked::Known).or_else(|| Some(Asked::Started(question, start_match(pattern)?)))
+    }
+
+    pub(super) fn answer(asked: Option<Asked>) -> Answer {
+        match asked? {
+            Asked::Known(answer) => answer,
+            Asked::Started(question, child) => {
+                let answer = read_match(Some(child));
+                ANSWERS.lock().unwrap().insert(question, answer.clone());
+                answer
+            }
+        }
+    }
+}
+
+/// Starts `fc-match` for `pattern`; [`read_match`] waits for it.
+fn start_match(pattern: &str) -> Option<Child> {
     let mut command = Command::new("fc-match");
     if let Some(file) = FONTCONFIG_FILE.with_borrow(Clone::clone) {
         command.env("FONTCONFIG_FILE", file);
@@ -405,7 +447,7 @@ fn ask(pattern: &str) -> Option<Child> {
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()
 }
 
-fn answer(asked: Option<Child>) -> Option<(PathBuf, String)> {
+fn read_match(asked: Option<Child>) -> Option<(PathBuf, String)> {
     let output = asked?.wait_with_output().ok()?;
     if !output.status.success() {
         return None;

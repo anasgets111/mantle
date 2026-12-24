@@ -675,11 +675,20 @@ mod tests {
     /// `size`. Panics on any layout error: every fixture below is a config this harness controls,
     /// so a rejection is this test's own bug, not something to assert on.
     pub(super) fn resolved_surface(lua: &Lua, lua_src: &str, size: LogicalSize) -> ResolvedNode {
+        resolved_surface_in(lua, lua_src, size, &ShapingHandle::spawn())
+    }
+
+    /// [`resolved_surface`], measuring text through `shaping`.
+    pub(super) fn resolved_surface_in(
+        lua: &Lua,
+        lua_src: &str,
+        size: LogicalSize,
+        shaping: &ShapingHandle,
+    ) -> ResolvedNode {
         register_node_constructors(lua).unwrap();
         signal::register(lua, signal::DirtyFlag::new()).unwrap();
         let table: mlua::Table = lua.load(lua_src).eval().unwrap();
         let surface = deserialize_lua_table(&table).unwrap();
-        let shaping = ShapingHandle::spawn();
         let mut scene = Scene::new();
         let instances = [SurfaceInstance {
             instance_id: "bar@TEST".to_string(),
@@ -688,7 +697,7 @@ mod tests {
             available: size,
             measured_axes: (false, false),
         }];
-        scene.apply(&[surface], &instances, &shaping, lua).unwrap();
+        scene.apply(&[surface], &instances, shaping, lua).unwrap();
         scene.surface("bar@TEST").unwrap().clone()
     }
 

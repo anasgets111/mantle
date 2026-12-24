@@ -781,7 +781,7 @@ fn fill_image_rounded(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::super::tests::resolved_surface;
+    use super::super::tests::{resolved_surface, resolved_surface_in};
     use super::*;
 
     use std::ffi::c_void;
@@ -1756,11 +1756,8 @@ pub(crate) mod tests {
             r#"return panel {{ id = "bar", width = 400, height = 60, child = text {{ content = "{}" }} }}"#,
             text(0x10_0000..0x10_0000 + 1124)
         );
-        let root = resolved_surface(&Lua::new(), &src, LogicalSize { width: 400.0, height: 60.0 });
-        let Some(crate::layout::node::PaintStyle::Text { content, face, .. }) = &root.children[0].paint else {
-            panic!()
-        };
-        shaping.shape(face.request(content.to_string(), None, Vec::new()));
+        // On the gated handle: on a plain one, each codepoint is an `fc-match` of its own, 10 s in all.
+        let root = resolved_surface_in(&Lua::new(), &src, LogicalSize { width: 400.0, height: 60.0 }, &shaping);
         drop(open);
         let looked = || looked_up.lock().unwrap().clone();
         crate::lua::calls::poll_until(|| (), || looked().len() >= 1024);
