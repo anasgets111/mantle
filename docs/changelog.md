@@ -7,60 +7,58 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
-Touchscreens work, files can be dragged out of the shell, and window previews reach sway, mango and niri. Check your config if it previews windows on the lock screen, passes window ids to `swaymsg` or `mmsg`, matches Alt, Super or Ctrl chords on `key.text`, shows something only on hover, or tapers a dashed `path`.
+Until now, a finger on a Mantle bar did nothing at all on Hyprland and niri, and on sway and mango it was a mouse that couldn't scroll. Now it taps, scrolls and drags, through the handlers a config already has for the mouse. The other big one is `mantle.outputs`. It changes screen modes from Lua and puts the old one back after 15 seconds unless you confirm, since a screen gone black cannot show you an undo button.
+
+Five changes can break a config. Search yours for `swaymsg`, `mmsg`, `key.text` and `taper_`, then check for window previews on the lock screen, code that parses window ids, and, for touchscreens on sway or mango, anything that only shows on hover.
 
 ### Breaking
 
-- **Window ids (sway, mango, labwc, river).** On sway and mango, `id` in `mantle.windows` and `window_id` in `mantle.workspaces` are `"12:<capture id>"` instead of `"12"`, or `"12:"` for a window that cannot be previewed. On labwc, river and others without their own backend, `"3"` is now `"wlr3:"`. Every `mantle.windows` action takes the new id. **Edit:** where you pass an id to `swaymsg` or `mmsg`, change `window.id` to `window.id:match("^%d+")`.
-- **Window previews while locked.** `capture { window = id }` draws nothing from the moment the shell asks for the session lock until the unlock, on every surface and compositor ([details](nodes/capture.md#while-the-session-is-locked)). **Edit:** take window previews off your `lock`. No setting restores them.
-- **`key.text` in chords.** In `on_key` and `on_key_release`, `text` is `nil` for a key pressed with Alt or Super, and for Ctrl with a digit or punctuation. Other Ctrl chords already did this. **Edit:** match the [key name](guide/input.md#key-handlers), so `key.text == ","` becomes `key.name == "comma"`.
-- **Hover by touch (sway, mango).** A finger no longer moves the pointer, so `hover`, `on_hover` and `pointer(name)` do not see it. **Edit:** give whatever shows only on hover an `on_click` too.
-- **Dashed strokes with a taper.** On a `path` with `stroke_dash` and `taper_start` or `taper_end`, the taper runs once along the whole stroke instead of on each dash ([details](nodes/path.md)). **Edit:** to keep every dash at full width, remove the tapers. No setting restores the old look.
+- **Window ids (sway, mango, labwc, river).** On sway and mango, a window that was `"12"` is now `"12:<capture id>"`, or `"12:"` if it cannot be previewed. That goes for `id` in `mantle.windows` and `window_id` in `mantle.workspaces`. On labwc, river and others without their own backend, `"3"` is now `"wlr3:"`. Comparing ids and passing them to `mantle.windows` actions works as before. **Edit:** `swaymsg` and `mmsg` still want the bare number, so give them `window.id:match("^%d+")` instead of `window.id`, and do the same wherever you parse a sway or mango id. On labwc and river, stop parsing it.
+- **Window previews while locked.** `capture { window = id }` draws nothing from the moment the shell asks for the session lock until the unlock, on every surface and compositor. What you had open is nobody's business on a lock screen, so no setting restores it. Capturing a whole output still works ([details](nodes/capture.md#while-the-session-is-locked)). **Edit:** take window previews off your `lock`.
+- **`key.text` in chords.** In `on_key` and `on_key_release`, `text` is `nil` for a key pressed with Alt or Super, and for Ctrl with a digit or punctuation. Other Ctrl chords already did this. **Edit:** match the [key name](guide/input.md#key-handlers), so `key.text == "q"` becomes `key.name == "q"` and `key.text == ","` becomes `key.name == "comma"`.
+- **Hover by touch (sway, mango).** A finger used to move the pointer on these two, so touching a node also hovered it. `hover`, `on_hover` and `pointer(name)` do not see fingers any more. **Edit:** give whatever shows only on hover an `on_click` too.
+- **Dashed strokes with a taper.** On a `path` with `stroke_dash` and `taper_start` or `taper_end`, every dash used to taper on its own. The taper now runs once along the whole stroke, and the dashes are cut from it ([details](nodes/path.md)). **Edit:** to keep every dash at full width, remove the tapers. No setting restores the old look.
 
 ### Added
 
-- **Touchscreens.** A tap is a left click, and holding still for 500 ms is a right click. Moving 8 px scrolls the `scroll` container under the finger, or else drags. On Hyprland and niri a finger did nothing before. See [touch](guide/input.md#pointer).
-- **`mantle.outputs`** lists your screens and changes their mode, scale and on or off state on niri, Hyprland, sway and mango. A change goes back after 15 seconds unless you call `keep`, which saves it to the file [`outputs_file`](guide/scripting.md#outputs_file) names. `power_all(on)` blanks or lights every screen. See [outputs](capabilities/outputs.md).
-- **`on_drag_out`** on any node drags files, links or text into another app, with the node's picture under the pointer. See [dragging out](guide/input.md#dragging-out).
-- **Window previews (sway, mango, niri).** [`capture { window = id }`](nodes/capture.md) works on sway from 1.12, mango from 0.17 and niri from the release after 26.04, hidden workspaces included. Before, only Hyprland had it.
-- **`mantle.windows`** reports each window's `pid` and has `set_floating(id, floating)`, both on niri, Hyprland, sway and mango. On niri it also reports `column` and `tile`, the window's place in the scrolling layout, and `move_to_index(id, index)` moves its column and focuses the window. See [windows](capabilities/windows.md).
+- **Touchscreens.** A tap is a left click. Hold still for 500 ms and lift, and it is a right click. Move 8 px and the finger scrolls the `scroll` container under it, or drags if there is nothing to scroll that way. One finger counts at a time, and there is no separate touch API to learn. See [touch](guide/input.md#pointer).
+- **`mantle.outputs`** lists every connected screen and sets its mode, scale and on or off state on niri, Hyprland, sway, mango and other compositors with `zwlr_output_manager_v1`. A `set` goes back after 15 seconds, or at once with `revert`. `keep` makes it stick, saved to the file [`outputs_file`](guide/scripting.md#outputs_file) names and applied again at every start. `power_all(on)` blanks or lights every enabled screen, and `power(name, on)` just one, except on niri, where it does nothing. See [outputs](capabilities/outputs.md).
+- **`on_drag_out`** on any node drags files, links or text into another app, with the node's own picture under the pointer. A finger can start one too, but sway 1.12 cannot drop it. See [dragging out](guide/input.md#dragging-out).
+- **Window previews (sway, mango, niri).** [`capture { window = id }`](nodes/capture.md) already worked on Hyprland. It now works on sway from 1.12, mango from 0.17 and niri from the release after 26.04, including for windows on hidden workspaces.
+- **`mask_slots`** on a `secure_submit` `textfield` replaces the row of dots with your own nodes, one per typed character, with a fade and a cursor. Your functions run for every slot whatever was typed, so Lua never learns how long the password is. See [mask slots](nodes/textfield.md#mask-slots).
+- **`mantle.windows`** reports each window's `pid` and has `set_floating(id, floating)`, both on niri, Hyprland, sway and mango. niri also gets `column` and `tile`, which say where a window sits in the scrolling layout, and `move_to_index(id, index)`, which moves its whole column and focuses the window. See [windows](capabilities/windows.md).
 - **`mantle.workspaces` (niri, mango).** `set_overview(open)` opens or closes the overview on both. `move_to_index(id, index)` reorders workspaces on niri. See [workspaces](capabilities/workspaces.md#reorder-workspaces-and-open-the-overview).
-- **`mask_slots`** on a `secure_submit` `textfield` draws your own nodes for each typed character, with a fade and a cursor. Lua never learns the length. See [mask slots](nodes/textfield.md#mask-slots).
-- **`on_wheel_x`** on any node hears horizontal scrolling, such as a two-finger swipe that dismisses a notification. `on_wheel` still hears only vertical. See [pointer input](guide/input.md#pointer).
-- **`inhibit_shortcuts`** on a `panel` or `window` lets a keybind recorder hear keys the compositor binds. Give the recorder a cancel button and a timeout, as in [compositor shortcuts](guide/input.md#compositor-shortcuts).
-- **`icon_theme("Papirus")`** in `shell.lua` sets an icon theme for the shell alone, with the desktop's theme as the fallback. See [`icon_theme`](guide/scripting.md#icon_theme).
+- **`on_wheel_x`** on any node hears horizontal scrolling, so two fingers sideways on a touchpad can dismiss a notification. `on_wheel` still hears only vertical. See [pointer input](guide/input.md#pointer).
+- **`inhibit_shortcuts`** on a `panel` or `window` lets a keybind recorder hear keys the compositor binds. Give the recorder a cancel button and a timeout: one that holds the keyboard and ignores Escape locks the user out of every other window, and mango has no way out of its own. See [compositor shortcuts](guide/input.md#compositor-shortcuts).
+- **`icon_theme("Papirus")`** in `shell.lua` sets an icon theme for the shell alone. Names it lacks come from the desktop's theme. See [`icon_theme`](guide/scripting.md#icon_theme).
 - **Fallback icons.** An `icon`'s `name` takes a list and draws the first entry that resolves. A reload looks every icon up again, so it finds newly installed ones. See [fallback names](nodes/icon.md#fallback-names).
-- **`mantle.keyboard`** reports the active layout's code (`active_layout_code`, `"us"`) and short name (`active_layout_short`, `"en"`), and every configured layout on `layouts`, which is `nil` on mango. Either can be `nil` for a layout xkeyboard-config does not list. See [keyboard](capabilities/keyboard.md).
+- **`mantle.keyboard`** reports the active layout's code (`active_layout_code`, `"us"`) and short name (`active_layout_short`, `"en"`), and every configured layout on `layouts`, which is `nil` on mango. The short name is `nil` when xkeyboard-config has none. So is the code when the layout is not listed there or shares its name with another, except on Hyprland, which reports the code itself. See [keyboard](capabilities/keyboard.md).
 
 ### Changed
 
+- **`capture`** averages each frame down to the size it is shown at. Text in a small preview of a large window used to break up, and now stays legible. See [capture](nodes/capture.md).
 - **Memory (Mesa drivers).** The `mantle-renderer` process settles 5.8 MB lower: from 39.9 to 34.1 MB on a heavy test config, and from 25.6 to 19.8 MB with one panel. A still wallpaper on a `background` panel also gives back GPU memory five seconds after it last painted.
-- **`mantle.updates` package lists (pacman, apt)** are kept in `~/.cache/mantle` instead of `$XDG_RUNTIME_DIR`, which is memory: about 10 MB on Arch. The first check after a login no longer downloads them all again.
-- **Tab with Alt or Super** held, with or without Shift, no longer moves control focus. It reaches `on_key`, as Ctrl+Tab does.
+- **`mantle.updates` package lists (pacman, apt)** are kept in `~/.cache/mantle`. They were in `$XDG_RUNTIME_DIR`, which is memory (about 10 MB of it on Arch) and is emptied at logout, so the first check after every login downloaded them all again.
+- **Tab with Alt or Super** held, with or without Shift, reaches `on_key` instead of moving control focus, as Ctrl+Tab already did.
 - **`on_drop` and `drop_hover`** work on a seat with a pointer and no keyboard.
 - **`palette.quantize`** uses any cached thumbnail that covers `rescale` instead of decoding the whole image. Its colours can shift slightly.
-- **An `icon` with a relative path** as its `name`, which draws nothing, now logs the missing-icon warning.
-- **`capture`** averages each frame down to the size it is shown at, so text in a small preview of a large window stays legible instead of breaking up. See [capture](nodes/capture.md).
+- **An `icon` with a relative path** as its `name` still draws nothing, but now logs the missing-icon warning.
 
 ### Fixed
 
-- **`mantle.idle`** updates when a config only binds it, as in `visible = mantle.idle` or `computed({ mantle.idle }, fn)`. It stayed `nil` until one of its methods was called.
 - **Locking on suspend.** A suspend could leave the session unlocked if another surface, such as the bar, had updated after the lock surface last did. `mantle.lock:lock()`, idle locks and `loginctl lock-session` were not affected.
-- **Typing with Alt or Super.** Holding either with a character key no longer types into a focused `textfield`, password fields included, nor does letting go of Ctrl, Alt or Super before the key. A plain field passes the key to `on_key`. AltGr and compose sequences still type.
-- **`mantle.sysinfo.gpu`** reads `nvtop` 4. It was `nil` with that version on machines without `nvidia-smi`.
-- **`mantle.updates` timeouts.** A check that times out no longer leaves partial downloads or a `faked` process behind, and the next check removes older leftovers.
-- **`mantle.updates` progress** counts install steps when `pacman.conf` sets `VerbosePkgLists`, instead of staying at 0 of 0.
+- **Typing with Alt or Super.** Super+Q could type a `q` into a focused `textfield`, password fields included. Character keys held with Alt or Super now type nothing, even if Ctrl, Alt or Super is let go before the key, and a plain field passes them to `on_key`. AltGr and compose sequences still type.
+- **`mantle.idle`** stayed `nil` until one of its methods was called, so `visible = mantle.idle` or `computed({ mantle.idle }, fn)` alone never updated. Binding it is now enough.
 - **`mantle.idle.inhibited`** returns to `false` when the last threshold is cancelled while an app holds idle off through the compositor.
-- **`mantle.workspaces` (Hyprland)** follows a workspace whose id `hl.workspace.change_id` changes, instead of keeping the old id until another workspace or window event.
-- **`capture`** stops when the surface showing it closes, instead of running until another surface repaints.
-- **Several `capture` nodes** show at once. A preview no longer stays blank because other captures already fill the texture budget.
+- **Scrolling** jumped back when fingers lifted from a touchpad, if Lua read the scroll offset. It stays put.
+- **Blank `capture` previews.** Several captures show at once, where one could stay blank because the others had filled the texture budget. One with `live = false` draws its picture when the GPU refuses the shared buffer.
 - **`capture` (sway on NVIDIA)** draws without a GPU buffer under sway's default renderer, instead of staying blank. Where a compositor offers no format the engine can read, the log says so.
-- **`capture` with `live = false`** draws its picture when the GPU refuses the shared buffer, instead of staying blank.
-- **Scrolling** no longer jumps back when fingers lift from a touchpad, if Lua reads the scroll offset.
-- **Emoji** in a `text` or `textfield` fade with `opacity`, instead of staying fully opaque.
-- **Tapered `path` strokes** no longer draw specks beside a curve cut by `trim_start`, `trim_end` or `stroke_dash`.
-- **`path` stroke caps.** A `"round"` or `"square"` `stroke_cap` no longer goes missing when a trim or a dash ends on a vertex.
-- **Closed `path` strokes** stay joined across their start under `trim_axis = "x"`, and a dash across the start of a circle shows no seam.
+- **`capture` on a closed surface** stops with the surface, instead of running until another one repaints.
+- **`mantle.workspaces` (Hyprland)** follows a workspace whose id `hl.workspace.change_id` changes, instead of keeping the old id until another workspace or window event.
+- **`mantle.sysinfo.gpu`** reads `nvtop` 4. It was `nil` with that version on machines without `nvidia-smi`.
+- **`mantle.updates`** counts install steps when `pacman.conf` sets `VerbosePkgLists`, where it used to sit at 0 of 0. A check that times out cleans up its partial downloads and its `faked` process, and the next check removes older leftovers.
+- **Emoji** in a `text` or `textfield` fade with `opacity`. They used to stay fully opaque while the letters around them faded.
+- **`path` strokes.** A tapered stroke draws no specks beside a curve cut by `trim_start`, `trim_end` or `stroke_dash`. A `"round"` or `"square"` `stroke_cap` is drawn when a trim or a dash ends on a vertex. A closed path stays joined across its start under `trim_axis = "x"`, and a dash across the start of a circle shows no seam.
 
 ## 0.17.2 - 2026-12-20
 
