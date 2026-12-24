@@ -54,9 +54,6 @@ On top of the `ponytail` skill, Mantle adds:
   Choose coverage by risk, not line count. Prose and mechanical edits need none.
 - **Domains.** One domain per file; split out a clear second one at any size, like `check`,
   `install` and `aur` in `updates/pacman/`. Past ~700 production lines, review the boundaries.
-- **Reports.** When the host offers an HTML preview, present reports, designs and comparisons as a
-  rendered page, with diagrams and tables.
-- **Prose.** Apply `unslop` to all prose here: docs, comments, changelog, commits and issues.
 - **ADRs.** Append one to `DECISIONS.md` (next number, about 10 lines) only when it passes the bar
   in `.agents/skills/domain-modeling/ADR-FORMAT.md`. Routine choices need none.
 - **Changelog.** Every user-facing Lua API or CLI change adds one typed entry under `## Unreleased`

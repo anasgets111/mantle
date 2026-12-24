@@ -34,7 +34,7 @@ In order: issue references in the commits (`#123`, `Closes #45`), a path the use
 | Speculative generality | Traits, hooks or options for future needs | Delete; inline until a real need exists |
 | Middle man | A function or module that only delegates | Delete; call the target |
 
-Also flag the usual smells: unclear names, duplicated code, feature envy, primitive obsession, repeated switches. Data clumps: the same 3 or 4 parameters travel together (extract a struct). Shotgun surgery: one change edits about 10 files (consolidate into one module). Divergent change: one file changes for 5 unrelated reasons (split it).
+Also flag the usual smells, such as unclear names, duplicated code and shotgun surgery.
 
 ## 4. Spawn three sub-agents
 
@@ -42,7 +42,7 @@ Each returns findings only, each with its location, without restating the diff.
 
 - Standards. Input: diff, commits, `AGENTS.md`, the smells above. Separate hard repo violations from judgment calls.
 - Spec. Input: diff, commits, the spec and the brief's `Cuts:` line. Flag missing requirements, wrong behavior and scope creep. Quote the spec. A part of the spec left undone is a blocker unless `Cuts:` quotes the user approving it; never "land with partial scope".
-- Correctness. Input: the raw diff only. No commits, spec, standards or summary of intent. Hunt for lifetime and memory bugs (use-after-free, dangling pointers handed to FFI or callbacks, double free), concurrency bugs (races, deadlocks, a lock dropped before its critical section ends), logic errors, and unhandled edges (empty input, zero, negative, the last loop iteration, an untested error path). Each finding gets `CONFIRMED` (failing execution traced) or `PLAUSIBLE` (suspicious, not fully traced) and a concrete failure scenario.
+- Correctness. Input: the raw diff only. No commits, spec, standards or summary of intent. Hunt for lifetime and memory bugs (dangling pointers handed to FFI or callbacks), races and deadlocks, logic errors, and unhandled edges. Each finding gets `CONFIRMED` (failing execution traced) or `PLAUSIBLE` (suspicious, not fully traced) and a concrete failure scenario.
 
 ## 5. Report
 

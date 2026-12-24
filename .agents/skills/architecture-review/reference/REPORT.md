@@ -19,4 +19,4 @@ Pick one per point:
 
 ## Prose
 
-Follow `unslop`. Numbers instead of adjectives ("33 call sites"). Terms from [GLOSSARY.md](GLOSSARY.md). No closing summary; the top recommendation is the ending.
+Numbers instead of adjectives ("33 call sites"). Terms from [GLOSSARY.md](GLOSSARY.md). No closing summary; the top recommendation is the ending.
