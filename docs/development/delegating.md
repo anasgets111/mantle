@@ -84,8 +84,11 @@ for docs- or test-only commits. A missed mutant in code the branch didn't change
 Send real gaps back to the same delegate, which keeps its context and amends on its own base; the
 coordinator fixes small findings (a trailer, a rewrap, a few lines) itself.
 
-Land approved branches as a stack: in one landing worktree on `main`, cherry-pick each branch's
-commits, run `just check` once on the tip, then fast-forward `main`. Delegate commits never ran the
-hook, so a single branch lands the same way. A failure there is fixed and the stack rechecked; a
-cherry-pick conflict goes back to that branch's delegate. Then remove each worktree, branch and
-target dir.
+Rebase the branch on `main`, then run `just land wt/<name>`. It runs `just check book` in the branch's
+worktree, fast-forwards `main`, moves untracked notes to `.git/landed/` and removes the worktree and
+branch. Its last line lists the issues a push will close: add a missing `Fixes #N` before pushing.
+
+Land several as a stack: cherry-pick each branch's commits into one landing worktree on `main`, then
+`just land wt/land wt/<name>...` checks once and clears them. It keeps a branch whose patch changed on
+the way: compare it with `main`, then remove it by hand. A failure is fixed and the stack rechecked; a
+cherry-pick conflict goes back to that branch's delegate. Remove target dirs outside the worktree.

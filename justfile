@@ -272,6 +272,11 @@ fmt:
     cargo fmt --all
     python3 tools/luafmt.py {{lua_dirs}}
 
+# `more` are branches already cherry-picked into `branch`. Never pushes. See `tools/land.sh`.
+[doc('Check a branch in its worktree, fast-forward main to it, then clear the worktree and branch.')]
+land branch *more:
+    tools/land.sh {{branch}} {{more}}
+
 # Where `cargo install` put the shell that is actually running.
 cargo_bin := env("CARGO_HOME", home_directory() / ".cargo") / "bin"
 

@@ -35,6 +35,7 @@ cited only as the why behind behavior the code confirms.
 | `just book` | Build the docs and check local links and anchors. `just docs` serves them |
 | `just shots` | Rewrite stale docs screenshots and delete orphaned images, unrelated ones included. Review every changed image |
 | `just run [config]` | Build both binaries and run `config` (default `share/starter`). `cargo run -p supervisor` can launch a stale renderer |
+| `just land BRANCH` | Check a rebased `wt/` branch, fast-forward `main`, remove its worktree. Never pushes |
 | `just swap [args]` | Replace the installed binaries and restart the user's shell. Ask first; read `docs/development/live.md` |
 | `just demo`, `preview`, `demo-check` | Read `docs/development/demo.md` first. Recording and previews stop every running shell |
 | `just heaptrack` | Read `docs/development/performance.md` first. It replaces the running shell |
