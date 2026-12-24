@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+## 0.18.0 - 2026-12-24
+
 Adds touchscreen input, dragging out of the shell, screen settings (`mantle.outputs`), and window previews on sway, mango and niri.
 
 Breaking for configs that parse window ids or pass them to `swaymsg` or `mmsg`, show window previews on the lock screen, match Alt, Super or Ctrl chords on `key.text`, taper a dashed `path`, or rely on hover for touch on sway or mango.
