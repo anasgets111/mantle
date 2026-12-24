@@ -23,7 +23,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - run: rustup component add rust-analyzer
+      - run: |
+          rustup component add rust-analyzer
+          echo "RUST_VERSION_KEY=$(rustc -V)" >>"$GITHUB_ENV"
+      # rust-analyzer builds every dependency before it indexes; the cache keeps those builds.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target/debug
+          key: archmap-${{ env.RUST_VERSION_KEY }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: archmap-${{ env.RUST_VERSION_KEY }}-
       - uses: taiki-e/install-action@v2
         with:
           tool: just,mdbook,lychee
