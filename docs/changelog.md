@@ -18,6 +18,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 - **Notifications** arrive once another notification daemon exits. If one was running first, the shell got none until it restarted.
 - **Workspaces, windows and keyboard layout (Sway), keyboard layout (Hyprland)** no longer go empty or stay out of date after one slow reply.
 - **Wired and Wi-Fi addresses (`mantle.network`)** update when the IPv4 address or DNS servers arrive after the connection is up, or change on renewal.
+- **Live `capture`s and `input = "desktop"` shaders** start again after the screen was off. They could stay frozen until a monitor was plugged in or out.
+- **Less work for what nobody sees.** Animated images and live `capture`s pause at `opacity = 0`. On a dark screen or a covered surface, animated images and `input = "desktop"` shaders stop or slow down with the frames the compositor asks for. Hyprland still asks for them from wallpapers behind a fullscreen window.
 
 ## 0.18.1 - 2026-12-24
 

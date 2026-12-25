@@ -371,9 +371,11 @@ impl DisplayList {
         )
     }
 
-    /// Whether a `capture` in this list goes on landing frames.
+    /// Whether a `capture` or desktop read in this list goes on landing frames.
     pub(crate) fn draws_a_live_capture(&self) -> bool {
-        any_draw_matches(&self.commands, |draw| matches!(draw, Draw::Capture { live: Some(_), .. }))
+        any_draw_matches(&self.commands, |draw| {
+            matches!(draw, Draw::Capture { live: Some(_), .. } | Draw::Backdrop { desktop: Some(_), .. })
+        })
     }
 
     /// Every `capture` node in this list, for `wayland::App::sync_captures` (ADR-0248):
@@ -784,6 +786,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_animated_image_and_a_live_capture_stop_at_zero_opacity() {
+        for (opacity, runs) in [("1", true), ("0", false)] {
+            let list = effect_surface(&format!(
+                r#"rect {{ width = 40, height = 20, opacity = {opacity}, children = {{
+                    capture {{ output = "TEST", live = true, width = 20, height = 20 }},
+                    image {{ source = "/a.gif", width = 20, height = 20 }} }} }}"#
+            ));
+            assert_eq!(list.draws_a_live_capture(), runs, "opacity {opacity}");
+            let playing = |draw: &Draw| matches!(draw, Draw::Image { playing: true, .. });
+            assert_eq!(any_draw_matches(&list.commands, playing), runs, "opacity {opacity}");
+            let mut captures = Vec::new();
+            list.capture_nodes(&mut captures);
+            assert_eq!((captures.len(), pins(&list).len()), (1, 1), "both keep their picture at opacity {opacity}");
+        }
+    }
+
     /// Each image `ImageCache::trim` would pin for `list`, as its path and box.
     pub(super) fn pins(list: &DisplayList) -> Vec<(std::path::PathBuf, (u32, u32))> {
         let mut requests = Vec::new();
@@ -844,6 +863,7 @@ mod tests {
         list.desktop_reads(UNCLIPPED, &mut reads);
         let [(node, _)] = reads[..] else { panic!("one read: {reads:?}") };
         assert!(list.captures_any_of(&[node]), "a landed desktop repaints its surface");
+        assert!(list.draws_a_live_capture(), "at most once per frame callback, so never while covered");
         assert!(list.commands.iter().any(|cmd| volatile(&cmd.draw)), "under an unchanged list");
         reads.clear();
         glass(0.0).desktop_reads(UNCLIPPED, &mut reads);

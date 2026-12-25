@@ -635,10 +635,12 @@ impl App {
     }
 
     /// Request before the swap commits. An already-due retry needs a compositor frame to pace it
-    /// (ADR-0185). A future image deadline wakes the poll loop on its own (ADR-0233).
+    /// (ADR-0185). A future image deadline wakes the poll loop (ADR-0233) once the callback lands, so an
+    /// animation stops where the compositor holds callbacks back. Hyprland still answers a wallpaper
+    /// behind a fullscreen window.
     fn request_paint_frame(&mut self, index: usize, animating: bool, paced: bool, deferred: Option<Instant>) {
         let ticks = animating || deferred.is_some_and(|due| due <= Instant::now());
-        if ticks || paced {
+        if ticks || paced || deferred.is_some() {
             self.surfaces[index].request_frame(&self.queue_handle, ticks);
         }
     }
@@ -859,6 +861,29 @@ mod tests {
                 assert!(app.surfaces[0].paint_deferred);
             }
         }
+    }
+
+    /// A compositor may hold back the callback of a surface nobody sees, so an animated image waits there.
+    #[test]
+    fn an_animated_image_waits_for_the_compositor() {
+        let (mut app, _dir) = App::test_app(
+            r#"return panel { id = "bar", layer = "background", output = "active", width = 100, height = 32,
+                child = image { source = "/w/a.gif", width = 32, height = 32 } }"#,
+        );
+        app.painted_for_test(0);
+        app.surfaces[0].map_state = MapState::Mapped;
+        // What a paint that drew a GIF frame does, the next one due in 50 ms.
+        let due = Instant::now() + std::time::Duration::from_millis(50);
+        app.request_paint_frame(0, false, false, Some(due));
+        app.surfaces[0].stale = Some(due);
+        assert!(app.surfaces[0].frame_pending, "a GIF frame asks for a frame callback");
+        assert!(!app.surfaces[0].frame_ticks, "it advances no tween");
+        assert_eq!(app.next_stale_deadline(), None, "no wake until the compositor answers");
+        app.surfaces[0].mark_stale();
+        app.repaint_mapped_surfaces_where(TrackedSurface::due_a_repaint);
+        assert!(app.surfaces[0].paint_deferred, "a due frame waits too");
+        app.surfaces[0].frame_pending = false;
+        assert!(app.next_stale_deadline().is_some(), "and plays on once it answers");
     }
 
     /// See [`TrackedSurface::frame_ticks`].

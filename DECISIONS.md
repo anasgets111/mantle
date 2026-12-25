@@ -6185,6 +6185,11 @@ Amendment: a picture at the shown size. Replaces main decision 6 and dma-buf ame
 
 `desktop` shader inputs keep their full-size read.
 
+Amendment: a live output whose frame the compositor fails asks again after 1 s, replacing decision 3's
+wait for an output change. A screen that is off fails every frame, and wlroots sends no output event
+when it comes back. A changed desktop read also waits for the paint that shows it, so a surface
+the compositor sends no frame callback stops capturing.
+
 ## 0249. `palette.quantize` extracts dominant colours in the Renderer
 
 Quickshell's `ColorQuantizer` parity, for theming from a wallpaper or album art.

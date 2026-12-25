@@ -161,7 +161,7 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, NodeId> for App {
                 state.request_next_if_live(*id);
             }
             Event::Failed => {
-                fail_source(&mut state.captures, id);
+                fail_frame(&mut state.captures, id);
             }
             _ => {}
         }
@@ -346,5 +346,42 @@ mod tests {
             assert!(w.source().captured && !w.source().in_flight, "{label}");
             assert_eq!(w.app.capture_cache.transform(ID), Transform::_90, "{label}");
         }
+    }
+
+    /// A screen turned off fails every frame, and wlroots sends no output event when it is back: a live
+    /// capture asks again a second later, no sooner however often the panel repaints, until one lands.
+    #[test]
+    fn a_failed_live_frame_is_asked_for_again_a_second_later() {
+        let mut w = Wire::over(
+            r#"return panel { id = "bar", layer = "top", output = "TEST", width = 100, height = 32,
+                child = capture { output = "TEST", live = true, width = 8, height = 8 } }"#,
+        );
+        w.app.captures.backend.ext = None;
+        w.app.painted_for_test(0);
+        w.app.sync_captures();
+        w.settle();
+        let manager = id(w.app.captures.backend.wlr.as_ref());
+        let node = *w.app.captures.sources.keys().next().unwrap();
+        for asked in 1..4 {
+            let (_, f) = *w.requests(manager).last().unwrap();
+            assert_eq!(w.requests(manager).len(), asked);
+            w.send(f, 3, &[]);
+            for _ in 0..50 {
+                w.app.sync_captures();
+                w.app.request_due_captures();
+            }
+            w.settle();
+            assert_eq!(w.requests(manager).len(), asked, "not at the live rate");
+            let source = w.app.captures.sources.get_mut(&node).unwrap();
+            source.last_request = source.last_request.map(|last| last - RETRY_AFTER);
+            w.app.request_due_captures();
+            w.settle();
+        }
+        let (_, f) = *w.requests(manager).last().unwrap();
+        w.send(f, 0, &[XRGB, 1, 1, 4]);
+        w.send(f, 6, &[]);
+        w.send(f, 2, &[0, 0, 0]);
+        let source = &w.app.captures.sources[&node];
+        assert!(source.captured && !source.failed, "back at its own rate");
     }
 }

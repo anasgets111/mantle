@@ -78,6 +78,10 @@ fn next_request_at(last_request: Option<Instant>, fps: f32) -> Option<Instant> {
     last_request.map(|last| last + Duration::from_secs_f32(1.0 / fps))
 }
 
+/// How long a live output whose frame failed waits to ask again: a screen that is off fails every one, and
+/// wlroots sends no output event when it comes back.
+const RETRY_AFTER: Duration = Duration::from_secs(1);
+
 /// How long a request may keep the buffer a picture must be read from again before it is taken back.
 const RESIZE_AFTER: Duration = Duration::from_millis(50);
 
@@ -176,8 +180,9 @@ struct CaptureSource {
     /// no more once it has one.
     captured: bool,
     proto: Option<Proto>,
-    /// Stops a persistent failure from retrying every turn. Outputs retry on topology changes;
-    /// windows need a new target or node, so a reused address cannot revive a closed source.
+    /// Stops a persistent failure from retrying every turn, until a frame lands. A live output asks again
+    /// after [`RETRY_AFTER`] ([`fail_frame`]), any output on topology changes; windows need a new target or
+    /// node, so a reused address cannot revive a closed source.
     failed: bool,
     warned_missing_output: bool,
     /// This source's dma-buf double buffer (ADR-0248 amendment decision 3). Unused unless
@@ -246,6 +251,9 @@ impl CaptureSource {
         }
         if self.in_flight {
             return self.last_request.filter(|_| self.resized).map(|last| last + RESIZE_AFTER);
+        }
+        if self.failed {
+            return self.last_request.map(|last| last + RETRY_AFTER);
         }
         if self.reading() {
             return Some(now + Duration::from_millis(1));
@@ -334,6 +342,10 @@ impl CaptureRegistry {
         }
         let protocol = protocol?;
         let source = self.sources.entry(node.node).or_insert_with(|| CaptureSource::new(node, protocol));
+        // A frame that failed while the node was at `opacity = 0`, so not live, left no retry behind.
+        if source.live.is_none() && node.live.is_some() && source.target.is_output() {
+            source.failed = false;
+        }
         source.live = node.live;
         source.paint_cursor = node.paint_cursor;
         source.region = node.region;
@@ -348,7 +360,7 @@ impl CaptureRegistry {
         destroy_proto(source.proto.take());
         (source.in_flight, source.taking) = (false, None);
         if source.target.is_output() {
-            source.deferred = source.live.is_some() && !source.failed;
+            source.deferred = source.live.is_some();
             return;
         }
         source.failed = true;
@@ -671,18 +683,25 @@ delegate_noop!(App: ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManage
 delegate_noop!(App: ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1);
 delegate_noop!(App: zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1);
 
-/// Marks `id`'s source failed (ADR-0248 decision 3's backoff): idle and warned once. Outputs retry on topology changes; windows need a new target or node. Shared by the ext and wlr `Failed` handlers.
+/// Marks `id`'s source failed (ADR-0248 decision 3's backoff): idle and warned once. Outputs retry on
+/// topology changes; windows need a new target or node.
 fn fail_source(captures: &mut CaptureRegistry, id: &NodeId) {
     let Some(source) = captures.sources.get_mut(id) else { return };
     destroy_frame(source.proto.as_mut());
-    if let Some(Proto::Ext(ext)) = source.proto.as_mut() {
-        ext.pending_done = None;
-    }
     (source.in_flight, source.deferred) = (false, false);
     if !source.failed {
-        warn!("capture on `{}` failed; pausing capture", source.target.name());
+        warn!("capture on `{}` failed", source.target.name());
     }
     source.failed = true;
+}
+
+/// [`fail_source`] for the compositor's own `failed`, which may pass: a live output asks again after
+/// [`RETRY_AFTER`]. Shared by the ext and wlr `Failed` handlers.
+fn fail_frame(captures: &mut CaptureRegistry, id: &NodeId) {
+    fail_source(captures, id);
+    if let Some(source) = captures.sources.get_mut(id) {
+        source.deferred = source.live.is_some() && source.target.is_output();
+    }
 }
 
 /// A frame landed: drops its handle, and leaves the frame for the next paint to read. One whose dma-buf is
@@ -701,6 +720,7 @@ fn land_ready_frame(captures: &mut CaptureRegistry, cache: &mut CaptureCache, id
         None => return,
     };
     source.captured = true;
+    source.failed = false;
     source.in_flight = false;
     source.resized = false;
     source.shm = !dmabuf;
@@ -720,8 +740,11 @@ fn land_ready_frame(captures: &mut CaptureRegistry, cache: &mut CaptureCache, id
         match (source.desktop.as_mut(), captures.desktops.get_mut(id)) {
             // A settled desktop drops to the idle rate; the repaint a change causes restores it.
             (Some(known), Some(read)) => {
-                if !desktop::stage(cache, *id, negotiated, known, read) {
-                    source.live = Some(desktop::DESKTOP_IDLE_FPS);
+                match desktop::stage(cache, *id, negotiated, known, read) {
+                    // Held for the paint that shows it: a covered surface gets no frame callback.
+                    (true, _) => source.unread = Some(Vec::new()),
+                    (_, false) => source.live = Some(desktop::DESKTOP_IDLE_FPS),
+                    _ => {}
                 }
                 return;
             }
@@ -970,7 +993,11 @@ mod tests {
             assert_eq!(cache.poll(), [window], "a closed window's pixels are retired");
             registry.sources.get_mut(&output).unwrap().failed = true;
             registry.stop(output, &mut cache);
-            assert_eq!(registry.next_request_deadline(), None, "other failures keep topology-change backoff");
+            assert_eq!(
+                registry.next_request_deadline(),
+                live.map(|_| last_request + RETRY_AFTER),
+                "a session that stops after a failed frame waits out the retry"
+            );
         }
     }
 

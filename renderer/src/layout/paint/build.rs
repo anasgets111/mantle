@@ -630,7 +630,8 @@ fn draw_for(node: &ResolvedNode, rect: LogicalRect, scale: f32, opacity: f32, fo
                     blur_px: physical_blur(*source_blur, if *fit == Fit::Tile { 1.0 } else { scale }),
                     radius: radius.clone() * scale,
                     wants_size: *wants_size,
-                    playing: *playing,
+                    // Under `opacity = 0` it holds its frame, or it would repaint for nobody.
+                    playing: *playing && opacity > 0.0,
                 }
             })
         }
@@ -738,7 +739,8 @@ fn draw_for(node: &ResolvedNode, rect: LogicalRect, scale: f32, opacity: f32, fo
                 target: target.clone(),
                 fit: *fit,
                 alpha: opacity,
-                live: *live,
+                // Under `opacity = 0` it keeps the frame it has.
+                live: live.filter(|_| opacity > 0.0),
                 paint_cursor: *paint_cursor,
                 region: *region,
             })

@@ -226,23 +226,24 @@ fn still(sample: &[u8], last: &[u8]) -> bool {
 }
 
 /// Unmixes a desktop source's landed frame, staging the desktop only when it changed: a frame that
-/// shows nothing but this surface's own last repaint must not cause another. Whether it changed.
+/// shows nothing but this surface's own last repaint must not cause another. Whether it was staged, and
+/// whether any pixel was skipped.
 pub(super) fn stage(
     cache: &mut CaptureCache,
     id: NodeId,
     negotiated: &mut NegotiatedBuffer,
     known: &mut Vec<u8>,
     read: &mut Read,
-) -> bool {
+) -> (bool, bool) {
     let size = negotiated.size();
-    let Some((rows, stride)) = negotiated.rows() else { return false };
+    let Some((rows, stride)) = negotiated.rows() else { return (false, false) };
     let (moved, skipped) = read.take(known, rows, size, stride);
     if !moved {
-        return skipped;
+        return (false, skipped);
     }
     let (width, height) = (read.size().0 as u32, read.size().1 as u32);
     cache.stage(id, PendingFrame { width, height, pixels: filled(known, width as usize) });
-    true
+    (true, skipped)
 }
 
 impl CaptureRegistry {
@@ -262,6 +263,9 @@ impl CaptureRegistry {
         list.desktop_reads(surface, &mut reads);
         let height = surface.y1;
         for (node, clip) in reads {
+            if let Some(source) = self.sources.get_mut(&node) {
+                source.unread = None;
+            }
             let Some(read) = self.desktops.get_mut(&node).filter(|read| read.clip == clip) else { continue };
             let (width, rows) = read.size();
             std::mem::swap(&mut read.presented, &mut read.was);
@@ -483,6 +487,15 @@ mod tests {
         land(&mut w, Some([10, 20, 30, 255, 40, 50, 60, 255]));
         assert_eq!(w.source().live, Some(f32::INFINITY), "the desktop moved");
         assert_eq!(w.app.capture_cache.poll(), [ID]);
+        // A covered surface gets no frame callback, so no paint: the desktop may change, unread.
+        for _ in 0..3 {
+            let source = w.source_mut();
+            source.last_request = source.last_request.map(|last| last - std::time::Duration::from_secs(1));
+            w.app.request_due_captures();
+        }
+        assert_eq!(w.app.captures.desktops[&ID].requests, 3, "none is asked for until a paint shows this one");
+        assert_eq!(w.app.captures.next_request_deadline(), None, "and the loop sleeps");
+        w.read();
         assert_eq!(w.app.captures.desktops[&ID].requests, 4, "the next request");
         land(&mut w, None);
         assert_eq!(w.source().live, Some(DESKTOP_IDLE_FPS), "the same pixels again");

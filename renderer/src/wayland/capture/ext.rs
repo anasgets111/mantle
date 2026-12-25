@@ -109,7 +109,7 @@ impl Dispatch<ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1, NodeI
                     }
                     // The session's `Stopped` follows and decides whether the source restarts.
                     WEnum::Value(FailureReason::Stopped) => proxy.destroy(),
-                    _ => fail_source(&mut state.captures, id),
+                    _ => fail_frame(&mut state.captures, id),
                 }
             }
             _ => {}
@@ -148,6 +148,8 @@ impl App {
             let Some(buffer) = source.dmabuf.back() else {
                 frame.destroy();
                 source.in_flight = false;
+                // The params handler requests only for a source that has not failed.
+                source.deferred |= source.failed && source.live.is_some() && source.target.is_output();
                 return;
             };
             let shape = buffer.shape();
@@ -296,7 +298,8 @@ mod tests {
 
     /// A `done` that arrives with a frame out is applied once that frame lands, or once it fails on
     /// `buffer_constraints`; that failure with nothing parked just asks again, `stopped` leaves the
-    /// decision to the session's own `stopped`, and anything else pauses the source.
+    /// decision to the session's own `stopped`, and anything else makes a live output wait [`RETRY_AFTER`],
+    /// on the same session or, once that stopped too, a new one.
     #[test]
     fn a_done_during_a_frame_waits_for_it_and_failures_renegotiate_wait_or_pause() {
         let mut w = Wire::new(Protocol::Ext, Some(f32::INFINITY));
@@ -336,11 +339,36 @@ mod tests {
         let s = session(&w);
         offer(&mut w, 4, 2);
         let f = frame(&w);
+        offer(&mut w, 8, 2);
         w.send(f, 4, &[0]);
         assert_eq!(w.requests(f).last(), Some(&(0, 0)));
-        assert!(w.source().failed && !w.source().in_flight, "any other failure pauses");
+        assert!(w.source().failed && !w.source().in_flight, "any other failure waits");
         w.app.request_due_captures();
         w.settle();
-        assert_eq!(w.requests(s).len(), 1, "the loop does not revive a paused source");
+        assert_eq!(w.requests(s).len(), 1, "the loop does not ask again at once");
+        let a_second_later = |w: &mut Wire| {
+            let source = w.source_mut();
+            source.last_request = source.last_request.map(|last| last - RETRY_AFTER);
+            w.app.request_due_captures();
+            w.settle();
+        };
+        a_second_later(&mut w);
+        assert_eq!((w.requests(s).len(), w.ext().buffer.as_ref().unwrap().width), (2, 8), "by the parked offer");
+
+        w.send(frame(&w), 4, &[0]);
+        w.send(s, 5, &[]);
+        w.app.request_due_captures();
+        assert!(w.source().proto.is_none(), "a session that stops after its frame failed waits as long");
+        a_second_later(&mut w);
+        assert_ne!(session(&w), s);
+        // Its dma-buf is not allocated yet, and no answer asks for a failed source's frame.
+        let shape = DmabufShape { width: 4, height: 2, format: FormatModifier { fourcc: 0, modifier: 0 } };
+        let params = w.pending_slot(shape);
+        offer(&mut w, 4, 2);
+        assert!(w.ext().frame.is_none() && !w.source().in_flight);
+        w.send(params.id().protocol_id(), 0, &[0xff00_0000]);
+        a_second_later(&mut w);
+        w.send(frame(&w), 3, &[]);
+        assert!(w.source().captured && !w.source().failed, "back at its own rate");
     }
 }
