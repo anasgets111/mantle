@@ -7,19 +7,19 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+Fixes a crash when the compositor falls behind, and features that stayed off or out of date after one slow or refused answer. No config needs an edit.
+
 ### Fixed
 
 - **The shell no longer quits when the compositor falls behind.** A burst of updates, such as many rotated nodes animating at once, could end it with `there is no compositor to talk to` while the compositor was still running. It now waits and carries on. Anything drawn past the edge of its surface also costs less: its input and blur areas stop at that edge.
-- **Idle timers (`mantle.idle`)** start even when the compositor takes over 5 seconds to answer at startup. They used to stay off until the shell restarted, auto-lock included.
-- **Workspaces and windows (Hyprland)** no longer stay out of date until the next change after one slow reply.
-- **Endless animations under `opacity = 0`** no longer wake the shell every frame, as long as they leave the layout alone, such as `rotate` or `translate`.
-- **`persistent_table`** saves at most 2 seconds after a change, and when the shell exits. A value that kept changing was never saved, and the last second of changes was lost.
 - **Lock before suspend** works again after the system once refused to let the shell delay a suspend. Every later suspend used to go ahead without waiting for the lock.
+- **Idle timers (`mantle.idle`)** start even when the compositor takes over 5 seconds to answer at startup. They used to stay off until the shell restarted, auto-lock included.
+- **`persistent_table`** saves at most 2 seconds after a change, and when the shell exits. A value that kept changing was never saved, and the last second of changes was lost.
 - **Notifications** arrive once another notification daemon exits. If one was running first, the shell got none until it restarted.
-- **Workspaces, windows and keyboard layout (Sway), keyboard layout (Hyprland)** no longer go empty or stay out of date after one slow reply.
+- **Workspaces, windows and keyboard layout (Hyprland, Sway)** no longer go empty or stay out of date after one slow reply from the compositor.
 - **Wired and Wi-Fi addresses (`mantle.network`)** update when the IPv4 address or DNS servers arrive after the connection is up, or change on renewal.
 - **Live `capture`s and `input = "desktop"` shaders** start again after the screen was off. They could stay frozen until a monitor was plugged in or out.
-- **Less work for what nobody sees.** Animated images and live `capture`s pause at `opacity = 0`. On a dark screen or a covered surface, animated images and `input = "desktop"` shaders stop or slow down with the frames the compositor asks for. Hyprland still asks for them from wallpapers behind a fullscreen window.
+- **Animations nobody sees** cost less. At `opacity = 0`, animated images and live `capture`s pause, and endless animations that leave the layout alone, such as `rotate` or `translate`, no longer wake the shell every frame. On a dark screen or a covered surface, animated images and `input = "desktop"` shaders stop or slow down with the frames the compositor asks for; Hyprland still asks for them from wallpapers behind a fullscreen window.
 
 ## 0.18.1 - 2026-12-24
 
