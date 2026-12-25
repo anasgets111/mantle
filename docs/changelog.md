@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+## 0.18.2 - 2026-12-25
+
 Fixes a crash when the compositor falls behind, and features that stayed off or out of date after one slow or refused answer. No config needs an edit.
 
 ### Fixed
