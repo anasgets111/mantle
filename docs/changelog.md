@@ -11,6 +11,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 - **Captive portals (`mantle.network`).** `connectivity` is `"portal"` when a login page stands between you and the internet, where `connected` only says there is a default route. `check_connectivity()` asks again after the login, and `connectivity_check` is `false` when NetworkManager is not checking, so `"full"` is only a guess. See [captive portals](capabilities/network.md#send-the-user-to-a-captive-portal).
 - **`palette.quantize`** reads SVG files, and app icons by name with `{ icon = "firefox" }` or a list of fallbacks ([details](guide/scripting.md#palettequantize)).
+- **`reversal = "full"` in an `animate` entry** makes an eased run that turns back midway take its whole `duration`. The default, `"shortened"`, still returns in proportion to the ground covered ([details](guide/animation.md#reversals)).
 
 ### Changed
 

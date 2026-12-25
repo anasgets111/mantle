@@ -7269,6 +7269,9 @@ passes. The new tween still starts from the value on screen and applies its easi
 duration. A different target or changed timing starts a full run. Springs keep their velocity and
 keyframe sequences keep their own run rules; shared `motion` clocks retain exact phase reversal.
 
+Amendment: an entry's `reversal = "full"` opts out and turns back over the whole duration. It keeps the
+logical start, so the blur cut (ADR-0195) does not move. Shortening stays the default.
+
 ## 0287. Remove `shader.vertex` and `motion()`
 
 Both shipped without a need that the rest of the engine could not already meet.

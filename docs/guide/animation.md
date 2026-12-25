@@ -87,7 +87,7 @@ inside one. An entry's timing read from a signal applies to the run already unde
 | `"fill"`, booleans, strings that are not colours, per-edge colour tables, gradients, or a change of shape (`2` to `{ x = 2 }` or `{ top_left = 2 }`, `"50%"` to `"fill"`) | Snaps |
 | A `width` or `height` you did not set (sized to its content) with an eased entry | After each pass the engine measures the content and eases the box from its size on screen to the measured one, laying siblings and children out at every frame. Children are cut to the moving box only under `clip = "box"` or `"rounded"`, or in a scroll viewport or surface. A first layout, a spring and keyframe entries snap. A root axis the compositor sizes (`window`, `lock`, a `panel` anchored at both opposite edges) never eases |
 | New node, or a property the node did not set last pass | Starts at the entry's `from`, else snaps. `from` needs the node to set the property itself |
-| Target changes mid-flight | An eased tween returning to its prior endpoint shortens the run according to the progress already covered; other eased targets start over from the value on screen. A changed keyframe entry starts from its first frame, or from the value on screen when that frame is `"current"`. A spring keeps its velocity ([spring](#spring)), except on `commands`, `shape`, `shadows`, `ring` and `background`, which restart from rest |
+| Target changes mid-flight | An eased tween returning to its prior endpoint shortens the run according to the progress already covered, unless the entry sets `reversal = "full"` ([reversals](#reversals)); other eased targets start over from the value on screen. A changed keyframe entry starts from its first frame, or from the value on screen when that frame is `"current"`. A spring keeps its velocity ([spring](#spring)), except on `commands`, `shape`, `shadows`, `ring` and `background`, which restart from rest |
 | Property removed from `animate` | Its tween stops and the property snaps to the resolved value |
 | Hidden subtree (`visible = false`) | Tweens freeze and request no frames; they settle when it shows again. Showing the subtree cancels its moves |
 | `z`, `column_span`, `row_span`, `animate`, or a name the node kind does not accept | Refused: the pass fails with an error naming the entry. `move`, `exit` and `scroll` are special entries |
@@ -219,10 +219,36 @@ one of three motions: eased (`duration`), keyframes (`keyframes` + `duration`) o
 | `keyframes` | At least 2 frames | See [keyframes](#keyframes) |
 | `loops` | Whole count `[1, 10000]` or `"infinite"` | Default 1. Only with `keyframes` |
 | `run` | A number | A different value starts a new run, even with the same frames and mid-run. Only with `keyframes` |
+| `reversal` | `"shortened"` or `"full"` | Default `"shortened"`. How long an eased run takes when it turns back before arriving ([reversals](#reversals)). Refused with `spring`, `keyframes` and in `exit` |
 
 A `duration` or `delay` that is not a number (`"200"`) is refused rather than read as absent.
 
-**Easing names.** A name is case-sensitive; an unknown one is refused with the list.
+### Reversals
+
+A run that turns back halfway has less ground to cover. By default it also takes less time, as CSS
+transitions do: a 200 ms linear fade turned back after 50 ms returns in 50 ms. With
+`reversal = "full"` it takes the whole 200 ms, so an interrupted fade returns more slowly than it
+came:
+
+```lua
+local open = state("open", false)
+
+return rect {
+    width = 200,
+    height = 80,
+    background = "#313244",
+    opacity = open:map(function(on) return on and 1 or 0 end),
+    animate = { opacity = { duration = 200, reversal = "full" } },
+}
+```
+
+Only a run with the same `duration` and `easing` both ways shortens. With
+[different timing per direction](#use-different-timing-for-opening-and-closing), a turn always
+takes the full `duration`, as does a `width` or `height` sized to its content, or a `scroll`.
+
+### Easing names
+
+A name is case-sensitive; an unknown one is refused with the list.
 
 | Family | Names |
 | :--- | :--- |

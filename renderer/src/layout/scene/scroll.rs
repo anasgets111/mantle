@@ -85,7 +85,12 @@ impl Scene {
                 // `node.scrolled` waits for a pass when Lua reads the offset; the last move wrote `shown`.
                 let from = shown.clamp(0.0, room);
                 let target = (from + velocity * FLING_SECS).clamp(0.0, room);
-                let spec = node::AnimationSpec { motion: motion.clone(), delay: Duration::ZERO, from: None };
+                let spec = node::AnimationSpec {
+                    motion: motion.clone(),
+                    delay: Duration::ZERO,
+                    from: None,
+                    reversal: Default::default(),
+                };
                 node::retarget_scroll(spec, &mut node.tweens, from, target, now);
                 moves |= node::scroll_target(&node.tweens).is_some();
             });

@@ -7,7 +7,7 @@ use std::time::Duration;
 use mlua::Value;
 
 use super::super::input::{self, Input, parse_millis, required_duration};
-use super::super::prop::Prop;
+use super::super::prop::{Prop, keywords};
 use super::super::{LayoutError, PropMap, Property, fields, invalid, only_keys, preview_for_error, value_as_f32};
 use super::easing::{BezierPoints, Steps};
 #[cfg(test)]
@@ -161,6 +161,19 @@ lua_shape! {
         keyframes: Value as Option<Vec<KeyframeInput>>,
         loops: Option<Loops>,
         run: Option<f32>,
+        reversal: Option<ReversalLength>,
+    }
+}
+
+keywords! {
+    /// How long an eased run takes when it turns back before arriving (ADR-0286).
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub enum ReversalLength {
+        /// The CSS reversing-shortening factor: as long as the ground already covered took.
+        #[default]
+        Shortened,
+        /// The entry's whole `duration`.
+        Full,
     }
 }
 
@@ -204,7 +217,7 @@ pub(super) fn parse_spec(property: &str, entry: &Value) -> Result<AnimationSpec,
         let duration = parse_millis(&field, "duration", entry, 1)?
             .ok_or_else(|| invalid(&field, format!("expected a duration in ms, got {}", preview_for_error(entry))))?;
         let motion = Motion::Eased { duration, easing: Easing::default() };
-        return Ok(AnimationSpec { motion, delay: Duration::ZERO, from: None });
+        return Ok(AnimationSpec { motion, delay: Duration::ZERO, from: None, reversal: ReversalLength::default() });
     };
     AnimationInput::read(property, spec).map_err(|error| error.under("animate."))?.into_animation(property)
 }
@@ -212,7 +225,7 @@ pub(super) fn parse_spec(property: &str, entry: &Value) -> Result<AnimationSpec,
 impl AnimationInput {
     fn into_animation(self, property: &str) -> Result<AnimationSpec, LayoutError> {
         let field = format!("animate.{property}");
-        let Self { duration, delay, easing, from, spring, keyframes, loops, run } = self;
+        let Self { duration, delay, easing, from, spring, keyframes, loops, run, reversal } = self;
         let from = match from {
             Value::Nil => None,
             value => Some(Animatable::from_value(property, Some(&value))?.ok_or_else(|| {
@@ -242,6 +255,12 @@ impl AnimationInput {
         if !keyed && run.is_some() {
             return Err(invalid(&field, "`run` replays a `keyframes` list, and this entry has none"));
         }
+        if reversal.is_some() && (keyed || spring.is_some()) {
+            return Err(invalid(
+                &field,
+                "`reversal` times an eased run that turns back; a `spring` or a `keyframes` list has its own rule",
+            ));
+        }
         let motion = match spring {
             Some(constants) if !keyed => Motion::Spring(constants.into_spring(&field)?),
             spring => {
@@ -266,7 +285,7 @@ impl AnimationInput {
                 }
             }
         };
-        Ok(AnimationSpec { motion, delay, from })
+        Ok(AnimationSpec { motion, delay, from, reversal: reversal.unwrap_or_default() })
     }
 }
 

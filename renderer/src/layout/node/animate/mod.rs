@@ -29,13 +29,13 @@ pub use animatable::Animatable;
 pub(crate) use animatable::byte;
 pub(crate) use easing::Easing;
 pub(crate) use move_tween::MoveTween;
-pub use parse::MoveSpec;
 #[cfg(test)]
 pub(crate) use parse::animatable_name;
 #[cfg(test)]
 use parse::parse_animate;
 use parse::parse_exit;
 pub(crate) use parse::{Animations, ExitBlock};
+pub use parse::{MoveSpec, ReversalLength};
 pub use typed::{TYPED, commit, step, sync};
 
 /// The named easings, the `EasingName` alias's members.
@@ -66,6 +66,8 @@ pub struct AnimationSpec {
     /// Where a node that has never displayed this property starts: a fresh node's entry, or a
     /// property it did not carry last pass. Absent means the value is taken as it is.
     pub from: Option<Animatable>,
+    /// How long an eased run takes when it turns back mid-flight; the other motions ignore it.
+    pub reversal: ReversalLength,
 }
 
 /// How a property gets where it is going. The three are exclusive, and which one an entry names
@@ -358,7 +360,7 @@ pub fn retarget(
                 // A spring that is already moving hands its rate to the run replacing it, so a
                 // target that changes mid-flight bends the motion instead of restarting it from
                 // still (ADR-0154). An eased tween returning to its prior endpoint shortens its
-                // run; another target begins a full one.
+                // run unless the entry asks for the full one; another target begins a full one.
                 let reversal = if let Motion::Eased { duration, easing } = &spec.motion {
                     let previous = running.and_then(|prior| match (&prior.spec.motion, prior.reversal.clone()) {
                         (Motion::Eased { duration: old_duration, easing: old_easing }, Some(state))
@@ -373,6 +375,10 @@ pub fn retarget(
                         _ => None,
                     });
                     Some(match previous {
+                        // Still turns from the logical start, so the blur cut stays at half the whole fade.
+                        Some((prior, _)) if spec.reversal == ReversalLength::Full => {
+                            Reversal { origin: prior.to.clone(), factor: 1.0 }
+                        }
                         Some((prior, state)) => {
                             let elapsed = prior.progressed(now);
                             let phase = elapsed.as_secs_f32() / prior.eased_duration(*duration).as_secs_f32();
@@ -640,6 +646,7 @@ mod tests {
                 motion: Motion::Eased { duration: Duration::from_millis(200), easing: Easing::InOutQuad },
                 delay: Duration::ZERO,
                 from: None,
+                reversal: ReversalLength::default(),
             }
         );
     }
@@ -713,6 +720,7 @@ mod tests {
                 motion: Motion::Eased { duration: Duration::from_secs(5), easing: Easing::Linear },
                 delay: Duration::ZERO,
                 from: None,
+                reversal: ReversalLength::default(),
             },
         )];
         assert!(depart("rect", &mut tweens, &mut properties, now, &lua).unwrap());
@@ -732,6 +740,7 @@ mod tests {
                 motion: Motion::Eased { duration: Duration::from_millis(100), easing: Easing::Linear },
                 delay: Duration::from_millis(50),
                 from: None,
+                reversal: ReversalLength::default(),
             },
         );
         assert_eq!(tween.at(started), Animatable::Number(0.0));
@@ -760,6 +769,7 @@ mod tests {
                 motion: Motion::Eased { duration: Duration::from_millis(200), easing: Easing::Linear },
                 delay: Duration::ZERO,
                 from: None,
+                reversal: ReversalLength::default(),
             },
         )];
         let shown: PropMap = PropMap::from_iter([("width", Value::Number(50.0))]);
@@ -828,5 +838,59 @@ mod tests {
         let carried = retarget("rect", Some((&back, &shown)), &mut same_props, turn, &lua, false).unwrap().0;
         assert!(!carried[0].done(turn + Duration::from_millis(87)));
         assert!(carried[0].done(turn + Duration::from_millis(88)));
+    }
+
+    #[test]
+    fn a_full_reversal_takes_the_whole_duration_each_way_and_keeps_the_fade_span() {
+        let lua = Lua::new();
+        let start = Instant::now();
+        let source = |target: u32| {
+            format!(
+                "return {{ width = {target}, animate = {{ width = \
+                 {{ duration = 300, easing = \"linear\", from = 0, reversal = \"full\" }} }} }}"
+            )
+        };
+        let turned = |running: &[Tween], target: u32, now: Instant| {
+            let shown = PropMap::from_iter([("width", running[0].at(now).to_value(&lua).unwrap())]);
+            let mut props = rect_props(&lua, &source(target));
+            retarget("rect", Some((running, &shown)), &mut props, now, &lua, false).unwrap().0
+        };
+        let mut props = rect_props(&lua, &source(100));
+        let forward = retarget("rect", None, &mut props, start, &lua, false).unwrap().0;
+
+        // Past half: under it, `carried_span` would hold the span without the logical start.
+        let turn = start + Duration::from_millis(270);
+        let back = turned(&forward, 0, turn);
+        assert_eq!(back[0].at(turn), Animatable::Number(90.0), "it turns from the value on screen");
+        assert_eq!(back[0].at(turn + Duration::from_millis(150)), Animatable::Number(45.0));
+        assert!(!back[0].done(turn + Duration::from_millis(299)));
+        assert!(back[0].done(turn + Duration::from_millis(300)));
+        assert_eq!(back[0].span(), Some((0.0, 100.0)), "blur still switches at half the whole fade");
+
+        let again = turn + Duration::from_millis(150);
+        let forward = turned(&back, 100, again);
+        assert!(!forward[0].done(again + Duration::from_millis(299)));
+        assert!(forward[0].done(again + Duration::from_millis(300)));
+        assert_eq!(forward[0].span(), Some((0.0, 100.0)));
+    }
+
+    #[test]
+    fn reversal_is_refused_where_it_would_do_nothing_or_is_misspelled() {
+        let lua = Lua::new();
+        for entry in [
+            "width = { spring = { stiffness = 200, damping = 10 }, reversal = \"full\" }",
+            "width = { duration = 100, keyframes = { 0, 1 }, reversal = \"full\" }",
+            "exit = { duration = 100, width = 0, reversal = \"full\" }",
+        ] {
+            let text = refused(&lua, &format!("return {{ animate = {{ {entry} }} }}"));
+            assert!(text.contains("`reversal`"), "{text}");
+        }
+        for value in ["\"ful\"", "true"] {
+            let text = refused(
+                &lua,
+                &format!("return {{ animate = {{ width = {{ duration = 100, reversal = {value} }} }} }}"),
+            );
+            assert!(text.contains("reversal") || text.contains("full"), "{text}");
+        }
     }
 }

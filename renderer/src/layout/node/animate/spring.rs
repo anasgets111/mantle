@@ -396,7 +396,12 @@ mod tests {
             Animatable::Number(0.0),
             Animatable::Number(300.0),
             started,
-            AnimationSpec { motion: Motion::Spring(carried), delay: Duration::ZERO, from: None },
+            AnimationSpec {
+                motion: Motion::Spring(carried),
+                delay: Duration::ZERO,
+                from: None,
+                reversal: Default::default(),
+            },
         )];
         let shown: PropMap = PropMap::from_iter([("width", Value::Number(120.0))]);
 
