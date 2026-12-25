@@ -219,7 +219,7 @@ one of three motions: eased (`duration`), keyframes (`keyframes` + `duration`) o
 | `keyframes` | At least 2 frames | See [keyframes](#keyframes) |
 | `loops` | Whole count `[1, 10000]` or `"infinite"` | Default 1. Only with `keyframes` |
 | `run` | A number | A different value starts a new run, even with the same frames and mid-run. Only with `keyframes` |
-| `reversal` | `"shortened"` or `"full"` | Default `"shortened"`. How long an eased run takes when it turns back before arriving ([reversals](#reversals)). Refused with `spring`, `keyframes` and in `exit` |
+| `reversal` | `"shortened"` or `"full"` | Default `"shortened"`. How long an eased run takes when it turns back before arriving ([reversals](#reversals)). Refused with `spring` and `keyframes`, on `scroll` and in `exit` |
 
 A `duration` or `delay` that is not a number (`"200"`) is refused rather than read as absent.
 

@@ -255,10 +255,10 @@ impl AnimationInput {
         if !keyed && run.is_some() {
             return Err(invalid(&field, "`run` replays a `keyframes` list, and this entry has none"));
         }
-        if reversal.is_some() && (keyed || spring.is_some()) {
+        if reversal.is_some() && (keyed || spring.is_some() || property == "scroll") {
             return Err(invalid(
                 &field,
-                "`reversal` times an eased run that turns back; a `spring` or a `keyframes` list has its own rule",
+                "`reversal` times an eased run that turns back; a `spring`, a `keyframes` list and `scroll` have their own rules",
             ));
         }
         let motion = match spring {

@@ -885,6 +885,9 @@ mod tests {
             let text = refused(&lua, &format!("return {{ animate = {{ {entry} }} }}"));
             assert!(text.contains("`reversal`"), "{text}");
         }
+        let props = rect_props(&lua, "return { animate = { scroll = { duration = 100, reversal = \"full\" } } }");
+        let text = parse_animate("column", &props).unwrap_err().to_string();
+        assert!(text.contains("`reversal`"), "{text}");
         for value in ["\"ful\"", "true"] {
             let text = refused(
                 &lua,
