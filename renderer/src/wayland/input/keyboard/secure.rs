@@ -1060,7 +1060,7 @@ mod tests {
                 let tree = app.client.scene().surface("prompt").unwrap();
                 let mut hold = None;
                 let frames = tree.needs_frames(now, &mut hold, typing);
-                let seen = (cells(tree), layout::region::overlay_input_regions(tree));
+                let seen = (cells(tree), layout::region::overlay_input_regions(tree, (0, 0)));
                 trace.push((ticked, grown, frames, hold.is_some(), seen, app.client.re_resolve_if_dirty()));
             }
             let read = r#"local g = geometry("field"):get()

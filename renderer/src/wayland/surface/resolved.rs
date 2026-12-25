@@ -85,7 +85,8 @@ impl App {
             // Both regions are tree walks, and the pushes below discard them on exactly these two
             // conditions: no `wl_surface` to set them on, and for blur, no compositor support.
             let live = role.wl_surface().is_some();
-            let blur = if live && self.blur_supported { layout::blur_regions(tree) } else { Vec::new() };
+            let size = self.surfaces[index].configured_size;
+            let blur = if live && self.blur_supported { layout::blur_regions(tree, size) } else { Vec::new() };
             // A second walk only while no glass shows and no effect object exists; see `apply_blur_region`.
             let asks = blur.is_empty() && live && self.blur_supported && self.surfaces[index].blur_effect.is_none();
             (
@@ -93,7 +94,7 @@ impl App {
                 matches!(role, TrackedRole::Window { .. }).then(|| node::window_spec(&tree.properties)),
                 matches!(role, TrackedRole::Popup { .. }).then(|| node::popup_spec(&tree.properties)),
                 tree.rect,
-                if live { layout::overlay_input_regions(tree) } else { Vec::new() },
+                if live { layout::overlay_input_regions(tree, size) } else { Vec::new() },
                 tree.visible,
                 blur,
                 asks && layout::asks_for_blur(tree),

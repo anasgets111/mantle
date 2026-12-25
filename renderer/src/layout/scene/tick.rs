@@ -1521,14 +1521,14 @@ mod tests {
         let (rect, started) = (root.children[0].children[0].rect, root.children[0].children[0].tweens[0].started);
         scene.tick(&[instance_at(&surface, full())], &shaping, &lua, started + std::time::Duration::from_millis(50));
 
-        // Halfway: translate 100, scale 1.5 about the centre, so the box spans x 95..125.
+        // Halfway: translate 100, scale 1.5 about the centre, so the box spans x 95..125 and y -5..25, cut at the surface.
         let root = scene.surface("bar@TEST").unwrap();
         let node = &root.children[0].children[0];
         assert_eq!(node.rect, rect, "a paint-only tick moves no rect");
         assert_eq!((node.transform.translate, node.transform.scale), ((100.0, 0.0), (1.5, 1.5)));
         assert_eq!(
-            crate::layout::overlay_input_regions(root),
-            [crate::geometry::PhysicalRect { x0: 95, y0: -5, x1: 125, y1: 25 }]
+            crate::layout::overlay_input_regions(root, (0, 0)),
+            [crate::geometry::PhysicalRect { x0: 95, y0: 0, x1: 125, y1: 25 }]
         );
     }
 
@@ -1765,8 +1765,8 @@ mod tests {
             for _ in 0..ticks {
                 std::hint::black_box((
                     node::panel_spec(&tree.properties).unwrap(),
-                    crate::layout::overlay_input_regions(tree),
-                    crate::layout::blur_regions(tree),
+                    crate::layout::overlay_input_regions(tree, (0, 0)),
+                    crate::layout::blur_regions(tree, (0, 0)),
                 ));
             }
             println!(

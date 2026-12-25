@@ -7,6 +7,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+### Fixed
+
+- **The shell no longer quits when the compositor falls behind.** A burst of updates, such as many rotated nodes animating at once, could end it with `there is no compositor to talk to` while the compositor was still running. It now waits and carries on. Anything drawn past the edge of its surface also costs less: its input and blur areas stop at that edge.
+
 ## 0.18.1 - 2026-12-24
 
 Fixes AUR updates that stopped to ask for a second password when they ran past 5 minutes. No config needs an edit.

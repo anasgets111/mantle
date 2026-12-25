@@ -381,7 +381,12 @@ pub fn run(
         }
         // This is the flush that actually caught the log out: it propagated, `run` returned, and
         // `App`'s destructor then drove EGL into a compositor that was gone.
+        let mut wayland_events = nix::poll::PollFlags::POLLIN;
         match event_queue.flush() {
+            // The socket is full, not gone: libwayland keeps the rest, and it goes out once there is room.
+            Err(wayland_client::backend::WaylandError::Io(err)) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                wayland_events |= nix::poll::PollFlags::POLLOUT;
+            }
             Err(wayland_client::backend::WaylandError::Io(err)) => {
                 exit_because_the_compositor_is_gone("flushing the Wayland queue", &err)
             }
@@ -409,7 +414,7 @@ pub fn run(
             // only while something is pending: a `delay` or `pulse` window (ADR-0146, ADR-0153), an
             // animated image's next frame (ADR-0233), a trim (ADR-0292), a polled image's recheck.
             let mut fds = [
-                nix::poll::PollFd::new(fd, nix::poll::PollFlags::POLLIN),
+                nix::poll::PollFd::new(fd, wayland_events),
                 nix::poll::PollFd::new(waker.fd(), nix::poll::PollFlags::POLLIN),
                 nix::poll::PollFd::new(app.image_cache.watch_fd().unwrap_or(waker.fd()), nix::poll::PollFlags::POLLIN),
             ];
@@ -432,7 +437,9 @@ pub fn run(
                 crate::wake::poll_timeout(due.saturating_duration_since(std::time::Instant::now()))
             });
             let woke = matches!(nix::poll::poll(&mut fds, timeout), Ok(n) if n > 0);
-            let wayland_ready = woke && fds[0].any().unwrap_or(false);
+            // Room to write is nothing to read; an error or a hangup still is.
+            let readable = fds[0].revents().is_some_and(|events| events.intersects(!nix::poll::PollFlags::POLLOUT));
+            let wayland_ready = woke && readable;
             let waker_ready = woke && fds[1].any().unwrap_or(false);
             if let Some(profile) = profile.as_mut() {
                 // A file event counts with the waker; without inotify `fds[2]` is the waker again.

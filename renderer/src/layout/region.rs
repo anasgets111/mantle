@@ -31,20 +31,22 @@ const EVERYTHING: LogicalRect = LogicalRect { x: -1e9, y: -1e9, width: 2e9, heig
 /// Applies to any surface whose visible content is smaller than the surface itself: empty space
 /// (clicks pass through) with nothing visible, a no-op for a tightly-sized bar whose child fills
 /// it.
-pub fn overlay_input_regions(surface_root: &ResolvedNode) -> Vec<PhysicalRect> {
+pub fn overlay_input_regions(surface_root: &ResolvedNode, configured: (u32, u32)) -> Vec<PhysicalRect> {
     // A role with no `layer` at all -- window, popup, lock -- keeps the paint proxy.
     let claims = !matches!(node::fields::panel::layer.read(&surface_root.properties), Ok(node::LayerKind::Background));
     let mut regions = Vec::new();
+    let surface = surface_rect(surface_root, configured);
     // A root's paint claims nothing, but its handler asks for the whole surface.
     if surface_root.takes_input() {
-        let frame = (node::IDENTITY_AFFINE, EVERYTHING, None);
+        let frame = (node::IDENTITY_AFFINE, EVERYTHING, surface, None);
         collect_input_regions(surface_root, 0.0, 0.0, claims, frame, true, &mut regions);
         return regions;
     }
     let root_matrix = surface_root.paint_matrix(surface_root.at(0.0, 0.0)).unwrap_or(node::IDENTITY_AFFINE);
     let hittable = surface_root.hittable(true);
     for child in surface_root.content_children() {
-        collect_input_regions(child, 0.0, 0.0, claims, (root_matrix, EVERYTHING, None), hittable, &mut regions);
+        let frame = (root_matrix, EVERYTHING, surface, None);
+        collect_input_regions(child, 0.0, 0.0, claims, frame, hittable, &mut regions);
     }
     regions
 }
@@ -69,10 +71,18 @@ pub fn overlay_input_regions(surface_root: &ResolvedNode) -> Vec<PhysicalRect> {
 ///
 /// A claiming node does not stop the walk: a marked child inside a marked parent unions into it,
 /// and a rounded parent that does not clip can have children painting outside its corners.
-pub fn blur_regions(surface_root: &ResolvedNode) -> Vec<PhysicalRect> {
+pub fn blur_regions(surface_root: &ResolvedNode, configured: (u32, u32)) -> Vec<PhysicalRect> {
     let mut regions = Vec::new();
-    collect_blur_regions(surface_root, 0.0, 0.0, node::IDENTITY_AFFINE, EVERYTHING, &mut regions);
+    let surface = surface_rect(surface_root, configured);
+    collect_blur_regions(surface_root, 0.0, 0.0, (node::IDENTITY_AFFINE, EVERYTHING, surface), &mut regions);
     regions
+}
+
+/// What a region is cut to. Both sizes, since a window's root can be smaller than the window and its
+/// content moved past it, and `configured` is zero before the first configure and behind while resizing.
+fn surface_rect(root: &ResolvedNode, (width, height): (u32, u32)) -> PhysicalRect {
+    let configured = PhysicalRect { x0: 0, y0: 0, x1: width as i32, y1: height as i32 };
+    snap_to_physical(root.at(0.0, 0.0), 1.0).union(configured)
 }
 
 /// Whether any node in this subtree sets `compositor_blur`, at whatever opacity or visibility.
@@ -104,8 +114,7 @@ fn collect_blur_regions(
     node: &ResolvedNode,
     origin_x: f32,
     origin_y: f32,
-    matrix: node::Affine,
-    clip: LogicalRect,
+    (matrix, clip, surface): (node::Affine, LogicalRect, PhysicalRect),
     out: &mut Vec<PhysicalRect>,
 ) {
     // `visible`, not `in_flow`: a leaving node is still painted (ADR-0150) and its glass is still
@@ -125,10 +134,11 @@ fn collect_blur_regions(
         return;
     }
     if node.compositor_blur {
-        push_shape(rect, radius, (matrix, clip), out);
+        let visible = snap_to_physical(node::transformed_bounds(matrix, clip), 1.0).intersect(surface);
+        push_shape(rect, radius, matrix, visible, out);
     }
     for child in node.content_children() {
-        collect_blur_regions(child, rect.x, rect.y, matrix, child_clip, out);
+        collect_blur_regions(child, rect.x, rect.y, (matrix, child_clip, surface), out);
     }
 }
 
@@ -212,16 +222,16 @@ fn push_rounded_rect(rect: PhysicalRect, radii: node::Radii, out: &mut Vec<Physi
     }
 }
 
-/// `rect` shaped as `radii` say, then cut to `clip`; both map through `matrix` to surface-local
+/// `rect` shaped as `radii` say and mapped through `matrix`, then cut to `visible`, in surface-local
 /// integer px. The shape first and the cut after: a card scrolled halfway out of a list is cut by
 /// a straight edge, and rounding the cut rectangle would round that edge too.
 fn push_shape(
     rect: LogicalRect,
     radii: node::Radii,
-    (matrix, clip): (node::Affine, LogicalRect),
+    matrix: node::Affine,
+    visible: PhysicalRect,
     out: &mut Vec<PhysicalRect>,
 ) {
-    let visible = snap_to_physical(node::transformed_bounds(matrix, clip), 1.0);
     let mut strips = Vec::new();
     if !tilted(matrix) {
         // Axis-aligned: the radius travels with the box, so scale it the way the box was scaled.
@@ -302,7 +312,8 @@ fn inset_at(r: i32, row: i32) -> i32 {
 
 /// `paint_claims` is per-surface, unchanged down the recursion. `clip` is the
 /// ancestors' cut in this node's pre-matrix space, as in [`collect_blur_regions`]: hit testing
-/// refuses what a clipping ancestor hides, so a region must too. `covered` is an unclipped claiming
+/// refuses what a clipping ancestor hides, so a region must too. `surface` cuts what hangs off it, which
+/// takes no input and would keep a tilted box from being `covered`. `covered` is an unclipped claiming
 /// ancestor's emitted box, whose filter drops whatever lands inside it, or an earlier sibling's, whose
 /// box already holds it: a claim there is not built (#190). Answers the box this node claimed.
 fn collect_input_regions(
@@ -310,7 +321,7 @@ fn collect_input_regions(
     origin_x: f32,
     origin_y: f32,
     paint_claims: bool,
-    (matrix, clip, covered): (node::Affine, LogicalRect, Option<PhysicalRect>),
+    (matrix, clip, surface, covered): (node::Affine, LogicalRect, PhysicalRect, Option<PhysicalRect>),
     inherited: bool,
     out: &mut Vec<PhysicalRect>,
 ) -> Option<PhysicalRect> {
@@ -332,14 +343,14 @@ fn collect_input_regions(
     let mut claimed = None;
     // An empty cut stays empty: mapping it would flip its inverted corners into a real rect.
     if hittable && !own_clip.is_empty() && takes_input_as_a_box(node, paint_claims) {
-        let bounds = snap_to_physical(node::transformed_bounds(matrix, own_clip), 1.0);
+        let bounds = snap_to_physical(node::transformed_bounds(matrix, own_clip), 1.0).intersect(surface);
         // Inside a cover the claim would be dropped: rasterising rotated tiles only to drop them
         // cost ~7% of a core at 384 tiles.
         if !covered.is_some_and(|cover| cover.contains(bounds)) {
             // The contour's own strips: the ground beside a tail, or a tilted box's corners, take no input.
             if radius.2.is_some() || tilted(matrix) {
                 let before = out.len();
-                push_shape(rect, radius.clone(), (matrix, own_clip), out);
+                push_shape(rect, radius.clone(), matrix, bounds, out);
                 // A bar thinner than a pixel rasterises to nothing but still takes input.
                 if out.len() == before && !bounds.is_empty() {
                     out.push(bounds);
@@ -358,7 +369,7 @@ fn collect_input_regions(
     let mut cover = claimed.or(covered);
     let area = |r: PhysicalRect| i64::from(r.x1 - r.x0) * i64::from(r.y1 - r.y0);
     for child in node.content_children() {
-        let frame = (matrix, child_clip, cover);
+        let frame = (matrix, child_clip, surface, cover);
         let sibling = collect_input_regions(child, rect.x, rect.y, paint_claims, frame, hittable, out);
         if let Some(sibling) = sibling.filter(|s| cover.is_none_or(|c| area(*s) > area(c))) {
             cover = Some(sibling);
@@ -392,9 +403,17 @@ mod tests {
 
     use super::*;
     use crate::client::tests::{client_for, run_startup};
-    use crate::layout;
     use crate::layout::node::PropMap;
     use crate::layout::scene::NodeId;
+
+    /// Shadow the scans for a surface its root fills.
+    fn overlay_input_regions(root: &ResolvedNode) -> Vec<PhysicalRect> {
+        super::overlay_input_regions(root, (0, 0))
+    }
+
+    fn blur_regions(root: &ResolvedNode) -> Vec<PhysicalRect> {
+        super::blur_regions(root, (0, 0))
+    }
 
     /// A `rect` carrying one paint property, the way the region scan sees one.
     fn rect_paint(key: &'static str, value: impl FnOnce(&mlua::Lua) -> Value) -> Option<PaintStyle> {
@@ -648,6 +667,36 @@ mod tests {
         assert_eq!(scan(vec![stack]), [r(0, 0, 100, 50), r(90, 40, 110, 60)]);
     }
 
+    /// Nothing off the surface takes input or shows blur, so what hangs past its edge claims neither,
+    /// and a full backdrop covers a tilted node whole: its strips, one a row, came to thousands of
+    /// rects a frame.
+    #[test]
+    fn nothing_off_the_surface_claims_input_or_blur() {
+        let backdrop = region_node(1, "rect", (0.0, 0.0, 500.0, 300.0), solid_paint(), Vec::new());
+        let mut card = region_node(2, "rect", (200.0, 200.0, 100.0, 200.0), solid_paint(), Vec::new());
+        card.transform.rotate = 20.0;
+        let surface = PhysicalRect { x0: 0, y0: 0, x1: 500, y1: 300 };
+        let scan = |kids| {
+            let stack = region_node(3, "rect", (0.0, 0.0, 500.0, 300.0), None, kids);
+            overlay_input_regions(&region_node(4, "panel", (0.0, 0.0, 500.0, 300.0), None, vec![stack]))
+        };
+        assert_eq!(scan(vec![backdrop, card.clone()]), [surface]);
+        card.compositor_blur = true;
+        let root = region_node(5, "panel", (0.0, 0.0, 500.0, 300.0), None, vec![card.clone()]);
+        for strips in [scan(vec![card]), blur_regions(&root)] {
+            assert!(!strips.is_empty() && strips.iter().all(|&strip| surface.contains(strip)), "{strips:?}");
+        }
+
+        // A root smaller than its window and moved in it still shows: the window's own edge is the cut.
+        let mut card = region_node(6, "rect", (0.0, 0.0, 400.0, 300.0), solid_paint(), Vec::new());
+        card.compositor_blur = true;
+        let mut root = region_node(7, "window", (0.0, 0.0, 400.0, 300.0), None, vec![card]);
+        root.transform.translate = (700.0, 0.0);
+        let shown = [PhysicalRect { x0: 700, y0: 0, x1: 1000, y1: 300 }];
+        assert_eq!(super::overlay_input_regions(&root, (1000, 800)), shown);
+        assert_eq!(super::blur_regions(&root, (1000, 800)), shown);
+    }
+
     /// ADR-0109: a transparent container is walked into; a solid child claims its box; a node
     /// with a handler claims its box with nothing painted; a transparent leaf claims nothing.
     #[test]
@@ -765,12 +814,12 @@ mod tests {
         let tree = client.scene().surface("host@TEST").expect("the panel resolved");
 
         assert_eq!(
-            layout::blur_regions(tree),
+            blur_regions(tree),
             [crate::geometry::PhysicalRect { x0: 200, y0: 260, x1: 820, y1: 520 }],
             "the card that asked, at its surface-local position"
         );
         assert_eq!(
-            layout::overlay_input_regions(tree),
+            overlay_input_regions(tree),
             [crate::geometry::PhysicalRect { x0: 0, y0: 0, x1: 1920, y1: 1080 }],
             "while the catcher takes every click, the card's among them, which is the difference between the two walks"
         );
@@ -813,7 +862,7 @@ mod tests {
             assert!(run_startup(&mut client), "{layer}: the config must resolve into a scene");
             let tree = client.scene().surface("host@TEST").expect("the panel resolved");
 
-            assert_eq!(layout::overlay_input_regions(tree), [expected], "{layer}: {case}");
+            assert_eq!(overlay_input_regions(tree), [expected], "{layer}: {case}");
         }
     }
 }

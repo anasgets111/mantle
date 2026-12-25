@@ -234,9 +234,8 @@ impl App {
             PasteTarget::Masked(_) => false,
         };
         let Ok(pipe) = offer.receive(mime) else { return };
-        if self.conn.flush().is_err() {
-            return;
-        }
+        // Best effort: the event loop's flush sends what a full socket refused, and ends the shell on a dead one.
+        let _ = self.conn.flush();
         let (tx, rx) = std::sync::mpsc::channel();
         let waker = self.waker.clone();
         if std::thread::Builder::new()
