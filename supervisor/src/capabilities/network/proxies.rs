@@ -41,6 +41,7 @@ pub(super) trait NetworkManager {
         specific_object: &ObjectPath<'_>,
         options: HashMap<&str, Value<'_>>,
     ) -> zbus::Result<(OwnedObjectPath, OwnedObjectPath, HashMap<String, OwnedValue>)>;
+    fn check_connectivity(&self) -> zbus::Result<u32>;
     fn deactivate_connection(&self, active_connection: &ObjectPath<'_>) -> zbus::Result<()>;
     fn enable(&self, enable: bool) -> zbus::Result<()>;
     fn get_all_devices(&self) -> zbus::Result<Vec<OwnedObjectPath>>;
@@ -51,6 +52,12 @@ pub(super) trait NetworkManager {
     fn device_removed(&self, device_path: ObjectPath<'_>) -> zbus::Result<()>;
     #[zbus(property)]
     fn active_connections(&self) -> zbus::Result<Vec<OwnedObjectPath>>;
+    #[zbus(property)]
+    fn connectivity(&self) -> zbus::Result<u32>;
+    #[zbus(property)]
+    fn connectivity_check_available(&self) -> zbus::Result<bool>;
+    #[zbus(property)]
+    fn connectivity_check_enabled(&self) -> zbus::Result<bool>;
     #[zbus(property)]
     fn networking_enabled(&self) -> zbus::Result<bool>;
     #[zbus(property)]

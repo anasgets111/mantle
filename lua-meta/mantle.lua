@@ -198,6 +198,14 @@
 ---@field mac string MAC address, e.g. `"00:1A:7D:DA:71:11"`; every `bluetooth` action takes it.
 ---@field name string The device's advertised name, or empty.
 
+---@alias Connectivity
+---| "unknown" # Not checked yet, unreadable, or an unrecognized number.
+---| "none" # No network.
+---| "portal" # A captive portal answers instead of the internet: a login page is waiting.
+---| "limited" # On a network that does not reach the internet, with no portal found.
+---| "full" # The internet answers.
+---`connectivity`: what NetworkManager's last internet check found.
+
 ---@alias Contrast
 ---| "normal" # No preference, or a value the portal does not define.
 ---| "high" # The user prefers higher contrast.
@@ -782,6 +790,8 @@
 ---@field connect_error? JoinError The last failed join on any Wi-Fi device, or `nil` before any or after a success. Kept until the next `connect`, `cancel_connect` or `abort_connect`; check its `ssid` before showing it.
 ---@field connected boolean A connection carries the default route; `false` means offline.
 ---@field connecting_ssid? string The current join's SSID on any Wi-Fi device, or `nil`; clears on a verdict or `abort_connect`.
+---@field connectivity Connectivity Whether the internet answers, by NetworkManager's own check; `"portal"` means a login page is in the way. Only a guess while `connectivity_check` is `false`.
+---@field connectivity_check boolean NetworkManager's internet check is configured and on. When `false`, no portal is found and `"full"` only means a default route.
 ---@field ethernet_dns string[] The first activated wired device's DNS servers, IPv4 then IPv6; empty when it has none or none is activated.
 ---@field ethernet_enabled boolean A wired device is activated; `set_ethernet_enabled`'s read-back, unlike carrier.
 ---@field ethernet_ip? string The first activated wired device's IPv4 address without prefix, or `nil`.
@@ -1038,6 +1048,7 @@
 ---[docs](https://anasgets111.github.io/mantle/capabilities/network.html)
 ---@class NetworkCapability: Capability<NetworkState>, userdata
 ---@field set_networking_enabled fun(self: NetworkCapability, enabled: boolean) Turns NetworkManager networking on or off.
+---@field check_connectivity fun(self: NetworkCapability) Asks NetworkManager to check the internet again, as after a captive portal login; the result arrives in `connectivity`.
 ---@field set_wifi_enabled fun(self: NetworkCapability, enabled: boolean) Powers the Wi-Fi radio.
 ---@field set_ethernet_enabled fun(self: NetworkCapability, enabled: boolean) `false` disconnects every wired device; `true` activates each one's autoconnect profile, and a device without one stays down.
 ---@field scan fun(self: NetworkCapability) Requests a Wi-Fi scan; a no-op without Wi-Fi hardware.

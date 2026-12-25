@@ -79,6 +79,9 @@ pub fn dispatch(controller: &NetworkController, envelope: &shared::CommandEnvelo
         NetworkAction::SetNetworkingEnabled { enabled } => {
             crate::task::spawn(async move { controller.set_networking_enabled(enabled).await });
         }
+        NetworkAction::CheckConnectivity => {
+            crate::task::spawn(async move { controller.check_connectivity().await });
+        }
         NetworkAction::SetWifiEnabled { enabled } => {
             crate::task::spawn(async move { controller.set_wifi_enabled(enabled).await });
         }
@@ -168,6 +171,11 @@ pub(crate) mod tests {
     impl Nm {
         fn enable(&self, #[zbus(header)] header: Header<'_>, enable: bool) {
             record(&self.0, &header, format!("Enable({enable})"));
+        }
+
+        fn check_connectivity(&self, #[zbus(header)] header: Header<'_>) -> u32 {
+            record(&self.0, &header, "CheckConnectivity".into());
+            2
         }
 
         #[zbus(property)]
@@ -367,8 +375,9 @@ pub(crate) mod tests {
     /// Every arm that writes to NetworkManager reaches its one call, on the device or profile named.
     #[tokio::test]
     async fn each_write_reaches_its_networkmanager_call() {
-        let cases: [(&str, Vec<serde_json::Value>, String); 17] = [
+        let cases: [(&str, Vec<serde_json::Value>, String); 18] = [
             ("set_networking_enabled", vec![false.into()], format!("{NM} Enable(false)")),
+            ("check_connectivity", vec![], format!("{NM} CheckConnectivity")),
             ("set_wifi_enabled", vec![true.into()], format!("{NM} WirelessEnabled=true")),
             ("set_ethernet_enabled", vec![false.into()], format!("{ETH0} Disconnect")),
             ("scan", vec![], format!("{WLAN0} RequestScan")),

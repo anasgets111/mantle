@@ -406,6 +406,9 @@ pub enum PlayerCommand {
 pub enum NetworkAction {
     /// Turns NetworkManager networking on or off.
     SetNetworkingEnabled { enabled: bool },
+    /// Asks NetworkManager to check the internet again, as after a captive portal login; the result
+    /// arrives in `connectivity`.
+    CheckConnectivity,
     /// Powers the Wi-Fi radio.
     SetWifiEnabled { enabled: bool },
     /// `false` disconnects every wired device; `true` activates each one's autoconnect profile, and a

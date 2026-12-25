@@ -20,7 +20,7 @@ use super::proxies::{
 };
 use super::{NetworkSignal, NetworkState};
 use crate::capabilities::bind_uncached;
-use shared::state::network::{WifiDeviceInfo, WifiDeviceState};
+use shared::state::network::{Connectivity, WifiDeviceInfo, WifiDeviceState};
 use shared::state::network_profiles::NetworkProfilesState;
 
 /// Shared network proxies and state. Clones can move into spawned writes.
@@ -122,6 +122,18 @@ fn wifi_device_state(state: u32) -> WifiDeviceState {
         110 => WifiDeviceState::Deactivating,
         120 => WifiDeviceState::Failed,
         _ => WifiDeviceState::Unknown,
+    }
+}
+
+/// Maps NetworkManager's `NMConnectivityState` (`nm-dbus-interface.h`) to [`Connectivity`]; an
+/// unrecognized number folds into [`Connectivity::Unknown`].
+fn connectivity(state: u32) -> Connectivity {
+    match state {
+        1 => Connectivity::None,
+        2 => Connectivity::Portal,
+        3 => Connectivity::Limited,
+        4 => Connectivity::Full,
+        _ => Connectivity::Unknown,
     }
 }
 
@@ -315,6 +327,10 @@ impl NetworkController {
             read_ip(&self.connection, ethernet.as_ref().map(|ethernet| &ethernet.device)).await;
         NetworkState {
             connected,
+            connectivity: self.nm.connectivity().await.map(connectivity).unwrap_or_default(),
+            // `ConnectivityCheckAvailable` may be true with the check off, so both have to be.
+            connectivity_check: self.nm.connectivity_check_available().await.unwrap_or_default()
+                && self.nm.connectivity_check_enabled().await.unwrap_or_default(),
             ssid: display_ssid(wired, wifi_devices.first()),
             wifi_enabled: self.nm.wireless_enabled().await.unwrap_or_default(),
             wifi_present: !wifi.is_empty(),
@@ -388,6 +404,13 @@ impl NetworkController {
     pub async fn set_networking_enabled(&self, enabled: bool) {
         if let Err(err) = self.nm.enable(enabled).await {
             debug!("failed to set networking_enabled={enabled}: {err}");
+        }
+    }
+
+    /// The answer is dropped: `Connectivity` changes with it, and that signal rebuilds the state.
+    pub async fn check_connectivity(&self) {
+        if let Err(err) = self.nm.check_connectivity().await {
+            debug!("failed to check connectivity: {err}");
         }
     }
 
@@ -476,6 +499,8 @@ mod tests {
             .unwrap();
         let state = network.handle_signal(NetworkSignal::Changed).await;
         assert!(state.ethernet_present && state.ethernet_enabled);
+        // This NetworkManager has no connectivity properties.
+        assert_eq!((state.connectivity, state.connectivity_check), (Connectivity::Unknown, false));
 
         // The old NetworkManager asks for a VPN secret, then exits before it is answered.
         let vpn = HashMap::from([("connection", HashMap::from([("type", super::super::tests::owned("vpn"))]))]);
@@ -715,6 +740,14 @@ mod tests {
             let mapped = wifi_device_state(raw);
             assert_eq!(mapped, expected, "raw state {raw}");
             assert_eq!(serde_json::to_value(mapped).unwrap(), serde_json::json!(wire), "raw state {raw}");
+        }
+    }
+
+    #[test]
+    fn networkmanager_connectivity_maps_and_serializes_to_documented_names() {
+        let cases = [(0, "unknown"), (1, "none"), (2, "portal"), (3, "limited"), (4, "full"), (5, "unknown")];
+        for (raw, wire) in cases {
+            assert_eq!(serde_json::to_value(connectivity(raw)).unwrap(), serde_json::json!(wire), "raw state {raw}");
         }
     }
 

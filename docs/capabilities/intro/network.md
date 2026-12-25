@@ -20,6 +20,7 @@ text {
 | :--- | :--- |
 | Updates | Every manager, device-list, device-state, access-point, association and saved-profile change re-reads the whole state from NetworkManager. A hotplugged adapter rescans the device set |
 | Devices | `wifi_devices` lists each Wi-Fi interface by name, primary first, with its association, scan, address and access points; `{}` without Wi-Fi hardware. Flat join fields describe the one join on any device. Actions without `_device` use the primary. Wired fields describe the first activated wired device |
+| Connectivity | `connected` only means a default route. `connectivity` is NetworkManager's `Connectivity`: it checks when a connection comes up, periodically, and on `check_connectivity()`, which needs polkit's `org.freedesktop.NetworkManager.network-control`. `connectivity_check = false` means NetworkManager has no check configured or it is turned off: `"full"` then only means a default route, and no portal is found |
 | Toggles | Networking through `Enable`, Wi-Fi through `WirelessEnabled` |
 | Scan | `RequestScan`. The device's `scanning` turns `true` on the call and `false` when `LastScan` moves or NetworkManager refuses |
 | Access points | The associated one's strength is live. The others' are read when they appear and after each scan, when NetworkManager updates them |
@@ -62,6 +63,28 @@ return column {
             placeholder = "Password",
             secure_submit = { capability = "network", action = "connect" },
             on_cancel = function() mantle.network:cancel_connect() end,
+        },
+    },
+}
+```
+
+### Send the user to a captive portal
+
+Open a plain `http` address, which the portal can redirect to its login page; it cannot redirect `https` without a
+certificate error. `check_connectivity` clears the row at once after the login:
+
+```lua
+return row {
+    visible = mantle.network:map(function(network) return network.connectivity == "portal" end, false),
+    spacing = 12,
+    children = {
+        text {
+            content = "Log in to this network",
+            on_click = function() mantle.applications:open_url("http://neverssl.com") end,
+        },
+        text {
+            content = "Check again",
+            on_click = function() mantle.network:check_connectivity() end,
         },
     },
 }

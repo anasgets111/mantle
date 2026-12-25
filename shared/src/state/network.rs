@@ -115,6 +115,24 @@ pub enum WifiDeviceState {
     Failed,
 }
 
+/// `connectivity`: what NetworkManager's last internet check found.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Connectivity {
+    /// Not checked yet, unreadable, or an unrecognized number.
+    #[default]
+    Unknown,
+    /// No network.
+    None,
+    /// A captive portal answers instead of the internet: a login page is waiting.
+    Portal,
+    /// On a network that does not reach the internet, with no portal found.
+    Limited,
+    /// The internet answers.
+    Full,
+}
+
 /// One Wi-Fi interface, with its own scan, join, address and access points. `connected` means
 /// activated here, while the flat `connected` means a default route; `ssid` never uses `"Ethernet"`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -163,6 +181,12 @@ pub struct NetworkState {
     pub wifi_devices: Vec<WifiDeviceInfo>,
     /// A connection carries the default route; `false` means offline.
     pub connected: bool,
+    /// Whether the internet answers, by NetworkManager's own check; `"portal"` means a login page is
+    /// in the way. Only a guess while `connectivity_check` is `false`.
+    pub connectivity: Connectivity,
+    /// NetworkManager's internet check is configured and on. When `false`, no portal is found and
+    /// `"full"` only means a default route.
+    pub connectivity_check: bool,
     /// `"Ethernet"` when the default route is wired, else the associated SSID, else `nil`. An
     /// association still getting an address has an `ssid` while `connected` is `false`.
     #[serde(skip_serializing_if = "Option::is_none")]

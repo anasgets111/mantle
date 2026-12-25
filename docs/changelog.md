@@ -7,6 +7,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+### Added
+
+- **Captive portals (`mantle.network`).** `connectivity` is `"portal"` when a login page stands between you and the internet, where `connected` only says there is a default route. `check_connectivity()` asks again after the login, and `connectivity_check` is `false` when NetworkManager is not checking, so `"full"` is only a guess. See [captive portals](capabilities/network.md#send-the-user-to-a-captive-portal).
+
 ### Changed
 
 - **Notification bodies (`mantle.notifications`)** keep 4096 bytes instead of 512, never end in half a tag, and end early only when their styling passes 32 KiB, so one app can no longer stop the feed from updating. Images and sounds whose path is over 1024 bytes are ignored ([details](capabilities/notifications.md#backend)).

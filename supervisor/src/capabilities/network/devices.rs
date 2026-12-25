@@ -251,7 +251,8 @@ fn spawn_device_state_forwarder(
     })
 }
 
-/// Forwards manager-wide properties used by `NetworkState`: radio switches and the default route.
+/// Forwards manager-wide properties used by `NetworkState`: radio switches, the default route
+/// and connectivity.
 /// Device tasks cannot cover them; networking can switch off while devices stay put, and the route
 /// can move between two activated devices.
 /// An `ActiveConnections` change also sets `activity`, as [`super::activation::forward_active_changes`] does.
@@ -267,6 +268,9 @@ pub(super) fn spawn_manager_forwarder(
             nm.receive_wireless_enabled_changed().await.map(drop).fuse(),
             nm.receive_networking_enabled_changed().await.map(drop).fuse(),
             nm.receive_primary_connection_changed().await.map(drop).fuse(),
+            nm.receive_connectivity_changed().await.map(drop).fuse(),
+            nm.receive_connectivity_check_available_changed().await.map(drop).fuse(),
+            nm.receive_connectivity_check_enabled_changed().await.map(drop).fuse(),
             activations.map(move |_| activity.store(true, Ordering::Relaxed)).fuse()
         );
         forward_until_closed(changes, events, NetworkSignal::Changed).await;
@@ -403,7 +407,12 @@ pub(super) mod tests {
         counts
     }
 
-    struct FakeNmDevices(std::sync::Mutex<Vec<OwnedObjectPath>>);
+    struct FakeNmDevices {
+        devices: std::sync::Mutex<Vec<OwnedObjectPath>>,
+        connectivity: u32,
+        check_available: bool,
+        check_enabled: bool,
+    }
 
     #[zbus::interface(name = "org.freedesktop.NetworkManager")]
     impl FakeNmDevices {
@@ -412,8 +421,23 @@ pub(super) mod tests {
             true
         }
 
+        #[zbus(property)]
+        fn connectivity(&self) -> u32 {
+            self.connectivity
+        }
+
+        #[zbus(property)]
+        fn connectivity_check_available(&self) -> bool {
+            self.check_available
+        }
+
+        #[zbus(property)]
+        fn connectivity_check_enabled(&self) -> bool {
+            self.check_enabled
+        }
+
         fn get_all_devices(&self) -> Vec<OwnedObjectPath> {
-            self.0.lock().unwrap().clone()
+            self.devices.lock().unwrap().clone()
         }
     }
 
@@ -476,7 +500,12 @@ pub(super) mod tests {
         specs: &[(&str, u32, &str)],
     ) -> (zbus::Connection, Vec<OwnedObjectPath>, Vec<Arc<AtomicUsize>>) {
         let paths: Vec<_> = specs.iter().map(|(name, ..)| dev_path(name)).collect();
-        let nm_devices = FakeNmDevices(std::sync::Mutex::new(paths.clone()));
+        let nm_devices = FakeNmDevices {
+            devices: std::sync::Mutex::new(paths.clone()),
+            connectivity: 4,
+            check_available: true,
+            check_enabled: true,
+        };
         let mut builder = bus.builder().serve_at("/org/freedesktop/NetworkManager", nm_devices).unwrap();
         let mut reads = Vec::new();
         for ((name, kind, iface), path) in specs.iter().zip(&paths) {
@@ -493,6 +522,41 @@ pub(super) mod tests {
         }
         let nm_conn = builder.name("org.freedesktop.NetworkManager").unwrap().build().await.unwrap();
         (nm_conn, paths, reads)
+    }
+
+    #[tokio::test]
+    async fn connectivity_and_its_check_follow_networkmanager() {
+        use shared::state::network::Connectivity;
+        let bus = private_bus().await;
+        let (nm_conn, ..) = serve_devices(&bus, &[]).await;
+        let (events, mut signals) = tokio::sync::mpsc::unbounded_channel();
+        let network = NetworkController::new(bus.connection().await, events, tokio::sync::mpsc::unbounded_channel().0)
+            .await
+            .unwrap();
+        // One startup signal per manager property the fake serves, so each later one is a change.
+        drain_signals(&mut signals, 4, 0).await;
+        let state = network.handle_signal(NetworkSignal::Changed).await;
+        assert_eq!((state.connectivity, state.connectivity_check), (Connectivity::Full, true));
+
+        let nm =
+            nm_conn.object_server().interface::<_, FakeNmDevices>("/org/freedesktop/NetworkManager").await.unwrap();
+        nm.get_mut().await.connectivity = 2;
+        nm.get().await.connectivity_changed(nm.signal_emitter()).await.unwrap();
+        let state = network.handle_signal(within(signals.recv()).await.unwrap()).await;
+        assert_eq!((state.connectivity, state.connectivity_check), (Connectivity::Portal, true));
+
+        nm.get_mut().await.check_enabled = false;
+        nm.get().await.connectivity_check_enabled_changed(nm.signal_emitter()).await.unwrap();
+        let state = network.handle_signal(within(signals.recv()).await.unwrap()).await;
+        assert!(!state.connectivity_check, "configured but turned off");
+
+        nm.get_mut().await.check_available = false;
+        nm.get().await.connectivity_check_available_changed(nm.signal_emitter()).await.unwrap();
+        within(signals.recv()).await.unwrap();
+        nm.get_mut().await.check_enabled = true;
+        nm.get().await.connectivity_check_enabled_changed(nm.signal_emitter()).await.unwrap();
+        let state = network.handle_signal(within(signals.recv()).await.unwrap()).await;
+        assert!(!state.connectivity_check, "turned on with nothing configured");
     }
 
     #[tokio::test]

@@ -29,6 +29,8 @@ text {
 | `connect_error?` | `JoinError` | The last failed join on any Wi-Fi device, or `nil` before any or after a success. Kept until the next `connect`, `cancel_connect` or `abort_connect`; check its `ssid` before showing it. |
 | `connected` | `boolean` | A connection carries the default route; `false` means offline. |
 | `connecting_ssid?` | `string` | The current join's SSID on any Wi-Fi device, or `nil`; clears on a verdict or `abort_connect`. |
+| `connectivity` | `Connectivity` | Whether the internet answers, by NetworkManager's own check; `"portal"` means a login page is in the way. Only a guess while `connectivity_check` is `false`. |
+| `connectivity_check` | `boolean` | NetworkManager's internet check is configured and on. When `false`, no portal is found and `"full"` only means a default route. |
 | `ethernet_dns` | `string[]` | The first activated wired device's DNS servers, IPv4 then IPv6; empty when it has none or none is activated. |
 | `ethernet_enabled` | `boolean` | A wired device is activated; `set_ethernet_enabled`'s read-back, unlike carrier. |
 | `ethernet_ip?` | `string` | The first activated wired device's IPv4 address without prefix, or `nil`. |
@@ -56,6 +58,18 @@ One scanned network in `available_networks`.
 | `secure` | `boolean` | Needs a key: WEP, WPA or RSN. |
 | `ssid` | `string` | Network name, `""` for hidden networks; one entry per SSID, from its strongest access point. |
 | `strength` | `integer` | Signal strength, `0` to `100`. |
+
+### `Connectivity`
+
+`connectivity`: what NetworkManager's last internet check found.
+
+| Value | Description |
+| --- | --- |
+| `"unknown"` | Not checked yet, unreadable, or an unrecognized number. |
+| `"none"` | No network. |
+| `"portal"` | A captive portal answers instead of the internet: a login page is waiting. |
+| `"limited"` | On a network that does not reach the internet, with no portal found. |
+| `"full"` | The internet answers. |
 
 ### `JoinError`
 
@@ -155,6 +169,7 @@ Call each as `mantle.network:<action>(arguments...)`; `?` marks an argument you 
 | Action | Arguments | Description |
 | --- | --- | --- |
 | `set_networking_enabled` | `enabled: boolean` | Turns NetworkManager networking on or off. |
+| `check_connectivity` |  | Asks NetworkManager to check the internet again, as after a captive portal login; the result arrives in `connectivity`. |
 | `set_wifi_enabled` | `enabled: boolean` | Powers the Wi-Fi radio. |
 | `set_ethernet_enabled` | `enabled: boolean` | `false` disconnects every wired device; `true` activates each one's autoconnect profile, and a device without one stays down. |
 | `scan` |  | Requests a Wi-Fi scan; a no-op without Wi-Fi hardware. |
@@ -230,6 +245,7 @@ NetworkManager's IP method, spelled as `IpSettings.method` reads.
 | :--- | :--- |
 | Updates | Every manager, device-list, device-state, access-point, association and saved-profile change re-reads the whole state from NetworkManager. A hotplugged adapter rescans the device set |
 | Devices | `wifi_devices` lists each Wi-Fi interface by name, primary first, with its association, scan, address and access points; `{}` without Wi-Fi hardware. Flat join fields describe the one join on any device. Actions without `_device` use the primary. Wired fields describe the first activated wired device |
+| Connectivity | `connected` only means a default route. `connectivity` is NetworkManager's `Connectivity`: it checks when a connection comes up, periodically, and on `check_connectivity()`, which needs polkit's `org.freedesktop.NetworkManager.network-control`. `connectivity_check = false` means NetworkManager has no check configured or it is turned off: `"full"` then only means a default route, and no portal is found |
 | Toggles | Networking through `Enable`, Wi-Fi through `WirelessEnabled` |
 | Scan | `RequestScan`. The device's `scanning` turns `true` on the call and `false` when `LastScan` moves or NetworkManager refuses |
 | Access points | The associated one's strength is live. The others' are read when they appear and after each scan, when NetworkManager updates them |
@@ -272,6 +288,28 @@ return column {
             placeholder = "Password",
             secure_submit = { capability = "network", action = "connect" },
             on_cancel = function() mantle.network:cancel_connect() end,
+        },
+    },
+}
+```
+
+### Send the user to a captive portal
+
+Open a plain `http` address, which the portal can redirect to its login page; it cannot redirect `https` without a
+certificate error. `check_connectivity` clears the row at once after the login:
+
+```lua
+return row {
+    visible = mantle.network:map(function(network) return network.connectivity == "portal" end, false),
+    spacing = 12,
+    children = {
+        text {
+            content = "Log in to this network",
+            on_click = function() mantle.applications:open_url("http://neverssl.com") end,
+        },
+        text {
+            content = "Check again",
+            on_click = function() mantle.network:check_connectivity() end,
         },
     },
 }
