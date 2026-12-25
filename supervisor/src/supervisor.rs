@@ -87,6 +87,11 @@ pub(crate) struct Supervisor {
     departed_reaped: Option<tokio::sync::oneshot::Receiver<()>>,
     /// Between logind's sleep and resume notifications, while lock PAM is paused.
     sleeping: bool,
+    /// logind's last resume; a lock's scan started soon after it is retried.
+    resumed_at: Option<Instant>,
+    /// Waits left before a fingerprint scan that ended is started again.
+    fingerprint_retries: &'static [std::time::Duration],
+    pub(crate) fingerprint_retry_at: Option<Instant>,
     /// The sleep delay's wait (ADR-0385), answered by the acquisition's `Locked` or `Refused`, or by
     /// a first `CanLock(false)` with no lock owed. Kept past the delay's timeout: it is also the
     /// sleep's lock intent.
@@ -154,6 +159,9 @@ impl Supervisor {
             reaps: tokio::task::JoinSet::new(),
             departed_reaped: None,
             sleeping: false,
+            resumed_at: None,
+            fingerprint_retries: &[],
+            fingerprint_retry_at: None,
             sleep_waits: None,
             #[cfg(test)]
             pam_starter: None,

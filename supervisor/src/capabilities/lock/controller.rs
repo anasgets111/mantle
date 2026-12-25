@@ -104,8 +104,8 @@ impl LockController {
         }
     }
 
-    /// Starts the fingerprint conversation unless it already runs: after `Locked` and after a
-    /// password submit, never on its own after it ends (ADR-0382).
+    /// Starts the fingerprint conversation unless it already runs: after `Locked`, after a
+    /// password submit, and a few times after a resume (ADR-0382).
     pub fn listen(&self, start: impl FnOnce(u64) -> Conversation) {
         let mut state = self.state.lock().expect("mutex poisoned");
         let mut fingerprint = self.fingerprint.lock().expect("mutex poisoned");
@@ -147,7 +147,7 @@ impl LockController {
         let heard = fingerprint.hear(&mut scan, serial, message);
         if let Some(asked) = scan.0.take() {
             warn!(
-                "the mantle-fingerprint PAM stack asked {:?}, which nobody can answer; fingerprint is off until a password submit or the next lock",
+                "the mantle-fingerprint PAM stack asked {:?}, which nobody can answer; fingerprint is off until a password submit, the next lock or a retry after a resume",
                 asked.text
             );
             stop_fingerprint(&mut state, &mut fingerprint);
@@ -162,7 +162,7 @@ impl LockController {
             }
             Heard::Ended { outcome, .. } => {
                 info!(
-                    "fingerprint conversation {serial} ended {outcome:?}; off until a password submit or the next lock"
+                    "fingerprint conversation {serial} ended {outcome:?}; off until a password submit, the next lock or a retry after a resume"
                 );
                 state.fingerprint = None;
                 Heard::Changed

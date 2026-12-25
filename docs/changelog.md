@@ -20,6 +20,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 ### Fixed
 
 - **Clicks on a bar are no longer lost on niri while a panel with `keyboard_interactivity = "on_demand"` has the keyboard**, so a second click on the button that opened the panel closes it ([panel](surfaces/panel.md)).
+- **Fingerprint unlock works again after a suspend.** A scan running as the system went to sleep could leave the reader stuck, so fingerprint stayed off until a later password submit or lock. If the reader is still not ready on waking, the lock tries again by itself up to 3 times over about 40 seconds. Tested against fprintd with a simulated reader, not a physical one ([details](capabilities/lock.md#backend)).
 
 ## 0.18.2 - 2026-12-25
 

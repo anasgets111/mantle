@@ -9037,6 +9037,14 @@ resets a below-threshold tally. Packages ship it.
 Rejected: one stack with pam_fprintd first, which blocks typing until the scan times out; KDE's
 250 ms timing heuristic; restarting on failure with a brake, which duplicates pam_fprintd's retries.
 
+Amendment: pam_fprintd retries misses, never a failed claim, and a suspend makes claims fail. fprintd
+1.94.5 cannot close a reader it has suspended (fprintd#225), so the worker is stopped (SIGSTOP) at
+`PrepareForSleep` and killed on resume, when the reader can close. A lock's scan started within a
+minute of a resume is started again 3 times when it ends, the last past fprintd's 30 s idle exit.
+Drop the freeze once fprintd!259 is in the versions distros ship; keep the retries, which also cover
+a reader slow to come back. Rejected: releasing the reader before sleep, since fprintd acts on the
+same signal and suspends it first.
+
 ## 0383. Virtual audio devices: null sinks on the mixer's connection, modules in one `pipewire -c` child
 
 `set_virtual_devices` declares null sinks, combined sinks, loopbacks, echo-cancel sources and

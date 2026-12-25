@@ -386,6 +386,7 @@ async fn run_supervisor(
                 send_frame_logged(&supervisor.registry, event.generation_id, &SupervisorFrame::IdleEvent(event));
             }
             () = capabilities::sleep_until_opt(lock_deadline.map(Into::into)) => supervisor.lock_deadline_passed(std::time::Instant::now()),
+            () = capabilities::sleep_until_opt(supervisor.fingerprint_retry_at.map(Into::into)) => supervisor.retry_fingerprint(),
             Some(()) = logind_lock_requests.recv() => supervisor.lock_requested_by_logind(),
             Some(event) = sleep_events.recv() => match event {
                 lock::sleep::SleepEvent::Prepare(locked) => supervisor.lock_before_sleep(locked),

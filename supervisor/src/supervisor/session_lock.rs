@@ -15,6 +15,15 @@ use crate::send_frame_logged;
 use crate::snapshot::push_snapshot;
 use crate::supervisor::Supervisor;
 
+/// Waits between fingerprint attempts after a resume. The short ones outlast a reader that is still
+/// closing or coming back on USB. The last outlasts fprintd's 30 s idle exit, which frees a reader the
+/// sleep left open and which every attempt restarts.
+const FINGERPRINT_RETRIES: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(4), Duration::from_secs(35)];
+
+/// How long after a resume a lock's authentication may start and still retry its scan: the sleep's own
+/// lock can land after the resume, as can one a replaced Renderer takes back.
+const RESUME_WINDOW: Duration = Duration::from_secs(60);
+
 /// The session lock as this Supervisor knows it. One phase, so at most one acquisition or release
 /// is in flight, and every `LockReport` is checked against it by generation and id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,7 +258,10 @@ impl Supervisor {
         }
     }
 
-    fn start_lock_authentication(&self) {
+    fn start_lock_authentication(&mut self) {
+        let resumed = self.resumed_at.is_some_and(|at| at.elapsed() < RESUME_WINDOW);
+        self.fingerprint_retries = if resumed { &FINGERPRINT_RETRIES } else { &[] };
+        self.fingerprint_retry_at = None;
         if !self.sleeping {
             self.lock.converse(self.lock_starter(pam::PASSWORD));
             self.listen_for_fingerprint();
@@ -292,6 +304,7 @@ impl Supervisor {
     /// a lock asked for since is up or refused, or at once if one is held and staying up.
     pub(crate) fn lock_before_sleep(&mut self, locked: tokio::sync::oneshot::Sender<()>) {
         self.sleeping = true;
+        self.fingerprint_retry_at = None;
         self.lock.stop_authentication();
         self.push_lock_state();
         self.settle_sleep_lock(locked);
@@ -300,7 +313,16 @@ impl Supervisor {
     pub(crate) fn resume_from_sleep(&mut self) {
         self.sleeping = false;
         self.lock.resume();
+        self.resumed_at = Some(Instant::now());
         self.start_lock_authentication();
+        self.push_lock_state();
+    }
+
+    /// Starts the scan again after a wait from [`FINGERPRINT_RETRIES`], unless a submit already did
+    /// or the lock is gone.
+    pub(crate) fn retry_fingerprint(&mut self) {
+        self.fingerprint_retry_at = None;
+        self.listen_for_fingerprint();
         self.push_lock_state();
     }
 
@@ -341,11 +363,28 @@ impl Supervisor {
     /// idle timer changes locks. A failure that showed a prompt starts the next attempt at once;
     /// one that showed none waits for a submit, or a broken stack would spin.
     pub(crate) fn record_pam_message(&mut self, serial: u64, message: shared::PamMessage) {
+        let scanning = self.lock.snapshot().fingerprint.is_some();
         match self.lock.hear(serial, message) {
             Heard::Stale => {
                 debug!("dropping pam conversation {serial}'s frame; it no longer belongs to the lock on the glass")
             }
-            Heard::Changed => self.push_lock_state(),
+            Heard::Changed => {
+                if scanning && self.lock.snapshot().fingerprint.is_none() {
+                    let wait = match self.fingerprint_retries {
+                        [wait, rest @ ..] => {
+                            self.fingerprint_retries = rest;
+                            Some(*wait)
+                        }
+                        // A submit's scan failed during the last wait, which restarted fprintd's exit.
+                        [] => self.fingerprint_retry_at.and(FINGERPRINT_RETRIES.last().copied()),
+                    };
+                    if let Some(wait) = wait {
+                        debug!("starting fingerprint again in {wait:?}");
+                        self.fingerprint_retry_at = Some(Instant::now() + wait);
+                    }
+                }
+                self.push_lock_state();
+            }
             Heard::Ended { outcome, prompted } => {
                 // Every answer: a wrong password logged nothing at all once, so a lock screen that
                 // would not open read the same whether PAM said no or the attempt never arrived.
@@ -868,6 +907,73 @@ mod tests {
         supervisor.resume_from_sleep();
         assert!(ended(pam::FINGERPRINT));
         assert_eq!(workers.lock().unwrap().len(), 4, "and a new scan starts");
+    }
+
+    /// After a resume a scan that fails is started again a bounded number of times, never before one
+    /// and never into the next sleep, a running scan or an ended lock.
+    #[tokio::test]
+    async fn a_scan_that_fails_after_resume_is_retried_a_bounded_number_of_times() {
+        let bus = private_bus().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, started, _open) = booted(&bus, dir.path()).await;
+        supervisor.fingerprint_installed = Some(true);
+        let mut frames = up(&mut supervisor);
+        held(&mut supervisor, &mut frames);
+        let scans = || started.lock().unwrap().iter().filter(|(mode, _)| *mode == pam::FINGERPRINT).count();
+        let fails = |supervisor: &mut Supervisor| {
+            let scan = started.lock().unwrap().iter().rev().find(|(mode, _)| *mode == pam::FINGERPRINT).unwrap().1;
+            supervisor.record_pam_message(scan, shared::PamMessage::Outcome(shared::PamOutcome::AuthFailed));
+        };
+        let sleep = |supervisor: &mut Supervisor| supervisor.lock_before_sleep(tokio::sync::oneshot::channel().0);
+        fails(&mut supervisor);
+        assert_eq!(supervisor.fingerprint_retry_at, None, "no retry on an ordinary lock");
+
+        sleep(&mut supervisor);
+        supervisor.resume_from_sleep();
+        for wait in FINGERPRINT_RETRIES {
+            let (before, due) = (scans(), Instant::now() + wait);
+            fails(&mut supervisor);
+            assert!(supervisor.fingerprint_retry_at.is_some_and(|at| at >= due));
+            if supervisor.fingerprint_retries.is_empty() {
+                let waiting = supervisor.fingerprint_retry_at;
+                supervisor.begin_lock_authentication(shared::Zeroizing::new(b"no".to_vec()), 0);
+                fails(&mut supervisor);
+                assert!(supervisor.fingerprint_retry_at > waiting, "a submit's failed scan restarts the last wait");
+            }
+            supervisor.retry_fingerprint();
+            assert!(scans() > before && supervisor.fingerprint_retry_at.is_none());
+        }
+        fails(&mut supervisor);
+        assert_eq!(supervisor.fingerprint_retry_at, None, "then it stays off");
+        assert_eq!(supervisor.lock.snapshot().attempts, 0);
+
+        sleep(&mut supervisor);
+        supervisor.resume_from_sleep();
+        fails(&mut supervisor);
+        supervisor.begin_lock_authentication(shared::Zeroizing::new(b"pw".to_vec()), 0);
+        let before = scans();
+        supervisor.retry_fingerprint();
+        assert_eq!(scans(), before, "the submit already started one");
+        fails(&mut supervisor);
+        sleep(&mut supervisor);
+        assert_eq!(supervisor.fingerprint_retry_at, None, "a sleep drops the wait");
+
+        supervisor.resume_from_sleep();
+        fails(&mut supervisor);
+        pam_succeeds(&mut supervisor, &started);
+        let before = scans();
+        supervisor.retry_fingerprint();
+        assert_eq!(scans(), before, "nothing starts once unlocked");
+        let [(false, id)] = sent(&mut frames)[..] else { panic!("the lock is released") };
+        report(&mut supervisor, id, shared::LockOutcome::Unlocked);
+        held(&mut supervisor, &mut frames);
+        fails(&mut supervisor);
+        assert!(supervisor.fingerprint_retry_at.is_some(), "a lock that lands just after the resume retries too");
+
+        supervisor.resumed_at = Instant::now().checked_sub(RESUME_WINDOW);
+        supervisor.start_lock_authentication();
+        fails(&mut supervisor);
+        assert_eq!(supervisor.fingerprint_retry_at, None, "a later one does not");
     }
 
     #[tokio::test]

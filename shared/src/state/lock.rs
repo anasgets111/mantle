@@ -26,7 +26,7 @@ pub struct LockState {
     pub error: String,
     /// The fingerprint conversation beside the password one (ADR-0382), or `nil` while none runs:
     /// no `mantle-fingerprint` stack, or it ended without a match. A password submit and the next
-    /// lock start it again. `prompt`, `messages`, `attempts` and `error` stay the password's.
+    /// lock start it again, and a few timed retries after a suspend. `prompt`, `messages`, `attempts` and `error` stay the password's.
     pub fingerprint: Option<FingerprintState>,
     /// PAM said yes and the lock is still up: the window for an out-animation (ADR-0190). Turns
     /// `false` once the compositor confirms the unlock, or when a lock asked for during the window

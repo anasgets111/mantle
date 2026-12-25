@@ -428,8 +428,7 @@ mod tests {
         drop(answer_tx);
     }
 
-    /// A frozen worker stays stopped, its pipes open, until the conversation is dropped, then dies
-    /// by the SIGTERM without running again.
+    /// A frozen worker stays stopped, its pipes open, until the conversation is dropped, then dies.
     #[tokio::test]
     async fn a_frozen_worker_stops_until_the_conversation_is_dropped() {
         let child = crate::process::spawn_group_leader_stdio_piped("sleep", &["30".into()], &[]).unwrap();
