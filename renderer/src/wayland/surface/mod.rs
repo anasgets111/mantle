@@ -312,7 +312,8 @@ pub(super) struct TrackedSurface {
     /// A frame callback requested and not answered yet. A repaint waits for it rather than drawing
     /// a second frame into the same refresh, which the compositor would never show.
     pub(super) frame_pending: bool,
-    /// The pending callback advances tweens. Off when only a `mask_slots` fade or a live `capture` asked for it: a tick can
+    /// The pending callback advances tweens. Off when only a `mask_slots` fade, an animated
+    /// image, a live `capture` or a desktop read asked for it: a tick can
     /// reach Lua (a table's `__index`, the VM's heap), so one per keystroke frame would tell it when
     /// a key was pressed.
     pub(super) frame_ticks: bool,

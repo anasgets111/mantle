@@ -25,7 +25,8 @@ libc = "0.2"
 nix = "0.32.0"
 png = "0.18.1"
 serde = "1.0.229"
-serde_json = "1.0.157"
+# A `persistent_table` float must read back as written, or our own save passes for another writer's.
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 shared = { path = "shared" }
 tempfile = "3.27.0"
 thiserror = "2.0.21"

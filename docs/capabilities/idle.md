@@ -69,7 +69,7 @@ protocol v1 compositor there is no input-only listener; its regular resume is re
 
 | Part | Behaviour |
 | :--- | :--- |
-| Thresholds | `ext_idle_notifier_v1` on the Supervisor's own Wayland connection. Missing protocol, or setup over 5 s: thresholds never fire, logged once |
+| Thresholds | `ext_idle_notifier_v1` on the Supervisor's own Wayland connection. Missing protocol: thresholds never fire, logged once. A compositor slow to answer at startup is waited for, logged after 5 s |
 | Inhibit | Every hold, from any generation, shares one logind `Inhibit("idle", "block")` fd, closed when the last hold goes |
 | ScreenSaver | Hosts `org.freedesktop.ScreenSaver` when the name is free. A browser's video hold arrives here, directly or through xdg-desktop-portal, and takes the same fd. A client that leaves the bus loses its holds |
 | PowerManagement | Hosts `org.freedesktop.PowerManagement` (`org.freedesktop.PowerManagement.Inhibit` at `/org/freedesktop/PowerManagement/Inhibit`) when the name is free. Takes a shared logind `Inhibit("sleep", "block")` fd, publishes clients in `sleep_inhibitors` and `sleep_inhibited`, and never stops idle thresholds. A client that leaves the bus loses its holds |

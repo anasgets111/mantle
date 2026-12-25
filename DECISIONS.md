@@ -9093,7 +9093,7 @@ that reads the press which suspends. Stopping SIGTERMs the worker while its stdi
 module dies instead of failing and `pam_faillock` counts nothing; the fingerprint stack has no
 `authfail`. Rejected: letting PAM run until resume.
 
-Amendment: a refused delay is asked for again after 1 s, doubling, and on each resume. One refusal, such as
+Amendment: a refused delay is asked for again after 1 s, doubling to 30 s, and on each resume. One refusal, such as
 polkit restarting, had left every later suspend not waiting for the lock.
 
 ## 0386. SVG draw cost is counted from the parsed tree and refused past 2^28 weighted pixel writes

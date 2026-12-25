@@ -78,7 +78,7 @@ unaffected.
 
 It has no intrinsic size: without `width` and `height` it draws nothing. A hidden node or unmapped
 surface drops its capture and starts a fresh one when it shows again. A live capture gets a new
-frame only when its source changes. A resized source renegotiates its buffers and keeps going.
+frame only when its source changes, and none at `opacity = 0`. A resized source renegotiates its buffers and keeps going.
 A stopped live output session keeps its last frame and restarts when its frame-rate cap allows,
 even without a repaint. A completed one-shot keeps its frame, except that a window's is taken again
 at each resize, so the preview keeps the window's shape. A live output capture the

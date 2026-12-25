@@ -93,7 +93,7 @@ size) or failed: see [image_status](../guide/signals.md#image_status-read-an-ima
 | Make a circular avatar | The same, with `radius` half the size ([paint](../guide/paint.md#circular-avatar)) |
 | Show many thumbnails without stutter | `async = true` on each, in a [`list`](list.md) |
 | Blur a wallpaper once | `source_blur = 20` |
-| Freeze an animation until asked | `playing = live`, a boolean state the config turns on |
+| Freeze an animation until asked | `playing = live`, a boolean state the config turns on. At `opacity = 0` it holds its frame without it |
 | Show a file that ships with the config | `source = mantle.config_dir .. "/img/logo.png"` |
 | Fade in once decoded, show a load error or a resolution | [Load status](#load-status) |
 

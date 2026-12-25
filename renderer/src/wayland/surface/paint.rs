@@ -748,9 +748,9 @@ impl App {
         self.surfaces.iter().any(|surface| surface.due_a_repaint() && surface.map_state == MapState::Mapped)
     }
 
-    /// When the earliest owed repaint comes due, for the poll loop's only timeout. An animation's next
-    /// frame is owed by no tree, no signal and no frame callback, so nothing else would wake for
-    /// it (ADR-0233).
+    /// When the earliest owed repaint comes due, for the poll loop's only timeout. An animated
+    /// image's next frame is owed by no tree and no signal, and its frame callback lands before it is
+    /// due, so nothing else would wake for it (ADR-0233).
     pub(in crate::wayland) fn next_stale_deadline(&self) -> Option<std::time::Instant> {
         // Mapped and not awaiting a frame callback: a pending callback defers painting until the
         // compositor answers it, so a deadline in the past would spin the poll loop instead of
@@ -872,8 +872,8 @@ mod tests {
         );
         app.painted_for_test(0);
         app.surfaces[0].map_state = MapState::Mapped;
-        // What a paint that drew a GIF frame does, the next one due in 50 ms.
-        let due = Instant::now() + std::time::Duration::from_millis(50);
+        // What a paint that drew a GIF frame does, the next one not due yet.
+        let due = Instant::now() + std::time::Duration::from_secs(60);
         app.request_paint_frame(0, false, false, Some(due));
         app.surfaces[0].stale = Some(due);
         assert!(app.surfaces[0].frame_pending, "a GIF frame asks for a frame callback");

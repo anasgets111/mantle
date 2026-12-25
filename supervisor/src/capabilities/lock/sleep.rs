@@ -2,6 +2,7 @@
 //! lock screen is on the glass. `main.rs` starts it at boot and it runs for the Supervisor's
 //! lifetime; a config that cannot lock releases the delay as soon as its Renderer says so.
 
+use std::pin::pin;
 use std::time::Duration;
 
 use futures_util::StreamExt;
@@ -11,7 +12,7 @@ use tokio::sync::oneshot;
 use tokio::time::Instant;
 
 use crate::capabilities::logind::{INHIBIT_WHO, Login1ManagerProxy};
-use crate::capabilities::time::{RETRY_FIRST, sleep_until_opt};
+use crate::capabilities::time::{RETRY_FIRST, next_delay, sleep_until_opt};
 
 /// Longest a suspend waits for the lock, under logind's default `InhibitDelayMaxSec` of 5 s.
 pub const LOCK_BEFORE_SLEEP: Duration = Duration::from_secs(3);
@@ -23,7 +24,7 @@ pub enum SleepEvent {
 
 /// Takes a delay, then answers each `PrepareForSleep`. Sleep sends `main.rs` a lock request and
 /// closes the delay when it answers or `bound` passes; resume takes a fresh delay. A refused delay
-/// is asked for again after 1 s, doubling, and on resume; until logind grants one, sleep still asks
+/// is asked for again after 1 s, doubling to 30 s, and on resume; until logind grants one, sleep still asks
 /// for the lock, which may land only on resume.
 pub async fn delay_sleep_until_locked(
     system_bus: zbus::Connection,
@@ -40,18 +41,20 @@ pub async fn delay_sleep_until_locked(
     };
     let mut delay = None;
     let mut wait = RETRY_FIRST;
-    // When to ask for a delay; `None` while one is held or the system is going to sleep.
-    let mut ask_at = Some(Instant::now());
+    // Waits for ever while a delay is held or the system sleeps.
+    let mut asking = pin!(ask(&manager, Some(Instant::now())));
     // ponytail: a `PrepareForSleep(false)` lost to a logind restart leaves lock authentication
     // paused until the next resume, and a dropped system bus ends this loop, leaving it paused for
     // good. Upgrade: read `PreparingForSleep` when logind's name gets an owner again.
     loop {
         let signal = tokio::select! {
             signal = sleeps.next() => signal,
-            () = sleep_until_opt(ask_at) => {
-                ask_at = None;
-                match manager.inhibit("sleep", INHIBIT_WHO, "Lock the screen before sleep", "delay").await {
-                    Ok(taken) => delay = Some(taken),
+            taken = &mut asking => {
+                let again = match taken {
+                    Ok(taken) => {
+                        delay = Some(taken);
+                        None
+                    }
                     Err(err) => {
                         // Once per boot or resume, not per retry.
                         if wait == RETRY_FIRST {
@@ -59,10 +62,12 @@ pub async fn delay_sleep_until_locked(
                                 "logind refused a sleep delay, so a suspend may not wait for the lock; retrying: {err}"
                             );
                         }
-                        ask_at = Some(Instant::now() + wait);
-                        wait *= 2;
+                        let at = Instant::now() + wait;
+                        wait = next_delay(wait);
+                        Some(at)
                     }
-                }
+                };
+                asking.set(ask(&manager, again));
                 continue;
             }
         };
@@ -73,10 +78,9 @@ pub async fn delay_sleep_until_locked(
                 return;
             }
             wait = RETRY_FIRST;
-            ask_at = Some(Instant::now());
+            asking.set(ask(&manager, Some(Instant::now())));
             continue;
         }
-        ask_at = None;
         let (locked_tx, locked) = oneshot::channel();
         if events.send(SleepEvent::Prepare(locked_tx)).is_err() {
             return; // main is gone.
@@ -84,8 +88,16 @@ pub async fn delay_sleep_until_locked(
         if tokio::time::timeout(bound, locked).await.is_err() {
             warn!("the lock was not up {bound:?} after logind announced sleep; letting the suspend go ahead");
         }
+        // Only now: a delay granted as the sleep began is held by the unread answer.
+        asking.set(ask(&manager, None));
         drop(delay.take());
     }
+}
+
+/// Asks logind for a delay at `at`, or never.
+async fn ask(manager: &Login1ManagerProxy<'_>, at: Option<Instant>) -> zbus::Result<zbus::zvariant::OwnedFd> {
+    sleep_until_opt(at).await;
+    manager.inhibit("sleep", INHIBIT_WHO, "Lock the screen before sleep", "delay").await
 }
 
 #[cfg(test)]
@@ -205,6 +217,30 @@ mod tests {
             sleep(&logind, false).await;
             assert!(matches!(within(requests.recv()).await, Some(SleepEvent::Resume)));
         }
+    }
+
+    /// logind that never answers an ask, as while polkit hangs.
+    struct Hung(UnboundedSender<()>);
+
+    #[zbus::interface(name = "org.freedesktop.login1.Manager")]
+    impl Hung {
+        async fn inhibit(&self, _what: &str, _who: &str, _why: &str, _mode: &str) -> zbus::zvariant::OwnedFd {
+            let _ = self.0.send(());
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test]
+    async fn sleep_locks_while_an_ask_goes_unanswered() {
+        let (asked_tx, mut asked) = unbounded_channel();
+        let (system_bus, logind) =
+            p2p_pair_serving(|peer| peer.serve_at("/org/freedesktop/login1", Hung(asked_tx))).await;
+        let (requests_tx, mut requests) = unbounded_channel();
+        tokio::spawn(delay_sleep_until_locked(system_bus, requests_tx, Duration::from_secs(60)));
+        within(asked.recv()).await.expect("logind was asked for a delay");
+
+        sleep(&logind, true).await;
+        prepare(&mut requests).await;
     }
 
     #[tokio::test]

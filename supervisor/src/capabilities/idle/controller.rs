@@ -20,9 +20,8 @@ use super::notify::{
 use super::state::{IdleState, foreign_blockers};
 use crate::capabilities::logind::{INHIBIT_WHO, Login1ManagerProxy};
 
-/// Bound for [`connect_wayland_idle`]'s `spawn_blocking` task (see [`IdleController::new`]). A
-/// local niri roundtrip is well under one second; 5s leaves headroom while bounding the genuine
-/// compositor deadlock observed once at 60+ seconds without a timeout.
+/// How long [`connect_wayland_idle`]'s `spawn_blocking` task waits before it logs a slow compositor and
+/// keeps waiting (see [`IdleController::new`]). A local niri roundtrip is well under one second.
 const IDLE_NOTIFY_SETUP_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The two answers to "is anything holding the session awake", and the last payload built from

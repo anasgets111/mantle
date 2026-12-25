@@ -301,17 +301,13 @@ fn sync(stores: &Mutex<Stores>, path: &Path, save: bool, signal_tx: &UnboundedSe
     watch(watches.as_mut(), path);
     let saved = serde_json::to_vec_pretty(&contents).map_err(std::io::Error::other).and_then(|mut json| {
         json.push(b'\n');
-        shared::write_atomic(path, &json)?;
-        // As it reads back: `serde_json` can parse a float one bit off, which would pass for another
-        // writer's change and drop the writes made since.
-        Ok(serde_json::from_slice(&json)?)
+        shared::write_atomic(path, &json)
     });
-    let written = match saved {
-        Ok(written) => written,
-        Err(err) => return warn!("could not save {}: {err}", path.display()),
-    };
+    if let Err(err) = saved {
+        return warn!("could not save {}: {err}", path.display());
+    }
     if let Some(store) = stores.lock().expect("storage state mutex poisoned").stores.get_mut(&*key) {
-        store.on_disk = Some(written);
+        store.on_disk = Some(contents);
     }
 }
 
@@ -671,7 +667,7 @@ mod tests {
         let path = file.to_string_lossy().into_owned();
         let (controller, _rx) = controller();
         opened(&controller, &path, json!({})).await;
-        // `serde_json` reads this float back one bit off.
+        // Without `float_roundtrip`, `serde_json` reads this float back one bit off.
         controller.set(&path, "elapsed", json!(133.61615821644043));
         controller.flush().await;
         controller.set(&path, "theme", json!("latte"));
