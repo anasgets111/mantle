@@ -19,7 +19,12 @@ thread_local! {
     /// the docs screenshots draw the same icons on every machine. A name it lacks panics rather
     /// than drawing nothing.
     pub(crate) static FIXTURE_ICONS: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    /// Replaces the XDG data directories on this thread, for a test with themes of its own.
+    pub(crate) static FIXTURE_DATA_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
+
+/// Icon themes have no directory above it.
+pub(super) const MAX_THEME_EDGE: u32 = 512;
 
 /// The file for the first of `names` that resolves at `px` pixels, or `None`, warned once per theme.
 /// A list ends in `""` ([`IconNames`](crate::layout::node::prop::IconNames)), so one of a single entry
@@ -41,8 +46,7 @@ thread_local! {
 /// Each theme's `index.theme` is parsed once per process. This map removes the per-name walk,
 /// which is what the 1.6ms measurement was.
 pub fn resolve(names: &[String], px: u32) -> Option<PathBuf> {
-    // Themes have no directory above 512.
-    let size = px.min(512);
+    let size = px.min(MAX_THEME_EDGE);
     #[cfg(test)]
     if let Some(dir) = FIXTURE_ICONS.with_borrow(Clone::clone) {
         let found = first_of(names, |name| existing_icon(&dir, name));
@@ -166,6 +170,8 @@ fn memoized(
     // Do not hold the map across `lookup`: its filesystem walk would serialize callers.
     let mut resolved = resolved.lock().expect("icon memo poisoned");
     // A switch during `lookup` made this answer the old themes'.
+    // ponytail: a `reload` during a worker's lookup keeps its answer, so an icon installed in that
+    // instant stays missing until the next one; count reloads in `Resolved` if it is ever seen.
     if resolved.themes() == themes {
         let by_name = resolved.memo.entry(size).or_default();
         if by_name.len() >= MEMO_CAPACITY {
@@ -274,6 +280,10 @@ fn setting_from_ini(text: &str, key: &str) -> Option<String> {
 
 /// `$XDG_DATA_HOME` (default `~/.local/share`), then each absolute `$XDG_DATA_DIRS` entry.
 fn data_dirs() -> Vec<PathBuf> {
+    #[cfg(test)]
+    if let Some(dir) = FIXTURE_DATA_DIR.with_borrow(Clone::clone) {
+        return vec![dir];
+    }
     shared::xdg_data_dirs(
         shared::xdg_dir("XDG_DATA_HOME", ".local/share"),
         std::env::var("XDG_DATA_DIRS").ok().as_deref(),

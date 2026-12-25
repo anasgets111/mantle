@@ -58,6 +58,13 @@ impl<T: Send + 'static> Calls<T> {
         (id, Some(job))
     }
 
+    /// Asks the loop for a `poll`.
+    pub fn wake(&self) {
+        if let Some(waker) = &self.0.borrow().waker {
+            waker.wake();
+        }
+    }
+
     /// Drops the callback; the work itself still finishes.
     pub fn cancel(&self, id: u64) {
         self.0.borrow_mut().pending.remove(&id);

@@ -78,7 +78,7 @@ impl Drop for Pool {
 
 /// Each decode worker's stack: twice what the worst SVG `svg`'s limits accept needed in a release
 /// build (over 1.5 MiB, under 2), which a test renders on it. Reserved, not committed, until used.
-pub(super) const DECODE_STACK_BYTES: usize = 4 << 20;
+pub(crate) const DECODE_STACK_BYTES: usize = 4 << 20;
 
 impl Pool {
     pub(super) fn try_send(&self, job: Job) -> Result<(), Refused> {
@@ -261,6 +261,19 @@ pub(super) fn premultiply(pixels: &mut [u8]) {
         for channel in &mut pixel[..3] {
             let scaled = u16::from(*channel) * alpha + 127;
             *channel = ((scaled + scaled / 255) / 256) as u8;
+        }
+    }
+}
+
+/// Undoes [`premultiply`], to rounding. No channel may exceed its alpha.
+pub(super) fn unpremultiply(pixels: &mut [u8]) {
+    for [color @ .., alpha] in pixels.as_chunks_mut::<4>().0 {
+        if *alpha == 0 {
+            continue;
+        }
+        let alpha = u16::from(*alpha);
+        for channel in color {
+            *channel = ((u16::from(*channel) * 255 + alpha / 2) / alpha) as u8;
         }
     }
 }

@@ -313,11 +313,11 @@ function PaletteHandle:cancel() end
 ---Extracts an image's dominant colours off the Lua thread (ADR-0249). `on_done` gets them most common
 ---first, or `nil` on failure (logged). `on_done` runs unbudgeted.
 ---[docs](https://anasgets111.github.io/mantle/guide/scripting.html#palettequantize)
----@param path string A local raster file, absolute or `~/` under `$HOME`; anything else raises. No SVG or URL.
----@param opts? { depth?: integer, method?: "celebi"|"wu", rescale?: integer, [string]: "no such property" } `depth` 0 to 8, default 3: up to `2^depth` colours. `method` `"celebi"` (default) or `"wu"`. `rescale` caps the longest edge before counting, default 128, `0` for full size. Out of range raises.
+---@param image string|{ icon: string|string[], [string]: "no such property" } A local raster or SVG file, absolute or `~/` under `$HOME`, or `{ icon = name }` with what an `icon` node's `name` takes, a list of fallbacks included; anything else raises. No URL.
+---@param opts? { depth?: integer, method?: "celebi"|"wu", rescale?: integer, [string]: "no such property" } `depth` 0 to 8, default 3: up to `2^depth` colours. `method` `"celebi"` (default) or `"wu"`. `rescale` caps the longest edge before counting, default 128, `0` for full size; an SVG is drawn at that size, at most 512, which `0` means too. Out of range raises.
 ---@param on_done fun(swatches: PaletteSwatch[]?)
 ---@return PaletteHandle
-function palette.quantize(path, opts, on_done) end
+function palette.quantize(image, opts, on_done) end
 
 ---Material 3 colour roles.
 ---@class PaletteScheme

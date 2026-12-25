@@ -25,7 +25,7 @@ mod animation;
 mod budget;
 pub mod capture;
 mod decode;
-pub(crate) use decode::refuse_irregular;
+pub(crate) use decode::{DECODE_STACK_BYTES, refuse_irregular};
 mod evict;
 mod file;
 mod fit;

@@ -319,14 +319,22 @@ impl Prop for IconNames {
     type Out = Arc<[String]>;
     fn read(row: &Property, value: Option<&Value>) -> Result<Arc<[String]>, LayoutError> {
         match value {
-            Some(list @ Value::Table(_)) => input::read::<Vec<String>>(row.name, row.name, list.clone())?
-                .iter()
-                .map(|name| expand_tilde(row.name, name))
-                .chain([Ok(String::new())])
-                .collect(),
-            None | Some(Value::String(_)) => Ok(Arc::new([FileText::read(row, value)?])),
-            Some(other) => Err(expected(row.name, "a string or a list of strings", other)),
+            Some(value) => icon_names(row.name, value),
+            None => Ok(Arc::new([literal(row).to_string()])),
         }
+    }
+}
+
+/// [`IconNames`] from a value, for `palette.quantize`'s `icon` too.
+pub(crate) fn icon_names(property: &str, value: &Value) -> Result<Arc<[String]>, LayoutError> {
+    match value {
+        Value::Table(_) => input::read::<Vec<String>>(property, property, value.clone())?
+            .iter()
+            .map(|name| expand_tilde(property, name))
+            .chain([Ok(String::new())])
+            .collect(),
+        Value::String(name) => Ok(Arc::new([expand_tilde(property, &checked_string(property, name)?)?])),
+        other => Err(expected(property, "a string or a list of strings", other)),
     }
 }
 

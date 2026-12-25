@@ -1,14 +1,17 @@
 //! Dominant colours of an image (ADR-0249).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use material_colors::color::Rgb;
 use material_colors::quantize::{Quantizer, QuantizerCelebi, QuantizerMap, QuantizerWu};
 
 use super::MAX_DECODE_EDGE;
 use super::budget::Charge;
-use super::decode::{decode_within_limits, downscale, fit_inside};
-use super::thumbnails;
+use super::decode::{decode_within_limits, downscale, fit_inside, unpremultiply};
+use super::svg::rasterize_svg;
+use super::{icons, is_vector, thumbnails};
+use crate::text::shaping::FontDatabase;
 
 /// Material's quantizers (ADR-0249, ADR-0319).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,8 +26,46 @@ impl Method {
     pub(crate) const NAMES: [(&str, Method); 2] = [("celebi", Method::Celebi), ("wu", Method::Wu)];
 }
 
+/// What a call quantizes.
+pub(crate) enum Source {
+    File(PathBuf),
+    /// [`icons::resolve`]'s names.
+    Icon(Arc<[String]>),
+}
+
+impl std::fmt::Display for Source {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Source::File(path) => write!(f, "{}", path.display()),
+            Source::Icon(names) => write!(f, "icon {names:?}"),
+        }
+    }
+}
+
+/// [`quantize_file`] of the file `source` names now, an icon looked up at the size it is counted at.
+pub(crate) fn quantize(
+    source: &Source,
+    depth: u8,
+    method: Method,
+    rescale_size: u32,
+    cache_root: Option<&Path>,
+) -> Result<Vec<(u32, Rgb)>, String> {
+    match source {
+        Source::File(path) => quantize_file(path, depth, method, rescale_size, cache_root),
+        Source::Icon(names) => {
+            let path = icons::resolve(names, vector_edge(rescale_size)).ok_or("no icon of that name")?;
+            quantize_file(&path, depth, method, rescale_size, cache_root)
+        }
+    }
+}
+
+/// The longest edge an SVG is drawn at: it has no pixel size of its own for `rescale` 0 to mean.
+fn vector_edge(rescale_size: u32) -> u32 {
+    if rescale_size == 0 { icons::MAX_THEME_EDGE } else { rescale_size.min(icons::MAX_THEME_EDGE) }
+}
+
 /// `(pixel count, colour)` pairs, most common first. `rescale_size` 0 skips the downscale.
-pub(crate) fn quantize_file(
+fn quantize_file(
     path: &Path,
     depth: u8,
     method: Method,
@@ -70,6 +111,13 @@ fn distance(a: Rgb, b: Rgb) -> i32 {
 
 /// Prefers a thumbnail already on disk that covers `rescale_size`.
 fn load_rgba(path: &Path, rescale_size: u32, cache_root: Option<&Path>) -> Result<::image::RgbaImage, String> {
+    if is_vector(path) {
+        // ponytail: no fonts, so an SVG's `<text>` is not counted; pass the shaping worker's if an icon needs it.
+        let (mut pixels, width, height, ..) =
+            rasterize_svg(path, Some(vector_edge(rescale_size)), None, &FontDatabase::default())?;
+        unpremultiply(&mut pixels);
+        return ::image::RgbaImage::from_raw(width, height, pixels).ok_or_else(|| "svg pixel count is off".to_string());
+    }
     // Each slot is past the last one's edge, so at most four.
     let mut edge = rescale_size;
     while rescale_size > 0
@@ -118,6 +166,29 @@ mod tests {
         assert_eq!(colors(128), vec![(128 * 64, rgb(0xFF0000))]);
         assert_eq!(colors(600), vec![(600 * 300, rgb(0x0000FF))], "no thumbnail covers it");
         assert_eq!(colors(0), vec![(600 * 300, rgb(0x0000FF))]);
+    }
+
+    /// A `rescale` of 0 or past the cap draws at the cap, whatever size the document claims.
+    #[test]
+    fn an_svg_gives_its_own_colour_at_a_bounded_size_whatever_its_alpha() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("icon.svg");
+        let quantize = |size: &str, rescale| {
+            let svg = format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" {size}>
+                <rect width="50%" height="50%" fill="#ff0000"/>
+                <rect y="50%" width="50%" height="50%" fill="#ff0000" fill-opacity="0.3"/></svg>"##
+            );
+            std::fs::write(&path, svg).unwrap();
+            quantize_file(&path, 3, Method::Wu, rescale, None)
+        };
+        // The transparent right half is not counted, and the faint quarter is not a darker red.
+        assert_eq!(quantize(r#"viewBox="0 0 8 8""#, 128).unwrap(), vec![(64 * 128, rgb(0xFF0000))]);
+        for rescale in [0, u32::MAX] {
+            let huge = quantize(r#"viewBox="0 0 1048576 1048576""#, rescale).unwrap();
+            assert_eq!(huge, vec![(256 * 512, rgb(0xFF0000))]);
+        }
+        assert!(quantize(r#"width="0" height="0""#, 0).is_err());
     }
 
     #[test]

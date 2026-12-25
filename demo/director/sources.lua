@@ -7,8 +7,8 @@ local M = {}
 
 local STAGES = mantle.config_dir .. "/stages/"
 local COVERS = mantle.config_dir .. "/covers"
--- Rendered to PNG in the demo's `wallpapers/` at setup: `palette.quantize` reads no SVG. `mantle`
--- is the logo art the take opens on, so the last pick comes back to it.
+-- Rendered to PNG in the demo's `wallpapers/` at setup. `mantle` is the logo art the take opens on, so
+-- the last pick comes back to it.
 local WALLPAPERS = {}
 for name, svg in pairs(takes.wallpapers) do
     WALLPAPERS[name] = mantle.config_dir .. "/" .. svg
