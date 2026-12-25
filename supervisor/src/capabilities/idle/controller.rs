@@ -151,7 +151,7 @@ impl IdleController {
     /// `org.freedesktop.ScreenSaver` (ADR-0231) and `org.freedesktop.PowerManagement`; `None`
     /// leaves both unserved.
     ///
-    /// Notify starts [`NotifyState::Inert`] and upgrades to `Live` in a bounded `spawn_blocking`
+    /// Notify starts [`NotifyState::Inert`] and upgrades to `Live` in a `spawn_blocking`
     /// task running [`connect_wayland_idle`]. Its `roundtrip()` hung once against niri; awaiting
     /// it here would wedge the Supervisor.
     pub async fn new(
@@ -190,11 +190,19 @@ impl IdleController {
         }
 
         crate::task::spawn(async move {
-            let outcome =
-                tokio::time::timeout(IDLE_NOTIFY_SETUP_TIMEOUT, tokio::task::spawn_blocking(connect_wayland_idle))
-                    .await;
+            let mut setup = tokio::task::spawn_blocking(connect_wayland_idle);
+            let outcome = match tokio::time::timeout(IDLE_NOTIFY_SETUP_TIMEOUT, &mut setup).await {
+                Ok(outcome) => outcome,
+                Err(_) => {
+                    // Slow is not gone: given up on here, a config's auto-lock never fired for the rest of the run.
+                    error!(
+                        "no answer from ext_idle_notifier_v1 in {IDLE_NOTIFY_SETUP_TIMEOUT:?}; idle timers wait for the compositor"
+                    );
+                    setup.await
+                }
+            };
             match outcome {
-                Ok(Ok(Ok((live, raw_events_rx)))) => {
+                Ok(Ok((live, raw_events_rx))) => {
                     spawn_idle_event_forwarder(
                         live.registry.clone(),
                         gate,
@@ -211,19 +219,14 @@ impl IdleController {
                     // replay.
                     controller_for_task.replay_pending_registrations();
                 }
-                Ok(Ok(Err(err))) => {
+                Ok(Err(err)) => {
                     error!(
                         "dedicated Wayland connection for ext_idle_notifier_v1 unavailable; notify disabled for this run: {err}"
                     );
                 }
-                Ok(Err(join_err)) => {
+                Err(join_err) => {
                     error!(
                         "the dedicated Wayland connection setup task panicked; notify disabled for this run: {join_err}"
-                    );
-                }
-                Err(_) => {
-                    error!(
-                        "dedicated Wayland connection setup for ext_idle_notifier_v1 did not complete within {IDLE_NOTIFY_SETUP_TIMEOUT:?} (possible compositor stall); notify disabled for this run"
                     );
                 }
             }

@@ -6,9 +6,9 @@
 //! `idle` logind fd (ADR-0231), and `org.freedesktop.PowerManagement` takes a shared `sleep` logind
 //! fd that publishes in `sleep_inhibitors` while leaving the idle gate open (ADR-0412).
 //!
-//! Notify becomes inert (silent no-op, logged once) if the protocol is absent, its connection
-//! fails, or setup exceeds `IDLE_NOTIFY_SETUP_TIMEOUT`. Background setup lets
-//! [`IdleController::new`] return before a hung compositor. Inhibit rides the required system
+//! Notify stays inert (silent no-op, logged once) if the protocol is absent or its connection fails.
+//! Setup waits for a slow compositor in the background, logged after `IDLE_NOTIFY_SETUP_TIMEOUT`, so
+//! [`IdleController::new`] returns before a hung one. Inhibit rides the required system
 //! bus, so only its per-request `Inhibit` call can fail (see [`IdleController::inhibit`]).
 //!
 //! Pure seams hold the decisions: [`notify::register_threshold_entry`] and

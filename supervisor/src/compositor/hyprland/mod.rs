@@ -96,6 +96,11 @@ fn read_state(socket_path: &Path) -> Option<State> {
     ))
 }
 
+/// [`read_state`], up to three tries: a slow reply would leave the state stale until the next event.
+fn read_state_again(socket_path: &Path) -> Option<State> {
+    (0..3).find_map(|_| read_state(socket_path))
+}
+
 /// `$HYPRLAND_INSTANCE_SIGNATURE`, or `None` when it is unset or empty.
 ///
 /// [`super::detect_compositor`] probes with `var_os`, which accepts bytes `var` rejects, so a session
@@ -222,7 +227,7 @@ fn parse_hyprland_devices(json: &str) -> Option<HyprlandKeyboard> {
 /// Folds `.socket2.sock` bursts into the published state, re-reading over `command_path`.
 fn follow<R: Read>(mut reader: BufReader<R>, command_path: &Path, sinks: &mut Sinks) -> End {
     sinks.keyboard.read_hyprland(command_path);
-    let mut last = read_state(command_path);
+    let mut last = read_state_again(command_path);
     let mut urgent = HashSet::new();
     let mut changed = true;
     loop {
@@ -248,7 +253,7 @@ fn follow<R: Read>(mut reader: BufReader<R>, command_path: &Path, sinks: &mut Si
         changed = false;
         // Urgency only changes on a read: an `urgent` event, focus and close all trigger one.
         if burst.reread {
-            let Some(mut state) = read_state(command_path) else { continue };
+            let Some(mut state) = read_state_again(command_path) else { continue };
             mark_urgent(&mut state, &mut urgent);
             last = Some(state);
             changed = true;
@@ -367,6 +372,25 @@ mod tests {
     use crate::capabilities::keyboard::xkb::tests::{FIXTURE, layout};
     use crate::capabilities::windows::controller::StatePublisher as WindowsPublisher;
     use crate::capabilities::workspaces::controller::StatePublisher;
+
+    #[test]
+    fn a_failed_read_is_tried_again() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("socket.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        std::thread::spawn(move || {
+            drop(listener.accept());
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut asked = [0; 64];
+                let read = stream.read(&mut asked).unwrap();
+                let reply: &[u8] = if asked[..read].ends_with(b"activewindow") { b"{}" } else { b"[]" };
+                stream.write_all(reply).unwrap();
+            }
+        });
+        assert!(read_state_again(&path).is_some());
+    }
 
     #[test]
     fn parse_hyprland_devices_reads_the_main_keyboard_and_gives_up_on_nothing_usable() {

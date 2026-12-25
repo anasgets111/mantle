@@ -212,8 +212,8 @@ pub(crate) type RawIdleEventReceiver = UnboundedReceiver<(ListenerId, RawIdleEve
 /// raw receiver for fan-out.
 /// ponytail: wayland-client 0.31's `blocking_dispatch` cannot run on tokio; a thread, or `AsyncFd` on the fd.
 ///
-/// Blocking throughout: call only from [`super::IdleController::new`] inside `spawn_blocking`, bounded by
-/// `controller::IDLE_NOTIFY_SETUP_TIMEOUT`. Its error is `Send + Sync` across that boundary.
+/// Blocking throughout: call only from [`super::IdleController::new`] inside `spawn_blocking`: it
+/// returns only once the compositor answers. Its error is `Send + Sync` across that boundary.
 pub(crate) fn connect_wayland_idle()
 -> Result<(LiveNotify, RawIdleEventReceiver), Box<dyn std::error::Error + Send + Sync>> {
     let connection = Connection::connect_to_env()?;
