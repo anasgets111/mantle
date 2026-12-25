@@ -7,20 +7,22 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+Fixes clicks lost on niri while a panel holds the keyboard and fingerprint unlock that stayed off after a suspend, and adds captive portal detection, full-length animation reversals and palettes from SVGs and app icons. No config needs an edit.
+
 ### Added
 
 - **Captive portals (`mantle.network`).** `connectivity` is `"portal"` when a login page stands between you and the internet, where `connected` only says there is a default route. `check_connectivity()` asks again after the login, and `connectivity_check` is `false` when NetworkManager is not checking, so `"full"` is only a guess. See [captive portals](capabilities/network.md#send-the-user-to-a-captive-portal).
 - **`palette.quantize`** reads SVG files, and app icons by name with `{ icon = "firefox" }` or a list of fallbacks ([details](guide/scripting.md#palettequantize)).
-- **`reversal = "full"` in an `animate` entry** makes an eased run that turns back midway take its whole `duration`. The default, `"shortened"`, still returns in proportion to the ground covered ([details](guide/animation.md#reversals)).
+- **`reversal = "full"` in an `animate` entry** makes an animation that turns back midway take its whole `duration`. The default, `"shortened"`, is what it did before: less ground to cover, less time ([details](guide/animation.md#reversals)).
 
 ### Changed
 
-- **Notification bodies (`mantle.notifications`)** keep 4096 bytes instead of 512, never end in half a tag, and end early only when their styling passes 32 KiB, so one app can no longer stop the feed from updating. Images and sounds whose path is over 1024 bytes are ignored ([details](capabilities/notifications.md#backend)).
+- **Notification bodies (`mantle.notifications`)** keep 4096 bytes instead of 512, and end early only when their styling passes 32 KiB. A cut no longer leaves half a tag on screen, and one app's huge body can no longer stop the feed from updating. Images and sounds whose path is over 1024 bytes are ignored ([details](capabilities/notifications.md#backend)).
 
 ### Fixed
 
-- **Clicks on a bar are no longer lost on niri while a panel with `keyboard_interactivity = "on_demand"` has the keyboard**, so a second click on the button that opened the panel closes it ([panel](surfaces/panel.md)).
-- **Fingerprint unlock works again after a suspend.** A scan running as the system went to sleep could leave the reader stuck, so fingerprint stayed off until a later password submit or lock. If the reader is still not ready on waking, the lock tries again by itself up to 3 times over about 40 seconds. Tested against fprintd with a simulated reader, not a physical one ([details](capabilities/lock.md#backend)).
+- **Clicks on a bar (niri)** are no longer lost while a panel with `keyboard_interactivity = "on_demand"` has the keyboard, so a second click on the button that opened the panel closes it ([panel](surfaces/panel.md)).
+- **Fingerprint unlock (`mantle.lock`)** comes back after a suspend. A scan running as the system went to sleep could leave the reader stuck, and fingerprint stayed off. If the reader is not ready on waking, the lock tries again by itself up to 3 times over about 40 seconds. Tested with a simulated reader, not yet a physical one ([details](capabilities/lock.md#backend)).
 
 ## 0.18.2 - 2026-12-25
 
