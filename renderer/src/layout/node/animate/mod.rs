@@ -231,6 +231,10 @@ impl Tween {
         sequence.hold_left(self.progressed(now)).map(|left| now + left)
     }
 
+    pub fn endless(&self) -> bool {
+        matches!(&self.spec.motion, Motion::Sequence(sequence) if sequence.loops.is_none())
+    }
+
     pub fn done(&self, now: Instant) -> bool {
         let elapsed = self.progressed(now);
         match &self.spec.motion {

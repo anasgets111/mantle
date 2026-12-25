@@ -446,7 +446,7 @@ impl ResolvedNode {
         hold: &mut Option<std::time::Instant>,
         typing: Option<NodeId>,
     ) -> bool {
-        self.frames_wanted(now, hold, typing, (0, 0))
+        self.frames_wanted(now, hold, typing, (0, 0), false)
     }
 
     /// [`needs_frames`](Self::needs_frames) without the last `skip.1` children of each node `skip.0` levels
@@ -457,7 +457,12 @@ impl ResolvedNode {
         hold: &mut Option<std::time::Instant>,
         typing: Option<NodeId>,
         skip: (u32, usize),
+        unseen: bool,
     ) -> bool {
+        // Nothing under a resting `opacity = 0` shows, so an endless paint-only loop waits for a pass to fade it in.
+        let mut running = self.tweens.iter().filter(|tween| !tween.resting);
+        let unseen = unseen || self.opacity <= 0.0 && running.all(|tween| tween.property != "opacity");
+        let idles = |tween: &&node::Tween| unseen && tween.endless() && node::is_paint_only(tween.property);
         let mut wants = |until: Option<std::time::Instant>| match until {
             Some(at) => {
                 *hold = Some(hold.map_or(at, |held| held.min(at)));
@@ -480,8 +485,12 @@ impl ResolvedNode {
         self.visible
             && (self.movement.as_ref().is_some_and(|movement| wants(movement.holds_until(now)))
                 || self.dissolve.is_some()
-                || self.tweens.iter().filter(|tween| !tween.resting).any(|tween| wants(tween.holds_until(now)))
-                || self.children[..shown].iter().any(|child| child.frames_wanted(now, hold, typing, below)))
+                || self
+                    .tweens
+                    .iter()
+                    .filter(|tween| !tween.resting && !idles(tween))
+                    .any(|tween| wants(tween.holds_until(now)))
+                || self.children[..shown].iter().any(|child| child.frames_wanted(now, hold, typing, below, unseen)))
     }
 
     /// Whether every tween still running in this tree moves a paint-only property, which is what

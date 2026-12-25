@@ -1002,6 +1002,21 @@ mod tests {
         assert!(thawed.tweens.is_empty() || thawed.rect.width < 90.0, "the thaw settles or resumes, never stalls");
     }
 
+    /// A spinner left running at `opacity = 0` drew nothing and still took every frame.
+    #[test]
+    fn an_endless_tween_nobody_sees_asks_for_no_frames_until_it_shows() {
+        let (mut scene, lua, shaping, surface) = applied(
+            r#"panel { id = "bar", child = rect { opacity = state("o", 0), width = 40, height = 40, children = {
+                    rect { width = 10, height = 10,
+                           animate = { rotate = { duration = 100, loops = "infinite", keyframes = { 0, 360 } } } } } } }"#,
+        );
+        let wants = |scene: &Scene| scene.surface("bar@TEST").unwrap().needs_frames(Instant::now(), &mut None, None);
+        assert!(!wants(&scene), "nothing shows");
+        lua.load(r#"state("o", 0):set(1)"#).exec().unwrap();
+        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
+        assert!(wants(&scene), "it shows, so it spins");
+    }
+
     #[test]
     fn a_new_node_with_a_from_enters_from_it_and_an_edge_table_tweens_per_edge() {
         // ADR-0146: `from` is the entry animation; the margin table eases edge by edge.

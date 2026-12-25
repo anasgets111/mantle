@@ -12,6 +12,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 - **The shell no longer quits when the compositor falls behind.** A burst of updates, such as many rotated nodes animating at once, could end it with `there is no compositor to talk to` while the compositor was still running. It now waits and carries on. Anything drawn past the edge of its surface also costs less: its input and blur areas stop at that edge.
 - **Idle timers (`mantle.idle`)** start even when the compositor takes over 5 seconds to answer at startup. They used to stay off until the shell restarted, auto-lock included.
 - **Workspaces and windows (Hyprland)** no longer stay out of date until the next change after one slow reply.
+- **Endless animations under `opacity = 0`** no longer wake the shell every frame, as long as they leave the layout alone, such as `rotate` or `translate`.
 
 ## 0.18.1 - 2026-12-24
 
