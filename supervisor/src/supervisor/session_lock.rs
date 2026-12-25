@@ -299,6 +299,7 @@ impl Supervisor {
 
     pub(crate) fn resume_from_sleep(&mut self) {
         self.sleeping = false;
+        self.lock.resume();
         self.start_lock_authentication();
         self.push_lock_state();
     }
@@ -836,6 +837,37 @@ mod tests {
         report(&mut supervisor, id + 1, shared::LockOutcome::Locked);
         assert_eq!(waiting.try_recv(), Ok(()));
         assert_eq!(started.lock().unwrap().len(), before_relock, "locking for sleep leaves PAM paused");
+    }
+
+    /// fprintd cannot close a suspended reader, so the scan's worker lets go only after resume, even
+    /// when a relock during the sleep ends the conversation again. The password's goes at once.
+    #[tokio::test]
+    async fn a_sleep_freezes_the_fingerprint_worker_and_resume_ends_it() {
+        use futures_util::FutureExt;
+        let bus = private_bus().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut supervisor, _started, _open) = booted(&bus, dir.path()).await;
+        let workers = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = workers.clone();
+        supervisor.pam_starter = Some(std::sync::Arc::new(move |mode, _| {
+            let (conversation, answers) = pam::Conversation::detached();
+            seen.lock().unwrap().push((mode, conversation.frozen(), answers));
+            conversation
+        }));
+        supervisor.fingerprint_installed = Some(true);
+        let mut frames = up(&mut supervisor);
+        held(&mut supervisor, &mut frames);
+        supervisor.lock_before_sleep(tokio::sync::oneshot::channel().0);
+        supervisor.lock.record(lock::LockEvent::Reported(shared::LockOutcome::Locked));
+        let ended = |mode| workers.lock().unwrap().iter().find(|(m, ..)| *m == mode).unwrap().2.is_closed();
+        assert!(ended(pam::PASSWORD));
+        assert!(!ended(pam::FINGERPRINT), "the reader is still claimed while fprintd sleeps");
+        assert_eq!(supervisor.lock.snapshot().fingerprint, None);
+        let frozen = workers.lock().unwrap().iter().find(|(m, ..)| *m == pam::FINGERPRINT).unwrap().1.clone();
+        assert!(frozen.notified().now_or_never().is_some(), "but its worker cannot run");
+        supervisor.resume_from_sleep();
+        assert!(ended(pam::FINGERPRINT));
+        assert_eq!(workers.lock().unwrap().len(), 4, "and a new scan starts");
     }
 
     #[tokio::test]

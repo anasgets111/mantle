@@ -29,6 +29,8 @@ fn next_id() -> u64 {
 pub struct Dialogue {
     serial: u64,
     live: Option<Conversation>,
+    /// Ended for a sleep, its worker stopped rather than killed; see [`Self::freeze`].
+    frozen: Option<Conversation>,
     /// Submitted before PAM asked; it answers the next prompt if that prompt is masked.
     held: Option<Zeroizing<Vec<u8>>>,
     /// The running conversation showed a prompt. One that fails without asking anything is a stack
@@ -111,6 +113,20 @@ impl Dialogue {
             None => self.held = Some(secret),
         }
         true
+    }
+
+    /// Ends the conversation as [`Self::stop`] does, but only stops its worker until [`Self::thaw`].
+    pub fn freeze(&mut self, state: &mut impl PamFields) {
+        if let Some(live) = self.live.take() {
+            live.freeze();
+            self.frozen = Some(live);
+        }
+        self.stop(state);
+    }
+
+    /// Kills the worker [`Self::freeze`] left stopped.
+    pub fn thaw(&mut self) {
+        self.frozen = None;
     }
 
     /// Applies one frame from conversation `serial`.

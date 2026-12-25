@@ -10,12 +10,17 @@ pub mod conversation;
 mod polkit_helper;
 mod worker;
 
+use std::pin::pin;
+use std::sync::Arc;
 use std::time::Duration;
 
+use nix::sys::signal::Signal;
+use nix::unistd::Pid;
 use shared::{error, warn};
+use tokio::sync::Notify;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::process::SELF_EXE;
+use crate::process::{SELF_EXE, signal_group_best_effort};
 use polkit_helper::{open_helper, read_helper_lines};
 pub use worker::{FINGERPRINT, PASSWORD, WORKER_ENV, fingerprint_installed, run_worker};
 use worker::{MODE_ENV, USERNAME_ENV};
@@ -37,6 +42,7 @@ pub(crate) fn username_for(uid: u32) -> Result<String, String> {
 /// by SIGTERM to the worker or by closing the helper's socket, never by answering.
 pub struct Conversation {
     answers: UnboundedSender<shared::Zeroizing<Vec<u8>>>,
+    frozen: Arc<Notify>,
 }
 
 impl Conversation {
@@ -46,11 +52,21 @@ impl Conversation {
         let _ = self.answers.send(secret);
     }
 
+    /// Stops the lock's worker where it is (SIGSTOP) until the conversation is dropped.
+    pub fn freeze(&self) {
+        self.frozen.notify_one();
+    }
+
+    #[cfg(test)]
+    pub fn frozen(&self) -> Arc<Notify> {
+        self.frozen.clone()
+    }
+
     /// A conversation with no task behind it, and the receiver its answers reach.
     #[cfg(test)]
     pub fn detached() -> (Self, tokio::sync::mpsc::UnboundedReceiver<shared::Zeroizing<Vec<u8>>>) {
         let (answers, received) = tokio::sync::mpsc::unbounded_channel();
-        (Self { answers }, received)
+        (Self { answers, frozen: Arc::default() }, received)
     }
 }
 
@@ -62,8 +78,9 @@ pub type Events = UnboundedSender<(u64, shared::PamMessage)>;
 /// prompt is on screen before anything is typed.
 pub fn start_lock_conversation(uid: u32, mode: &'static str, serial: u64, events: Events) -> Conversation {
     let (answers, received) = tokio::sync::mpsc::unbounded_channel();
-    crate::task::spawn(lock_conversation(uid, mode, serial, events, received));
-    Conversation { answers }
+    let frozen = Arc::<Notify>::default();
+    crate::task::spawn(lock_conversation(uid, mode, serial, events, received, frozen.clone()));
+    Conversation { answers, frozen }
 }
 
 /// Starts polkit's helper for `uid` and `cookie` (ADR-0114, ADR-0381). Called on the first submit,
@@ -72,16 +89,16 @@ pub fn start_lock_conversation(uid: u32, mode: &'static str, serial: u64, events
 pub fn start_polkit_conversation(uid: u32, cookie: String, serial: u64, events: Events) -> Conversation {
     let (answers, received) = tokio::sync::mpsc::unbounded_channel();
     crate::task::spawn(polkit_conversation(uid, cookie, serial, events, received));
-    Conversation { answers }
+    Conversation { answers, frozen: Arc::default() }
 }
 
 type Answers = tokio::sync::mpsc::UnboundedReceiver<shared::Zeroizing<Vec<u8>>>;
 
-async fn lock_conversation(uid: u32, mode: &str, serial: u64, events: Events, answers: Answers) {
+async fn lock_conversation(uid: u32, mode: &str, serial: u64, events: Events, answers: Answers, frozen: Arc<Notify>) {
     let mut guard = ReportOnDrop { pending: Some((serial, events.clone())) };
     let ended = match username_for(uid).and_then(|name| spawn_worker(&name, mode).map_err(|err| err.to_string())) {
         Err(reason) => Exchange::Verdict(shared::PamOutcome::StartFailed(reason)),
-        Ok(child) => converse_with_worker(child, serial, &events, answers, PAM_REPLY_TIMEOUT).await,
+        Ok(child) => converse_with_worker(child, serial, &events, answers, &frozen, PAM_REPLY_TIMEOUT).await,
     };
     guard.finish(ended, "pam");
 }
@@ -197,6 +214,7 @@ async fn converse_with_worker(
     serial: u64,
     events: &Events,
     answers: Answers,
+    frozen: &Notify,
     reply_timeout: Duration,
 ) -> Exchange {
     let mut stdin = child.stdin.take().expect("spawn_group_leader_stdio_piped always pipes stdin");
@@ -211,7 +229,20 @@ async fn converse_with_worker(
             }
         }
     });
-    let ended = converse(frames, &mut stdin, Wire::Framed, serial, events, answers, reply_timeout).await;
+    let ended = {
+        let mut exchange = pin!(converse(frames, &mut stdin, Wire::Framed, serial, events, answers, reply_timeout));
+        loop {
+            tokio::select! {
+                ended = &mut exchange => break ended,
+                // Unreaped until the exchange ends, so the pgid is still the worker's.
+                () = frozen.notified() => if let Some(pid) = child.id()
+                    && let Err(err) = signal_group_best_effort(Pid::from_raw(pid as i32), Signal::SIGSTOP)
+                {
+                    warn!("failed to freeze pam worker: {err}");
+                }
+            }
+        }
+    };
     let reaped = crate::process::reap_process_group(&mut child, crate::process::DEFAULT_REAP_GRACE).await;
     reader.abort();
     drop(stdin);
@@ -312,7 +343,7 @@ fn post_mortem(reaped: &std::io::Result<std::process::ExitStatus>) -> String {
 mod tests {
     use super::worker::write_frame;
     use super::*;
-    use crate::capabilities::test_support::within;
+    use crate::capabilities::test_support::{poll_until, within};
 
     /// Upper bound for ordinary paths, never waited on in a passing run. Distinct from [`PAM_REPLY_TIMEOUT`].
     const TEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -336,7 +367,7 @@ mod tests {
         let (events, mut heard) = tokio::sync::mpsc::unbounded_channel();
         // Held so the exchange is never cancelled.
         let (_answer_tx, answers) = tokio::sync::mpsc::unbounded_channel();
-        let ended = within(converse_with_worker(child, 7, &events, answers, timeout)).await;
+        let ended = within(converse_with_worker(child, 7, &events, answers, &Notify::new(), timeout)).await;
         let mut seen = Vec::new();
         while let Ok((serial, message)) = heard.try_recv() {
             assert_eq!(serial, 7, "every frame carries the conversation's serial");
@@ -384,7 +415,8 @@ mod tests {
         let child = fake_worker(&[prompt], "sleep 30");
         let (events, mut heard) = tokio::sync::mpsc::unbounded_channel();
         let (answer_tx, answers) = tokio::sync::mpsc::unbounded_channel();
-        let exchange = converse_with_worker(child, 7, &events, answers, Duration::from_millis(200));
+        let frozen = Notify::new();
+        let exchange = converse_with_worker(child, 7, &events, answers, &frozen, Duration::from_millis(200));
         let answer = async {
             heard.recv().await.expect("the prompt reaches the controller");
             answer_tx.send(shared::Zeroizing::new(b"hunter2".to_vec())).unwrap();
@@ -394,6 +426,26 @@ mod tests {
 
         assert!(matches!(verdict(ended), shared::PamOutcome::PamError(_)));
         drop(answer_tx);
+    }
+
+    /// A frozen worker stays stopped, its pipes open, until the conversation is dropped, then dies
+    /// by the SIGTERM without running again.
+    #[tokio::test]
+    async fn a_frozen_worker_stops_until_the_conversation_is_dropped() {
+        let child = crate::process::spawn_group_leader_stdio_piped("sleep", &["30".into()], &[]).unwrap();
+        let pid = child.id().unwrap();
+        let (events, _heard) = tokio::sync::mpsc::unbounded_channel();
+        let (conversation, answers) = Conversation::detached();
+        let frozen = conversation.frozen();
+        let exchange =
+            tokio::spawn(async move { converse_with_worker(child, 7, &events, answers, &frozen, TEST_TIMEOUT).await });
+        conversation.freeze();
+        let stat = format!("/proc/{pid}/stat");
+        poll_until(|| std::fs::read_to_string(&stat).unwrap().contains(") T ").then_some(())).await;
+        assert!(!exchange.is_finished());
+        drop(conversation);
+        assert!(matches!(within(exchange).await.unwrap(), Exchange::Cancelled));
+        assert!(crate::process::exited(&[pid]).await);
     }
 
     /// The 2026-09-08 lockout: the worker vanished and "early eof" was the entire diagnosis.

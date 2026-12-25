@@ -72,11 +72,22 @@ impl LockController {
         }
     }
 
-    /// Discards both conversations before suspend, including their pending answers.
+    /// Discards both conversations before suspend, including their pending answers. The fingerprint
+    /// worker is frozen, not killed: fprintd 1.94.5 cannot close a reader it has suspended, so a
+    /// client that lets go during a sleep leaves it open and every later claim fails until fprintd
+    /// exits (fprintd#225).
+    // ponytail: loses to a reader whose scan ends within the time SIGSTOP takes; fixed by fprintd!259.
     pub fn stop_authentication(&self) {
         let mut state = self.state.lock().expect("mutex poisoned");
         self.dialogue.lock().expect("mutex poisoned").stop(&mut *state);
-        stop_fingerprint(&mut state, &mut self.fingerprint.lock().expect("mutex poisoned"));
+        self.fingerprint.lock().expect("mutex poisoned").freeze(&mut Scan(None, &mut Vec::new(), false));
+        state.fingerprint = None;
+    }
+
+    /// Ends the fingerprint worker [`Self::stop_authentication`] froze, now that fprintd can close
+    /// the reader.
+    pub fn resume(&self) {
+        self.fingerprint.lock().expect("mutex poisoned").thaw();
     }
 
     pub fn snapshot(&self) -> LockState {
