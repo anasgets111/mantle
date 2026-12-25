@@ -85,7 +85,7 @@ pub struct PaletteRegistry {
     ///
     /// ponytail: at login the settings portal can name the desktop's theme after that poll, and the
     /// config is not told. Hold the jobs for the first `IconTheme` frame if a wrong colour is reported.
-    waiting: Rc<RefCell<Vec<Job>>>,
+    waiting: Rc<RefCell<Vec<(u64, Job)>>>,
     cache_root: Option<PathBuf>,
 }
 
@@ -123,10 +123,10 @@ impl PaletteRegistry {
         });
         if let Some(job) = job {
             if is_icon {
-                self.waiting.borrow_mut().push(job);
+                self.waiting.borrow_mut().push((id, job));
                 self.calls.wake();
             } else {
-                spawn(job);
+                self.spawn(id, job);
             }
         }
         PaletteHandle { id, calls: self.calls.clone() }
@@ -140,19 +140,20 @@ impl PaletteRegistry {
 
     /// Starts the waiting icon jobs, then runs each finished call's callback once; a cancelled id is dropped.
     pub fn poll(&self) {
-        self.waiting.take().into_iter().for_each(spawn);
+        self.waiting.take().into_iter().for_each(|(id, job)| self.spawn(id, job));
         self.calls.poll(|id, on_done, swatches| {
             call_logged(on_done, swatches, format_args!("palette.quantize(id={id}): callback"));
         });
     }
-}
 
-// ponytail: a thread per call, outside the image pool's `Budget`, so a quantize can briefly
-// push decodes past `DECODE_POOL_BYTES`. Share the `Budget` if that is ever measured.
-fn spawn(job: Job) {
-    // The stack an SVG within `rasterize_svg`'s limits may need.
-    if let Err(err) = std::thread::Builder::new().stack_size(DECODE_STACK_BYTES).spawn(job) {
-        warn!("palette.quantize: no thread to decode on: {err}");
+    // ponytail: a thread per call, outside the image pool's `Budget`, so a quantize can briefly
+    // push decodes past `DECODE_POOL_BYTES`. Share the `Budget` if that is ever measured.
+    fn spawn(&self, id: u64, job: Job) {
+        // The stack an SVG within `rasterize_svg`'s limits may need.
+        if let Err(err) = std::thread::Builder::new().stack_size(DECODE_STACK_BYTES).spawn(job) {
+            warn!("palette.quantize: no thread to decode on: {err}");
+            self.calls.finish(id, None);
+        }
     }
 }
 
@@ -327,7 +328,7 @@ mod tests {
             .exec()
             .unwrap();
             icons::reload(Some("QuantizeNew".into()));
-            registry.waiting.take().into_iter().for_each(|job| job());
+            registry.waiting.take().into_iter().for_each(|(_, job)| job());
             registry.poll();
             assert_eq!(lua.globals().get::<Option<String>>("probe").unwrap().as_deref(), Some(expected), "{icon}");
         }

@@ -6215,6 +6215,8 @@ Rejected: computing it in the Supervisor, which has no raster decoder and would 
 sent over the socket. Material's HCT scoring in the engine, which bakes one theming opinion into a
 second algorithm while `share` already lets a config score.
 
+Amendment: `path` may also be an SVG, and `{ icon = names }` looks an app icon up in the icon theme.
+
 ## 0250. `updates` checks the AUR natively and installs through the helper it finds
 
 The AUR check is the same for every helper: foreign packages against the AUR web API. Only the

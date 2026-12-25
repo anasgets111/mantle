@@ -58,6 +58,12 @@ impl<T: Send + 'static> Calls<T> {
         (id, Some(job))
     }
 
+    /// Finishes `id` with `result` when its job could not run.
+    pub fn finish(&self, id: u64, result: T) {
+        let _ = self.0.borrow().result_tx.send((id, result));
+        self.wake();
+    }
+
     /// Asks the loop for a `poll`.
     pub fn wake(&self) {
         if let Some(waker) = &self.0.borrow().waker {
