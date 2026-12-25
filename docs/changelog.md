@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+## 0.18.3 - 2026-12-25
+
 Fixes clicks lost on niri while a panel holds the keyboard and fingerprint unlock that stayed off after a suspend, and adds captive portal detection, full-length animation reversals and palettes from SVGs and app icons. No config needs an edit.
 
 ### Added
