@@ -46,7 +46,7 @@ an existing API skip these steps.
   `.cargo/config.toml` caps builds at 8 jobs: full-core builds have frozen the machine.
 - **Wait.** Record each delegate's process id and arm a notification that fires on exit, so nothing
   finished sits unread. Every blocking command carries a `timeout`, and tests run in the
-  foreground. Wait on a pid. A delegate kills its background processes and commits
+  foreground. Wait as `AGENTS.md` says. A delegate kills its background processes and commits
   before handing back; check for its leftover loops afterwards. A cancelled delegate can still
   hold the build lock: kill its cargo processes by pid.
 

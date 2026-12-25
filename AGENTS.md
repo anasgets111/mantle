@@ -102,10 +102,12 @@ Before assigning, accepting or landing delegated work, or starting a big feature
 
 - Run every commit and build, bare cargo included, through `git config mantle.buildWrapper`, one
   machine-wide lock. `.cargo/config.toml` caps builds at 8 jobs.
-- Wait on a pid with a `timeout`, never a `pgrep -f`, `pkill -f` or output-marker loop.
+- In T3, run a long build as a tracked background task, call `t3_background_wait` and end the turn.
+  Subagents, and agents without that tool, wait on a pid with a `timeout`. Never a `pgrep -f`,
+  `pkill -f` or output-marker loop.
 - For Claude Code, `tools/agent-hooks.sh` (wired in `.claude/settings.json`) refuses bare cargo,
-  `pgrep -f`, `git stash` and in-place mutants, and blocks ending a turn while a build it started
-  runs; other agents follow these by hand.
+  `pgrep -f`, `git stash` and in-place mutants, and blocks a subagent from finishing while a build it
+  started runs; other agents follow these by hand.
 
 ## Live desktop
 

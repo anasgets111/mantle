@@ -3,7 +3,8 @@
 # rule from AGENTS.md or docs/development/delegating.md that agents kept breaking into a check:
 #
 # - bash:     refuse commands the rules ban, naming the right one.
-# - stop:     refuse to end a turn while a build this checkout started still runs.
+# - stop:     refuse to let a subagent finish while a build this checkout started still runs: nobody
+#             reads the result after it reports. A main agent ends its turn and the exit wakes it.
 # - wt-add:   create agent worktrees on `wt/<name>` branches instead of `worktree-agent-*`. With
 #             this hook Claude Code no longer deletes an unchanged worktree when its agent stops,
 #             so a paused agent resumes in it; the coordinator removes it when landing.
@@ -82,7 +83,7 @@ stop)
         running+="$pid ${args:0:80}"$'\n'
     done
     if [ -n "$running" ]; then
-        printf 'A build started in this checkout is still running:\n%sWait on its pid (timeout N tail --pid=PID -f /dev/null) and report the result; ending the turn now leaves it unread.\n' "$running" >&2
+        printf 'A build started in this checkout is still running:\n%sWait on its pid (timeout N tail --pid=PID -f /dev/null) and report the result; finishing now leaves it unread.\n' "$running" >&2
         exit 2
     fi
     ;;
