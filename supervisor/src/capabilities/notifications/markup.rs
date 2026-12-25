@@ -13,6 +13,14 @@ static TAG_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
         .expect("TAG_PATTERN is a valid, hand-checked regex literal")
 });
 
+/// A [`TAG_PATTERN`] tag that the end of the input leaves unfinished.
+static UNFINISHED_TAG_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"</?(?:[a-zA-Z][a-zA-Z0-9]*(?:\s+[a-zA-Z_:][a-zA-Z0-9_:-]*\s*=\s*"[^"]*")*(?:\s*/?|\s+[a-zA-Z_:][a-zA-Z0-9_:-]*\s*(?:=\s*(?:"[^"]*)?)?))?$"#,
+    )
+    .expect("UNFINISHED_TAG_PATTERN is a valid, hand-checked regex literal")
+});
+
 /// Extracts double-quoted `key="value"` attributes.
 static ATTR_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"([a-zA-Z_:][a-zA-Z0-9_:-]*)\s*=\s*"([^"]*)""#)
@@ -46,6 +54,9 @@ fn extract_attr(attrs: &str, key: &str) -> Option<String> {
         .find_map(|caps| if caps[1].eq_ignore_ascii_case(key) { Some(decode_entities(&caps[2])) } else { None })
 }
 
+/// Where an entity's `;` may sit, counted from its `&`; past it the `&` is text.
+const MAX_ENTITY_END: usize = 10;
+
 /// Decodes the XML entities a `body-markup` client escapes with; an unknown one stays literal.
 fn decode_entities(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
@@ -53,7 +64,7 @@ fn decode_entities(input: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         rest = &rest[at..];
-        let decoded = rest.find(';').filter(|&end| end <= 10).and_then(|end| {
+        let decoded = rest.find(';').filter(|&end| end <= MAX_ENTITY_END).and_then(|end| {
             let ch = match &rest[1..end] {
                 "amp" => '&',
                 "lt" => '<',
@@ -76,6 +87,30 @@ fn decode_entities(input: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// `raw` cut to `max_bytes` at a character boundary, without the tag or entity the cut runs through.
+/// The bytes past the cut say whether it was one: a stray `<` or an unclosed quote stays as text. A
+/// tag that needs more than `max_bytes` of them counts as unclosed.
+pub(super) fn truncate_markup(raw: &str, max_bytes: usize) -> &str {
+    let mut cut = &raw[..raw.floor_char_boundary(max_bytes)];
+    if cut.len() == raw.len() {
+        return raw;
+    }
+    let ahead = &raw[..raw.floor_char_boundary(2 * max_bytes)];
+    if let Some(tag) = UNFINISHED_TAG_PATTERN.find(cut)
+        && TAG_PATTERN.find(&ahead[tag.start()..]).is_some_and(|whole| whole.start() == 0)
+    {
+        cut = &cut[..tag.start()];
+    }
+    if let Some(at) = cut.rfind('&')
+        && let Some(len) = raw.as_bytes()[at..].iter().take(MAX_ENTITY_END + 1).position(|&byte| byte == b';')
+        && at + len >= cut.len()
+        && decode_entities(&raw[at..=at + len]) != raw[at..=at + len]
+    {
+        cut = &cut[..at];
+    }
+    cut
 }
 
 /// Classifies a `TAG_PATTERN` match; malformed input falls to [`ClassifiedTag::Ignored`].
@@ -236,6 +271,33 @@ mod tests {
             ("before<div>middle</div>after", "beforemiddleafter"),
         ] {
             assert_eq!(parse_markup(input), vec![text(expected, false, false, false, None)], "{input}");
+        }
+    }
+
+    #[test]
+    fn a_cut_drops_only_the_tag_or_entity_it_runs_through() {
+        // (raw, bytes kept by the cut, result)
+        for (raw, max, expected) in [
+            (r#"hi <a href="https://x/?a>b">link</a>"#, 26, "hi "),
+            (r#"hi <img alt="a" src = "/x.png"/>"#, 20, "hi "),
+            ("hi <b>bold</b>", 12, "hi <b>bold"),
+            ("hi <b>bold</b>", 4, "hi "),
+            ("hi <b>bold</b>", 6, "hi <b>"),
+            ("a &amp; b", 5, "a "),
+            ("a &amp; b", 6, "a "),
+            ("a &amp; b", 7, "a &amp;"),
+            ("a &#x263A; b", 8, "a "),
+            ("a &#x000263A; b", 8, "a "),
+            ("AT&T now; then", 6, "AT&T n"),
+            ("1 <b then text, more", 14, "1 <b then text"),
+            ("1 < 2, more", 3, "1 <"),
+            (r#"<a href="x>link</a> more"#, 20, r#"<a href="x>link</a> "#),
+            ("日本語", 7, "日本"),
+            // Not cut, so a stray `<`, tag or `&` stays.
+            ("a & b <", 7, "a & b <"),
+            (r#"x &am <a href="y"#, 99, r#"x &am <a href="y"#),
+        ] {
+            assert_eq!(truncate_markup(raw, max), expected, "{raw} at {max}");
         }
     }
 

@@ -25,8 +25,8 @@ pub enum OpenUrlError {
     Spawn(String),
 }
 
-/// `open_url`'s 2048-byte cap. Browsers accept more; notification bodies cap URLs at 512 bytes, so
-/// body URLs cannot exceed that and config-built URLs still get this bound.
+/// `open_url`'s 2048-byte cap. Browsers accept more; a notification body can carry a longer link
+/// (its cap is 4096 bytes of markup), which is refused here like a config-built one.
 pub const MAX_URL_BYTES: usize = 2048;
 
 /// Schemes handed to the desktop opener (ADR-0103): web and mail links from notification bodies.

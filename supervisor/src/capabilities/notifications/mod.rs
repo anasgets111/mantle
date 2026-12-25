@@ -58,7 +58,13 @@ pub const NOTIFICATIONS_OBJECT_PATH: &str = "/org/freedesktop/Notifications";
 /// Property caps (ADR-0033), measured in bytes and truncated at UTF-8 boundaries.
 const MAX_APP_NAME_BYTES: usize = 64;
 const MAX_SUMMARY_BYTES: usize = 128;
-const MAX_BODY_BYTES: usize = 512;
+const MAX_BODY_BYTES: usize = 4096;
+/// Bytes one parsed body may take as JSON, since each span repeats its `href` and an `<img>` symlink
+/// can resolve to a longer path. With [`MAX_PATH_BYTES`] it keeps a full feed under
+/// [`shared::framing::MAX_FRAME_LEN`], which `the_largest_feed_fits_in_one_frame` proves.
+const MAX_BODY_JSON_BYTES: usize = 32 * 1024;
+/// Longest image, icon or sound path accepted; an entry carries two outside its body.
+const MAX_PATH_BYTES: usize = 1024;
 
 /// Action caps (ADR-0090): unprivileged session-bus input is drawn by config. Eight is well past a
 /// typical card's three; labels are capped tighter than summaries.
@@ -109,5 +115,54 @@ mod test_support {
     /// Builds a text span from plain arguments.
     pub(super) fn text(text: &str, bold: bool, italic: bool, underline: bool, href: Option<&str>) -> NotificationSpan {
         NotificationSpan::Text { text: text.to_string(), bold, italic, underline, href: href.map(str::to_string) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capabilities::test_support::{snapshot_frame_len, worst_case_text};
+
+    /// Proof that no set of notifications can push `mantle.notifications` past the 16 MiB frame cap:
+    /// a full feed with every string at its cap in characters JSON escapes to six bytes.
+    #[test]
+    fn the_largest_feed_fits_in_one_frame() {
+        let entry = |body| Notification {
+            id: u32::MAX,
+            timestamp: i64::MIN,
+            app_name: worst_case_text(MAX_APP_NAME_BYTES),
+            summary: worst_case_text(MAX_SUMMARY_BYTES),
+            body,
+            image_path: Some(worst_case_text(MAX_PATH_BYTES)),
+            app_icon: Some(worst_case_text(MAX_PATH_BYTES)),
+            urgency: Urgency::Critical,
+            expired: false,
+            transient: false,
+            desktop_entry: Some(worst_case_text(MAX_DESKTOP_ENTRY_BYTES)),
+            has_reply: false,
+            reply_placeholder: Some(worst_case_text(MAX_REPLY_PLACEHOLDER_BYTES)),
+            actions: vec![
+                NotificationAction {
+                    key: worst_case_text(MAX_ACTION_KEY_BYTES),
+                    label: worst_case_text(MAX_ACTION_LABEL_BYTES),
+                    icon_name: Some(worst_case_text(MAX_ACTION_KEY_BYTES)),
+                };
+                MAX_ACTIONS
+            ],
+            has_default_action: false,
+            resident: false,
+            incarnation: 0,
+        };
+        let href = worst_case_text(MAX_BODY_BYTES / 2);
+        let body = icon::sanitize_body(&format!(r#"<a href="{href}">{}"#, "<b>x</b>y".repeat(MAX_BODY_BYTES)), &[]);
+        let body_len = serde_json::to_vec(&body).unwrap().len();
+        // The brackets, less the last span's comma.
+        assert!(body_len <= MAX_BODY_JSON_BYTES + 1, "a body of {body_len} bytes");
+
+        let state = NotificationsState { feed: vec![entry(body); NOTIFICATION_FEED_VIEW], dnd: false };
+        // Padded as if every body had spent its whole budget.
+        let len = snapshot_frame_len(shared::Capability::Notifications, &state)
+            + NOTIFICATION_FEED_VIEW * (MAX_BODY_JSON_BYTES + 1 - body_len);
+        assert!(len < shared::framing::MAX_FRAME_LEN, "{len} bytes");
     }
 }

@@ -7,6 +7,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+### Changed
+
+- **Notification bodies (`mantle.notifications`)** keep 4096 bytes instead of 512, never end in half a tag, and end early only when their styling passes 32 KiB, so one app can no longer stop the feed from updating. Images and sounds whose path is over 1024 bytes are ignored ([details](capabilities/notifications.md#backend)).
+
 ## 0.18.2 - 2026-12-25
 
 Fixes a crash when the compositor falls behind, and features that stayed off or out of date after one slow or refused answer. No config needs an edit.

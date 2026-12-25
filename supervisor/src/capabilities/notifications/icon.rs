@@ -9,8 +9,10 @@ use zbus::zvariant::Type;
 
 use crate::capabilities::shm_icons;
 
-use super::markup::parse_markup;
-use super::{MAX_APP_ICON_NAME_BYTES, MAX_BODY_BYTES, MAX_IMAGE_DIMENSION, NotificationSpan};
+use super::markup::{parse_markup, truncate_markup};
+use super::{
+    MAX_APP_ICON_NAME_BYTES, MAX_BODY_BYTES, MAX_BODY_JSON_BYTES, MAX_IMAGE_DIMENSION, MAX_PATH_BYTES, NotificationSpan,
+};
 use crate::capabilities::file_url::file_url_to_path;
 use crate::capabilities::truncate_utf8_bytes;
 
@@ -33,8 +35,7 @@ pub(super) fn validate_trusted_path(path: impl AsRef<Path>, trusted_roots: &[Pat
     }
     let canonical = candidate.canonicalize().ok()?;
     // Every caller renders the path as a string; refuse one that would be lossy-converted.
-    canonical.to_str()?;
-    if !canonical.is_file() {
+    if canonical.to_str()?.len() > MAX_PATH_BYTES || !canonical.is_file() {
         return None;
     }
     trusted_roots.iter().any(|root| shm_icons::is_within(&canonical, root)).then_some(canonical)
@@ -47,17 +48,43 @@ pub(super) fn hint_path(hint: &str) -> PathBuf {
 
 /// Truncates and parses `Notify` body markup, then validates every `<img src>` path. Untrusted
 /// images are dropped (ADR-0033 closes arbitrary local-file disclosure through body markup); a
-/// `file://` URI is decoded first, as for `image-path`.
+/// `file://` URI is decoded first, as for `image-path`. A body past [`MAX_BODY_JSON_BYTES`] ends
+/// there, at a character boundary; counted here because a validated path can outgrow its `src`.
 pub(super) fn sanitize_body(raw_body: &str, trusted_roots: &[PathBuf]) -> Vec<NotificationSpan> {
-    let truncated = truncate_utf8_bytes(raw_body, MAX_BODY_BYTES);
-    parse_markup(&truncated)
-        .into_iter()
-        .filter_map(|span| match span {
-            NotificationSpan::Image { image_path } => validate_trusted_path(hint_path(&image_path), trusted_roots)
-                .map(|validated| NotificationSpan::Image { image_path: validated.to_string_lossy().into_owned() }),
-            text_span => Some(text_span),
-        })
-        .collect()
+    let spans = parse_markup(truncate_markup(raw_body, MAX_BODY_BYTES)).into_iter().filter_map(|span| match span {
+        NotificationSpan::Image { image_path } => validate_trusted_path(hint_path(&image_path), trusted_roots)
+            .map(|validated| NotificationSpan::Image { image_path: validated.to_string_lossy().into_owned() }),
+        text_span => Some(text_span),
+    });
+    let mut body = Vec::new();
+    let mut left = MAX_BODY_JSON_BYTES;
+    for mut span in spans {
+        // Plus the comma between spans.
+        let cost = json_len(&span) + 1;
+        if cost <= left {
+            left -= cost;
+            body.push(span);
+            continue;
+        }
+        if let NotificationSpan::Text { text, .. } = &mut span {
+            let mut over = cost - left;
+            while over > 0
+                && let Some(last) = text.pop()
+            {
+                over = over.saturating_sub(json_len(&last) - 2);
+            }
+            if !text.is_empty() {
+                body.push(span);
+            }
+        }
+        break;
+    }
+    body
+}
+
+/// Bytes `value` takes as JSON, a character's two quotes included.
+fn json_len(value: &impl serde::Serialize) -> usize {
+    serde_json::to_vec(value).expect("spans and characters always serialize").len()
 }
 
 // Freedesktop `image-data`/`icon_data` is `(iiibiiay)`, unlike tray's square-only ARGB32
@@ -163,6 +190,7 @@ pub(super) fn valid_rgba_image(width: i32, height: i32) -> RawImageData {
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_support::text;
     use super::*;
 
     #[test]
@@ -181,6 +209,53 @@ mod tests {
         let symlink_path = trusted_dir.path().join("escape.png");
         std::os::unix::fs::symlink(&outside_file, &symlink_path).unwrap();
         assert_eq!(validate_trusted_path(symlink_path.to_str().unwrap(), &roots), None, "symlink escape");
+
+        let long_dir = (0..5).fold(trusted_dir.path().to_path_buf(), |dir, _| dir.join("d".repeat(250)));
+        std::fs::create_dir_all(&long_dir).unwrap();
+        std::fs::write(long_dir.join("icon.png"), b"x").unwrap();
+        assert_eq!(validate_trusted_path(long_dir.join("icon.png"), &roots), None, "longer than MAX_PATH_BYTES");
+    }
+
+    #[test]
+    fn an_ordinary_long_styled_body_arrives_whole() {
+        let line = "<b>Alice</b> said hello &amp; left a <a href=\"https://example.com/t/1\">link</a>\n";
+        let count = 4096 / line.len();
+        let spans = [
+            text("Alice", true, false, false, None),
+            text(" said hello & left a ", false, false, false, None),
+            text("link", false, false, false, Some("https://example.com/t/1")),
+            text("\n", false, false, false, None),
+        ];
+        assert_eq!(sanitize_body(&line.repeat(count), &[]), vec![spans; count].concat());
+
+        let plain = "é".repeat(4096 / 2);
+        assert_eq!(sanitize_body(&plain, &[]), [text(&plain, false, false, false, None)]);
+        // One byte in, the cap lands inside a character.
+        let cut = format!("x{}", "é".repeat(4096 / 2 - 1));
+        assert_eq!(sanitize_body(&format!("x{plain}"), &[]), [text(&cut, false, false, false, None)]);
+    }
+
+    /// Spans that repeat a link, and images behind a short symlink, both outgrow the raw body.
+    #[test]
+    fn a_body_that_outgrows_its_json_budget_ends_cleanly() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = [dir.path().canonicalize().unwrap()];
+        let long = roots[0].join("d".repeat(250)).join("e".repeat(250)).join("f".repeat(250));
+        std::fs::create_dir_all(&long).unwrap();
+        std::fs::write(long.join("i.png"), b"x").unwrap();
+        let link = roots[0].join("l");
+        std::os::unix::fs::symlink(long.join("i.png"), &link).unwrap();
+        let images = format!(r#"<img src="{}"/>"#, link.display()).repeat(MAX_BODY_BYTES);
+        let body = sanitize_body(&images, &roots);
+        let len = serde_json::to_vec(&body).unwrap().len();
+        assert!(len <= MAX_BODY_JSON_BYTES + 1 && len > MAX_BODY_JSON_BYTES - 1024, "images: {len} bytes");
+
+        // 175 pairs of small spans, then text of 4-byte characters that the budget cuts.
+        let body = sanitize_body(&format!("{}{}", "<b>x</b>\u{1}".repeat(175), "🦀\u{1}".repeat(500)), &[]);
+        let len = serde_json::to_vec(&body).unwrap().len();
+        assert!(len <= MAX_BODY_JSON_BYTES + 1 && len > MAX_BODY_JSON_BYTES - 6, "text: {len} bytes");
+        let Some(NotificationSpan::Text { text, .. }) = body.last() else { panic!("ends in text") };
+        assert!(text.starts_with("\u{1}🦀") && text.trim_matches(['🦀', '\u{1}']).is_empty(), "{text:?}");
     }
 
     #[test]

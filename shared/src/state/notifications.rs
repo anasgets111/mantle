@@ -31,7 +31,7 @@ pub enum NotificationSpan {
         href: Option<String>,
     },
     Image {
-        /// Existing absolute path under an icon root; images elsewhere are dropped.
+        /// Existing absolute path under an icon root, at most 1024 bytes; other images are dropped.
         image_path: String,
     },
 }
@@ -60,7 +60,8 @@ pub struct Notification {
     pub app_name: String,
     /// Title as sent, truncated to 128 bytes. Not markup-parsed: the spec makes it plain text.
     pub summary: String,
-    /// Parsed body markup; the raw body is truncated to 512 bytes first.
+    /// Parsed body markup; the raw body is truncated to 4096 bytes first. A body whose spans take
+    /// over 32 KiB as JSON, as with a style change every few characters or one long `href` over many, ends early.
     pub body: Vec<NotificationSpan>,
     /// Attached picture (album art, avatar) as an existing absolute path, or `nil`. Never a theme
     /// name (ADR-0091).

@@ -349,7 +349,7 @@
 ---@field actions NotificationAction[] Buttons in sender order, at most 8, excluding `default` and `inline-reply`.
 ---@field app_icon? string Application icon for `icon { name = ... }`: a theme name such as `"firefox"` or an absolute path, or `nil` (ADR-0091).
 ---@field app_name string Sending application, truncated to 64 bytes.
----@field body NotificationSpan[] Parsed body markup; the raw body is truncated to 512 bytes first.
+---@field body NotificationSpan[] Parsed body markup; the raw body is truncated to 4096 bytes first. A body whose spans take over 32 KiB as JSON, as with a style change every few characters or one long `href` over many, ends early.
 ---@field desktop_entry? string Sender's desktop id, e.g. `"org.telegram.desktop"`, for `mantle.applications.by_app_id`; `nil` when absent or containing `/` (ADR-0101).
 ---@field expired boolean The timeout ran out: drop it from popups, keep it in history until dismissed (ADR-0100). Never true for critical or `expire_timeout = 0`; a replacement resets it.
 ---@field has_default_action boolean Clicking the card may `:invoke_action(id, "default")`.
@@ -372,7 +372,7 @@
 ---One body-markup run (ADR-0033): styled text or an image.
 ---@field bold? boolean Whether the run was inside `<b>`.
 ---@field href? string `<a href>` target, or `nil` when not a link.
----@field image_path? string Existing absolute path under an icon root; images elsewhere are dropped.
+---@field image_path? string Existing absolute path under an icon root, at most 1024 bytes; other images are dropped.
 ---@field italic? boolean Whether the run was inside `<i>`.
 ---@field kind "text"|"image" Which variant this is; each other field belongs to one variant.
 ---@field text? string Unescaped text; empty runs are omitted.
