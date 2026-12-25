@@ -91,17 +91,24 @@ fn decode_entities(input: &str) -> String {
 
 /// `raw` cut to `max_bytes` at a character boundary, without the tag or entity the cut runs through.
 /// The bytes past the cut say whether it was one: a stray `<` or an unclosed quote stays as text. A
-/// tag that needs more than `max_bytes` of them counts as unclosed.
+/// tag that needs more than `max_bytes` of them counts as unclosed, except an `<img>`, whose `src` may
+/// be a whole inline image.
 pub(super) fn truncate_markup(raw: &str, max_bytes: usize) -> &str {
     let mut cut = &raw[..raw.floor_char_boundary(max_bytes)];
     if cut.len() == raw.len() {
         return raw;
     }
     let ahead = &raw[..raw.floor_char_boundary(2 * max_bytes)];
-    if let Some(tag) = UNFINISHED_TAG_PATTERN.find(cut)
-        && TAG_PATTERN.find(&ahead[tag.start()..]).is_some_and(|whole| whole.start() == 0)
-    {
-        cut = &cut[..tag.start()];
+    if let Some(tag) = UNFINISHED_TAG_PATTERN.find(cut) {
+        let rest = &ahead[tag.start()..];
+        let starts = |pattern: &Regex| pattern.find(rest).is_some_and(|found| found.start() == 0);
+        let long_image = ahead.len() < raw.len()
+            && rest.get(..4).is_some_and(|name| name.eq_ignore_ascii_case("<img"))
+            && rest[4..].starts_with(char::is_whitespace)
+            && starts(&UNFINISHED_TAG_PATTERN);
+        if starts(&TAG_PATTERN) || long_image {
+            cut = &cut[..tag.start()];
+        }
     }
     if let Some(at) = cut.rfind('&')
         && let Some(len) = raw.as_bytes()[at..].iter().take(MAX_ENTITY_END + 1).position(|&byte| byte == b';')
@@ -279,6 +286,8 @@ mod tests {
         // (raw, bytes kept by the cut, result)
         for (raw, max, expected) in [
             (r#"hi <a href="https://x/?a>b">link</a>"#, 26, "hi "),
+            (r#"hi <img src="data:image/png;base64,iVBORw0KGgo="/> there"#, 16, "hi "),
+            ("hi <IMG\n src=\"data:image/png;base64,iVBORw0KGgo=\"/> there", 18, "hi "),
             (r#"hi <img alt="a" src = "/x.png"/>"#, 20, "hi "),
             ("hi <b>bold</b>", 12, "hi <b>bold"),
             ("hi <b>bold</b>", 4, "hi "),
@@ -292,6 +301,7 @@ mod tests {
             ("1 <b then text, more", 14, "1 <b then text"),
             ("1 < 2, more", 3, "1 <"),
             (r#"<a href="x>link</a> more"#, 20, r#"<a href="x>link</a> "#),
+            (r#"<img src="x> and more, unclosed"#, 20, r#"<img src="x> and mor"#),
             ("日本語", 7, "日本"),
             // Not cut, so a stray `<`, tag or `&` stays.
             ("a & b <", 7, "a & b <"),
