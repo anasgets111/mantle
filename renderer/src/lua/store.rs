@@ -102,7 +102,7 @@ impl LuaType for PersistentTable {
             r#"---@class PersistentTable
 ---One JSON file. Every key but `set` reads as a signal of its stored value: the declared default until
 ---this file's first push, and again for a key the file lacks, such as one `set(key, nil)` deleted; `nil` if it has no default.
----@field set fun(self: PersistentTable, key: string, value: any) Stores one JSON value; `nil` deletes the key. The file is saved 1 s after the last write.
+---@field set fun(self: PersistentTable, key: string, value: any) Stores one JSON value; `nil` deletes the key. The file is saved within 2 s.
 ---@field [string] Signal<any>
 "#
             .to_string(),

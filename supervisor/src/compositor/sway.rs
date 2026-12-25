@@ -14,8 +14,8 @@ use shared::state::windows::{join_id, native_id};
 use shared::{debug, warn};
 
 use super::{
-    Compositor, End, OutputsDone, Sinks, client_pid, connect, focused_window, keep_following, lost, plain_connector,
-    run_in_order, socket_var,
+    Compositor, End, OutputsDone, Sinks, again, client_pid, connect, focused_window, keep_following, lost,
+    plain_connector, run_in_order, socket_var,
 };
 use crate::capabilities::RETRY_FIRST;
 use crate::capabilities::keyboard::controller::LayoutSink;
@@ -160,8 +160,9 @@ fn refresh(
     windows_publisher: &mut WindowsPublisher,
 ) -> std::io::Result<bool> {
     let workspaces: Vec<SwayWorkspace> =
-        serde_json::from_slice(&sway_request(path, SWAY_GET_WORKSPACES, "")?).map_err(std::io::Error::other)?;
-    let windows = parse_windows(&sway_request(path, SWAY_GET_TREE, "")?).map_err(std::io::Error::other)?;
+        serde_json::from_slice(&again(|| sway_request(path, SWAY_GET_WORKSPACES, ""))?)
+            .map_err(std::io::Error::other)?;
+    let windows = parse_windows(&again(|| sway_request(path, SWAY_GET_TREE, ""))?).map_err(std::io::Error::other)?;
     let rows = workspace_rows(&workspaces, &windows);
     let workspaces_alive = publisher.publish(&rows, focused_window(&windows).as_ref(), None, None);
     let windows_alive = windows_publisher.publish(windows);
@@ -382,7 +383,7 @@ fn sway_command_then(command: String, capability: &'static str, done: impl FnOnc
 impl LayoutSink {
     /// One `GET_INPUTS` read, on sway's `input` events and once at reader start.
     fn read_sway(&self, socket_path: &Path) {
-        let reply = match sway_request(socket_path, SWAY_GET_INPUTS, "") {
+        let reply = match again(|| sway_request(socket_path, SWAY_GET_INPUTS, "")) {
             Ok(reply) => reply,
             Err(err) => return debug!("sway `GET_INPUTS` request failed; layout not updated this round: {err}"),
         };
@@ -775,5 +776,35 @@ mod tests {
             ]
         );
         assert!(!log.contains("refused `[con_id=7] focus`"), "a lone success is not a refusal: {log}");
+    }
+
+    /// Every other request goes unanswered.
+    #[test]
+    fn a_failed_read_is_tried_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sway.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        std::thread::spawn(move || {
+            for conn in listener.incoming().skip(1).step_by(2) {
+                let mut conn = conn.unwrap();
+                let (kind, _) = sway_read(&mut conn).unwrap();
+                let reply = match kind {
+                    SWAY_GET_WORKSPACES => WORKSPACES,
+                    SWAY_GET_TREE => TREE,
+                    _ => {
+                        r#"[{"type":"keyboard","xkb_active_layout_name":"English (US)","xkb_layout_names":["English (US)"],"xkb_active_layout_index":0}]"#
+                    }
+                };
+                sway_write(&mut conn, kind, reply.as_bytes()).unwrap();
+            }
+        });
+        let (ws_tx, _ws) = tokio::sync::mpsc::unbounded_channel();
+        let (win_tx, _win) = tokio::sync::mpsc::unbounded_channel();
+        let mut workspaces = StatePublisher::new(Arc::default(), ws_tx, crate::compositor::CompositorKind::Sway);
+        let mut windows = WindowsPublisher::new(Arc::default(), win_tx, "sway");
+        assert!(refresh(&path, &mut workspaces, &mut windows).unwrap());
+        let keyboard = LayoutSink::new(Path::new(FIXTURE));
+        keyboard.read_sway(&path);
+        assert_eq!(keyboard.state.lock().unwrap().active_layout, "English (US)");
     }
 }

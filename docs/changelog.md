@@ -13,6 +13,11 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 - **Idle timers (`mantle.idle`)** start even when the compositor takes over 5 seconds to answer at startup. They used to stay off until the shell restarted, auto-lock included.
 - **Workspaces and windows (Hyprland)** no longer stay out of date until the next change after one slow reply.
 - **Endless animations under `opacity = 0`** no longer wake the shell every frame, as long as they leave the layout alone, such as `rotate` or `translate`.
+- **`persistent_table`** saves at most 2 seconds after a change, and when the shell exits. A value that kept changing was never saved, and the last second of changes was lost.
+- **Lock before suspend** works again after the system once refused to let the shell delay a suspend. Every later suspend used to go ahead without waiting for the lock.
+- **Notifications** arrive once another notification daemon exits. If one was running first, the shell got none until it restarted.
+- **Workspaces, windows and keyboard layout (Sway), keyboard layout (Hyprland)** no longer go empty or stay out of date after one slow reply.
+- **Wired and Wi-Fi addresses (`mantle.network`)** update when the IPv4 address or DNS servers arrive after the connection is up, or change on renewal.
 
 ## 0.18.1 - 2026-12-24
 

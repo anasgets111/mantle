@@ -229,6 +229,12 @@ fn connect(path: &Path) -> std::io::Result<UnixStream> {
     Ok(stream)
 }
 
+/// `read`, up to three tries: one slow reply would clear the state, or leave it stale until the next
+/// event. Never for a command, which a late reply would run twice.
+fn again<T>(read: impl Fn() -> std::io::Result<T>) -> std::io::Result<T> {
+    read().or_else(|_| read()).or_else(|_| read())
+}
+
 fn focused_window(windows: &[WindowEntry]) -> Option<FocusedWindow> {
     windows.iter().find(|window| window.focused).map(|window| FocusedWindow {
         title: window.title.clone(),

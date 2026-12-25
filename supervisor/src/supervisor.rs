@@ -458,6 +458,8 @@ impl Supervisor {
     /// `DEFAULT_REAP_GRACE`, and returns the process exit status. Skip a Renderer already collected
     /// by [`Supervisor::replace_departed_renderer`], avoiding a misleading "already reaped" log.
     pub(crate) async fn reap(&mut self) -> i32 {
+        // First: a session ending may not leave time for the graces below.
+        self.capabilities.flush_storage().await;
         if !self.renderer_departed
             && let Err(err) =
                 process::reap_process_group(&mut self.authoritative.child, process::DEFAULT_REAP_GRACE).await

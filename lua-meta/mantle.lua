@@ -1186,7 +1186,7 @@ local PrivacyCapability = {}
 ---[docs](https://anasgets111.github.io/mantle/capabilities/storage.html)
 ---@class StorageCapability: Capability<StorageState>, userdata
 ---@field open fun(self: StorageCapability, path: string, defaults?: table<string, any>) Loads a JSON file, absolute or `~/` under `$HOME`, into `contents[expanded path]`, filling missing top-level keys from `defaults`. `persistent_table` sends this; stored values win over defaults.
----@field set fun(self: StorageCapability, path: string, key: string, value?: any) Sets `key` in a declared file (`path` absolute or `~/`), `nil` deleting it; saved 1 s after the last write.
+---@field set fun(self: StorageCapability, path: string, key: string, value?: any) Sets `key` in a declared file (`path` absolute or `~/`), `nil` deleting it; saved within 2 s.
 
 ---[docs](https://anasgets111.github.io/mantle/capabilities/idle.html)
 ---@class IdleCapability: ReadOnlyCapability<IdleState>, userdata

@@ -68,9 +68,7 @@ fn carry_scan(next: &mut NetworkState, previous: Option<&NetworkState>, signal: 
 }
 
 /// `device`'s first IPv4 address without its prefix, and its DNS servers, IPv4 then IPv6. Read
-/// uncached because the config paths change per activation. ponytail: a DHCP renewal without a
-/// state change shows the old address and servers until the next rebuild. Upgrade path: watch the
-/// configs' `PropertiesChanged`.
+/// uncached because the config paths change per activation.
 async fn read_ip(
     connection: &zbus::Connection,
     device: Option<&DeviceProxy<'static>>,
@@ -170,6 +168,14 @@ impl NetworkController {
             Some(NetworkSignal::ProfileUpdated(message.header().path()?.to_owned().into()))
         })
         .await;
+        // An address or DNS server that arrives after activation, or on a renewal, moves nothing else.
+        for rule in [
+            "type='signal',sender='org.freedesktop.NetworkManager',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',arg0='org.freedesktop.NetworkManager.IP4Config'",
+            "type='signal',sender='org.freedesktop.NetworkManager',interface='org.freedesktop.DBus.Properties',member='PropertiesChanged',arg0='org.freedesktop.NetworkManager.IP6Config'",
+        ] {
+            let changed = |_: &zbus::Message| Some(NetworkSignal::Changed);
+            super::devices::forward_nm_signal(&connection, Arc::clone(&nm_owner), rule, events.clone(), changed).await;
+        }
         let mut owners = settings.inner().receive_owner_changed().await?;
         // Read after subscribing, so a change in between lands in `owners` and overwrites it.
         let dbus = zbus::fdo::DBusProxy::new(&connection).await?;
@@ -492,6 +498,35 @@ mod tests {
                 network.handle_signal(within(signals.recv()).await.unwrap()).await;
             }
             assert!(network.vpn.lock().unwrap().secret.is_none(), "the prompt left with the NetworkManager that asked");
+        }
+    }
+
+    /// NetworkManager activates a device once one address family is up; with IPv6 first, the IPv4
+    /// lease changes neither the device's state nor the default route, only its `IP4Config`.
+    #[tokio::test]
+    async fn an_ip_config_change_alone_asks_for_a_rebuild() {
+        let bus = private_bus().await;
+        // `/` answers no device reads, so no watcher sends a startup signal to mistake for these.
+        let nm = bus
+            .builder()
+            .serve_at("/org/freedesktop/NetworkManager", FakeNm(OwnedObjectPath::try_from("/").unwrap()))
+            .and_then(|nm| nm.name("org.freedesktop.NetworkManager"))
+            .unwrap()
+            .build()
+            .await
+            .unwrap();
+        let (events, mut signals) = tokio::sync::mpsc::unbounded_channel();
+        let _network = NetworkController::new(bus.connection().await, events, tokio::sync::mpsc::unbounded_channel().0)
+            .await
+            .unwrap();
+        for family in ["IP4Config", "IP6Config"] {
+            let path = format!("/org/freedesktop/NetworkManager/{family}/2");
+            let interface = format!("org.freedesktop.NetworkManager.{family}");
+            let body = (interface, HashMap::<String, OwnedValue>::new(), Vec::<String>::new());
+            nm.emit_signal(None::<&str>, path, "org.freedesktop.DBus.Properties", "PropertiesChanged", &body)
+                .await
+                .unwrap();
+            assert_eq!(within(signals.recv()).await, Some(NetworkSignal::Changed), "{family}");
         }
     }
 

@@ -136,7 +136,7 @@ include `common-*` where the others include `system-auth`.
 | Trap | Fix |
 | :--- | :--- |
 | `cargo run -p supervisor` runs a stale Renderer and reports the mismatch as a config error | Use `just run`, which builds both binaries |
-| Another notification daemon, tray host or polkit agent is running | Stop it: Mantle takes those names only when free, and the tray waits in the queue ([FAQ](faq.md#capabilities)) |
+| Another notification daemon, tray host or polkit agent is running | Stop it. Mantle then takes over notifications and the tray; for polkit, restart the shell ([FAQ](faq.md#capabilities)) |
 
 See also: [introduction](../introduction.md), [CLI](cli.md), [FAQ](faq.md).
 

@@ -15,9 +15,14 @@ use shared::{debug, info, warn};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
+use crate::debounce::Burst;
+
 /// Delay after the last write before rewriting. Scroll offsets and search drafts can call `:set()`
 /// per keystroke; each otherwise serializes, writes, and renames.
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(1000);
+
+/// Each file's pending save and when it fires.
+type Saves = HashMap<PathBuf, (Burst, JoinHandle<()>)>;
 
 /// Behind one lock, so a sync sees memory and the last disk copy together.
 #[derive(Default)]
@@ -46,7 +51,7 @@ pub struct StorageController {
     stores: Arc<Mutex<Stores>>,
     /// One pending save per file, replaced by its next write. Files debounce independently; one
     /// file written every second cannot starve another's save.
-    saves: Arc<Mutex<HashMap<PathBuf, JoinHandle<()>>>>,
+    saves: Arc<Mutex<Saves>>,
     signal_tx: UnboundedSender<()>,
 }
 
@@ -207,20 +212,39 @@ impl StorageController {
         }
     }
 
-    /// Replaces this file's pending save with one [`SAVE_DEBOUNCE`] away.
-    ///
-    /// ponytail: a save still in the window at session end is lost. Upgrade with a Supervisor
-    /// shutdown flush shared by controllers.
+    /// Replaces this file's pending save with one [`SAVE_DEBOUNCE`] away; [`Self::flush`] writes it at exit.
     fn schedule_save(&self, path: PathBuf) {
         let (stores, signal_tx, target) = (Arc::clone(&self.stores), self.signal_tx.clone(), path.clone());
+        let mut saves = self.saves.lock().expect("storage saves mutex poisoned");
+        // A steady writer is saved every `MAX_WAIT`, not never. A save already running keeps running.
+        let mut burst = match saves.remove(&path) {
+            Some((burst, save)) if burst.at().is_some_and(|at| at > tokio::time::Instant::now()) => {
+                save.abort();
+                burst
+            }
+            _ => Burst::default(),
+        };
+        burst.bump(SAVE_DEBOUNCE);
+        let at = burst.at().expect("bumped above");
         let handle = crate::task::spawn(async move {
-            tokio::time::sleep(SAVE_DEBOUNCE).await;
+            tokio::time::sleep_until(at).await;
             // Off the Supervisor loop: a read, directory creation, write, and rename, potentially on
             // a spun-down disk or NFS mount.
             let _ = tokio::task::spawn_blocking(move || sync(&stores, &target, true, &signal_tx)).await;
         });
-        if let Some(previous) = self.saves.lock().expect("storage saves mutex poisoned").insert(path, handle) {
-            previous.abort();
+        saves.insert(path, (burst, handle));
+    }
+
+    /// Writes every save still waiting, for shutdown.
+    pub async fn flush(&self) {
+        let waiting = std::mem::take(&mut *self.saves.lock().expect("storage saves mutex poisoned"));
+        for (path, (_, save)) in waiting {
+            if save.is_finished() {
+                continue;
+            }
+            save.abort();
+            let (stores, signal_tx) = (Arc::clone(&self.stores), self.signal_tx.clone());
+            let _ = tokio::task::spawn_blocking(move || sync(&stores, &path, true, &signal_tx)).await;
         }
     }
 }
@@ -257,6 +281,7 @@ fn sync(stores: &Mutex<Stores>, path: &Path, save: bool, signal_tx: &UnboundedSe
         if fixed {
             info!("{} is readable again", path.display());
         }
+        let present = disk.is_some();
         if let Some(disk) = disk.filter(|disk| store.on_disk.as_ref() != Some(disk)) {
             let mut values = disk.clone();
             fill_missing(&mut values, &store.defaults);
@@ -266,7 +291,9 @@ fn sync(stores: &Mutex<Stores>, path: &Path, save: bool, signal_tx: &UnboundedSe
                 let _ = signal_tx.send(());
             }
         }
-        if !(save || fixed && Some(&store.values) != store.on_disk.as_ref()) {
+        // A steady writer repeating one value must not rewrite the file; a deleted one is still restored.
+        let current = present && Some(&store.values) == store.on_disk.as_ref();
+        if current || !(save || fixed) {
             return;
         }
         (store.values.clone(), watches.clone())
@@ -274,13 +301,17 @@ fn sync(stores: &Mutex<Stores>, path: &Path, save: bool, signal_tx: &UnboundedSe
     watch(watches.as_mut(), path);
     let saved = serde_json::to_vec_pretty(&contents).map_err(std::io::Error::other).and_then(|mut json| {
         json.push(b'\n');
-        shared::write_atomic(path, &json)
+        shared::write_atomic(path, &json)?;
+        // As it reads back: `serde_json` can parse a float one bit off, which would pass for another
+        // writer's change and drop the writes made since.
+        Ok(serde_json::from_slice(&json)?)
     });
-    if let Err(err) = saved {
-        return warn!("could not save {}: {err}", path.display());
-    }
+    let written = match saved {
+        Ok(written) => written,
+        Err(err) => return warn!("could not save {}: {err}", path.display()),
+    };
     if let Some(store) = stores.lock().expect("storage state mutex poisoned").stores.get_mut(&*key) {
-        store.on_disk = Some(contents);
+        store.on_disk = Some(written);
     }
 }
 
@@ -604,5 +635,69 @@ mod tests {
         assert!(rx.try_recv().is_ok());
         let written = || serde_json::from_str::<Value>(&std::fs::read_to_string(&file).ok()?).ok();
         poll_until(|| written().filter(|written| *written == merged)).await;
+    }
+
+    #[tokio::test]
+    async fn a_write_just_before_exit_reaches_the_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("state.json");
+        let path = file.to_string_lossy().into_owned();
+        let (controller, _rx) = controller();
+        opened(&controller, &path, json!({})).await;
+        controller.set(&path, "theme", json!("latte"));
+        controller.flush().await;
+        assert!(std::fs::read_to_string(&file).unwrap().contains("latte"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_key_that_never_stops_changing_reaches_the_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("state.json");
+        let path = file.to_string_lossy().into_owned();
+        let (controller, _rx) = controller();
+        opened(&controller, &path, json!({})).await;
+        for n in 0..60 {
+            controller.set(&path, "elapsed", json!(n));
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        // The paused clock stays inside the last write's delay here, so only the longest wait saves.
+        saved(&file).await;
+    }
+
+    #[tokio::test]
+    async fn our_own_save_never_passes_for_another_writer() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("state.json");
+        let path = file.to_string_lossy().into_owned();
+        let (controller, _rx) = controller();
+        opened(&controller, &path, json!({})).await;
+        // `serde_json` reads this float back one bit off.
+        controller.set(&path, "elapsed", json!(133.61615821644043));
+        controller.flush().await;
+        controller.set(&path, "theme", json!("latte"));
+        sync(&controller.stores, &file, false, &controller.signal_tx);
+        assert_eq!(controller.snapshot().contents[&path]["theme"], json!("latte"));
+    }
+
+    #[tokio::test]
+    async fn a_save_with_nothing_new_leaves_the_file_alone_but_restores_a_deleted_one() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("state.json");
+        let path = file.to_string_lossy().into_owned();
+        let (controller, _rx) = controller();
+        opened(&controller, &path, json!({})).await;
+        controller.set(&path, "theme", json!("latte"));
+        controller.flush().await;
+        // Held open, so a replacement cannot reuse its inode number.
+        let first = std::fs::File::open(&file).unwrap();
+        controller.set(&path, "theme", json!("latte"));
+        controller.flush().await;
+        assert_eq!(std::fs::metadata(&file).unwrap().ino(), first.metadata().unwrap().ino());
+
+        std::fs::remove_file(&file).unwrap();
+        controller.set(&path, "theme", json!("latte"));
+        controller.flush().await;
+        assert!(file.exists());
     }
 }

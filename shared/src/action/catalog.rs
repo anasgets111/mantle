@@ -615,7 +615,7 @@ pub enum StorageAction {
         #[serde(default)]
         defaults: Option<serde_json::Map<String, serde_json::Value>>,
     },
-    /// Sets `key` in a declared file (`path` absolute or `~/`), `nil` deleting it; saved 1 s after the last write.
+    /// Sets `key` in a declared file (`path` absolute or `~/`), `nil` deleting it; saved within 2 s.
     Set {
         #[serde(deserialize_with = "super::absolute")]
         path: String,

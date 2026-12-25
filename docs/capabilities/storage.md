@@ -25,12 +25,12 @@ Call each as `mantle.storage:<action>(arguments...)`; `?` marks an argument you 
 | Action | Arguments | Description |
 | --- | --- | --- |
 | `open` | `path: string, defaults?: table<string, any>` | Loads a JSON file, absolute or `~/` under `$HOME`, into `contents[expanded path]`, filling missing top-level keys from `defaults`. `persistent_table` sends this; stored values win over defaults. |
-| `set` | `path: string, key: string, value?: any` | Sets `key` in a declared file (`path` absolute or `~/`), `nil` deleting it; saved 1 s after the last write. |
+| `set` | `path: string, key: string, value?: any` | Sets `key` in a declared file (`path` absolute or `~/`), `nil` deleting it; saved within 2 s. |
 
 ## Backend
 
 Plain JSON files at absolute paths (`~/` is expanded before it reaches the Supervisor), watched with inotify. A `set` pushes at once; the save follows
-1 s later. Another writer's change, another shell's included, gets missing defaults refilled and
+1 s after the last one, at most 2 s after the first, and at shell exit. Another writer's change, another shell's included, gets missing defaults refilled and
 pushes.
 
 Source: [`supervisor/src/capabilities/storage/`](../../supervisor/src/capabilities/storage/)

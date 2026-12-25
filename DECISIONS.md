@@ -785,6 +785,9 @@ eviction deletes the evicted image. Historical spool:
 Add reply, per-urgency sound and DND writes alongside dismiss; expose urgency, reply availability,
 and structured body spans.
 
+Amendment: the name is queued for, not requested with `DoNotQueue`. A daemon that had it first and then
+exited left the session without notifications until the shell restarted.
+
 ## 0034. Keyboard backlight, locks, layout, camera privacy, and Arch update checking
 
 Add domain-named hardware capabilities rather than a generic adapter abstraction before any caller
@@ -9084,6 +9087,9 @@ could otherwise unlock a sleeping machine, for example a fingerprint reader in t
 that reads the press which suspends. Stopping SIGTERMs the worker while its stdin is open, so the
 module dies instead of failing and `pam_faillock` counts nothing; the fingerprint stack has no
 `authfail`. Rejected: letting PAM run until resume.
+
+Amendment: a refused delay is asked for again after 1 s, doubling, and on each resume. One refusal, such as
+polkit restarting, had left every later suspend not waiting for the lock.
 
 ## 0386. SVG draw cost is counted from the parsed tree and refused past 2^28 weighted pixel writes
 

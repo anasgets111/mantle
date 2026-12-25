@@ -43,7 +43,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::{Compositor, End, OutputsDone, Sinks, connect, keep_following, lost, toggle_needed};
+use super::{Compositor, End, OutputsDone, Sinks, again, connect, keep_following, lost, toggle_needed};
 use crate::capabilities::RETRY_FIRST;
 use crate::capabilities::keyboard::controller::LayoutSink;
 use crate::capabilities::outputs::{Change, Head, Outcome};
@@ -154,7 +154,7 @@ fn hyprland_command(socket_path: &Path, command: &str, capability: &str) -> bool
 impl LayoutSink {
     /// One `j/devices` read, on Hyprland's `activelayout` event and once at reader start.
     fn read_hyprland(&self, socket_path: &Path) {
-        let reply = match hyprland_request(socket_path, "j/devices") {
+        let reply = match again(|| hyprland_request(socket_path, "j/devices")) {
             Ok(reply) => reply,
             Err(err) => return debug!("Hyprland `devices` request failed; layout not updated this round: {err}"),
         };

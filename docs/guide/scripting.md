@@ -68,7 +68,7 @@ On disk:
 
 | Behaviour | Detail |
 | :--- | :--- |
-| Save | 1 s after the last write to that file, as pretty JSON through a temporary file and rename. A write still waiting at shell exit is lost |
+| Save | 1 s after the last write to that file, at most 2 s after the first unsaved one, and at shell exit; as pretty JSON through a temporary file and rename |
 | First run | A missing file is created from `defaults` |
 | Outside edits | Watched with inotify. Another writer's version replaces the in-memory one whole, dropping unsaved writes |
 | Broken file | Not a JSON object, or unparsable: the last values stay, a warning is logged once, and nothing saves over it until it parses |

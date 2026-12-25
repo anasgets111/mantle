@@ -8,8 +8,10 @@ use futures_util::StreamExt;
 use shared::warn;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
+use tokio::time::Instant;
 
 use crate::capabilities::logind::{INHIBIT_WHO, Login1ManagerProxy};
+use crate::capabilities::time::{RETRY_FIRST, sleep_until_opt};
 
 /// Longest a suspend waits for the lock, under logind's default `InhibitDelayMaxSec` of 5 s.
 pub const LOCK_BEFORE_SLEEP: Duration = Duration::from_secs(3);
@@ -20,9 +22,9 @@ pub enum SleepEvent {
 }
 
 /// Takes a delay, then answers each `PrepareForSleep`. Sleep sends `main.rs` a lock request and
-/// closes the delay when it answers or `bound` passes; resume takes a fresh delay. A refused first
-/// delay is logged once and never retried: sleep still asks for the lock, which may then land only
-/// on resume.
+/// closes the delay when it answers or `bound` passes; resume takes a fresh delay. A refused delay
+/// is asked for again after 1 s, doubling, and on resume; until logind grants one, sleep still asks
+/// for the lock, which may land only on resume.
 pub async fn delay_sleep_until_locked(
     system_bus: zbus::Connection,
     events: UnboundedSender<SleepEvent>,
@@ -36,22 +38,45 @@ pub async fn delay_sleep_until_locked(
         Ok(sleeps) => sleeps,
         Err(err) => return warn!("failed to subscribe to logind's PrepareForSleep, so a suspend will not lock: {err}"),
     };
-    let mut delay = take_delay(&manager).await;
-    let retake = delay.is_some();
+    let mut delay = None;
+    let mut wait = RETRY_FIRST;
+    // When to ask for a delay; `None` while one is held or the system is going to sleep.
+    let mut ask_at = Some(Instant::now());
     // ponytail: a `PrepareForSleep(false)` lost to a logind restart leaves lock authentication
     // paused until the next resume, and a dropped system bus ends this loop, leaving it paused for
     // good. Upgrade: read `PreparingForSleep` when logind's name gets an owner again.
-    while let Some(signal) = sleeps.next().await {
+    loop {
+        let signal = tokio::select! {
+            signal = sleeps.next() => signal,
+            () = sleep_until_opt(ask_at) => {
+                ask_at = None;
+                match manager.inhibit("sleep", INHIBIT_WHO, "Lock the screen before sleep", "delay").await {
+                    Ok(taken) => delay = Some(taken),
+                    Err(err) => {
+                        // Once per boot or resume, not per retry.
+                        if wait == RETRY_FIRST {
+                            warn!(
+                                "logind refused a sleep delay, so a suspend may not wait for the lock; retrying: {err}"
+                            );
+                        }
+                        ask_at = Some(Instant::now() + wait);
+                        wait *= 2;
+                    }
+                }
+                continue;
+            }
+        };
+        let Some(signal) = signal else { return };
         let Ok(args) = signal.args() else { continue };
         if !args.start {
             if events.send(SleepEvent::Resume).is_err() {
                 return;
             }
-            if retake {
-                delay = take_delay(&manager).await;
-            }
+            wait = RETRY_FIRST;
+            ask_at = Some(Instant::now());
             continue;
         }
+        ask_at = None;
         let (locked_tx, locked) = oneshot::channel();
         if events.send(SleepEvent::Prepare(locked_tx)).is_err() {
             return; // main is gone.
@@ -63,11 +88,6 @@ pub async fn delay_sleep_until_locked(
     }
 }
 
-async fn take_delay(manager: &Login1ManagerProxy<'_>) -> Option<zbus::zvariant::OwnedFd> {
-    let delay = manager.inhibit("sleep", INHIBIT_WHO, "Lock the screen before sleep", "delay").await;
-    delay.inspect_err(|err| warn!("logind refused a sleep delay, so a suspend may not wait for the lock: {err}")).ok()
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::Read;
@@ -75,7 +95,6 @@ mod tests {
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
     use super::*;
-    use crate::capabilities::logind::tests::StubLogin1Manager;
     use crate::capabilities::test_support::{p2p_pair_serving, poll_until, within};
 
     type Inhibited = ((String, String, String, String), std::io::PipeReader);
@@ -88,14 +107,39 @@ mod tests {
         locked
     }
 
-    /// A stub logind and the guard running against it with `bound`.
-    async fn guard(bound: Duration) -> (zbus::Connection, UnboundedReceiver<Inhibited>, Requests) {
+    /// logind refusing the first `refusals` asks, as it does while polkit restarts, then granting. A
+    /// refused ask reaches the test too, its lock already closed.
+    struct StubLogind {
+        refusals: u32,
+        calls: UnboundedSender<Inhibited>,
+    }
+
+    #[zbus::interface(name = "org.freedesktop.login1.Manager")]
+    impl StubLogind {
+        fn inhibit(
+            &mut self,
+            what: String,
+            who: String,
+            why: String,
+            mode: String,
+        ) -> zbus::fdo::Result<zbus::zvariant::OwnedFd> {
+            let (lock, held) = std::io::pipe().expect("a pipe to stand in for the lock");
+            let _ = self.calls.send(((what, who, why, mode), lock));
+            if self.refusals > 0 {
+                self.refusals -= 1;
+                return Err(zbus::fdo::Error::AccessDenied("refused".into()));
+            }
+            Ok(std::os::fd::OwnedFd::from(held).into())
+        }
+    }
+
+    /// A stub logind and the guard running against it with a bound no test reaches.
+    async fn guard(refusals: u32) -> (zbus::Connection, UnboundedReceiver<Inhibited>, Requests) {
         let (calls_tx, calls) = unbounded_channel();
-        let (system_bus, logind) =
-            p2p_pair_serving(|peer| peer.serve_at("/org/freedesktop/login1", StubLogin1Manager { calls: calls_tx }))
-                .await;
+        let stub = StubLogind { refusals, calls: calls_tx };
+        let (system_bus, logind) = p2p_pair_serving(|peer| peer.serve_at("/org/freedesktop/login1", stub)).await;
         let (requests_tx, requests) = unbounded_channel();
-        tokio::spawn(delay_sleep_until_locked(system_bus, requests_tx, bound));
+        tokio::spawn(delay_sleep_until_locked(system_bus, requests_tx, Duration::from_secs(60)));
         (logind, calls, requests)
     }
 
@@ -135,7 +179,7 @@ mod tests {
 
     #[tokio::test]
     async fn sleep_holds_the_delay_until_the_lock_is_up_and_resume_takes_a_fresh_one() {
-        let (logind, mut calls, mut requests) = guard(Duration::from_secs(60)).await;
+        let (logind, mut calls, mut requests) = guard(0).await;
         let lock = delay(&mut calls).await;
 
         sleep(&logind, true).await;
@@ -150,31 +194,10 @@ mod tests {
         assert!(held(&lock), "the next sleep must wait too");
     }
 
-    /// logind refusing every `Inhibit`, as a denied polkit check does.
-    struct Refusing(UnboundedSender<()>);
-
-    #[zbus::interface(name = "org.freedesktop.login1.Manager")]
-    impl Refusing {
-        fn inhibit(
-            &self,
-            _what: &str,
-            _who: &str,
-            _why: &str,
-            _mode: &str,
-        ) -> zbus::fdo::Result<zbus::zvariant::OwnedFd> {
-            let _ = self.0.send(());
-            Err(zbus::fdo::Error::AccessDenied("refused".into()))
-        }
-    }
-
     #[tokio::test]
-    async fn a_refused_delay_still_locks_on_sleep_and_is_not_asked_for_again() {
-        let (calls_tx, mut calls) = unbounded_channel();
-        let (system_bus, logind) =
-            p2p_pair_serving(|peer| peer.serve_at("/org/freedesktop/login1", Refusing(calls_tx))).await;
-        let (requests_tx, mut requests) = unbounded_channel();
-        tokio::spawn(delay_sleep_until_locked(system_bus, requests_tx, Duration::from_secs(60)));
-        within(calls.recv()).await.expect("logind was asked for a delay");
+    async fn a_refused_delay_still_locks_on_sleep() {
+        let (logind, mut calls, mut requests) = guard(u32::MAX).await;
+        released(&delay(&mut calls).await).await;
 
         for _ in 0..2 {
             sleep(&logind, true).await;
@@ -182,7 +205,18 @@ mod tests {
             sleep(&logind, false).await;
             assert!(matches!(within(requests.recv()).await, Some(SleepEvent::Resume)));
         }
-        // Signals are handled in order, so a retry on the first resume would have arrived by now.
-        assert!(calls.try_recv().is_err(), "a refusal must be logged once, not retried on every resume");
+    }
+
+    #[tokio::test]
+    async fn a_refused_delay_is_asked_for_again_before_the_next_sleep() {
+        let (logind, mut calls, mut requests) = guard(1).await;
+        released(&delay(&mut calls).await).await;
+        let lock = delay(&mut calls).await;
+
+        sleep(&logind, true).await;
+        let locked = prepare(&mut requests).await;
+        assert!(held(&lock), "suspend must wait for the lock");
+        locked.send(()).unwrap();
+        released(&lock).await;
     }
 }

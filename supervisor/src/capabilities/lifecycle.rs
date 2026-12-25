@@ -191,6 +191,13 @@ impl Capabilities {
         }
     }
 
+    /// Saves `persistent_table` writes still inside their delay. Bounded: a stuck mount must not hold exit.
+    pub async fn flush_storage(&self) {
+        if let Some(storage) = &self.storage {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), storage.flush()).await;
+        }
+    }
+
     /// `outputs_file`, or its default.
     pub async fn open_outputs(&mut self, path: PathBuf) {
         self.start(Capability::Outputs).await;
@@ -330,8 +337,7 @@ impl Capabilities {
                     let _ = self.senders.tray.send(());
                 }
             }
-            // Own session bus (ADR-0033); an existing notification owner makes this inert via
-            // RequestName's DoNotQueue.
+            // Own session bus (ADR-0033); queues behind an existing notification owner.
             Capability::Notifications => {
                 if self.notifications.is_none() {
                     self.notifications = Some(match session_bus("notifications server disabled").await {

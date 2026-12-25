@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use enumflags2::BitFlags;
 use shared::{debug, warn};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::watch;
@@ -86,7 +87,7 @@ enum CloseReason {
 // serves both roles here.
 #[derive(Clone)]
 pub struct NotificationsController {
-    /// Live connection only when this process owns `org.freedesktop.Notifications`; `None` makes
+    /// Live connection when this process owns `org.freedesktop.Notifications` or waits for it; `None` makes
     /// signals no-ops while queue/DND/sound state remains functional.
     connection: Option<zbus::Connection>,
     state: Arc<Mutex<NotificationsQueueState>>,
@@ -101,8 +102,8 @@ pub struct NotificationsController {
 
 impl NotificationsController {
     /// Exports at [`NOTIFICATIONS_OBJECT_PATH`] before requesting the bus name so calls arriving as
-    /// soon as ownership is granted find the object. Requests with `DoNotQueue`: an existing
-    /// `mako`/`dunst` owner degrades this daemon to inert rather than queueing behind it (ADR-0033).
+    /// soon as ownership is granted find the object. Queues behind an existing `mako`/`dunst` owner and
+    /// takes over when it exits.
     pub async fn new(connection: zbus::Connection, events: UnboundedSender<()>, sound_tx: SoundSender) -> Self {
         let mut controller = Self { connection: Some(connection.clone()), ..Self::inert(events, sound_tx) };
         match connection.object_server().at(NOTIFICATIONS_OBJECT_PATH, controller.clone()).await {
@@ -124,12 +125,13 @@ impl NotificationsController {
                 return controller;
             }
         }
-        match connection.request_name_with_flags(NOTIFICATIONS_BUS_NAME, RequestNameFlags::DoNotQueue.into()).await {
+        match connection.request_name_with_flags(NOTIFICATIONS_BUS_NAME, BitFlags::<RequestNameFlags>::empty()).await {
             Ok(zbus::fdo::RequestNameReply::PrimaryOwner) => return controller,
-            Ok(other) => warn!(
-                "RequestName({NOTIFICATIONS_BUS_NAME}) -> {other:?}; another notification daemon already owns this name, \
-                 disabling the D-Bus server for this run"
-            ),
+            // Queued: the bus hands the name over when the other daemon exits.
+            Ok(_) => {
+                warn!("another notification daemon owns {NOTIFICATIONS_BUS_NAME}; taking over once it exits");
+                return controller;
+            }
             Err(err) => {
                 warn!("RequestName({NOTIFICATIONS_BUS_NAME}) failed: {err}; disabling the D-Bus server for this run");
             }
@@ -672,49 +674,42 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn new_degrades_to_inert_and_withdraws_object_when_another_owner_exists() {
+    async fn the_name_is_taken_once_the_other_daemon_exits() {
         let bus = private_bus().await;
         let rival = bus.builder().name(NOTIFICATIONS_BUS_NAME).unwrap().build().await.unwrap();
-        let server = bus.connection().await;
-        let client = bus.connection().await;
+        let (client, server) = (bus.connection().await, bus.connection().await);
         let dbus = zbus::fdo::DBusProxy::new(&client).await.unwrap();
         let (events, sound_tx) = test_channels();
-
         let controller = NotificationsController::new(server.clone(), events, sound_tx).await;
-        assert!(controller.connection.is_none());
         let owner = dbus.get_name_owner(NOTIFICATIONS_BUS_NAME.try_into().unwrap()).await.unwrap();
         assert_eq!(owner.as_str(), rival.unique_name().unwrap().as_str());
-        assert!(
-            server.object_server().interface::<_, NotificationsController>(NOTIFICATIONS_OBJECT_PATH).await.is_err(),
-            "the object must be withdrawn so the unique name does not serve Notifications"
-        );
+        assert!(controller.connection.is_some(), "close and action signals must work after the takeover");
 
-        let proxy = notifications_proxy(&client, server.unique_name().unwrap().as_str()).await;
-        proxy
-            .call::<_, _, (String, String, String, String)>("GetServerInformation", &())
-            .await
-            .expect_err("unique name must not answer GetServerInformation");
-        let hints = HashMap::<String, zbus::zvariant::Value<'_>>::new();
-        proxy
-            .call::<_, _, u32>("Notify", &("app", 0u32, "", "summary", "body", Vec::<String>::new(), &hints, 0i32))
-            .await
-            .expect_err("unique name must not accept Notify");
-        assert!(controller.snapshot().feed.is_empty());
-
-        controller.set_dnd(true);
-        assert!(controller.snapshot().dnd);
-        controller.dismiss(1).await;
-
+        // Its reply follows the bus passing the name on.
         rival.release_name(NOTIFICATIONS_BUS_NAME).await.unwrap();
-        assert!(!dbus.name_has_owner(NOTIFICATIONS_BUS_NAME.try_into().unwrap()).await.unwrap());
+        let hints = HashMap::<String, zbus::zvariant::Value<'_>>::new();
+        notifications_proxy(&client, NOTIFICATIONS_BUS_NAME)
+            .await
+            .call::<_, _, u32>("Notify", &("app", 0u32, "", "hello", "", Vec::<String>::new(), &hints, 0i32))
+            .await
+            .unwrap();
+        assert_eq!(controller.snapshot().feed.len(), 1);
+    }
 
-        let (events2, sound_tx2) = test_channels();
+    #[tokio::test]
+    async fn a_closed_bus_leaves_the_daemon_inert() {
+        let bus = private_bus().await;
+        let server = bus.connection().await;
         server.clone().close().await.unwrap();
-        let closed_conn = NotificationsController::new(server.clone(), events2, sound_tx2).await;
-        assert!(closed_conn.connection.is_none());
+        let (events, sound_tx) = test_channels();
+        let controller = NotificationsController::new(server.clone(), events, sound_tx).await;
+        assert!(controller.connection.is_none());
         assert!(
             server.object_server().interface::<_, NotificationsController>(NOTIFICATIONS_OBJECT_PATH).await.is_err()
         );
+        controller.set_dnd(true);
+        assert!(controller.snapshot().dnd);
+        controller.dismiss(1).await;
     }
 
     #[tokio::test]
