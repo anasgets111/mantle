@@ -366,6 +366,38 @@ mod tests {
         KeyboardHandler::press_key(app, &conn, &qh, &keyboard, 0, event);
     }
 
+    /// Pressing a bar that takes no keyboard makes niri take it from an on-demand panel, so the
+    /// panel's `wl_keyboard.leave` lands between the press and its release.
+    #[test]
+    fn a_keyboard_leave_during_a_press_keeps_the_click() {
+        let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(
+            r#"log = {}
+            return {
+                panel { id = "bar", layer = "top", width = 200, height = 40, anchor = { top = true, left = true },
+                    child = rect { width = 200, height = 40, on_click = function() log[#log + 1] = "click" end } },
+                panel { id = "drawer", layer = "top", width = 200, height = 40, anchor = { bottom = true, left = true },
+                    keyboard_interactivity = "on_demand", child = rect { width = 200, height = 40 } },
+            }"#,
+        );
+        for index in 0..2 {
+            app.set_surface_size(index, (200, 40));
+            app.map_on_configure(index);
+        }
+        let bar = app.surfaces.iter().position(|surface| surface.surface_id == "bar@TEST").unwrap();
+        for leave in [false, true] {
+            enter(&mut app, &mut queue, &mock, "drawer@TEST");
+            let at = |app: &mut App, kind| app.pointer_event(bar, (50.0, 20.0), &kind, false);
+            at(&mut app, PointerEventKind::Press { time: 0, button: 0x110, serial: 7 });
+            if leave {
+                let (conn, qh, keyboard) = (app.conn.clone(), queue.handle(), app.keyboard.clone().unwrap());
+                let surface = app.surfaces[1 - bar].role.wl_surface().unwrap().clone();
+                KeyboardHandler::leave(&mut app, &conn, &qh, &keyboard, &surface, 8);
+            }
+            at(&mut app, PointerEventKind::Release { time: 9, button: 0x110, serial: 9 });
+        }
+        assert_eq!(app.lua_log(), ["click", "click"]);
+    }
+
     /// `1` keeps its text under every modifier, unlike a letter under Ctrl.
     #[test]
     fn a_held_key_repeats_as_it_was_pressed_whatever_modifier_changes() {

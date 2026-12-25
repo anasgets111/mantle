@@ -312,8 +312,8 @@ impl KeyboardHandler for App {
         let left = self.focus.keyboard.take().unwrap_or_else(|| "an untracked surface".to_string());
         self.invalidate_text_input_focus();
         self.set_control_focus(None);
-        // ADR-0050 decision 4: elsewhere means no submit will arrive; clear secure focus and the
-        // armed press like pointer Leave.
+        // ADR-0050 decision 4: elsewhere means no submit will arrive; clear secure focus. An armed click
+        // stays: niri takes the keyboard from an on-demand panel between a press elsewhere and its release.
         self.focus_secure_submit(None);
         if let Some(field) = self.focus.text_field.as_mut() {
             field.history.clear();
@@ -321,7 +321,6 @@ impl KeyboardHandler for App {
         // Keep the plain draft (ADR-0108): OnDemand/focus-follows-mouse temporarily removes the
         // keyboard, not the reply. It stops keys/caret until focus returns.
         self.mark_focused_text_field_changed();
-        self.armed = None;
         self.keyboard_lost();
         debug!(2; "keyboard focus left {left}");
     }

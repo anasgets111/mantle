@@ -16,6 +16,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 - **Notification bodies (`mantle.notifications`)** keep 4096 bytes instead of 512, never end in half a tag, and end early only when their styling passes 32 KiB, so one app can no longer stop the feed from updating. Images and sounds whose path is over 1024 bytes are ignored ([details](capabilities/notifications.md#backend)).
 
+### Fixed
+
+- **Clicks on a bar are no longer lost on niri while a panel with `keyboard_interactivity = "on_demand"` has the keyboard**, so a second click on the button that opened the panel closes it ([panel](surfaces/panel.md)).
+
 ## 0.18.2 - 2026-12-25
 
 Fixes a crash when the compositor falls behind, and features that stayed off or out of date after one slow or refused answer. No config needs an edit.
