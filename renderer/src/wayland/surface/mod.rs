@@ -113,6 +113,8 @@ pub(super) enum TrackedRole {
         /// Whole spec for the next open; `xdg_positioner` fields are consumed at creation, so no
         /// live diff exists.
         spec: PopupSpec,
+        /// Where the last configure put it, from its parent's window geometry; `None` before one.
+        position: Option<(i32, i32)>,
         /// The size the next open asks the positioner for, in logical pixels: the spec's declared
         /// numbers, with every `SizeMode::Content` axis replaced by what the resolved tree measured
         /// on the pass this was written. The spec cannot hold it, since a `Content` axis has no
@@ -426,10 +428,11 @@ impl TrackedSurface {
                 drop(window.take());
                 *refusal_logged = false;
             }
-            TrackedRole::Popup { popup, parent_id, positioned, .. } => {
+            TrackedRole::Popup { popup, parent_id, positioned, position, .. } => {
                 drop(popup.take());
                 *parent_id = None;
                 *positioned = None;
+                *position = None;
             }
             TrackedRole::Lock { surface, .. } => drop(surface.take()),
         }

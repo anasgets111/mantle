@@ -148,6 +148,7 @@ impl App {
                     self.client.scene().surface(&instance.instance_id).map_or_else(LogicalRect::default, |t| t.rect),
                 ),
                 positioned: None,
+                position: None,
                 spec: spec.clone(),
                 dismissed_at: None,
                 refusal_logged: None,
@@ -382,7 +383,7 @@ impl App {
     }
 
     /// Where `parent`'s window geometry starts in its buffer: a `geometry_inset` window's (left, top), else zero.
-    fn parent_origin(&self, parent: &str) -> (f32, f32) {
+    pub(in crate::wayland) fn parent_origin(&self, parent: &str) -> (f32, f32) {
         let ids = self.surfaces.iter().map(|tracked| tracked.surface_id.as_str());
         match parent_instance_index(ids, parent, None).map(|index| &self.surfaces[index].role) {
             Some(TrackedRole::Window { spec, .. }) => {
@@ -573,15 +574,16 @@ impl App {
 
 /// `xdg_popup` handler for `popup`.
 impl PopupHandler for App {
-    /// SCTK has acked the configure. Ignore compositor placement because config has no
-    /// binding for it.
+    /// SCTK has acked the configure. Config has no binding for where the compositor placed it; only
+    /// the input method's cursor rectangle needs that.
     fn configure(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, popup: &Popup, configure: PopupConfigure) {
         let Some(index) = self.index_of_surface(popup.wl_surface()) else {
             return;
         };
-        let TrackedRole::Popup { requested, .. } = &self.surfaces[index].role else {
+        let TrackedRole::Popup { requested, position, .. } = &mut self.surfaces[index].role else {
             return;
         };
+        *position = Some(configure.position);
         let (width, height) = popup_size_for((configure.width, configure.height), *requested);
         self.bind_and_clear(index, width, height);
     }

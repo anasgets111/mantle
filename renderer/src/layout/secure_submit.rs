@@ -36,7 +36,13 @@ pub(crate) fn typable_secure_submit_targets(tree: &ResolvedNode) -> Vec<SecureSu
     targets(tree, |node| node.visible && !node.leaving && !node.is_disabled_field())
 }
 
-/// Document-order walk behind both readings; `descend` decides which subtrees count.
+/// Whether `tree` shows a secure field, disabled ones included: a prompt disabled while its answer is
+/// checked takes keys again without being shown anew.
+pub(crate) fn shows_secure_submit(tree: &ResolvedNode) -> bool {
+    !targets(tree, |node| node.visible && !node.leaving).is_empty()
+}
+
+/// Document-order walk behind every reading; `descend` decides which subtrees count.
 fn targets(tree: &ResolvedNode, descend: impl Fn(&ResolvedNode) -> bool) -> Vec<SecureSubmitTarget> {
     let mut found = Vec::new();
     let mut stack = vec![tree];

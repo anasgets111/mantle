@@ -775,7 +775,7 @@ pub(in crate::wayland) mod tests {
         assert_eq!(sole_secure_submit(&bare), None);
     }
 
-    pub(super) fn key(keysym: Keysym, utf8: Option<&str>) -> KeyEvent {
+    pub(in crate::wayland::input) fn key(keysym: Keysym, utf8: Option<&str>) -> KeyEvent {
         KeyEvent { time: 0, raw_code: 0, keysym, utf8: utf8.map(str::to_string) }
     }
 

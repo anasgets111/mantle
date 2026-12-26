@@ -433,6 +433,12 @@ impl App {
         }
     }
 
+    /// Whether `surface_id` or a popup shown under it shows a `secure_submit` field, disabled or not.
+    pub(in crate::wayland::input) fn shows_secure_field_under(&self, surface_id: &str) -> bool {
+        let scope = self.scope_of(surface_id);
+        self.scoped_trees(&scope).iter().any(|(_, tree)| layout::secure_submit::shows_secure_submit(tree))
+    }
+
     fn scoped_controls(&self, scope: &[String]) -> Vec<Control> {
         let mut result = Vec::new();
         for surface_id in scope {

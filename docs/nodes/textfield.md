@@ -105,8 +105,9 @@ The field has no intrinsic width, so give it `width`; without `height` it is one
 text and a caret, vertically centred (a multiline field: rows from the top), with the same
 typography properties as [`text`](text.md), the draft, placeholder and mask alike, in the
 [`fonts`](../guide/scripting.md#fonts) chain unless `font` names a family. Plain fields use
-`zwp_text_input_v3` for composition when the compositor offers it and text-input enters the field's
-own surface. Raw keys stay active between compositions and are suppressed during pending or active
+`zwp_text_input_v3` for composition when the compositor offers it, in a popup through the surface that
+has the keyboard. There a secure field shown on that surface or any popup under it turns composition
+off for the popups' plain fields. Raw keys stay active between compositions and are suppressed during pending or active
 composition. Preedit text is underlined; commits and surrounding deletions call `on_change`. Secure
 fields read `wl_keyboard` and never send their draft to an input method.
 

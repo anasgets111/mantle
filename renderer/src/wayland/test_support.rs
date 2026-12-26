@@ -15,7 +15,8 @@ type InhibitLog = Arc<Mutex<Vec<(usize, u32, u32)>>>;
 
 pub(in crate::wayland) struct MockWayland {
     pub(in crate::wayland) requests: WireLog,
-    /// Every opcode-1 request with four `int` args, by object: what `wl_region.add` sends.
+    /// Every opcode-1 or -6 request with four `int` args, by object: what `wl_region.add` and
+    /// `zwp_text_input_v3.set_cursor_rectangle` send.
     rects: RectLog,
     lock_id: Arc<AtomicU32>,
     inhibits: InhibitLog,
@@ -38,6 +39,11 @@ impl MockWayland {
     pub(in crate::wayland) fn last_blur_rects(&self, effect_id: u32) -> Vec<[i32; 4]> {
         let region = *self.blur_regions_for(effect_id).last().expect("a region was set");
         self.rects.lock().unwrap().iter().filter(|(id, _)| *id == region).map(|&(_, r)| r).collect()
+    }
+
+    /// The last cursor rectangle the text input `id` was sent.
+    pub(in crate::wayland) fn last_cursor_rect(&self, id: u32) -> Option<[i32; 4]> {
+        self.rects.lock().unwrap().iter().rev().find(|(object, _)| *object == id).map(|&(_, rect)| rect)
     }
 
     /// Every surface inhibited so far, in order, and those whose inhibitor still stands. Panics on a
@@ -190,6 +196,7 @@ fn spawn_mock_wayland_server(mut stream: UnixStream, wire: Option<(WireLog, Rect
             (12, "wp_single_pixel_buffer_manager_v1", 1),
             (13, "zwp_keyboard_shortcuts_inhibit_manager_v1", 1),
             (14, "xdg_activation_v1", 1),
+            (15, "zwp_text_input_manager_v3", 1),
         ];
         let mut reply = Vec::new();
         for &(name, iface, version) in &all_globals[..if wire.is_some() { all_globals.len() } else { 4 }] {
@@ -255,7 +262,7 @@ fn spawn_mock_wayland_server(mut stream: UnixStream, wire: Option<(WireLog, Rect
                 let at = requests.lock().unwrap().len();
                 inhibits.lock().unwrap().push((at, arg0, surface));
             }
-            if opcode == 1 && payload.len() == 16 {
+            if matches!(opcode, 1 | 6) && payload.len() == 16 {
                 let arg = |i: usize| i32::from_ne_bytes(payload[i * 4..i * 4 + 4].try_into().unwrap());
                 rects.lock().unwrap().push((object_id, [arg(0), arg(1), arg(2), arg(3)]));
             }
@@ -321,7 +328,7 @@ impl App {
 
     /// Same as [`App::test_app`], with `wl_output`, `ext_background_effect_manager_v1` (Blur),
     /// `ext_session_lock_manager_v1`, a `wl_seat` that announces nothing, `wl_data_device_manager`,
-    /// `zwp_keyboard_shortcuts_inhibit_manager_v1`, `xdg_activation_v1` (every token is `token`) and a wire request log synchronized via `event_queue.roundtrip`.
+    /// `zwp_keyboard_shortcuts_inhibit_manager_v1`, `xdg_activation_v1` (every token is `token`), `zwp_text_input_manager_v3` and a wire request log synchronized via `event_queue.roundtrip`.
     pub(in crate::wayland) fn test_app_with_wire(
         source: &str,
     ) -> (Self, tempfile::TempDir, EventQueue<App>, MockWayland) {

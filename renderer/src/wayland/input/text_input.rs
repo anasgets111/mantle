@@ -7,6 +7,7 @@ use wayland_protocols::wp::text_input::zv3::client::{zwp_text_input_manager_v3, 
 use super::*;
 use crate::layout::field_rows;
 use crate::text::shaping;
+use crate::wayland::surface::TrackedRole;
 
 type TextInputProxy = zwp_text_input_v3::ZwpTextInputV3;
 type FieldId = (String, layout::scene::NodeId);
@@ -223,13 +224,35 @@ impl App {
         }
     }
 
+    /// What maps `surface_id`'s coordinates onto the surface text input entered: zero on that one, the
+    /// summed popup positions on one shown under it. `None` on any other, before a popup's first
+    /// configure, and on a popup while a secure field shows anywhere under the entered surface: `disable`
+    /// is asynchronous, so a key typed right after moving there could still reach the input method.
+    fn text_input_offset(&self, surface_id: &str) -> Option<(i32, i32)> {
+        let entered = self.text_input.entered.as_deref()?;
+        let field = self.surfaces.iter().position(|s| s.surface_id == surface_id)?;
+        let on_popup = matches!(self.surfaces[field].role, TrackedRole::Popup { .. });
+        let mut offset = (0, 0);
+        for index in self.popup_ancestry(field) {
+            let tracked = &self.surfaces[index];
+            if tracked.surface_id == entered {
+                return (!on_popup || !self.shows_secure_field_under(entered)).then_some(offset);
+            }
+            let TrackedRole::Popup { parent_id: Some(parent), position: Some((x, y)), .. } = &tracked.role else {
+                return None;
+            };
+            let (left, top) = self.parent_origin(parent);
+            offset = (offset.0 + x + left as i32, offset.1 + y + top as i32);
+        }
+        None
+    }
+
     pub(in crate::wayland) fn sync_text_input(&mut self) {
         let Some(input) = self.text_input.input.clone() else { return };
-        // ponytail: IME needs direct surface focus; support parent-focused popups after tracking configured offsets.
-        let desired = self.focus.text_field.as_ref().filter(|field| {
-            self.text_field_takes_keys(field) && self.text_input.entered.as_deref() == Some(field.surface_id.as_str())
-        });
-        let desired_id = desired.map(|field| (field.surface_id.clone(), field.id));
+        let field = self.focus.text_field.as_ref().filter(|field| self.text_field_takes_keys(field));
+        let desired = field.and_then(|field| Some((field, self.text_input_offset(&field.surface_id)?)));
+        let offset = desired.map_or((0, 0), |(_, offset)| offset);
+        let desired_id = desired.map(|(field, _)| (field.surface_id.clone(), field.id));
         if desired_id != self.text_input.enabled {
             if let Some(old) = self.text_input.disable(&input) {
                 self.mark_field_input_changed(&old);
@@ -256,7 +279,8 @@ impl App {
             .client
             .scene()
             .surface(&field.surface_id)
-            .and_then(|root| cursor_rect(root, field.id, &shown, caret, &self.shaping));
+            .and_then(|root| cursor_rect(root, field.id, &shown, caret, &self.shaping))
+            .map(|(x, y, width, height)| (x + offset.0, y + offset.1, width, height));
         let surrounding = advertised_surrounding(
             &field.buffer,
             field.selection,
@@ -336,6 +360,9 @@ delegate_noop!(App: zwp_text_input_manager_v3::ZwpTextInputManagerV3);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wayland::main_loop;
+    use crate::wayland::surface::MapState;
+    use crate::wayland::test_support::Wire;
 
     fn field(n: u64) -> FieldId {
         ("panel@TEST".into(), layout::scene::NodeId::test(n))
@@ -413,5 +440,137 @@ mod tests {
         let cx = shaping::caret_x("ab", &line.shaped[0], 2);
         // A 40px line in a 60px box starts 10 down, and the 20px bar centres in it: 10 + 10 + 10.
         assert_eq!(cursor_rect(&root, id, "ab", (2, false), &shaping), Some(((10.0 + cx).round() as i32, 30, 3, 20)));
+    }
+
+    /// A window with a `geometry_inset`, its popup `outer` and that one's popup `inner`, each with a plain
+    /// field; `place` also has two secure ones, shown by `secret`. The window has the keyboard and text input.
+    fn nested_popups(place: &str) -> (Wire, u32) {
+        let mut wire = Wire::new(&format!(
+            r#"secret, busy = state("secret", false), state("busy", false)
+            local function pass(name) return textfield {{ visible = secret, disabled = busy, width = 80, height = 20,
+                secure_submit = {{ capability = "secrets", action = "store", name = name }} }} end
+            local function fields(id)
+                local list = {{ textfield {{ width = 80, height = 20, on_change = function() end }} }}
+                if id == "{place}" then list[2], list[3] = pass("a"), pass("b") end
+                return column {{ children = list }}
+            end
+            local function under(id, parent) return popup {{ id = id, parent = parent, visible = true, grab = false,
+                anchor_rect = {{ x = 0, y = 0, width = 10, height = 10 }}, width = 90, height = 70, child = fields(id) }} end
+            return {{ window {{ id = "win", geometry_inset = {{ left = 7, top = 9 }}, child = fields("win") }},
+                under("outer", "win"), under("inner", "outer") }}"#
+        ));
+        wire.mock.send_seat_keyboard(&wire.app, true);
+        wire.roundtrip();
+        for (id, at) in [("outer", [10, 20, 90, 70]), ("inner", [-3, 4, 90, 70])] {
+            configure_popup(&mut wire, id, at);
+        }
+        let input = wire.app.text_input.input.as_ref().expect("a keyboard brings a text input").id().protocol_id();
+        let window = wire.app.surfaces[0].role.wl_surface().unwrap().id().protocol_id();
+        wire.app.focus.keyboard = Some("win".into());
+        wire.mock.send(input, 0, &window.to_ne_bytes()); // zwp_text_input_v3.enter
+        wire.roundtrip();
+        (wire, input)
+    }
+
+    fn configure_popup(wire: &mut Wire, id: &str, at: [i32; 4]) {
+        let tracked = wire.app.surfaces.iter_mut().find(|s| s.surface_id == id).unwrap();
+        tracked.map_state = MapState::Unmapped; // No GL here to paint a mapped one with.
+        let TrackedRole::Popup { popup: Some(popup), .. } = &tracked.role else { panic!("{id} is shown") };
+        let (xdg, surface) = (popup.xdg_popup().id().protocol_id(), popup.xdg_surface().id().protocol_id());
+        wire.mock.send(xdg, 0, &at.map(i32::to_ne_bytes).concat());
+        wire.mock.send(surface, 0, &1u32.to_ne_bytes());
+        wire.roundtrip();
+    }
+
+    /// Tab until the plain field on `surface_id` has the focus, then the turn's text-input upkeep.
+    fn tab_to(wire: &mut Wire, surface_id: &str) {
+        for _ in 0..5 {
+            wire.app.apply_key(&super::keyboard::tests::key(Keysym::Tab, None), false, None);
+            main_loop::settle_focus_after_turn(&mut wire.app);
+            wire.roundtrip();
+            let secure = wire.app.focus.secure.is_some();
+            assert!(!secure || wire.app.text_input.enabled.is_none(), "an input method would read the secure draft");
+            if !secure && wire.app.focus.text_field.as_ref().is_some_and(|field| field.surface_id == surface_id) {
+                return;
+            }
+        }
+        panic!("Tab never reached {surface_id}");
+    }
+
+    /// Whether the last `enable` or `disable` on the wire was an `enable`.
+    fn enabled(wire: &Wire, input: u32) -> bool {
+        let log = wire.mock.requests.lock().unwrap();
+        log.iter().rev().find(|&&(id, op, _)| id == input && matches!(op, 1 | 2)).is_some_and(|&(_, op, _)| op == 1)
+    }
+
+    /// #15. Text input enters the window that has the keyboard, never its popups, so a popup's field composes
+    /// through the window, its cursor rectangle in the window's coordinates and moving with the popup.
+    #[test]
+    fn a_popup_field_composes_through_the_surface_text_input_entered() {
+        let (mut wire, input) = nested_popups("none");
+        tab_to(&mut wire, "win");
+        let own = wire.mock.last_cursor_rect(input).unwrap();
+        let from_own = |dx, dy| Some([own[0] + dx, own[1] + dy, own[2], own[3]]);
+        tab_to(&mut wire, "outer");
+        assert!(enabled(&wire, input), "the field in the popup takes the input method");
+        assert_eq!(wire.mock.last_cursor_rect(input), from_own(7 + 10, 9 + 20));
+        tab_to(&mut wire, "inner");
+        assert!(enabled(&wire, input));
+        assert_eq!(wire.mock.last_cursor_rect(input), from_own(7 + 10 - 3, 9 + 20 + 4));
+        configure_popup(&mut wire, "outer", [30, 40, 90, 70]);
+        main_loop::settle_focus_after_turn(&mut wire.app);
+        wire.roundtrip();
+        assert_eq!(wire.mock.last_cursor_rect(input), from_own(7 + 30 - 3, 9 + 40 + 4), "it follows a moved parent");
+    }
+
+    /// ADR-0236. A secure field shown anywhere under the entered surface keeps the input method off the
+    /// popups' plain fields too, and Tab onto it never enables one (asserted in `tab_to`).
+    #[test]
+    fn a_shown_secure_field_keeps_the_input_method_off_every_popup_field() {
+        for place in ["win", "outer", "inner"] {
+            let (mut wire, input) = nested_popups(place);
+            tab_to(&mut wire, "outer");
+            assert!(enabled(&wire, input), "{place}: hidden secure fields keep nothing off");
+            for shown in [true, false] {
+                wire.app.client.lua().load(format!("secret:set({shown})")).exec().unwrap();
+                assert!(wire.app.client.re_resolve_if_dirty());
+                main_loop::settle_focus_after_resolve(&mut wire.app);
+                main_loop::settle_focus_after_turn(&mut wire.app);
+                wire.roundtrip();
+                assert_eq!(enabled(&wire, input), !shown, "{place}: shown {shown}");
+                for popup in ["inner", "outer"] {
+                    tab_to(&mut wire, popup);
+                    assert_eq!(enabled(&wire, input), !shown, "{place}: Tab to {popup}, shown {shown}");
+                }
+            }
+            // A prompt disabled while its answer is checked still counts.
+            wire.app.client.lua().load("secret:set(true) busy:set(true)").exec().unwrap();
+            assert!(wire.app.client.re_resolve_if_dirty());
+            main_loop::settle_focus_after_resolve(&mut wire.app);
+            for popup in ["inner", "outer"] {
+                tab_to(&mut wire, popup);
+                assert!(!enabled(&wire, input), "{place}: Tab to {popup} beside a disabled secure field");
+            }
+        }
+    }
+
+    /// niri enters text input on a grabbing popup itself. A secure field beside the plain one still turns it off.
+    #[test]
+    fn a_popup_text_input_entered_directly_composes_only_without_a_secure_field() {
+        let (mut wire, input) = nested_popups("outer");
+        let id = |wire: &Wire, at: usize| wire.app.surfaces[at].role.wl_surface().unwrap().id().protocol_id();
+        let outer = wire.app.surfaces.iter().position(|s| s.surface_id == "outer").unwrap();
+        let (window, popup) = (id(&wire, 0), id(&wire, outer));
+        wire.app.focus.keyboard = Some("outer".into());
+        wire.mock.send(input, 1, &window.to_ne_bytes()); // zwp_text_input_v3.leave
+        wire.mock.send(input, 0, &popup.to_ne_bytes());
+        wire.roundtrip();
+        tab_to(&mut wire, "outer");
+        assert!(enabled(&wire, input), "nothing secure shows");
+        wire.app.client.lua().load("secret:set(true)").exec().unwrap();
+        assert!(wire.app.client.re_resolve_if_dirty());
+        main_loop::settle_focus_after_resolve(&mut wire.app);
+        tab_to(&mut wire, "outer");
+        assert!(!enabled(&wire, input), "a secure field shows in the popup");
     }
 }

@@ -9,6 +9,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ### Fixed
 
+- **Input methods in a popup's `textfield`** work while the panel or window under it holds the keyboard, so Chinese, Japanese and other composed text can be typed there, with the candidate window at the caret. They stay off while a `secure_submit` field shows on that panel or window or on any of its popups ([textfield](nodes/textfield.md)).
 - **Moving focus between a surface and its popups** with Tab no longer leaves the old caret and focus outline on the surface it left.
 
 ## 0.19.1 - 2026-12-26
