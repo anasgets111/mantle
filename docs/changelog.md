@@ -7,6 +7,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+### Fixed
+
+- **Undo in a `textfield`** takes back a whole run of typing. Each press of Shift used to start a new undo step, so Ctrl+Z after `Hello World` only removed `World` ([keys](guide/input.md#text-fields)).
+
 ## 0.18.3 - 2026-12-25
 
 Fixes clicks lost on niri while a panel holds the keyboard and fingerprint unlock that stayed off after a suspend, and adds captive portal detection, full-length animation reversals and palettes from SVGs and app icons. No config needs an edit.

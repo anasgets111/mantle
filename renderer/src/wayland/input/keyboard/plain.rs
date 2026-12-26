@@ -709,7 +709,10 @@ mod tests {
             .unwrap();
         let mut field = draft(1, "");
         field.callbacks.on_change = Some(on_change);
-        for action in [KeyAction::Append("a"), KeyAction::Append("b"), KeyAction::Undo, KeyAction::Redo] {
+        // Ignore is the Shift press before a capital: it must not split the run.
+        for action in
+            [KeyAction::Append("a"), KeyAction::Ignore, KeyAction::Append("B"), KeyAction::Undo, KeyAction::Redo]
+        {
             let edit = field.edit(action, false, None, true);
             deliver_plain_edit(&lua, &field.surface_id, edit, field.buffer.clone(), field.callbacks.clone());
         }
@@ -719,7 +722,7 @@ mod tests {
 
         let order: Vec<String> =
             lua.globals().get::<mlua::Table>("log").unwrap().sequence_values().collect::<mlua::Result<_>>().unwrap();
-        assert_eq!(order, ["change(a)", "change(ab)", "change()", "change(ab)"]);
+        assert_eq!(order, ["change(a)", "change(aB)", "change()", "change(aB)"]);
     }
 
     #[test]

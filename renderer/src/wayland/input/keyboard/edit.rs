@@ -351,7 +351,8 @@ impl FocusedTextField {
                 {
                     self.history.record(snapshot, typed.then_some(self.selection.1));
                 }
-                if !typed {
+                // A bare modifier, such as the Shift before a capital, does nothing and ends no run.
+                if !typed && !matches!(action, KeyAction::Ignore) {
                     self.history.break_typing();
                 }
                 if edit.submitted || edit.cancelled {
