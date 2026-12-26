@@ -16,12 +16,10 @@ rect {
     background = scheme:map(function(name)
         return name == "light" and "#EFF1F5" or "#1E1E2E"
     end),
-    border = {
-        width = 2,
-        color = mantle.appearance:map(function(appearance)
-            return appearance.accent or "#89B4FA"
-        end, "#89B4FA"),
-    },
+    border_width = 2,
+    border_color = mantle.appearance:map(function(appearance)
+        return appearance.accent or "#89B4FA"
+    end, "#89B4FA"),
 }
 ```
 
