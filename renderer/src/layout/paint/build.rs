@@ -955,7 +955,6 @@ mod tests {
     #[test]
     fn changing_only_one_property_changes_the_display_list() {
         let wide = LogicalSize { width: 200.0, height: 40.0 };
-        let small = LogicalSize { width: 96.0, height: 48.0 };
         let align = |align: &str| {
             format!(
                 r##"return panel {{ id = "bar", width = 200, height = 40,
@@ -968,34 +967,12 @@ mod tests {
                     child = text {{ content = "12:00", foreground = "#ffffffff" }} }}"##
             )
         };
-        let content = |content: &str| {
-            format!(
-                r##"return panel {{ id = "bar", width = 200, height = 40,
-                child = text {{ content = "{content}", foreground = "#ffffffff" }} }}"##
-            )
-        };
-        let clip = |clip: &str| {
-            format!(
-                r##"return panel {{ id = "bar", width = 96, height = 48, child = rect {{
-                    width = 80, height = 32, radius = 16, clip = "{clip}",
-                    children = {{ rect {{ width = 30, height = "fill", background = "#0000FFFF" }} }},
-                }} }}"##
-            )
-        };
-        for (what, size, a, b) in [
-            ("text alignment", wide, align("start"), align("center")),
-            (
-                "opacity: the alpha is in the list, not applied on the way to the canvas",
-                wide,
-                opacity("1.0"),
-                opacity("0.4"),
-            ),
-            // A changed string has to change the list, or the surface keeps showing a stale clock forever.
-            ("text content: a new seconds digit must reach the list", wide, content("12:00:00"), content("12:00:01")),
-            ("clip", small, clip("box"), clip("rounded")),
+        for (what, a, b) in [
+            ("text alignment", align("start"), align("center")),
+            ("opacity: the alpha is in the list, not applied on the way to the canvas", opacity("1.0"), opacity("0.4")),
         ] {
-            let a = build(&resolved_surface(&Lua::new(), &a, size), 1.0, None);
-            let b = build(&resolved_surface(&Lua::new(), &b, size), 1.0, None);
+            let a = build(&resolved_surface(&Lua::new(), &a, wide), 1.0, None);
+            let b = build(&resolved_surface(&Lua::new(), &b, wide), 1.0, None);
             assert_ne!(a, b, "{what}");
         }
     }

@@ -128,17 +128,4 @@ mod tests {
         assert!(failed(Some(2), ""));
         assert!(failed(None, ""));
     }
-
-    #[test]
-    fn upgrades_are_read() {
-        let text = "linux 6.9.1-1 -> 6.9.2-1\nmesa 1:24.1.0-1 -> 1:24.1.1-1 [3d2h]\nnvidia 550-1 -> 555-1 [ignored]\n";
-        assert_eq!(
-            parse_upgrades(text),
-            [("linux", "6.9.1-1", "6.9.2-1"), ("mesa", "1:24.1.0-1", "1:24.1.1-1")].map(|(name, old, new)| (
-                name.to_string(),
-                old.to_string(),
-                new.to_string()
-            ))
-        );
-    }
 }

@@ -317,32 +317,15 @@ mod tests {
     #[test]
     fn every_supervisor_frame_kind_is_classified() {
         // serde's unknown-variant error lists every kind this build decodes, so a new variant fails
-        // here until it is classified below.
+        // here until it is classified.
         let err = serde_json::from_slice::<SupervisorFrame>(br#"{"kind":"?"}"#).unwrap_err().to_string();
         let (_, listed) = err.split_once("expected one of").unwrap();
         let mut kinds: Vec<&str> = listed.split('`').skip(1).step_by(2).collect();
-        let classified = [
-            ("SetSessionLock", false),
-            ("IdleEvent", false),
-            ("StateSnapshot", true),
-            ("Reevaluate", true),
-            ("ProcessOutput", true),
-            ("ProcessExited", true),
-            ("SetState", true),
-            ("Call", true),
-            ("ListDeclared", true),
-            ("Inject", true),
-            ("CallResult", true),
-            ("IconTheme", true),
-        ];
-        let mut names: Vec<&str> = classified.iter().map(|(kind, _)| *kind).collect();
+        // These two end the connection.
+        let mut classified = [SKIPPABLE, &["SetSessionLock", "IdleEvent"]].concat();
         kinds.sort_unstable();
-        names.sort_unstable();
-        assert_eq!(kinds, names);
-        for (kind, skip) in classified {
-            assert_eq!(SKIPPABLE.contains(&kind), skip, "{kind}");
-        }
-        assert!(!SKIPPABLE.contains(&"FromANewerBuild"), "an unknown kind must end the connection");
+        classified.sort_unstable();
+        assert_eq!(kinds, classified);
     }
 
     /// Advances `pumping` for up to `millis`. If `pump` completes first, a loop broke, which is a

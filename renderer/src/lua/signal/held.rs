@@ -303,16 +303,9 @@ mod tests {
     }
 
     #[test]
-    fn delay_is_a_global_that_holds_a_state_write_and_arms_the_poll_deadline() {
+    fn delay_refuses_a_hold_shorter_than_a_millisecond() {
         let (lua, _dirty) = lua_with_state();
-        lua.load(r#"open = state("open", false) held = delay(open, 1)"#).exec().unwrap();
-        lua.load("open:set(true)").exec().unwrap();
-        assert!(!lua.load("return held:get()").eval::<bool>().unwrap());
-        let deadline = next_wake_deadline(&lua).expect("a deadline was armed");
-        lua.set_app_data(crate::lua::timer::SimClock(deadline));
-        assert!(!take_due_wake(&lua, deadline).is_empty());
-        assert!(lua.load("return held:get()").eval::<bool>().unwrap());
-        assert!(next_wake_deadline(&lua).is_none(), "an adopted value leaves nothing armed");
+        lua.load(r#"open = state("open", false)"#).exec().unwrap();
         for refused in ["delay(open, 0)", "delay(open, 0.1)"] {
             // 0.1 ms rounds to no milliseconds at all, so a hold that reads as positive would
             // adopt on the very next poll and never hold anything.

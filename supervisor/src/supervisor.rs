@@ -634,6 +634,10 @@ pub(crate) mod tests {
                 std::fs::File::create(dir.path().join("session-locked")).unwrap();
             }
             let (mut supervisor, _started, _open) = booted(&bus, dir.path()).await;
+            if locked {
+                let debt = Debt::new(RelockReason::SupervisorRestarted);
+                assert_eq!(supervisor.lock_phase, LockPhase::Recovering { debt, retry_at: None });
+            }
             let (tx, mut frames) = mpsc::channel(16);
             supervisor.registry.register(0, tx, Default::default());
             supervisor.hydrate(0);

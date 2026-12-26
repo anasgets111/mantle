@@ -89,15 +89,9 @@ fn verbosity_level(count: u8) -> Level {
     }
 }
 
-/// Resolves the filter and `tag`, then routes panics through the same format.
-///
-/// Called before anything else in `main`. A diagnostic that beats it still prints, unstamped; see
-/// `write_to`. `verbose` is the Supervisor's own `-v` count; the Renderer has no argv of its own
-/// to parse one from, so it reads what the Supervisor forwarded through [`crate::VERBOSE_ENV`] at
-/// spawn (ADR-0243) and passes that instead.
-pub fn init(tag: &'static str, verbose: u8) {
-    let raw = std::env::var("MANTLE_LOG").unwrap_or_default();
-    let (mut default, mut overrides, mut rejected) = (Some(verbosity_level(verbose)), Vec::new(), Vec::new());
+/// Reads `MANTLE_LOG`'s `raw` over `default`, with the items it could not read.
+fn parse(tag: &'static str, raw: &str, mut default: Option<Level>) -> (Config, Vec<String>) {
+    let (mut overrides, mut rejected) = (Vec::new(), Vec::new());
     for item in raw.split(',').map(str::trim).filter(|item| !item.is_empty()) {
         match item.split_once('=') {
             Some((name, level)) => match threshold(level) {
@@ -112,8 +106,19 @@ pub fn init(tag: &'static str, verbose: u8) {
     }
     // Last, so a parsed `config=` override matches first (ADR-0245).
     overrides.push(("config".to_string(), Some(Level::Debug(2))));
+    (Config { tag, default, overrides }, rejected)
+}
 
-    let _ = CONFIG.set(Config { tag, default, overrides });
+/// Resolves the filter and `tag`, then routes panics through the same format.
+///
+/// Called before anything else in `main`. A diagnostic that beats it still prints, unstamped; see
+/// `write_to`. `verbose` is the Supervisor's own `-v` count; the Renderer has no argv of its own
+/// to parse one from, so it reads what the Supervisor forwarded through [`crate::VERBOSE_ENV`] at
+/// spawn (ADR-0243) and passes that instead.
+pub fn init(tag: &'static str, verbose: u8) {
+    let raw = std::env::var("MANTLE_LOG").unwrap_or_default();
+    let (config, rejected) = parse(tag, &raw, Some(verbosity_level(verbose)));
+    let _ = CONFIG.set(config);
 
     if !rejected.is_empty() {
         // Named rather than dropped: a typo in `MANTLE_LOG` otherwise looks like a subsystem that
@@ -247,17 +252,6 @@ pub fn first_failure_level(key: &str) -> Level {
 mod tests {
     use super::*;
 
-    fn config(tag: &'static str, raw: &str) -> Config {
-        let (mut default, mut overrides) = (Some(Level::Notice), Vec::new());
-        for item in raw.split(',').map(str::trim).filter(|item| !item.is_empty()) {
-            match item.split_once('=') {
-                Some((name, level)) => overrides.push((name.trim().to_string(), threshold(level).unwrap())),
-                None => default = threshold(item).unwrap(),
-            }
-        }
-        Config { tag, default, overrides }
-    }
-
     #[test]
     fn a_failure_warns_once_per_key_then_drops_to_debug() {
         let level = |key| first_failure_level(&format!("first_failure_level test {key}"));
@@ -266,7 +260,8 @@ mod tests {
 
     #[test]
     fn a_named_subsystem_overrides_the_default_level_without_moving_any_other() {
-        let config = config("", "warn,tray=debug,network=off");
+        let (config, rejected) = parse("", "warn, tray=debug,network=off,loud,audio=x", Some(Level::Notice));
+        assert_eq!(rejected, ["loud", "audio=x"]);
 
         assert_eq!(config.threshold("tray"), Some(Level::Debug(1)), "the named subsystem is raised");
         assert_eq!(config.threshold("network"), None, "`off` silences one subsystem outright");

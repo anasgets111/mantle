@@ -150,16 +150,12 @@ mod tests {
             "listing",
             "printf 'tool 1.0-1 -> 1.1-1 [61d18h]\\nplain 2-1 -> 3-1\\nheld 1-1 -> 2-1 [ignored]\\n'",
         );
-        let found: Vec<_> =
-            check(&listing, db).unwrap().into_iter().map(|c| (c.name, c.new_version, c.repository)).collect();
-        assert_eq!(
-            found,
-            [("tool", "1.1-1", "aur"), ("plain", "3-1", "aur")].map(|(n, v, r)| (
-                n.to_string(),
-                v.to_string(),
-                r.to_string()
-            ))
-        );
+        let found = check(&listing, db).unwrap();
+        let found: Vec<_> = found
+            .iter()
+            .map(|c| (c.name.as_str(), c.old_version.as_str(), c.new_version.as_str(), c.repository.as_str()))
+            .collect();
+        assert_eq!(found, [("tool", "1.0-1", "1.1-1", "aur"), ("plain", "2-1", "3-1", "aur")]);
         let argv = std::fs::read_to_string(dir.path().join("argv")).unwrap();
         assert_eq!(argv, "listing -Qua --color never --dbpath /sync\n");
 

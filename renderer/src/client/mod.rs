@@ -1233,17 +1233,6 @@ pub(crate) mod tests {
         assert!(client.instances.is_empty());
     }
 
-    #[test]
-    fn a_failed_reevaluation_stages_nothing_and_sets_rescue() {
-        let (_dir, _, mut client, _outbound_rx) = client_for("this is not lua");
-
-        assert!(!client.reevaluate());
-        assert!(client.state.pending.is_none());
-        let (is_rescue, error_log) = rescue_state(&client.loader);
-        assert!(is_rescue);
-        assert!(error_log.contains("syntax error"), "the log carries the Lua error: {error_log}");
-    }
-
     /// `screens_payload` shape, hand-written so tests need no live compositor via `crate::wayland`.
     fn screens_json(names: &[&str]) -> serde_json::Value {
         serde_json::Value::Array(

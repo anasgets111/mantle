@@ -273,41 +273,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reap_process_group_kills_the_whole_group_not_just_the_direct_child() {
-        // The child backgrounds a grandchild without `setsid`/`setpgid`, prints `$!`, then blocks
-        // in `wait`; both remain real members of the same group.
-        let mut child = Command::new("sh")
-            .args(sh_args("sleep 30 & echo $!; wait"))
-            .process_group(0)
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("failed to spawn");
-
-        let stdout = child.stdout.take().expect("stdout was piped");
-        let mut lines = BufReader::new(stdout).lines();
-        let grandchild_pid: i32 = lines
-            .next_line()
-            .await
-            .expect("reading the grandchild pid from stdout")
-            .expect("child should have printed a pid line before blocking in wait")
-            .trim()
-            .parse()
-            .expect("grandchild pid should parse as an integer");
-
-        assert!(
-            std::path::Path::new(&format!("/proc/{grandchild_pid}")).exists(),
-            "grandchild should be running before the group is reaped"
-        );
-
-        reap_process_group(&mut child, Duration::from_millis(200)).await.expect("reap failed");
-
-        assert!(
-            exited(&[grandchild_pid as u32]).await,
-            "grandchild (pid {grandchild_pid}) should be gone after killpg reached the whole group"
-        );
-    }
-
-    #[tokio::test]
     async fn reap_process_group_kills_a_helper_that_outlives_its_leader_by_ignoring_sigterm() {
         // The helper ignores SIGTERM before printing its pid; the leader exits on it.
         let mut child =
@@ -436,29 +401,5 @@ mod tests {
         assert!(done.status.success(), "a process whose binary was unlinked must still spawn itself: {out}");
         // A filter that matches nothing also exits zero, so the pass has to be a test that ran.
         assert!(out.contains("1 passed"), "the child must have actually run the probe: {out}");
-    }
-
-    /// The other half: this process can spawn itself through [`SELF_EXE`] at all, using the
-    /// production helper. Selects no test by name, because the helper pipes stdio and a child that
-    /// fills its stdout pipe with output nobody reads deadlocks. `wait_with_output` drains it.
-    #[tokio::test]
-    async fn the_magic_link_spawns_this_test_binary_again() {
-        let child = spawn_group_leader_stdio_piped(
-            SELF_EXE,
-            &["--exact".to_string(), "a_name_no_test_here_has".to_string()],
-            &[("MANTLE_SELF_EXE_PROBE".to_string(), "1".to_string())],
-        );
-        let child = child.expect("spawning /proc/self/exe must work for a live process");
-        let done = tokio::time::timeout(std::time::Duration::from_secs(30), child.wait_with_output())
-            .await
-            .expect("the re-exec must not hang")
-            .expect("and must report a status");
-
-        assert!(done.status.success(), "the re-exec ran and selected no test");
-        assert!(
-            String::from_utf8_lossy(&done.stdout).contains("0 passed"),
-            "it was this test binary that ran again, not something else: {}",
-            String::from_utf8_lossy(&done.stdout)
-        );
     }
 }

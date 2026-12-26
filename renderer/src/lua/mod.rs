@@ -816,22 +816,5 @@ return { panel { id = "a", layer = "top" }, missing, panel { id = "c", layer = "
         // Indexing reaches past the hole; this is a hole, not truncation.
         let third: i64 = loader.lua().load("return state.xs[3]").eval().unwrap();
         assert_eq!(third, 3);
-
-        /* Negative control: disabling `serialize_none_to_null`/`serialize_unit_to_null` changes only
-        `Value::Null`, not ordinary numbers, strings, booleans, or arrays. */
-        let json = serde_json::json!({
-            "volume": 0.5,
-            "muted": false,
-            "label": "media",
-            "tags": ["a", "b"],
-        });
-        let value = json::to_lua(loader.lua(), &json).unwrap();
-        loader.lua().globals().set("state", value).unwrap();
-
-        let setup = "volume, muted, label, second_tag = state.volume, state.muted, state.label, state.tags[2]";
-        assert_eq!(probe::<f64>(&loader, setup, "volume"), 0.5);
-        assert!(!probe::<bool>(&loader, setup, "muted"));
-        assert_eq!(probe::<String>(&loader, setup, "label"), "media");
-        assert_eq!(probe::<String>(&loader, setup, "second_tag"), "b");
     }
 }

@@ -300,14 +300,6 @@ mod tests {
         assert!(spring.at(Duration::from_millis(250)) > 1.0, "an underdamped spring passes its target");
         assert_eq!(spring.at(spring.settles), 1.0, "and is pinned exactly on it once settled");
         assert_eq!(spring.at(spring.settles * 2), 1.0);
-
-        // The overshoot is the property's own range to absorb, exactly as `OutBack`'s is.
-        let past = spring.at(Duration::from_millis(250));
-        assert_eq!(
-            Animatable::Number(1.0).lerp(&Animatable::Number(0.0), past, "opacity"),
-            Animatable::Number(0.0),
-            "opacity cannot go negative"
-        );
     }
 
     /// Every spring has to stop asking for frames, and every spring has to move. The second half

@@ -457,8 +457,8 @@ pub(crate) fn fc_match_available() -> bool {
 /// True if `fc-list` finds at least one face matching `pattern`: a family name, a
 /// `:charset=<hex>` codepoint query, or a family and a codepoint together. Unlike `fc-match`,
 /// `fc-list` never substitutes -- an absent family or an uncovered codepoint prints nothing rather
-/// than someone else's font -- so this gates a test on what the machine actually has, which varies
-/// (no bundled dev font set in this workspace). `pub(crate)` for `fc_match_available`'s reason.
+/// than someone else's font -- so this gates a test on what the machine actually has, which varies.
+/// `pub(crate)` for `fc_match_available`'s reason.
 #[cfg(test)]
 pub(crate) fn fc_lists(pattern: &str) -> bool {
     Command::new("fc-list").args([pattern, "file"]).output().is_ok_and(|o| o.status.success() && !o.stdout.is_empty())
@@ -468,11 +468,12 @@ pub(crate) fn fc_lists(pattern: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// Picked because it happens to be installed on machines this runs on, and resolves to
-    /// itself rather than a substitute -- both checked via `fc_lists`/`resolve_chain`
-    /// rather than assumed. There is no bundled dev font set in this workspace, so a hardcoded
-    /// family must be verified, not assumed present.
-    const TEST_FAMILY: &str = "Noto Sans Mono";
+    /// In the bundled set [`use_bundled_fonts`] points fontconfig at.
+    const TEST_FAMILY: &str = "Noto Sans";
+
+    fn use_bundled_fonts() {
+        FONTCONFIG_FILE.set(Some(fixture("shots/fonts/fonts.conf")));
+    }
 
     #[test]
     fn an_uninstalled_family_is_skipped_rather_than_silently_substituted() {
@@ -480,10 +481,7 @@ mod tests {
             eprintln!("fc-match not available, skip");
             return;
         }
-        if !fc_lists(TEST_FAMILY) {
-            eprintln!("{TEST_FAMILY:?} not installed on this machine, skip");
-            return;
-        }
+        use_bundled_fonts();
         // If the miss were silently accepted, `primary_family` would be whatever fontconfig
         // picked for the absent name instead of the real hit that follows it.
         let resolved = resolve_chain(&["ZZ No Such Family 9184", TEST_FAMILY], &[]);
@@ -499,13 +497,8 @@ mod tests {
             eprintln!("fc-match not available, skip");
             return;
         }
-        let named = ["DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono"]
-            .into_iter()
-            .find(|family| fc_lists(family) && *family != TEST_FAMILY);
-        let (Some(named), true) = (named, fc_lists(TEST_FAMILY)) else {
-            eprintln!("no two distinct families installed to tell apart, skip");
-            return;
-        };
+        use_bundled_fonts();
+        let named = "Noto Sans Symbols 2";
         let mut resolved = resolve_chain(&[TEST_FAMILY], &[]);
         let before = resolved.db.faces().count();
 
@@ -563,7 +556,7 @@ mod tests {
     /// the front, and one the chain never names (registered for a node's `font`) goes last.
     #[test]
     fn registered_files_join_at_their_chain_position_and_unnamed_ones_after_it() {
-        FONTCONFIG_FILE.set(Some(fixture("shots/fonts/fonts.conf")));
+        use_bundled_fonts();
         // The split subset is one fontconfig is told to reject, so only the registration finds it.
         let files = [fixture("variable/InterVariable-subset.ttf"), fixture("shots/fonts/split/Mono-Regular-2500.ttf")];
         let resolved = resolve_chain(&["Noto Sans Symbols 2", "Noto Sans", "Noto Sans Mono"], &files);

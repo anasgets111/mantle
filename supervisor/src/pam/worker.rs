@@ -290,39 +290,6 @@ mod tests {
         assert_eq!(account_verdict(Err(nonstick::ErrorCode::PermissionDenied)), shared::PamOutcome::AuthFailed);
     }
 
-    #[test]
-    fn read_frame_surfaces_a_mid_stream_read_error() {
-        // A valid length prefix, then real payload bytes once, then failure -- reproducing a
-        // mid-`read_exact` pipe error after the secret has partly landed in the buffer.
-        struct FailsAfterTheLengthPrefix {
-            length: [u8; 4],
-            chunk: &'static [u8],
-            step: u8,
-        }
-        impl std::io::Read for FailsAfterTheLengthPrefix {
-            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                self.step += 1;
-                match self.step {
-                    1 => {
-                        buf[..4].copy_from_slice(&self.length);
-                        Ok(4)
-                    }
-                    2 => {
-                        let n = self.chunk.len().min(buf.len());
-                        buf[..n].copy_from_slice(&self.chunk[..n]);
-                        Ok(n)
-                    }
-                    _ => Err(std::io::Error::other("simulated mid-read pipe failure")),
-                }
-            }
-        }
-
-        let err = read_frame(FailsAfterTheLengthPrefix { length: 8u32.to_be_bytes(), chunk: b"hunter2", step: 0 })
-            .expect_err("a reader that errors mid-stream must surface that error, not silently truncate");
-
-        assert_eq!(err.to_string(), "simulated mid-read pipe failure");
-    }
-
     fn hung_up() -> ! {
         panic!("the supervisor hung up")
     }

@@ -576,22 +576,6 @@ mod tests {
         assert!(hints.try_recv().is_err());
     }
 
-    /// The marker goes down before the lock frame, so a Supervisor that dies before the answer
-    /// leaves its successor knowing the compositor may hold one.
-    #[tokio::test]
-    async fn a_supervisor_that_dies_with_a_lock_in_flight_leaves_its_successor_to_retake_it() {
-        let bus = private_bus().await;
-        let dir = tempfile::tempdir().unwrap();
-        let (mut supervisor, _started, _open) = booted(&bus, dir.path()).await;
-        let mut frames = up(&mut supervisor);
-        supervisor.request_lock();
-        assert_eq!(sent(&mut frames), [(true, 1)]);
-        drop(supervisor);
-        let (successor, _started, _open) = booted(&bus, dir.path()).await;
-        let debt = Debt::new(RelockReason::SupervisorRestarted);
-        assert_eq!(successor.lock_phase, LockPhase::Recovering { debt, retry_at: None });
-    }
-
     /// A refusal proves nothing was taken, so a lock asked for clears the marker it wrote; a refused
     /// takeover proves nothing about the lock the compositor already holds.
     #[tokio::test]

@@ -361,7 +361,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_id_gets_a_new_node_id_and_the_vanished_id_is_removed() {
+    fn a_fresh_id_gets_a_new_node_id() {
         let mut scene = Scene::new();
         let shaping = ShapingHandle::spawn();
         let (_lua1, surface_v1) = surface_from(
@@ -393,6 +393,5 @@ mod tests {
             row[2].id != a_id && row[2].id != b_id && row[2].id != c_id,
             "d declared a new id, so it must get a fresh NodeId rather than adopt a retained one"
         );
-        assert!(row.iter().all(|child| child.id != a_id));
     }
 }

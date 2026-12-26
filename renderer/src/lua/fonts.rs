@@ -108,24 +108,13 @@ mod tests {
     }
 
     #[test]
-    fn a_declared_chain_is_read_back_in_the_order_it_was_written() {
-        let lua = lua_registered(registered);
-        lua.load(r#"fonts { "CaskaydiaCove Nerd Font Propo", "Noto Sans", "Noto Color Emoji" }"#).exec().unwrap();
-        assert_eq!(
-            declared_chain(&lua).0,
-            vec!["CaskaydiaCove Nerd Font Propo", "Noto Sans", "Noto Color Emoji"],
-            "order is the fallback order, so it has to survive the round trip"
-        );
-    }
-
-    #[test]
     fn files_resolve_against_the_config_directory_unless_absolute_or_under_home() {
         let lua = lua_registered(registered);
-        lua.load(r#"fonts { files = { "fonts/Caveat.ttf", "/abs/A.ttf", "~/fonts/B.otf" }, "Caveat", "Noto Sans" }"#)
+        lua.load(r#"fonts { files = { "fonts/Caveat.ttf", "/abs/A.ttf", "~/fonts/B.otf" }, "Noto Sans", "Caveat" }"#)
             .exec()
             .unwrap();
         let (chain, files) = declared_chain(&lua);
-        assert_eq!(chain, vec!["Caveat", "Noto Sans"], "`files` is not a chain entry");
+        assert_eq!(chain, vec!["Noto Sans", "Caveat"], "in the order written, and `files` is not a chain entry");
         assert_eq!(
             files,
             vec![

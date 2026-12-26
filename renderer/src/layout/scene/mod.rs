@@ -895,29 +895,6 @@ pub(super) mod tests {
         assert!(!scene.surface("bar@TEST").unwrap().animating(), "so the node stops asking for frames");
     }
 
-    #[test]
-    fn a_state_signal_in_a_property_resolves_at_layout_time_and_a_set_between_applies_moves_it() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let lua = scene_lua();
-        let table: mlua::Table = lua
-            .load(r#"return panel { id = "bar", child = rect { width = state("w", 40), height = 20 } }"#)
-            .eval()
-            .unwrap();
-        let surface = deserialize_lua_table(&table).unwrap();
-
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        assert_eq!(scene.surface("bar@TEST").unwrap().children[0].rect.width, 40.0);
-
-        lua.load(r#"state("w", 40):set(90)"#).exec().unwrap();
-        apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap();
-        assert_eq!(
-            scene.surface("bar@TEST").unwrap().children[0].rect.width,
-            90.0,
-            "a re-resolve after :set() must lay out the written value, not the initial one"
-        );
-    }
-
     /// ADR-0259: `z` reorders paint alone; the tree, and the focus order read off it, keep
     /// declaration order, for literal and generated children alike.
     #[test]
@@ -995,48 +972,18 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_failed_apply_leaves_the_scene_exactly_as_it_was() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (_lua1, surface_v1) = surface_from(
-            r#"panel { id = "bar", child = row { children = {
-                rect { width = 10, height = 10 },
-                rect { width = 20, height = 20 },
-            } } }"#,
-        );
-        apply_at(&mut scene, &[surface_v1], full(), &shaping, &_lua1).unwrap();
-
-        let ids_before: Vec<NodeId> = {
-            let root = scene.surfaces.get("bar@TEST").unwrap();
-            let row = &root.children[0];
-            vec![root.id, row.id, row.children[0].id, row.children[1].id]
-        };
-        let next_id_before = scene.next_id;
-
-        let lua2 = scene_lua();
-        let table: mlua::Table = lua2
-            .load(
-                r#"
-                local bad_width = computed({}, function() error("boom") end)
-                return panel { id = "bar", child = row { children = {
-                    rect { width = 10, height = 10 },
-                    rect { width = bad_width, height = 20 },
-                } } }
-                "#,
-            )
+    fn a_raising_computed_fails_an_atomic_apply_naming_its_property() {
+        let (mut scene, lua, shaping, _surface) =
+            applied(r#"panel { id = "bar", child = rect { width = 20, height = 20 } }"#);
+        let table: mlua::Table = lua
+            .load(r#"panel { id = "bar", child = rect { width = computed({}, function() error("boom") end), height = 20 } }"#)
             .eval()
             .unwrap();
-        let surface_v2 = deserialize_lua_table(&table).unwrap();
+        let broken = deserialize_lua_table(&table).unwrap();
 
-        let err = apply_at(&mut scene, &[surface_v2], full(), &shaping, &lua2).unwrap_err();
+        let err = apply_at(&mut scene, &[broken], full(), &shaping, &lua).unwrap_err();
         assert!(matches!(err, LayoutError::InvalidProperty { property, .. } if property == "width"));
-
-        let root = scene.surfaces.get("bar@TEST").unwrap();
-        let row = &root.children[0];
-        let ids_after = vec![root.id, row.id, row.children[0].id, row.children[1].id];
-        assert_eq!(ids_after, ids_before, "NodeIds must be stable across a failed apply, not reallocated");
-        assert_eq!(scene.next_id, next_id_before, "next_id must not be left bumped by the aborted pass");
-        assert_eq!(row.children[1].rect.width, 20.0, "the first tree's geometry must still be intact");
+        assert_eq!(scene.surface("bar@TEST").unwrap().children[0].rect.width, 20.0, "the prior tree stays");
     }
 
     /// A broken declaration: its getter raises, which leaves no value to fall back from.

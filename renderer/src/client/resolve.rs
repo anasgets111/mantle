@@ -562,7 +562,8 @@ mod tests {
         assert!(!client.reevaluate());
         client.loader.lua().load("w:set(2)").exec().unwrap();
         assert!(client.re_resolve_if_dirty());
-        assert!(rescue_state(&client.loader).0, "the file is still broken");
+        let (is_rescue, error_log) = rescue_state(&client.loader);
+        assert!(is_rescue && error_log.contains("syntax error"), "the file is still broken: {error_log}");
 
         std::fs::write(&path, r#"return panel { id = "bar", layer = "top" }"#).unwrap();
         assert!(client.reevaluate());

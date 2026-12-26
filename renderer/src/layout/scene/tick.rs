@@ -983,8 +983,11 @@ mod tests {
 
         lua.load(r#"state("open", true):set(true)"#).exec().unwrap();
         apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        let thawed = &scene.surface("bar@TEST").unwrap().children[0].children[0];
-        assert!(thawed.tweens.is_empty() || thawed.rect.width < 90.0, "the thaw settles or resumes, never stalls");
+        let ended = Instant::now() + Duration::from_secs(1);
+        scene.tick(&[instance_at(&surface, full())], &shaping, &lua, ended);
+        let bar = scene.surface("bar@TEST").unwrap();
+        assert_eq!(bar.children[0].children[0].rect.width, 90.0, "the thawed tween runs to its end");
+        assert!(!bar.animating());
     }
 
     /// A spinner left running at `opacity = 0` drew nothing and still took every frame.

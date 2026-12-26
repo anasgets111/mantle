@@ -412,43 +412,6 @@ mod tests {
         assert_eq!((text.as_str(), selection), ("a語", (4, 4)));
     }
 
-    /// [`edit_plain_buffer`] with the caret at the end of the buffer and no Shift held, which is
-    /// where an append-only field always had it.
-    fn edit_at_end(buffer: &mut String, action: KeyAction<'_>, cancels: bool) -> PlainEdit {
-        let mut selection = (buffer.len(), buffer.len());
-        edit_plain_buffer(buffer, &mut selection, action, false, Escape::Clear, cancels)
-    }
-
-    /// An empty field has nothing for `on_change` to report, but Escape is still a cancel: the
-    /// field was open and the user asked to leave it.
-    #[test]
-    fn a_plain_field_reports_what_each_key_did() {
-        let edit =
-            |changed, submitted, cancelled| PlainEdit { changed, submitted, cancelled, passed: false, moved: false };
-        for (before, action, cancels, expected, after, case) in [
-            (
-                "on my wa",
-                KeyAction::Clear,
-                true,
-                edit(true, false, true),
-                "",
-                "Escape with on_cancel clears and gives the field up",
-            ),
-            (
-                "",
-                KeyAction::Clear,
-                true,
-                edit(false, false, true),
-                "",
-                "Escape on an empty field cancels without a change",
-            ),
-        ] {
-            let mut buffer = before.to_string();
-            assert_eq!(edit_at_end(&mut buffer, action, cancels), expected, "{case}");
-            assert_eq!(buffer, after, "{case}");
-        }
-    }
-
     /// One Backspace removes one character as the user sees it, whatever it is made of: a base
     /// letter and its combining acute, or the five scalars and two zero-width joiners of a family
     /// emoji. Deleting a scalar left a bare acute and a lone woman behind (ADR-0236).
@@ -639,6 +602,9 @@ mod tests {
         };
         let (text, edit) = run(Escape::Clear, true);
         assert_eq!((text.as_str(), edit.changed, edit.cancelled), ("", true, true));
+        // Nothing for `on_change` to report, but the user still asked to leave.
+        let empty = edit_plain_buffer(&mut String::new(), &mut (0, 0), KeyAction::Clear, false, Escape::Clear, true);
+        assert_eq!((empty.changed, empty.cancelled), (false, true));
         let (text, edit) = run(Escape::Blur, false);
         assert_eq!((text.as_str(), edit.changed, edit.cancelled), ("draft", false, true), "leaves, keeps the text");
         assert!(field_took(KeyAction::Clear, &edit));

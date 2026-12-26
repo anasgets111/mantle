@@ -779,10 +779,8 @@ mod tests {
         }
     }
 
-    /// `mantle set`'s exit code rides on this: its write is routed like a call, so the refusal the
-    /// Renderer answers with reaches the waiting client.
     #[tokio::test]
-    async fn a_control_clients_state_write_is_answered_like_a_call() {
+    async fn a_control_clients_requests_are_routed_and_answered() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("control.sock");
         let (_registry, routes, mut inbound, _connected) = spawn_listener(&path).unwrap();
@@ -791,30 +789,11 @@ mod tests {
         // A `mantle` CLI speaking another protocol is still served: only Renderers must match.
         let handshake = serde_json::json!({ "generation_id": shared::CONTROL_CLIENT_GENERATION, "protocol": 0 });
         framing::write_json_frame(&mut client, &handshake).await.unwrap();
+
         let set = shared::SetState { name: "nope".into(), write: shared::StateWrite::Toggle };
-        framing::write_json_frame(&mut client, &RendererFrame::SetState { id: 0, set }).await.unwrap();
-
-        let received = inbound.recv().await.expect("the write is forwarded");
-        let RendererFrame::SetState { id, .. } = received.frame else { panic!("{:?}", received.frame) };
-        assert!(routes.is_pending(id), "the listener stamps a routed id, not the client's zero");
-        routes.dispatched(id, 0);
-        let refusal = shared::CallResult { id, outcome: shared::CallOutcome::Failed("no state".into()) };
-        routes.answer(0, refusal.clone()).unwrap();
-        let answer: shared::SupervisorFrame = framing::read_json_frame(&mut client).await.unwrap();
-        assert_eq!(answer, shared::SupervisorFrame::CallResult(refusal));
-    }
-
-    #[tokio::test]
-    async fn a_control_clients_call_list_and_inject_are_routed_and_answered() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("control.sock");
-        let (_registry, routes, mut inbound, _connected) = spawn_listener(&path).unwrap();
-
-        let mut client = UnixStream::connect(&path).await.unwrap();
-        let handshake = ConnectionHandshake::new(shared::CONTROL_CLIENT_GENERATION);
-        framing::write_json_frame(&mut client, &handshake).await.unwrap();
-
         let frames = [
+            // `mantle set`'s exit code rides on its answer.
+            RendererFrame::SetState { id: 0, set },
             RendererFrame::Call(shared::Call {
                 id: 0,
                 name: "rec.toggle".into(),
@@ -831,7 +810,9 @@ mod tests {
             let received = within(inbound.recv()).await.expect("frame is forwarded");
             let id = match received.frame {
                 RendererFrame::Call(call) => call.id,
-                RendererFrame::ListDeclared { id, .. } | RendererFrame::Inject { id, .. } => id,
+                RendererFrame::SetState { id, .. }
+                | RendererFrame::ListDeclared { id, .. }
+                | RendererFrame::Inject { id, .. } => id,
                 other => panic!("unexpected frame: {other:?}"),
             };
             assert_ne!(id, 0, "the listener stamps a nonzero routed id");
