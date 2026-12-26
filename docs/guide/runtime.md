@@ -63,8 +63,8 @@ on every monitor, so the blocking parts of the standard library are removed (ADR
 
 `load` accepts text and precompiled chunks. Use `require` for Lua files in the config directory.
 `dofile` and `loadfile` are unavailable because they read files on the render thread. To read other
-files, use [`process.run`](processes.md#processrun) or
-[`persistent_table`](scripting.md#persistent_table) for JSON. To run a program, use `process.run`.
+files, use [`file.read`](scripting.md#file), or
+[`persistent_table`](scripting.md#persistent_table) for JSON the config also writes. To run a program, use `process.run`.
 For `os.difftime(a, b)`, write `a - b`.
 
 The engine adds these globals. Every module sees the same ones.
@@ -354,7 +354,7 @@ the top level every time.
 | `require("lib.json")` from a luarocks install is not found | Only the config directory is searched. Copy the pure-Lua module into it |
 | A map raises `exceeded the 50ms CPU limit` | A runaway loop, or work far past the frame target. Move the heavy work to the top level or to `process.run`. The map should only index and format |
 | The log warns that an evaluation went over the 2.5 ms frame target | The named signal is slow but still works. Index and format inside it, and move the rest out |
-| `dofile` or `loadfile` is nil | Use `require` for Lua modules; read other files through `process.run` or `persistent_table` for JSON |
+| `dofile` or `loadfile` is nil | Use `require` for Lua modules; read other files with [`file.read`](scripting.md#file) |
 | A global counter keeps growing across reloads | Globals live in the VM, and a reload reuses the VM. Use `local`, or `state` when it should persist on purpose |
 | After a broken save, `mantle call` says no action exists | A failed evaluation clears actions, timers and handlers; a failed apply keeps the new actions. Fix the error and save again |
 | A config edit to `fonts { ... }` does nothing | The font chain is read when the Renderer starts. Restart the shell |
