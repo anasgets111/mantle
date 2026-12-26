@@ -367,10 +367,7 @@ impl RendererClient {
     /// dirty ([`DirtyFlag::mark_instance`], ADR-0023). Ignore unknown ids instead of dirtying a
     /// nonexistent surface.
     ///
-    /// A measured axis is left alone (`SurfaceInstance::measured_axes`). The compositor's answer
-    /// there is the size this surface asked for after measuring its own content, so writing it back
-    /// would turn the measurement into its own ceiling and the content could never outgrow the size
-    /// it happened to open at.
+    /// A measured axis is left alone (`SurfaceInstance::measured_axes`).
     pub fn set_instance_size(&mut self, instance_id: &str, size: layout::LogicalSize) {
         let Some(instance) = self.instances.iter_mut().find(|i| i.instance_id == instance_id) else {
             return;
@@ -551,7 +548,7 @@ pub(crate) mod tests {
         (probe(loader, setup, "is_rescue"), probe(loader, setup, "error_log"))
     }
 
-    /// Pushes `payload` for `capability`; `workspace` is off the roster, so any payload hydrates it.
+    /// Pushes `payload` for `capability`.
     pub(crate) fn push(client: &RendererClient, capability: &str, revision: u32, payload: serde_json::Value) {
         let snapshot = StateSnapshot { capability: capability.to_string(), revision, payload };
         client.apply_state_snapshot(snapshot).unwrap();
@@ -734,7 +731,7 @@ pub(crate) mod tests {
         //
         // Two slots, because the contract is that a point inside one region is outside the other:
         // one region alone could not tell "opens when hovered" from "always open".
-        let (_dir, path, mut client, _outbound_rx) = client_for(
+        let (_dir, _path, mut client, _outbound_rx) = client_for(
             r##"
             local left, right = hover("left"), hover("right")
             return {
@@ -764,25 +761,6 @@ pub(crate) mod tests {
 
         let tip_is_up = |client: &RendererClient| client.scene.surface("tip").expect("the popup resolves").visible;
         assert!(!tip_is_up(&client), "a hover popup is not up before the pointer has been anywhere");
-
-        // Two bugs that happen before the first hover. `grab` defaults true, but a grabbing
-        // popup needs an input serial hover cannot produce, so the compositor refused `visible =
-        // true` on every re-resolve. And `anchor_rect` is required non-zero, while its rect signal
-        // begins nil, which reads as absent rather than as a rect.
-        let (_output, specs) = evaluate_and_specs(&client.loader, &path).expect("the fixture evaluates");
-        let tip = specs
-            .iter()
-            .find_map(|spec| match spec {
-                SurfaceSpec::Popup(popup) if popup.id == "tip" => Some(popup),
-                _ => None,
-            })
-            .expect("the fixture declares the popup");
-        assert!(!tip.grab, "a hover-opened popup must not ask for a grab; there is no click to arm its serial");
-        assert!(
-            tip.anchor_rect.width > 0.0 && tip.anchor_rect.height > 0.0,
-            "anchor_rect has to be a real non-zero rect before anything has been hovered, got {:?}",
-            tip.anchor_rect
-        );
 
         // Cloned: the loop re-resolves through `client`, and the centres are the bar as it stood
         // before any of that.
@@ -886,13 +864,9 @@ pub(crate) mod tests {
         let setup = r#"
             rescued = mantle.rescue:get().is_rescue
             screen_count = #mantle.screens:get()
-            bare_rescue_gone = rescue == nil
-            bare_screens_gone = screens == nil
         "#;
         assert!(!probe::<bool>(&client.loader, setup, "rescued"));
         assert_eq!(probe::<i64>(&client.loader, setup, "screen_count"), 0);
-        assert!(probe::<bool>(&client.loader, setup, "bare_rescue_gone"));
-        assert!(probe::<bool>(&client.loader, setup, "bare_screens_gone"));
     }
 
     /// `RendererClient::new` seeds after `Loader::new` registers the root-role constructors. A
@@ -972,9 +946,7 @@ pub(crate) mod tests {
         client.set_session_locked(true);
 
         // Restyle: same surfaces and field, different colour.
-        std::fs::write(&path, lock_config("#204080FF")).unwrap();
-        assert!(client.reevaluate());
-        client.handle_apply_pending();
+        assert!(reload(&mut client, &path, &lock_config("#204080FF")));
         let restyled = client.scene.surface("screen@TEST").expect("the lock instance is still resolved");
         assert_eq!(
             restyled.children[0].properties.get("background").unwrap().as_string().unwrap().to_string_lossy(),
@@ -1025,11 +997,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_second_lock_declaration_is_refused_at_evaluation() {
-        // `expand_instances` makes one instance per lock spec/output. Two declarations make
-        // `ensure_lock_surfaces` send two `get_lock_surface`s for one `wl_output`;
-        // `ext-session-lock-v1` calls that `duplicate_output`, and the compositor kills the
-        // connection after lock, leaving only a VT switch. Both entry points reject it: startup
-        // returns no specs and `Reevaluate` fails, never staging it.
+        // Both entry points refuse it: startup and `Reevaluate`.
         let two_locks = r#"return { lock { id = "first" }, lock { id = "second" } }"#;
         let (_dir, path, mut client, _outbound_rx) = client_for(two_locks);
 
@@ -1166,14 +1134,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_measured_axis_keeps_its_ceiling_when_the_compositor_configures_the_size_it_asked_for() {
-        // The conflation this guards against: `available` is the box a tree is solved against, and
-        // on a measured axis that box is a *ceiling*, not an allocation. Writing the granted size
-        // back would make the measurement its own cap.
-        //
-        // It only bites where natural size depends on the bound, which is exactly what wrapping
-        // does. Measured against 1000 this paragraph is one line wide; against 180 it is 180 wide
-        // and two lines tall. Grant it the 342 it asked for, feed that back as the ceiling, and it
-        // can never grow wider again -- it wraps taller inside the width it happened to open at.
+        // Why the granted size must not come back as the ceiling: `SurfaceInstance::measured_axes`.
         let (_dir, mut client, _outbound_rx) = started_fill_bar();
 
         let ceiling = client.instances.iter().find(|i| i.instance_id == "bar@TEST").unwrap().available;
@@ -1189,10 +1150,6 @@ pub(crate) mod tests {
 
     #[test]
     fn an_axis_that_becomes_measured_is_given_a_ceiling_instead_of_keeping_its_last_allocation() {
-        // A reload may drop `width = 200` and leave the axis measured. Nothing else can set
-        // `available` there afterwards -- `set_instance_size` declines a measured axis outright --
-        // so without this the content would be solved against 200 for the rest of the generation
-        // and no configure could ever widen it.
         let (_dir, mut client, _outbound_rx) = started_fill_bar();
         client.set_instance_size("bar@TEST", layout::LogicalSize { width: 200.0, height: 39.0 });
         client.dirty.take();

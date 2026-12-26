@@ -41,9 +41,7 @@ impl RendererClient {
         Ok(())
     }
 
-    /// Handles one `socket::pump`-decoded frame. Returns [`FrameOutcome`]: `Handled`, or work handed to
-    /// `crate::wayland::App` for its surfaces or SCTK
-    /// `SessionLockState`/lock surfaces (ADR-0042).
+    /// Handles one `socket::pump`-decoded frame.
     #[must_use]
     pub fn handle_frame(&mut self, frame: SupervisorFrame) -> FrameOutcome {
         match frame {
@@ -74,8 +72,6 @@ impl RendererClient {
             SupervisorFrame::ProcessExited(ProcessExited { id, code }) => {
                 self.process_registry.dispatch_exit(id, code);
             }
-            // `ext_session_lock_v1` is a Wayland object; `crate::wayland::App` services it
-            // (ADR-0042, ADR-0052 decision 1).
             SupervisorFrame::SetSessionLock(command) => return FrameOutcome::SetSessionLock(command),
             // The Supervisor addresses this process via its own socket (ADR-0032).
             SupervisorFrame::IdleEvent(IdleEvent { generation_id: _, threshold_sec, state }) => {

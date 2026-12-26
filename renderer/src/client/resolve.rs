@@ -381,12 +381,7 @@ fn dump_layout_if_asked(scene: &Scene) {
 /// Starts capabilities named by applied `textfield` `secure_submit`s (ADR-0070 decision 5), so a
 /// password prompt registers its agent even if nothing reads the member. The sender deduplicates.
 ///
-/// Called from every successful apply, `re_resolve_if_dirty` included, so a `textfield` a pushed
-/// value reveals registers its agent on the re-resolve that reveals it rather than waiting for the
-/// next reevaluation.
-///
 /// ponytail: one tree walk per instance per re-resolve, at capability-push cadence.
-/// `CommandSender::start_capability` dedupes, so a repeat costs one set lookup and no frame.
 /// Upgrade: an accumulated roster, if the walk itself ever shows up.
 fn start_secure_submit_capabilities(scene: &Scene, instances: &[SurfaceInstance], commands: &CommandSender) {
     for instance in instances {
@@ -591,10 +586,6 @@ mod tests {
         // The poll loop repaints only when `re_resolve_if_dirty` reports change.
         assert!(client.dirty.take(), "an applied in-place reload must mark the scene dirty");
     }
-
-    // ADR-0044 decision 2: a `StateSnapshot` dirties the scene; dirty re-resolve uses the last
-    // applied evaluation without `shell.lua`. `workspace` is outside `shared::Capability::ALL`, so
-    // push it before `run_startup_evaluation` for a bare (not `:get()`) reference to evaluate.
 
     /// ADR-0147 amendment: the follow-up a moved rect earns re-resolves the instances that read
     /// it, not the scene, and a follow-up nobody reads leaves the next move its own.
