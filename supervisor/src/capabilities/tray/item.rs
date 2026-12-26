@@ -10,9 +10,7 @@ use shared::debug;
 use zbus::names::OwnedUniqueName;
 use zbus::zvariant::{OwnedObjectPath, Type};
 
-use super::icon::{
-    IconPixmap, IconSource, icon_filename_stem, largest_valid_pixmap, resolve_icon_source, write_icon_png,
-};
+use super::icon::{IconSource, icon_filename_stem, largest_valid_pixmap, resolve_icon_source, write_icon_png};
 use super::proxies::StatusNotifierItemProxy;
 use super::registration::item_id;
 use super::{MAX_TRAY_TEXT_BYTES, RawIconPixmap, RawToolTip};
@@ -205,13 +203,11 @@ pub(super) async fn fetch_tray_item_base(
 /// digest this variant spooled last time; the same pixels reuse that file.
 fn resolve_variant(
     icon_name_prop: String,
-    pixmaps_raw: Vec<RawIconPixmap>,
+    pixmaps: Vec<RawIconPixmap>,
     theme_path: &str,
     spool_stem: &str,
     spooled: Option<(&str, u64)>,
 ) -> ((Option<String>, Option<String>), Option<u64>) {
-    let pixmaps: Vec<IconPixmap> =
-        pixmaps_raw.into_iter().map(|(width, height, bytes)| IconPixmap { width, height, bytes }).collect();
     match resolve_icon_source(&capped(&icon_name_prop), &pixmaps, theme_path) {
         IconSource::ThemePathFile(path) => ((None, Some(path)), None),
         IconSource::Name(name) => ((Some(name), None), None),

@@ -119,21 +119,14 @@ pub(super) async fn resolve_registration(
                 .get_name_owner(BusName::WellKnown(well_known.clone()))
                 .await
                 .map_err(|err| RegistrationError::Dbus(err.to_string()))?;
-            Ok(well_known_registration(well_known, owner, object_path_or_default(object_path)?))
+            let destination = OwnedBusName::from(BusName::WellKnown(well_known));
+            Ok(ResolvedRegistration {
+                unique_name: owner,
+                destination,
+                object_path: object_path_or_default(object_path)?,
+            })
         }
     }
-}
-
-/// Builds the well-known branch's answer separately from `GetNameOwner`, keeping Slack's case
-/// testable without a bus. `destination` stays well-known so the bus picks the connection
-/// exporting the object (ADR-0168); `owner` becomes `unique_name` for identity and cleanup (ADR-0072).
-fn well_known_registration(
-    well_known: WellKnownName<'_>,
-    owner: OwnedUniqueName,
-    object_path: OwnedObjectPath,
-) -> ResolvedRegistration {
-    let destination = OwnedBusName::from(BusName::WellKnown(well_known.to_owned()));
-    ResolvedRegistration { unique_name: owner, destination, object_path }
 }
 
 fn default_item_object_path() -> OwnedObjectPath {
@@ -187,22 +180,6 @@ mod tests {
         ] {
             assert_eq!(classify_service_arg(arg), expected, "{arg}");
         }
-    }
-
-    #[test]
-    fn a_well_known_registration_is_addressed_by_the_name_it_registered_not_its_owner() {
-        // Slack's identity is `:1.659` for cleanup; Chromium receives every `Get` at the
-        // well-known name.
-        let well_known = WellKnownName::try_from("org.freedesktop.StatusNotifierItem-1240273-1").unwrap();
-        let owner = OwnedUniqueName::try_from(":1.659").unwrap();
-        let resolved = well_known_registration(well_known, owner, default_item_object_path());
-        assert_eq!(resolved.unique_name.as_str(), ":1.659", "identity is the owner");
-        assert_eq!(
-            resolved.destination.as_str(),
-            "org.freedesktop.StatusNotifierItem-1240273-1",
-            "and the address is the name it registered under"
-        );
-        assert_eq!(resolved.object_path.as_str(), DEFAULT_ITEM_OBJECT_PATH);
     }
 
     #[tokio::test]

@@ -3,17 +3,10 @@
 
 use crate::capabilities::shm_icons;
 
-use super::MAX_PIXMAP_DIMENSION;
+use super::{MAX_PIXMAP_DIMENSION, RawIconPixmap};
 
 /// Instance-dir subdirectory for tray pixmaps, shared by writes and per-item deletion.
 pub(super) const SPOOL_SUBDIR: &str = "tray";
-
-#[derive(Debug, Clone, PartialEq, Hash)]
-pub(super) struct IconPixmap {
-    pub(super) width: i32,
-    pub(super) height: i32,
-    pub(super) bytes: Vec<u8>,
-}
 
 /// Validates one raw `IconPixmap`: non-empty square, at most [`MAX_PIXMAP_DIMENSION`], with exactly
 /// `width * height * 4` ARGB32 bytes.
@@ -25,11 +18,11 @@ fn pixmap_is_valid(width: i32, height: i32, byte_len: usize) -> bool {
 }
 
 /// Largest valid pixmap (ADR-0031: no target-size guess, cap at 128; downscaling beats upscaling).
-pub(super) fn largest_valid_pixmap(pixmaps: &[IconPixmap]) -> Option<&IconPixmap> {
+pub(super) fn largest_valid_pixmap(pixmaps: &[RawIconPixmap]) -> Option<&RawIconPixmap> {
     pixmaps
         .iter()
-        .filter(|pixmap| pixmap_is_valid(pixmap.width, pixmap.height, pixmap.bytes.len()))
-        .max_by_key(|pixmap| pixmap.width)
+        .filter(|(width, height, bytes)| pixmap_is_valid(*width, *height, bytes.len()))
+        .max_by_key(|(width, ..)| *width)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,7 +64,7 @@ pub(super) fn theme_path_file(theme_path: &str, icon_name: &str) -> Option<Strin
 
 /// Chooses the source and whether decoding is needed (ADR-0031). This stays a cheap, pure decision;
 /// the caller re-derives the largest pixmap only for [`IconSource::Pixmap`].
-pub(super) fn resolve_icon_source(icon_name: &str, pixmaps: &[IconPixmap], theme_path: &str) -> IconSource {
+pub(super) fn resolve_icon_source(icon_name: &str, pixmaps: &[RawIconPixmap], theme_path: &str) -> IconSource {
     if let Some(path) = theme_path_file(theme_path, icon_name) {
         IconSource::ThemePathFile(path)
     } else if !icon_name.is_empty() {
@@ -98,9 +91,8 @@ pub(super) fn icon_filename_stem(id: &str) -> String {
 /// Writes a validated pixmap to `tray/{filename_stem}.png` in the instance dir
 /// ([`shm_icons::write_png`]), creating the tree and overwriting the same path (no cache-busting,
 /// ADR-0031). Base, attention, and overlay stems differ so their files do not collide (ADR-0074).
-pub(super) fn write_icon_png(filename_stem: &str, pixmap: &IconPixmap) -> std::io::Result<String> {
-    let png_bytes = encode_argb32_to_png(pixmap.width as u32, pixmap.height as u32, &pixmap.bytes)
-        .map_err(std::io::Error::other)?;
+pub(super) fn write_icon_png(filename_stem: &str, (width, height, bytes): &RawIconPixmap) -> std::io::Result<String> {
+    let png_bytes = encode_argb32_to_png(*width as u32, *height as u32, bytes).map_err(std::io::Error::other)?;
     shm_icons::write_png(SPOOL_SUBDIR, &format!("{filename_stem}.png"), &png_bytes)
 }
 
@@ -159,8 +151,8 @@ mod tests {
         }
     }
 
-    fn pixmap(size: i32) -> IconPixmap {
-        IconPixmap { width: size, height: size, bytes: vec![0u8; (size * size * 4) as usize] }
+    fn pixmap(size: i32) -> RawIconPixmap {
+        (size, size, vec![0u8; (size * size * 4) as usize])
     }
 
     #[test]
@@ -170,7 +162,7 @@ mod tests {
         // Empty theme paths must not shadow Chromium's pixmap branch.
         assert_eq!(resolve_icon_source("", &pixmaps, ""), IconSource::Pixmap);
         assert_eq!(resolve_icon_source("", &[], ""), IconSource::None);
-        let invalid = vec![IconPixmap { width: 4, height: 2, bytes: vec![0u8; 32] }];
+        let invalid = vec![(4, 2, vec![0u8; 32])];
         assert_eq!(resolve_icon_source("", &invalid, ""), IconSource::None);
     }
 

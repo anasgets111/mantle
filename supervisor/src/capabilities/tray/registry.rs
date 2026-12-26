@@ -732,19 +732,23 @@ pub(super) mod tests {
 
         *menu_path.lock().unwrap() = "/MenuBar";
         let emitter = SignalEmitter::new(&app, "/StatusNotifierItem").unwrap();
-        crate::capabilities::test_support::within(async {
-            loop {
-                LateMenuItem::new_menu(&emitter).await.unwrap();
-                tokio::time::sleep(MENU_SETTLE * 2).await;
-                let guard = registry.lock().unwrap();
-                let entry = &guard.items[&key];
-                if entry.last_known.menu.is_some() {
-                    assert_eq!(entry.menu.as_ref().map(|menu| menu.inner().path().as_str()), Some("/MenuBar"));
-                    break;
+        let until = async |done: &dyn Fn() -> bool| {
+            crate::capabilities::test_support::within(async {
+                loop {
+                    LateMenuItem::new_menu(&emitter).await.unwrap();
+                    tokio::time::sleep(MENU_SETTLE * 2).await;
+                    if done() {
+                        break;
+                    }
                 }
-            }
-        })
-        .await;
+            })
+            .await;
+        };
+        until(&|| registry.lock().unwrap().items[&key].last_known.menu.is_some()).await;
+        assert_eq!(
+            registry.lock().unwrap().items[&key].menu.as_ref().map(|menu| menu.inner().path().as_str()),
+            Some("/MenuBar")
+        );
 
         // A `LayoutUpdated` from the old menu in the same burst must not cancel the rebind.
         *menu_path.lock().unwrap() = "/MenuBar2";
@@ -779,30 +783,12 @@ pub(super) mod tests {
 
         // A menu taken away is no menu, `nil` like one never set: its entries would click a proxy that is gone.
         *menu_path.lock().unwrap() = "/";
-        crate::capabilities::test_support::within(async {
-            loop {
-                LateMenuItem::new_menu(&emitter).await.unwrap();
-                tokio::time::sleep(MENU_SETTLE * 2).await;
-                if ordered_items(&registry)[0].menu.is_none() {
-                    break;
-                }
-            }
-        })
-        .await;
+        until(&|| ordered_items(&registry)[0].menu.is_none()).await;
         assert!(registry.lock().unwrap().items[&key].menu.is_none());
 
         // The forwarder outlives a cleared menu: one set again shows.
         *menu_path.lock().unwrap() = "/MenuBar";
-        crate::capabilities::test_support::within(async {
-            loop {
-                LateMenuItem::new_menu(&emitter).await.unwrap();
-                tokio::time::sleep(MENU_SETTLE * 2).await;
-                if ordered_items(&registry)[0].menu.as_ref().is_some_and(|menu| !menu.is_empty()) {
-                    break;
-                }
-            }
-        })
-        .await;
+        until(&|| ordered_items(&registry)[0].menu.as_ref().is_some_and(|menu| !menu.is_empty())).await;
     }
 
     /// Renames itself while the host registers it: `Menu` is read after the properties. It announces that more times
