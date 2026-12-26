@@ -21,6 +21,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 - **Unplugging a mouse** while it drags or hovers ends the drag (`on_drag` gets its `"end"`) and the hover, even when the compositor sends no leave first.
 - **`mantle.mpris:playlists_get`** keeps the page it asked for when the player reports a playlist change at the same moment. The previous page could replace it.
 - **Screen settings** saved after a crash or a full disk cut the previous save short are restored on the next start. They used to be lost.
+- **`mantle.windows`** stays empty for the run when its connection takes over 5 seconds, as the log says. Windows used to appear later with actions that did nothing.
 
 ## 0.18.3 - 2026-12-25
 

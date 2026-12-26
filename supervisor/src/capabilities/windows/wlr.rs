@@ -47,15 +47,23 @@ fn window_id(counter: u64) -> String {
 /// and spawns its dispatch thread. `None` when the global is absent (this compositor has no
 /// implementor here) or the connection fails.
 pub async fn connect(events: UnboundedSender<()>, state: Arc<Mutex<WindowsState>>) -> Option<Handle> {
-    match tokio::time::timeout(WLR_SETUP_TIMEOUT, tokio::task::spawn_blocking(move || connect_blocking(events, state)))
-        .await
-    {
+    let publisher = StatePublisher::new(Arc::clone(&state), events, "wlr_foreign_toplevel");
+    let publisher = Arc::new(Mutex::new(Some(publisher)));
+    let setup = tokio::task::spawn_blocking({
+        let publisher = Arc::clone(&publisher);
+        move || connect_blocking(publisher)
+    });
+    match tokio::time::timeout(WLR_SETUP_TIMEOUT, setup).await {
         Ok(Ok(handle)) => handle,
         Ok(Err(err)) => {
             error!("wlr-foreign-toplevel connection setup task panicked: {err}");
             None
         }
         Err(_) => {
+            // The setup thread still runs. Without a publisher it lists no window whose actions would
+            // reach nothing, and ends at its next event.
+            *publisher.lock().expect("wlr publisher mutex poisoned") = None;
+            *state.lock().expect("windows state mutex poisoned") = WindowsState::default();
             error!(
                 "dedicated Wayland connection setup did not complete within {WLR_SETUP_TIMEOUT:?} \
                  (possible compositor stall); window reporting disabled for this run"
@@ -74,14 +82,16 @@ struct ThreadState {
     handle_ids: HashMap<ZwlrForeignToplevelHandleV1, u64>,
     handles: Arc<Mutex<HashMap<String, ZwlrForeignToplevelHandleV1>>>,
     next_id: u64,
-    publisher: StatePublisher,
+    /// `None` once [`connect`] gave up on this connection.
+    publisher: Arc<Mutex<Option<StatePublisher>>>,
     /// `false` once a publish found no listener, ending the dispatch thread.
     listening: bool,
 }
 
 impl ThreadState {
     fn publish(&mut self) {
-        self.listening = self.publisher.publish(self.rows.values().cloned().collect());
+        let mut publisher = self.publisher.lock().expect("wlr publisher mutex poisoned");
+        self.listening = publisher.as_mut().is_some_and(|to| to.publish(self.rows.values().cloned().collect()));
     }
 
     /// Dispatch ended: drop the windows no compositor will update again.
@@ -215,7 +225,7 @@ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for ThreadState {
     }
 }
 
-fn connect_blocking(events: UnboundedSender<()>, state: Arc<Mutex<WindowsState>>) -> Option<Handle> {
+fn connect_blocking(publisher: Arc<Mutex<Option<StatePublisher>>>) -> Option<Handle> {
     let connection = Connection::connect_to_env()
         .inspect_err(|err| error!("failed to connect to the Wayland display for window reporting: {err}"))
         .ok()?;
@@ -251,7 +261,7 @@ fn connect_blocking(events: UnboundedSender<()>, state: Arc<Mutex<WindowsState>>
         handle_ids: HashMap::new(),
         handles: Arc::clone(&handles),
         next_id: 0,
-        publisher: StatePublisher::new(state, events, "wlr_foreign_toplevel"),
+        publisher,
         listening: true,
     };
     // Output names arrive before any toplevel does, so the first `output_enter` can resolve one.
