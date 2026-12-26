@@ -44,13 +44,8 @@ pub struct PaintSplit {
 /// The production caller is `wayland::App::paint_surface`.
 #[cfg(test)]
 pub fn paint_tree(painter: &mut TextPainter, images: &mut ImageCache, root: &ResolvedNode, scale: f32) {
-    let canvas = painter.canvas_mut();
-    let whole = PhysicalRect { x0: 0, y0: 0, x1: canvas.width() as i32, y1: canvas.height() as i32 };
-    // No GL context reaches this harness, so a config shader falls back to the dissolve. A fresh
-    // `CaptureCache` is fine here too: no test builds a tree with pixels already staged for one.
-    let mut captures = CaptureCache::default();
-    let size = (whole.x1 as f32, whole.y1 as f32);
-    let _ = execute("test", painter, images, &mut captures, &build(root, scale, None), scale, size, &[whole], None);
+    // Without shaders a cross takes the two-draw fallback.
+    tests::paint_list(painter, images, &build(root, scale, None), scale, None);
 }
 
 /// One `image` node's source that this paint found decoded or failed. `layout::scene` moves a
@@ -79,9 +74,7 @@ pub struct Shaders<'a> {
 }
 
 /// Everything a paint walk carries besides the commands and the target it is drawing into: the
-/// cache it asks for textures, what it has produced so far, and the shaders it may use. Bundled
-/// because these are one context threaded whole through a recursion, and passing them apart made
-/// `run` and `draw_clipped` a wall of positional arguments.
+/// cache it asks for textures, what it has produced so far, and the shaders it may use.
 struct Walk<'a, 'g> {
     images: &'a mut ImageCache,
     captures: &'a mut CaptureCache,
@@ -373,7 +366,7 @@ fn run(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, commands: &[DrawCmd],
                 if let Some(shaders) = walk.shaders.as_mut() {
                     let images = sampler_images(painter.canvas_mut(), walk.images, images);
                     let run = shader_run(rect, scale, (scissor, frame), (*alpha, *progress), params, &images);
-                    // SAFETY: as for `Draw::Image` above.
+                    // SAFETY: `Shaders` is built only with `gl` current on this thread and shared with the canvas.
                     unsafe { shaders.stage.draw(shaders.gl, painter.canvas_mut(), Some(source), &run) };
                 }
             }
@@ -447,8 +440,7 @@ fn dissolve_image(
 
     // The stage takes the whole cross, both endpoints at once, which is the only way an effect can
     // be anything but a fade (ADR-0184) -- and, with no effect named, the only way a fade composes
-    // exactly (ADR-0186). It needs both textures and a context; without either, the two draws
-    // below take the frame, which is why they were built first and why they stay.
+    // exactly (ADR-0186). It needs both textures and a context.
     let crossed = match (walk.shaders.as_mut(), from, to) {
         (Some(shaders), Some((from, from_rect)), Some((to, to_rect))) => {
             let (params, files) =
@@ -480,9 +472,7 @@ fn dissolve_image(
     // `alpha` 0.5 and `progress` 0.5 these two draws compose to 0.625 where 0.5 is right, showing
     // the surface's ground through the middle (ADR-0181, corrected by ADR-0186).
     //
-    // Reached when there is no GL context, when either endpoint has no texture yet, or when even
-    // the engine's own shader would not build. The first is the test harness; the rest are real
-    // and are why this stays.
+    // Reached with no GL context, an endpoint with no texture yet, or an engine shader that would not build.
     if !crossed {
         if let Some((id, fitted)) = from {
             fill_image_rounded(painter.canvas_mut(), id, fitted, rect, radius, alpha, tiled);
@@ -610,7 +600,7 @@ fn draw_glyphs(
         canvas.set_render_target(target);
         canvas.save();
         canvas.reset_transform();
-        let at = LogicalRect { x: at.x0 as f32, y: at.y0 as f32, width: used.0 as f32, height: used.1 as f32 };
+        let at = at.to_logical();
         let paint = pooled_paint(canvas, image, used, at, opacity).with_anti_alias(false);
         canvas.fill_path(&box_path(at, &node::Radii::default()), &paint);
         canvas.restore();
@@ -644,8 +634,6 @@ fn draw_kept_box(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, command: &D
     let used = effects::rect_size(clip);
     if !gradients.any(rebuilt_each_flush)
         || !offscreen::aligned(painter.canvas_mut())
-        || used.0 == 0
-        || used.1 == 0
         || used.0.next_multiple_of(64) * used.1.next_multiple_of(64) * 4 > crate::text::atlas::LAYER_BYTES / 4
     {
         return false;
@@ -671,7 +659,7 @@ fn draw_kept_box(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, command: &D
     };
     let canvas = painter.canvas_mut();
     canvas.set_render_target(target);
-    let at = LogicalRect { x: clip.x0 as f32, y: clip.y0 as f32, width: used.0 as f32, height: used.1 as f32 };
+    let at = clip.to_logical();
     // Whole pixels: a fringe would only blend the edge row again.
     let paint = pooled_paint(canvas, image, used, at, 1.0).with_anti_alias(false);
     canvas.fill_path(&box_path(at, &node::Radii::default()), &paint);
@@ -689,8 +677,7 @@ fn raster(
 ) {
     let canvas = painter.canvas_mut();
     draw_into(canvas, image, Some(canvas.image_size(image).unwrap_or(size)));
-    // Ink past the margin (overflowing lines, a tall selection) stops at the used part, as the
-    // texture's own edge stopped it when rasters were exact-size, and the slack stays clear.
+    // Ink past the margin (overflowing lines, a tall selection) stops at the used part: the slack stays clear.
     canvas.scissor(0.0, 0.0, size.0 as f32, size.1 as f32);
     canvas.set_transform(&femtovg::Transform2D([scale, 0.0, 0.0, scale, -area.x * scale, -area.y * scale]));
     draw_glyphs(painter, walk, draw, rect, RenderTarget::Image(image));
@@ -801,14 +788,8 @@ pub(crate) mod tests {
         eprintln!("{why}");
     }
 
-    /// `None` on any failure, with an `eprintln!` naming which step -- "EGL init failed, skip" is
-    /// the gate a driverless CI box takes; this machine has a working Mesa/Iris (and llvmpipe
-    /// under `LIBGL_ALWAYS_SOFTWARE=1`) and is expected to actually run every test below.
-    ///
-    /// Returns just the `Instance`: `Display`/`Surface`/`Context` are bare handle newtypes with no
-    /// `Drop` impl, so they need no further Rust-side ownership once `make_current` below has
-    /// bound them to this thread; only `instance` is read again, for `get_proc_address` in
-    /// [`text_painter`]. Binds a pbuffer surface current before returning.
+    /// Binds a pbuffer current on this thread; `None` after a [`skip`] naming the step that failed. The
+    /// display, surface and context are bare handles with no `Drop`, so only `instance` is returned.
     pub(crate) fn init_headless_egl(width: i32, height: i32) -> Option<egl::Instance<egl::Static>> {
         init_headless_egl_two_surfaces(width, height).map(|(instance, ..)| instance)
     }
@@ -849,6 +830,20 @@ pub(crate) mod tests {
         Some((instance, painter))
     }
 
+    /// Runs `list` over the painter's whole target, with no capture staged.
+    pub(super) fn paint_list(
+        painter: &mut TextPainter,
+        images: &mut ImageCache,
+        list: &DisplayList,
+        scale: f32,
+        shaders: Option<Shaders>,
+    ) {
+        let canvas = painter.canvas_mut();
+        let whole = PhysicalRect { x0: 0, y0: 0, x1: canvas.width() as i32, y1: canvas.height() as i32 };
+        let (size, captures) = ((whole.x1 as f32, whole.y1 as f32), &mut CaptureCache::default());
+        let _ = execute("test", painter, images, captures, list, scale, size, &[whole], shaders);
+    }
+
     /// The surface `src` painted at `size`, whole and at scale 1; `None` skips the test without GL.
     pub(super) fn painted(src: &str, size: (u32, u32)) -> Option<TextPainter> {
         let (_, mut painter) = test_painter(size.0, size.1)?;
@@ -857,9 +852,7 @@ pub(crate) mod tests {
         Some(painter)
     }
 
-    /// `#RRGGBBAA` at logical `(x, y)` from `canvas.screenshot()` -- femtovg's own `screenshot`
-    /// already does the GL readback and the row flip, so this harness needs no raw `glReadPixels`.
-    /// `scale` here is always `1.0`, so logical and physical pixel coordinates coincide.
+    /// RGBA at buffer pixel `(x, y)`.
     pub(super) fn pixel_at(canvas: &mut Canvas<OpenGl>, x: usize, y: usize) -> (u8, u8, u8, u8) {
         pixels_at(canvas, &[(x, y)])[0]
     }
@@ -1064,17 +1057,11 @@ pub(crate) mod tests {
                 LogicalSize { width: 64.0, height: 64.0 },
             );
             paint_tree(&mut painter, &mut ImageCache::new(), &root, scale);
-            assert_eq!(
-                pixel_at(painter.canvas_mut(), (8.0 * scale) as usize, (8.0 * scale) as usize),
-                (255, 0, 0, 255)
-            );
-            assert_eq!(
-                pixel_at(painter.canvas_mut(), (32.0 * scale) as usize, (8.0 * scale) as usize),
-                (0, 255, 0, 255)
-            );
-            assert_eq!(pixel_at(painter.canvas_mut(), (18.0 * scale) as usize, (8.0 * scale) as usize).3, 0);
-            // A half disc: scaling its sweep would fill the upper half too.
             let mut at = |x: f32, y: f32| pixel_at(painter.canvas_mut(), (x * scale) as usize, (y * scale) as usize);
+            assert_eq!(at(8.0, 8.0), (255, 0, 0, 255));
+            assert_eq!(at(32.0, 8.0), (0, 255, 0, 255));
+            assert_eq!(at(18.0, 8.0).3, 0);
+            // A half disc: scaling its sweep would fill the upper half too.
             assert_eq!(at(52.0, 12.0), (0, 0, 255, 255));
             assert_eq!(at(48.0, 4.0).3, 0);
             // Its right edge and its rim at 45°: centre, radius and curve handles all scale.
@@ -1106,14 +1093,10 @@ pub(crate) mod tests {
             );
             paint_tree(&mut painter, &mut ImageCache::new(), &root, scale);
             let screenshot = painter.canvas_mut().screenshot().expect("text pixels");
-            let mut ink = Vec::new();
-            for y in 0..extent as usize {
-                for x in 0..extent as usize {
-                    if screenshot[(x, y)].a > 128 {
-                        ink.push((x, y));
-                    }
-                }
-            }
+            let ink: Vec<_> = (0..extent as usize)
+                .flat_map(|y| (0..extent as usize).map(move |x| (x, y)))
+                .filter(|&at| screenshot[at].a > 128)
+                .collect();
             assert!(!ink.is_empty());
             bounds.push((ink.iter().map(|(x, _)| *x).max().unwrap(), ink.iter().map(|(_, y)| *y).max().unwrap()));
         }
@@ -1235,11 +1218,7 @@ pub(crate) mod tests {
         let image = root(format!(r#"image {{ width = 64, height = 64, source = "{}" }}"#, red.display()));
         paint_tree(&mut painter, &mut images, &image, 1.0);
         assert_eq!(pixel_at(painter.canvas_mut(), 32, 32), (0, 0, 0, 0), "not rasterized in the frame");
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while images.poll().is_empty() {
-            assert!(Instant::now() < deadline, "the SVG decode never landed");
-            std::thread::yield_now();
-        }
+        crate::image::tests::wait_for(&mut images, |images| !images.poll().is_empty());
         paint_tree(&mut painter, &mut images, &image, 1.0);
         assert_eq!(pixel_at(painter.canvas_mut(), 32, 32), (255, 0, 0, 255), "drawn once landed");
         let icon = root(format!(r#"icon {{ name = "{}", size = 64 }}"#, green.display()));
@@ -1300,37 +1279,36 @@ pub(crate) mod tests {
         }
     }
 
+    /// `src` built at 64x32 with its image `progress` through a cross from `under`.
+    fn crossing(src: &str, under: &std::path::Path, progress: f32) -> DisplayList {
+        let mut list = build(&resolved_surface(&Lua::new(), src, LogicalSize { width: 64.0, height: 32.0 }), 1.0, None);
+        for cmd in &mut list.commands {
+            if let Draw::Image { retained, dissolve, .. } = &mut cmd.draw {
+                *retained = Some(under.display().to_string());
+                *dissolve = Some(progress);
+            }
+        }
+        list
+    }
+
     /// A tiled cross: the shader stage repeats both endpoints and fades as a plain cross does, at
     /// the node's opacity throughout; without a stage the fallback still fills the box.
     #[test]
     fn a_tiled_image_crosses_over_its_whole_box() {
         let dir = tempfile::tempdir().unwrap();
-        let solid = |name: &str, rgba: [u8; 4]| {
-            let path = dir.path().join(name);
-            ::image::RgbaImage::from_pixel(4, 4, ::image::Rgba(rgba)).save(&path).unwrap();
-            path
-        };
+        let solid = |name: &str, rgba: [u8; 4]| png(dir.path(), name, (4, 4), &rgba.repeat(16));
         let (red, green) = (solid("red.png", [255, 0, 0, 255]), solid("green.png", [0, 255, 0, 255]));
         let Some((instance, mut painter)) = test_painter(64, 32) else { return };
         let src = format!(
             r#"return panel {{ id = "bar", width = 64, height = 32, child = image {{ width = 64, height = 32, opacity = 0.5, fit = "tile", source = "{}" }} }}"#,
             red.display()
         );
-        let root = resolved_surface(&Lua::new(), &src, LogicalSize { width: 64.0, height: 32.0 });
-        let mut list = build(&root, 1.0, None);
-        for cmd in &mut list.commands {
-            if let Draw::Image { retained, dissolve, .. } = &mut cmd.draw {
-                *retained = Some(green.display().to_string());
-                *dissolve = Some(0.9);
-            }
-        }
+        let list = crossing(&src, &green, 0.9);
         let gl = test_gl(&instance);
         let mut stage = shader::ShaderStage::default();
-        let whole = PhysicalRect { x0: 0, y0: 0, x1: 64, y1: 32 };
         for staged in [true, false] {
             let shaders = staged.then_some(Shaders { gl: &gl, stage: &mut stage });
-            let (images, captures) = (&mut ImageCache::inline(), &mut CaptureCache::default());
-            let _ = execute("test", &mut painter, images, captures, &list, 1.0, (64.0, 32.0), &[whole], shaders);
+            paint_list(&mut painter, &mut ImageCache::inline(), &list, 1.0, shaders);
             let (.., alpha) = pixel_at(painter.canvas_mut(), 50, 20);
             match staged {
                 true => assert!(alpha.abs_diff(128) <= 3, "the cross stays at the node's opacity, got {alpha}"),
@@ -1367,20 +1345,11 @@ pub(crate) mod tests {
                 r#"return panel {{ id = "bar", width = 64, height = 32, child = image {{ width = 64, height = 32, radius = 12, fit = "{fit}", source = "{}" }} }}"#,
                 red.display()
             );
-            let root = resolved_surface(&Lua::new(), &src, LogicalSize { width: 64.0, height: 32.0 });
-            let mut list = build(&root, 1.0, None);
-            for cmd in &mut list.commands {
-                if let Draw::Image { retained, dissolve, .. } = &mut cmd.draw {
-                    *retained = Some(green.display().to_string());
-                    *dissolve = Some(0.0);
-                }
-            }
+            let list = crossing(&src, &green, 0.0);
             let gl = test_gl(&instance);
             let mut stage = shader::ShaderStage::default();
             let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
-            let (images, captures) = (&mut ImageCache::inline(), &mut CaptureCache::default());
-            let whole = PhysicalRect { x0: 0, y0: 0, x1: 64, y1: 32 };
-            let _ = execute("test", &mut painter, images, captures, &list, 1.0, (64.0, 32.0), &[whole], shaders);
+            paint_list(&mut painter, &mut ImageCache::inline(), &list, 1.0, shaders);
             let canvas = painter.canvas_mut();
             assert_eq!(pixel_at(canvas, corner.0, corner.1), (0, 0, 0, 0), "{fit} corner");
             assert_eq!(pixel_at(canvas, centre.0, centre.1), (0, 255, 0, 255), "{fit} centre");
@@ -1426,20 +1395,8 @@ pub(crate) mod tests {
             LogicalSize { width: 80.0, height: 60.0 },
         );
         let focus = FieldFocus::Plain { id: root.children[0].id, text: "", caret: Some((0, 0, false)), caret_on: true };
-        let whole = PhysicalRect { x0: 0, y0: 0, x1: 80, y1: 60 };
-        let mut captures = CaptureCache::default();
         let list = build(&root, 1.0, Some(&focus));
-        let _ = execute(
-            "test",
-            &mut painter,
-            &mut ImageCache::new(),
-            &mut captures,
-            &list,
-            1.0,
-            (80.0, 60.0),
-            &[whole],
-            None,
-        );
+        paint_list(&mut painter, &mut ImageCache::new(), &list, 1.0, None);
 
         let mut red = |x, y| pixel_at(painter.canvas_mut(), x, y) == (255, 0, 0, 255);
         assert!(red(22, 32), "the bar's body is the caret colour");
@@ -1480,10 +1437,7 @@ pub(crate) mod tests {
             let root = resolved_surface(&Lua::new(), &src, LogicalSize { width: 160.0, height: 80.0 });
             let (id, text, caret) = (root.children[0].id, "M😀", Some((0, "M😀".len(), false)));
             let focus = focus.map(|caret_on| super::super::FieldFocus::Plain { id, text, caret, caret_on });
-            let whole = PhysicalRect { x0: 0, y0: 0, x1: 320, y1: 160 };
-            let (list, images) = (build(&root, scale, focus.as_ref()), &mut ImageCache::new());
-            let captures = &mut CaptureCache::default();
-            let _ = execute("test", &mut painter, images, captures, &list, scale, (320.0, 160.0), &[whole], None);
+            paint_list(&mut painter, &mut ImageCache::new(), &build(&root, scale, focus.as_ref()), scale, None);
             let shot = painter.canvas_mut().screenshot().expect("screenshot");
             let (pooled, bytes, ..) = painter.census();
             (shot.pixels().map(|p| [p.r, p.g, p.b, p.a]).collect::<Vec<_>>(), (pooled, bytes))
@@ -1855,10 +1809,6 @@ pub(crate) mod tests {
         assert!(bold > regular * 1.2, "bold ink {bold} should clearly exceed regular ink {regular}");
     }
 
-    /// A `clip = "box"` container clips its children just as much as a `text` node clips its
-    /// glyphs. A `row` whose children overflow is the same defect as an overflowing `text`, not a
-    /// separate case. This is the non-text half of that claim: a child rect explicitly larger than
-    /// its parent must not paint past the parent's own box.
     #[test]
     fn an_oversized_child_rect_is_clipped_to_its_parents_box() {
         let Some(mut painter) = painted(
@@ -1928,11 +1878,7 @@ pub(crate) mod tests {
             caret: Some((0, text.len(), false)),
             caret_on: false,
         });
-        let list = build(&root, 1.0, focus.as_ref());
-        let (target, whole) =
-            ((size.0 as f32, size.1 as f32), PhysicalRect { x0: 0, y0: 0, x1: size.0 as i32, y1: size.1 as i32 });
-        let (images, captures) = (&mut ImageCache::inline(), &mut CaptureCache::default());
-        let _ = execute("test", &mut painter, images, captures, &list, 1.0, target, &[whole], shaders);
+        paint_list(&mut painter, &mut ImageCache::inline(), &build(&root, 1.0, focus.as_ref()), 1.0, shaders);
         Some(pixels_at(painter.canvas_mut(), points))
     }
 

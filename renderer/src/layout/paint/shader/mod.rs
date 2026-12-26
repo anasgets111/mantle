@@ -3,10 +3,6 @@
 //! subtree as an `effect.shader` (ADR-0336, [`ShaderStage::content`]), which is what makes a
 //! wipe, a disc or a pixelate a config's to write rather than a name this engine has to ship.
 //!
-//! A `Wipe` arm in a Rust match would be the mistake ADR-0055 already ruled on for the wallpaper
-//! itself, one layer down. This module is that ruling applied to effects: the engine owns
-//! compiling, binding and restoring, and owns nothing about what the pixels do.
-//!
 //! # What the engine draws around the shader
 //!
 //! femtovg batches; a shader run has to happen *between* its draws, not beside them. So each run
@@ -18,8 +14,8 @@
 //! # Failure
 //!
 //! A shader that will not compile or link is reported once per revision and that path is refused
-//! from then on, which drops the node back to `layout::paint`'s cross-dissolve for the rest of
-//! the run: a real fallback rather than a snap (ADR-0181). A `shader` node has no fallback and
+//! until the file changes, which drops the node back to `layout::paint`'s cross-dissolve until
+//! then: a real fallback rather than a snap (ADR-0181). A `shader` node has no fallback and
 //! draws nothing (ADR-0253); an `effect.shader` leaves its node as painted (ADR-0336).
 //!
 //! A shader that compiles and draws something ugly draws it: the engine cannot tell intent from
@@ -267,7 +263,7 @@ impl ShaderStage {
 
         // SAFETY: caller's contract.
         unsafe {
-            let vertices = quad_corners(run.rect, (width, height), run.transform, run.target_size, run.target_origin);
+            let vertices = quad_corners(run.rect, run.transform, run.target_size, run.target_origin);
             bind_quad(gl, program.program, quad, vertices.as_flattened().try_into().expect("4 corners of 4"));
 
             if let Some((from, to, cross)) = cross {
@@ -329,7 +325,7 @@ impl ShaderStage {
         true
     }
 
-    /// [`ShaderStage::blank`], created on first use; `None` when `images` is empty or it will not build.
+    /// [`ShaderStage::blank`], created the first time `images` is not empty; `None` before that or if it will not build.
     fn blank_image(&mut self, canvas: &mut Canvas<OpenGl>, images: &[(&str, Option<ImageId>)]) -> Option<ImageId> {
         if self.blank.is_none() && !images.is_empty() {
             let pixel = femtovg::imgref::Img::new([0u8; 4].as_rgba(), 1, 1);
@@ -523,18 +519,16 @@ fn positive(value: f32) -> Option<f32> {
 }
 
 /// The quad's four corners as `(clip-space position, unit-square coordinate)` pairs, with the
-/// node's transform applied and the target's own origin subtracted. Pure, and takes what it reads
-/// rather than the whole run, so the placement is testable without a canvas to make an `ImageId`.
+/// node's transform applied and the target's own origin subtracted.
 fn quad_corners(
     rect: LogicalRect,
-    size: (f32, f32),
     transform: Option<node::Affine>,
     target_size: (f32, f32),
     target_origin: (f32, f32),
 ) -> [[f32; 4]; 4] {
     let (target_width, target_height) = (target_size.0.max(1.0), target_size.1.max(1.0));
     let corner = |u: f32, v: f32| {
-        let (mut x, mut y) = (rect.x + u * size.0, rect.y + v * size.1);
+        let (mut x, mut y) = (rect.x + u * rect.width, rect.y + v * rect.height);
         if let Some(matrix) = transform {
             // femtovg's `Transform2D` order, which is what `Draw::Transformed` hands the canvas.
             (x, y) = node::apply_affine(matrix, x, y);

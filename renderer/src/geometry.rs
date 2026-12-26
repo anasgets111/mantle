@@ -39,6 +39,11 @@ impl PhysicalRect {
         }
     }
 
+    pub fn to_logical(self) -> LogicalRect {
+        let (width, height) = ((self.x1 - self.x0) as f32, (self.y1 - self.y0) as f32);
+        LogicalRect { x: self.x0 as f32, y: self.y0 as f32, width, height }
+    }
+
     /// The smallest rect covering both.
     pub fn union(self, other: Self) -> Self {
         Self {

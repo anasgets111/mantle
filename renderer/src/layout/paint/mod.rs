@@ -3,8 +3,7 @@
 //! [`build_with_control()`] turns a resolved tree into plain Rust [`DisplayList`] data; [`execute`] sends it to
 //! femtovg. `paint_surface` skips drawing and `eglSwapBuffers` when the list is unchanged, while
 //! `build` stays testable without EGL. A full-surface commit recomposites the whole screen behind
-//! it, so unchanged lists skip that cost. On an idle bar with a clock, a 1920x1200 wallpaper went
-//! from repainting twice a second to never and niri CPU fell about a third.
+//! it, so unchanged lists skip that cost (ADR-0063).
 //!
 //! The canvas half, [`execute`] and everything it draws with, is in `canvas`.
 
@@ -269,8 +268,8 @@ pub struct DisplayList {
 }
 
 impl Draw {
-    /// The subtree a `Clipped`, `Transformed` or `Layer` group draws, which every walk over a list
-    /// has to enter.
+    /// The subtree a `Clipped`, `Transformed`, `Layer` or `NodeMask` group draws, which every walk
+    /// over a list has to enter.
     pub(super) fn nested(&self) -> Option<&[DrawCmd]> {
         match self {
             Draw::Clipped { commands, .. }
@@ -283,8 +282,6 @@ impl Draw {
 }
 
 /// Walks `commands` for a draw `matches`, a group before its subtree.
-/// Shared by [`DisplayList::draws_any_of`] and [`DisplayList::captures_any_of`], which differ only
-/// in which `Draw` variant and field they compare.
 fn any_draw_matches(commands: &[DrawCmd], matches: impl Fn(&Draw) -> bool + Copy) -> bool {
     commands.iter().any(|command| {
         matches(&command.draw) || command.draw.nested().is_some_and(|nested| any_draw_matches(nested, matches))
@@ -801,6 +798,14 @@ mod tests {
             list.capture_nodes(&mut captures);
             assert_eq!((captures.len(), pins(&list).len()), (1, 1), "both keep their picture at opacity {opacity}");
         }
+    }
+
+    /// The first command whose draw `matches`, a group before its subtree.
+    pub(super) fn find_draw<'a>(commands: &'a [DrawCmd], matches: &dyn Fn(&Draw) -> bool) -> Option<&'a DrawCmd> {
+        commands.iter().find_map(|cmd| match matches(&cmd.draw) {
+            true => Some(cmd),
+            false => cmd.draw.nested().and_then(|nested| find_draw(nested, matches)),
+        })
     }
 
     /// Each image `ImageCache::trim` would pin for `list`, as its path and box.

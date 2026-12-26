@@ -122,6 +122,7 @@ fn build_node(
     let rect = node.at(origin_x, origin_y);
     // The list is in buffer pixels; everything this walk reasons with stays logical until here.
     let px = scaled(rect, scale);
+    let box_px = (physical_edge(rect.width, scale), physical_edge(rect.height, scale));
     let cmd = |clip: PhysicalRect, draw: Draw| DrawCmd { rect: px, clip, draw: in_buffer_pixels(draw, scale) };
 
     // Snap this box and intersect it with ancestor clips. Wrapped text is already rewritten by
@@ -279,10 +280,7 @@ fn build_node(
             radius: radius.clone(),
             alpha: opacity,
             shader,
-            mask: effect
-                .backdrop_mask
-                .as_deref()
-                .map(|mask| (mask.clone(), (physical_edge(rect.width, scale), physical_edge(rect.height, scale)))),
+            mask: effect.backdrop_mask.as_deref().map(|mask| (mask.clone(), box_px)),
             desktop: effect.desktop.then_some(node.id),
         };
         out.push(cmd(parent_clip.intersect(read), draw));
@@ -374,7 +372,6 @@ fn build_node(
                         commands,
                     }
                 } else {
-                    let box_px = (physical_edge(rect.width, scale), physical_edge(rect.height, scale));
                     let mask = mask.cloned().map(|mask| (mask, box_px));
                     Draw::Clipped { radius: radius.unwrap_or_default(), mask, commands: inner }
                 };
@@ -428,21 +425,14 @@ fn build_node(
             if !inner.is_empty() {
                 out.push(cmd(clip, Draw::Clipped { radius, mask: None, commands: inner }));
             }
-            if let Some(border) = border {
-                out.push(cmd(clip, border));
-            }
+            out.extend(border.map(|draw| cmd(clip, draw)));
         }
     }
     if let (Some(ring), Some(ring_box)) = (ring, ring_box) {
         let ring = Ring { color: fade(ring.color, held), ..ring };
         out.extend(ring_cmd(rect, &radius, ring, parent_clip.intersect(ring_box), scale));
     }
-    if control == Some(node.id)
-        && node.layout_style.focus_ring
-        && rect.width >= 4.0
-        && rect.height >= 4.0
-        && !clip.is_empty()
-    {
+    if control == Some(node.id) && node.layout_style.focus_ring && !clip.is_empty() {
         // Two-tone so it shows on any background: white on the edge, black just inside it.
         let white = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
         let black = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
@@ -584,10 +574,6 @@ fn draw_for(node: &ResolvedNode, rect: LogicalRect, scale: f32, opacity: f32, fo
 
         // Image source and fit (ADR-0054 decision 3). Empty source draws nothing; both physical
         // edges enter the cache because `Cover` may scale an SVG past the shorter edge (ADR-0122).
-        // `retained` is what goes *under* the draw, and it is one of two things: mid-dissolve the
-        // picture being crossed away from, otherwise the one the node is still covering a decoding
-        // source with. One field because the node is never doing both: `displayed_source` has
-        // already moved on to `source` by the time a dissolve starts.
         PaintStyle::Image { source, fit, load, retain, transition, source_blur, radius, wants_size, playing } => {
             (!source.is_empty()).then(|| {
                 // What goes under the draw. Dropped once the node draws what it names: an equal pair in
@@ -788,15 +774,13 @@ fn sampler_files(images: &[node::ShaderImage], owner: SamplerOwner) -> Vec<super
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{effect_surface, effect_surface_src, masked, pins, resolved_surface};
+    use super::super::tests::{effect_surface, effect_surface_src, find_draw, masked, pins, resolved_surface};
     use super::*;
 
     use mlua::Lua;
 
     use crate::layout::node::MoveTween;
     use crate::layout::scene::LogicalSize;
-
-    // display list (`build`), the seam that needs no EGL context
 
     /// A fractional translation lands glyph quads between pixels, where NVIDIA and Intel sample
     /// differently. Scale 1 matters: `in_buffer_pixels` returns early there.
@@ -865,6 +849,15 @@ mod tests {
         }
     }
 
+    /// A 200x40 panel filled by an image of `/tmp/new.png` with the `extra` properties.
+    fn wallpaper(extra: &str) -> ResolvedNode {
+        let src = format!(
+            r##"return panel {{ id = "bar", width = 200, height = 40, child = image {{ id = "wp",
+                source = "/tmp/new.png", async = true, width = "fill", height = "fill", {extra} }} }}"##
+        );
+        resolved_surface(&Lua::new(), &src, LogicalSize { width: 200.0, height: 40.0 })
+    }
+
     fn image_draw(tree: &ResolvedNode) -> Option<(Option<String>, Option<f32>)> {
         build(tree, 1.0, None).commands.iter().find_map(|cmd| match &cmd.draw {
             Draw::Image { retained, dissolve, .. } => Some((retained.clone(), *dissolve)),
@@ -872,18 +865,10 @@ mod tests {
         })
     }
 
-    /// ADR-0183. The frame that first has the incoming texture must already be drawing the cross,
-    /// or it shows the incoming at full alpha for one frame and the cross then starts by jumping
-    /// back to the outgoing. Readiness is only knowable by asking for the draw, so the ask happens
-    /// at zero.
+    /// ADR-0183.
     #[test]
     fn a_transition_waiting_on_its_incoming_texture_draws_it_at_zero_rather_than_at_full_alpha() {
-        let lua = Lua::new();
-        let src = r##"return panel { id = "bar", width = 200, height = 40,
-            child = image { id = "wp", source = "/tmp/new.png", async = true,
-                transition = { duration = 400, easing = "linear" },
-                width = "fill", height = "fill" } }"##;
-        let mut tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
+        let mut tree = wallpaper(r#"transition = { duration = 400, easing = "linear" }"#);
 
         // Holding the old picture, the new one not yet drawn: no dissolve has started, because
         // nothing has proved the texture exists.
@@ -899,12 +884,7 @@ mod tests {
     /// drawn over it at, in the same field the gap cover uses: the node is never doing both.
     #[test]
     fn a_dissolving_image_carries_the_outgoing_picture_and_the_alpha_to_draw_the_incoming_at() {
-        let lua = Lua::new();
-        let src = r##"return panel { id = "bar", width = 200, height = 40,
-            child = image { id = "wp", source = "/tmp/new.png", async = true,
-                transition = { duration = 400, easing = "linear" },
-                width = "fill", height = "fill" } }"##;
-        let mut tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
+        let mut tree = wallpaper(r#"transition = { duration = 400, easing = "linear" }"#);
         assert_eq!(image_draw(&tree), Some((None, None)), "nothing has landed, so nothing is crossing");
 
         // What `note_landed_images` leaves behind: the source moved on, the outgoing on the run.
@@ -940,11 +920,7 @@ mod tests {
     /// on: without the property the same stale `displayed_source` says nothing.
     #[test]
     fn a_retaining_image_carries_the_source_it_still_shows_until_the_named_one_catches_up() {
-        let lua = Lua::new();
-        let src = r##"return panel { id = "bar", width = 200, height = 40,
-            child = image { id = "wp", source = "/tmp/new.png", async = true, retain = true,
-                width = "fill", height = "fill" } }"##;
-        let mut tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
+        let mut tree = wallpaper("retain = true");
 
         // Nothing has landed yet, so there is nothing to cover the gap with.
         assert_eq!(image_draw(&tree), Some((None, None)), "an image that never drew has no cover");
@@ -969,10 +945,7 @@ mod tests {
         assert_eq!(image_draw(&tree), Some((None, None)));
 
         // The same stale state without the property draws nothing while the source decodes.
-        let plain = r##"return panel { id = "bar", width = 200, height = 40,
-            child = image { id = "wp", source = "/tmp/new.png", async = true,
-                width = "fill", height = "fill" } }"##;
-        let mut tree = resolved_surface(&lua, plain, LogicalSize { width: 200.0, height: 40.0 });
+        let mut tree = wallpaper("");
         tree.children[0].displayed_source = Some("/tmp/old.png".to_string());
         assert_eq!(image_draw(&tree), Some((None, None)), "`retain` is what carries the cover, not the state");
     }
@@ -1082,9 +1055,7 @@ mod tests {
         assert!(colors.bottom.is_none(), "an edge the config never coloured is not faded into existence");
     }
 
-    /// `visible = false` collapses the node and everything under it, the same rule the tree walk
-    /// this replaced applied, so an invisible subtree costs nothing to compare, not just
-    /// nothing to draw.
+    /// An invisible subtree costs nothing to compare, not just nothing to draw.
     #[test]
     fn an_invisible_node_and_its_children_contribute_nothing() {
         let lua = Lua::new();
@@ -1108,16 +1079,14 @@ mod tests {
                     child = text {{ content = "Hg", width = 40, font_size = 20, line_height = 0.5 }} }}"##
             )
         };
-        let list =
-            build(&resolved_surface(&Lua::new(), &src("none"), LogicalSize { width: 100.0, height: 60.0 }), 1.0, None);
+        let built = |src: &str| {
+            build(&resolved_surface(&Lua::new(), src, LogicalSize { width: 100.0, height: 60.0 }), 1.0, None)
+        };
+        let list = built(&src("none"));
         let text = list.commands.iter().find(|c| matches!(c.draw, Draw::Text { .. })).unwrap();
         assert_eq!((text.rect.y, text.rect.height), (20.0, 10.0));
         assert!(text.clip.x0 <= 0 && text.clip.x1 >= 80, "the ink either side of the box: {:?}", text.clip);
         assert!(text.clip.y0 <= 0 && text.clip.y1 >= 40, "the ink above and below the box: {:?}", text.clip);
-        let changed = |content: &str| {
-            let src = src("none").replace("Hg", content);
-            build(&resolved_surface(&Lua::new(), &src, LogicalSize { width: 100.0, height: 60.0 }), 1.0, None)
-        };
         // `wrap` breaks inside a word, so only a glyph wider than the box overflows it.
         for (long, x1) in [
             (r#"Hgggggggg", width = 40"#, 60),
@@ -1127,8 +1096,7 @@ mod tests {
             (r#"Hg", width = 3, elide = "end""#, 23),
         ] {
             let src = src("none").replace(r#"Hg", width = 40"#, long);
-            let list =
-                build(&resolved_surface(&Lua::new(), &src, LogicalSize { width: 100.0, height: 60.0 }), 1.0, None);
+            let list = built(&src);
             let text = list.commands.iter().find(|c| matches!(c.draw, Draw::Text { .. })).unwrap();
             assert_eq!((text.clip.x0, text.clip.x1), (20, x1), "width bounds overflow: {long}");
         }
@@ -1141,8 +1109,7 @@ mod tests {
             r#"i W", width = 8, wrap = "word", max_lines = 1, font_size = 20"#,
         ] {
             let src = src("none").replace(r#"Hg", width = 40, font_size = 20"#, fits);
-            let list =
-                build(&resolved_surface(&Lua::new(), &src, LogicalSize { width: 100.0, height: 60.0 }), 1.0, None);
+            let list = built(&src);
             let text = list.commands.iter().find(|c| matches!(c.draw, Draw::Text { .. })).unwrap();
             let right = (text.rect.x + text.rect.width) as i32;
             assert!(
@@ -1154,21 +1121,19 @@ mod tests {
         // An empty box draws nothing, whatever room its ink would have.
         for empty in [r#"Hg", width = 40, height = 0"#, r#"Hg", width = 0"#] {
             let src = src("none").replace(r#"Hg", width = 40"#, empty);
-            let list =
-                build(&resolved_surface(&Lua::new(), &src, LogicalSize { width: 100.0, height: 60.0 }), 1.0, None);
+            let list = built(&src);
             assert!(!list.commands.iter().any(|c| matches!(c.draw, Draw::Text { .. })), "{empty}");
         }
         // A box outside a clipping ancestor still draws the ink reaching back in.
         let row = r##"return panel { id = "bar", width = 100, height = 60, padding = 20,
             child = column { width = 40, clip = "box", children = {
                 text { content = "f", width = 10, font_size = 20, margin = { left = 40 } } } } }"##;
-        let culled = build(&resolved_surface(&Lua::new(), row, LogicalSize { width: 100.0, height: 60.0 }), 1.0, None);
+        let culled = built(row);
         let text = culled.commands.iter().find(|c| matches!(c.draw, Draw::Text { .. })).expect("the ink in the column");
         assert_eq!((text.clip.x0, text.clip.x1, text.rect.x), (40, 60, 60.0));
-        let damage = changed("Hy").damage_since(&list, true, &[]);
+        let damage = built(&src("none").replace("Hg", "Hy")).damage_since(&list, true, &[]);
         assert!(damage.iter().any(|r| r.y1 >= 40 && r.y0 <= 0), "damage covers the ink: {damage:?}");
-        let boxed =
-            build(&resolved_surface(&Lua::new(), &src("box"), LogicalSize { width: 100.0, height: 60.0 }), 1.0, None);
+        let boxed = built(&src("box"));
         let text = boxed.commands.iter().find(|c| matches!(c.draw, Draw::Text { .. })).unwrap();
         assert!(text.clip.y0 >= 0 && text.clip.y1 <= 60, "a clipping ancestor still cuts the ink: {:?}", text.clip);
     }
@@ -1197,8 +1162,6 @@ mod tests {
         }
     }
 
-    // textfield masking
-
     fn lock_target() -> node::SecureSubmitTarget {
         node::SecureSubmitTarget { action: shared::SecureAction::LockAuthenticate, name: None }
     }
@@ -1208,13 +1171,22 @@ mod tests {
         FieldFocus::Masked { id, target, filled: count, slots: &[], revealed: None }
     }
 
+    /// A 200x40 panel holding a `textfield` with `props`.
+    fn field_surface(lua: &Lua, props: &str) -> ResolvedNode {
+        let src = format!(
+            r##"return panel {{ id = "bar", width = 200, height = 40,
+                child = textfield {{ width = "fill", height = 28, {props} }} }}"##
+        );
+        resolved_surface(lua, &src, LogicalSize { width: 200.0, height: 40.0 })
+    }
+
     /// One surface holding a password field.
     fn password_surface(lua: &Lua) -> ResolvedNode {
-        let src = r##"return panel { id = "bar", width = 200, height = 40,
-            child = textfield { width = "fill", height = 28, placeholder = "password",
-                mask_character = "*",
-                secure_submit = { capability = "lock", action = "authenticate" } } }"##;
-        resolved_surface(lua, src, LogicalSize { width: 200.0, height: 40.0 })
+        field_surface(
+            lua,
+            r#"placeholder = "password", mask_character = "*",
+                secure_submit = { capability = "lock", action = "authenticate" }"#,
+        )
     }
 
     fn drawn_text(list: &DisplayList) -> Vec<String> {
@@ -1228,10 +1200,7 @@ mod tests {
     }
 
     fn reply_surface(lua: &Lua) -> ResolvedNode {
-        let src = r##"return panel { id = "bar", width = 200, height = 40,
-            child = textfield { width = "fill", height = 28, placeholder = "Reply",
-                on_submit = function(text) end } }"##;
-        resolved_surface(lua, src, LogicalSize { width: 200.0, height: 40.0 })
+        field_surface(lua, r#"placeholder = "Reply", on_submit = function(text) end"#)
     }
 
     #[test]
@@ -1244,10 +1213,8 @@ mod tests {
         assert_eq!(focused.commands.len(), idle.commands.len() + 2);
         assert!(focused.commands.iter().rev().take(2).all(|cmd| matches!(cmd.draw, Draw::Box { .. })));
 
-        let src = r##"return panel { id = "bar", width = 200, height = 40,
-            child = textfield { width = "fill", height = 28, placeholder = "Reply", focus_ring = false,
-                on_submit = function(text) end } }"##;
-        let ringless = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
+        let ringless =
+            field_surface(&lua, r#"placeholder = "Reply", focus_ring = false, on_submit = function(text) end"#);
         let id = ringless.children[0].id;
         assert_eq!(
             build_with_control(&ringless, 1.0, &[], Some(id), &test_shaping()).commands.len(),
@@ -1336,10 +1303,11 @@ mod tests {
     #[test]
     fn the_placeholder_and_caret_take_their_own_colors_and_typed_text_takes_foreground() {
         let lua = Lua::new();
-        let src = r##"return panel { id = "bar", width = 200, height = 40,
-            child = textfield { width = "fill", height = 28, placeholder = "Reply", foreground = "#ff0000",
-                placeholder_color = "#00ff00", caret = { color = "#0000ff" }, on_submit = function(text) end } }"##;
-        let tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
+        let tree = field_surface(
+            &lua,
+            r##"placeholder = "Reply", foreground = "#ff0000", placeholder_color = "#00ff00",
+                caret = { color = "#0000ff" }, on_submit = function(text) end"##,
+        );
         let color = |list: &DisplayList| {
             list.commands.iter().find_map(|cmd| match &cmd.draw {
                 Draw::Text { color, .. } => Some((color.r, color.g)),
@@ -1380,18 +1348,11 @@ mod tests {
         let lua = Lua::new();
         let tree = reply_surface(&lua);
         let id = tree.children[0].id;
-        let list = build(
-            &tree,
-            1.0,
-            Some(&FieldFocus::Composing {
-                id,
-                text: "ab",
-                selection: (1, 1),
-                preedit: "語",
-                cursor: (3, 3),
-                caret_on: true,
-            }),
-        );
+        let composing =
+            |cursor| FieldFocus::Composing {
+                id, text: "ab", selection: (1, 1), preedit: "語", cursor, caret_on: true
+            };
+        let list = build(&tree, 1.0, Some(&composing((3, 3))));
         let (content, runs, caret) = list
             .commands
             .iter()
@@ -1406,18 +1367,7 @@ mod tests {
         assert_eq!(runs[0].range, 1..4);
         assert!(runs[0].underline);
 
-        let hidden = build(
-            &tree,
-            1.0,
-            Some(&FieldFocus::Composing {
-                id,
-                text: "ab",
-                selection: (1, 1),
-                preedit: "語",
-                cursor: (-1, -1),
-                caret_on: true,
-            }),
-        );
+        let hidden = build(&tree, 1.0, Some(&composing((-1, -1))));
         assert!(
             hidden
                 .commands
@@ -1466,10 +1416,7 @@ mod tests {
     #[test]
     fn a_polkit_field_draws_the_mask_for_a_focus_stamped_with_its_request() {
         let lua = Lua::new();
-        let src = r##"return panel { id = "bar", width = 200, height = 40,
-            child = textfield { width = "fill", height = 28,
-                secure_submit = { capability = "polkit", action = "authenticate" } } }"##;
-        let tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
+        let tree = field_surface(&lua, r#"secure_submit = { capability = "polkit", action = "authenticate" }"#);
         let target =
             node::SecureSubmitTarget { action: shared::SecureAction::PolkitAuthenticate, name: Some("1".to_string()) };
         let focus = typed(tree.children[0].id, &target, 3);
@@ -1498,10 +1445,8 @@ mod tests {
         let five = build(&masked, 1.0, Some(&five));
         assert_eq!(drawn_text(&five), vec!["*****".to_string()], "nothing revealed draws only the mask");
         assert_ne!(list, five);
-        let src = r##"return panel { id = "bar", width = 200, height = 40,
-            child = textfield { width = "fill", height = 28, masked = false,
-                secure_submit = { capability = "lock", action = "authenticate" } } }"##;
-        let shown = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
+        let shown =
+            field_surface(&lua, r#"masked = false, secure_submit = { capability = "lock", action = "authenticate" }"#);
         let list = build(&shown, 1.0, Some(&focus(&shown)));
         assert_eq!(drawn_text(&list), vec!["123456".to_string()]);
         let scroll = list.commands.iter().find_map(|c| match c.draw {
@@ -1515,10 +1460,11 @@ mod tests {
     #[test]
     fn a_masked_fields_dots_carry_its_typeface_and_no_caret() {
         let lua = Lua::new();
-        let src = r##"return panel { id = "bar", width = 200, height = 40,
-            child = textfield { width = "fill", height = 28, font_size = 20, letter_spacing = 3,
-                secure_submit = { capability = "lock", action = "authenticate" } } }"##;
-        let tree = resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 });
+        let tree = field_surface(
+            &lua,
+            r#"font_size = 20, letter_spacing = 3,
+                secure_submit = { capability = "lock", action = "authenticate" }"#,
+        );
         let target = lock_target();
         let list = build(&tree, 1.0, Some(&typed(tree.children[0].id, &target, 3)));
         let Some(Draw::Text { face, caret, .. }) =
@@ -1765,12 +1711,8 @@ mod tests {
     /// than in the node's own pre-transform coordinates.
     #[test]
     fn a_layer_under_a_transformed_ancestor_cuts_to_the_surface_after_the_transform() {
-        fn find_layer(commands: &[DrawCmd]) -> Option<PhysicalRect> {
-            commands.iter().find_map(|cmd| match &cmd.draw {
-                Draw::Layer { .. } => Some(cmd.clip),
-                draw => draw.nested().and_then(find_layer),
-            })
-        }
+        let find_layer =
+            |commands: &[DrawCmd]| find_draw(commands, &|draw| matches!(draw, Draw::Layer { .. })).map(|cmd| cmd.clip);
         // Scaled down: a 1920x1080 subtree at scale 0.25 fills a 480x270 panel, at scale 1 and 2.
         let scaled_src = r##"return panel { id = "bar", width = 480, height = 270, child = rect {
             width = 1920, height = 1080, scale = 0.25, origin = { x = 0, y = 0 }, children = {
@@ -1807,8 +1749,7 @@ mod tests {
             width = 1200, height = 100, translate = { x = -1000 }, children = {
                 rect { width = 100, height = 40, margin = { left = 1050 }, background = "#ffffff",
                     effect = { shader = { source = "/s.frag" } } } } } }"##;
-        let list =
-            build(&resolved_surface(&Lua::new(), translated, LogicalSize { width: 200.0, height: 100.0 }), 1.0, None);
+        let list = effect_surface_src(translated);
         // `command_bounds` pads the child's fill by 2 px for femtovg's scissor AA.
         assert_eq!(find_layer(&list.commands), Some(PhysicalRect { x0: 1048, y0: 0, x1: 1152, y1: 42 }));
 
@@ -1817,8 +1758,7 @@ mod tests {
             width = 100, height = 200, rotate = 90, origin = { x = 0, y = 0 }, translate = { x = 200 }, children = {
                 rect { width = 40, height = 60, margin = { top = 120 }, background = "#ffffff",
                     effect = { shader = { source = "/s.frag" } } } } } }"##;
-        let list =
-            build(&resolved_surface(&Lua::new(), rotated, LogicalSize { width: 200.0, height: 100.0 }), 1.0, None);
+        let list = effect_surface_src(rotated);
         assert_eq!(find_layer(&list.commands), Some(PhysicalRect { x0: 0, y0: 118, x1: 42, y1: 182 }));
 
         // Nested layer inside a blurred, scaled-up parent: the child sits just past the surface
@@ -1827,8 +1767,7 @@ mod tests {
             width = 200, height = 100, scale = 2, origin = { x = 0, y = 0 }, effect = { blur = 4 }, children = {
                 rect { width = 4, height = 40, margin = { left = 102 }, background = "#ff0000",
                     effect = { saturate = 2 } } } } }"##;
-        let list =
-            build(&resolved_surface(&Lua::new(), nested, LogicalSize { width: 200.0, height: 100.0 }), 1.0, None);
+        let list = effect_surface_src(nested);
         let Draw::Transformed { commands, .. } = &list.commands.last().unwrap().draw else { panic!("transform") };
         let Draw::Layer { commands, .. } = &commands[0].draw else { panic!("outer layer") };
         assert_eq!(find_layer(commands), Some(PhysicalRect { x0: 100, y0: -2, x1: 108, y1: 42 }));

@@ -589,9 +589,7 @@ pub(super) fn border_stations(
             corners
                 .iter()
                 .enumerate()
-                .flat_map(|(k, &corner)| {
-                    [Some(corner)].into_iter().chain(square(corner, next(k)).into_iter().flatten().map(Some)).flatten()
-                })
+                .flat_map(|(k, &corner)| std::iter::once(corner).chain(square(corner, next(k)).into_iter().flatten()))
                 .collect()
         };
         return outer.iter().zip(&inner).map(pair).collect();
@@ -959,12 +957,8 @@ mod tests {
         }
     }
 
-    /// A pill's shape. `radius = side / 2`, and a radius over half the side, both reached femtovg's
-    /// half-box clamp, whose fill tessellation collapses to a rectangle: every pill and circle had
-    /// a square ground under a round border.
-    ///
-    /// The degeneracy was size-dependent (40x40 at 20 failed, 32x32 did not), so both sizes stay.
-    /// This catches an exact half radius; the companion test catches the just-below-half fold.
+    /// A pill's shape: at half the side or past it, femtovg's own clamp can fill a square ([`box_path`]).
+    /// That depended on the size (40x40 at 20 failed, 32x32 did not), so both sizes stay.
     /// The corner must show the parent through the fill while the mid-edge stays border.
     #[test]
     fn a_radius_of_half_the_box_fills_a_stadium_not_a_square() {
@@ -1006,16 +1000,9 @@ mod tests {
 
     /// A translucent ground at radius half the box must blend exactly once everywhere inside it.
     ///
-    /// The shape being right is not enough, and that is the point of this test sitting beside
-    /// [`a_radius_of_half_the_box_fills_a_stadium_not_a_square`]: `rounded_rect` at exactly half
-    /// draws a correct outline and then folds its fill fan over itself at each of the four
-    /// collapsed straight segments, so a translucent ground gets a second helping of itself along
-    /// a one-pixel chord out of each cap. Opaque fills hide it; a 42%-alpha ground does not.
-    ///
-    /// 33x33 at offset 20 rather than a round 32, because the fold is erratic in the size: a sweep
-    /// of square boxes from 24 to 43.5 at radius exactly half found seams at 30 of the 80
-    /// geometries tried, and 32x32 at an integer offset was one of the clean ones. This case is one
-    /// of the dirty ones, so it fails against a plain `rounded_rect`.
+    /// The outline can be right while the fill folds over itself ([`box_path`]), which opaque fills hide.
+    /// 33x33 at offset 20 because the fold is erratic in the size: a plain `rounded_rect` fails here and
+    /// passes at 32x32 on an integer offset.
     #[test]
     fn a_translucent_ground_at_half_radius_blends_once_not_twice() {
         // Black at 42% over the panel's red: one blend is 255 * 0.58, two is 255 * 0.58^2 = 86.
@@ -1149,8 +1136,6 @@ mod tests {
         }
         assert_eq!(pixel_at(canvas, 68, 86), (0, 255, 0, 255), "bottom border still paints");
     }
-
-    // ---- `clip = "rounded"` ----
 
     /// A `width = "fill"` circle in a tweening cell lands a rounding error narrower than its
     /// height on some frames. That box took the vertical-cap branch, whose hair-length straight run

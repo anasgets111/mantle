@@ -145,10 +145,7 @@ void main() {
 /// runs (ADR-0186). Written exactly as a config would write it, against the same contract and
 /// through the same [`assemble`], so there is one sampling convention and not two.
 ///
-/// This replaced two source-over draws, which composed correctly only for opaque endpoints at full
-/// opacity: `from` at `alpha` with `to` at `alpha * progress` over it leaves `alpha=0.5`,
-/// `progress=0.5` showing 0.625 opacity where 0.5 is right, and the surface's ground through the
-/// middle. Textures upload premultiplied (ADR-0184), so mixing them *is* the composite, and the
+/// Textures upload premultiplied (ADR-0184), so mixing them *is* the composite, and the
 /// epilogue applies the node's opacity once afterwards.
 pub(super) const FADE: &str = r#"
 void main() {
@@ -182,8 +179,7 @@ pub(super) enum Variant {
 
 /// The whole source a config's file is compiled as: the contract, then the file at line 1, then the
 /// engine's own `main`. An `effect.shader` has no `main` of the engine's: it replaces the content,
-/// so there is no opacity to apply and no outline to cut. Split out so a test can read it without
-/// a GL context.
+/// so there is no opacity to apply and no outline to cut.
 pub(super) fn assemble(source: &str, variant: Variant, images: &[(&str, Option<ImageId>)]) -> String {
     match variant {
         Variant::Plain => format!("{PRELUDE}{}{RENAME}{source}{EPILOGUE}", sampler_declarations(images)),

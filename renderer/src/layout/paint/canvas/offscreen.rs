@@ -89,7 +89,7 @@ pub(super) fn draw_clipped(
         }
     };
     let path = box_path(rect, radius);
-    let at = LogicalRect { x: clip.x0 as f32, y: clip.y0 as f32, width: used.0 as f32, height: used.1 as f32 };
+    let at = clip.to_logical();
     let paint = pooled_paint(painter.canvas_mut(), image, used, at, 1.0);
     match seed {
         Some(_) => replace(painter.canvas_mut(), &path, &paint, 1.0),
@@ -177,7 +177,7 @@ pub(super) fn draw_node_mask(
     canvas.fill_path(&whole, &cut.with_anti_alias(false));
     canvas.restore();
     canvas.set_render_target(target);
-    let at = LogicalRect { x: clip.x0 as f32, y: clip.y0 as f32, width, height };
+    let at = clip.to_logical();
     canvas.fill_path(&box_path(rect, radius), &pooled_paint(canvas, content, used, at, 1.0));
 }
 
@@ -213,7 +213,7 @@ pub(super) fn draw_dashed_border(
         return paint_border(painter.canvas_mut(), rect, radius, border, widths);
     };
     let canvas = painter.canvas_mut();
-    let at = LogicalRect { x: clip.x0 as f32, y: clip.y0 as f32, width: used.0 as f32, height: used.1 as f32 };
+    let at = clip.to_logical();
     let mut whole = Path::new();
     whole.rect(at.x, at.y, at.width, at.height);
     // Added, not layered, so where two pieces meet their edges' coverage sums to the whole pixel.
@@ -356,8 +356,8 @@ pub(super) fn offscreen(
         canvas.fill_path(&whole, &under.with_anti_alias(false));
     }
     // The offscreen's whole texture (a shader quad inside a rounded clip places itself in that target,
-    // ADR-0184), its origin at the clip's corner, and no transform: `draw_clipped` reset the canvas
-    // transform above, and composites the result under the outer one afterwards.
+    // ADR-0184), its origin at the clip's corner, and no transform: `draw_into` reset the canvas
+    // transform above, and the caller composites the result under the outer one.
     let inner = Frame {
         size: (size.0 as f32, size.1 as f32),
         origin: (clip.x0 as f32, clip.y0 as f32),
@@ -414,15 +414,13 @@ mod tests {
     use mlua::Lua;
 
     use super::super::tests::{
-        paint_points, paint_with_selection, painted, pixel_at, surface_96x64, test_gl, test_painter,
+        paint_list, paint_points, paint_with_selection, painted, pixel_at, surface_96x64, test_gl, test_painter,
     };
-    use super::super::{Shaders, execute, paint_tree};
+    use super::super::{Shaders, paint_tree};
     use super::{Draw, DrawCmd};
-    use crate::geometry::PhysicalRect;
     use crate::image::ImageCache;
-    use crate::image::capture::CaptureCache;
     use crate::layout::paint::shader;
-    use crate::layout::paint::tests::resolved_surface;
+    use crate::layout::paint::tests::{find_draw, resolved_surface};
     use crate::layout::scene::LogicalSize;
 
     #[test]
@@ -521,19 +519,12 @@ mod tests {
     /// lozenge instead.
     #[test]
     fn a_rounded_clip_cuts_a_child_by_the_parents_arc() {
-        let lua = Lua::new();
-        let Some((_, mut painter)) = test_painter(96, 48) else { return };
-
-        let root = resolved_surface(
-            &lua,
-            r##"return panel { id = "bar", width = 96, height = 48, background = "#FF0000FF",
+        let src = r##"return panel { id = "bar", width = 96, height = 48, background = "#FF0000FF",
                 padding = { top = 8, left = 8 }, child = rect {
                     width = 80, height = 32, radius = 16, clip = "rounded",
                     children = { rect { width = 30, height = "fill", background = "#0000FFFF" } },
-                } }"##,
-            LogicalSize { width: 96.0, height: 48.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
+                } }"##;
+        let Some(mut painter) = painted(src, (96, 48)) else { return };
 
         // The pill spans (8, 8) to (88, 40) with radius 16, so its corner arcs are centred at
         // (24, 24) and the child covers x in [8, 38).
@@ -557,24 +548,17 @@ mod tests {
     /// the inner subtree sent to the framebuffer it would paint unmasked and outside the outer arc.
     #[test]
     fn a_rounded_clip_nests_inside_another_one() {
-        let lua = Lua::new();
-        let Some((_, mut painter)) = test_painter(96, 96) else { return };
-
         // A 64x64 circle at (16, 16), holding a 64x64 child that is itself a rounded clip holding a
         // square block covering the whole box. Both arcs have to survive.
-        let root = resolved_surface(
-            &lua,
-            r##"return panel { id = "bar", width = 96, height = 96, background = "#FF0000FF",
+        let src = r##"return panel { id = "bar", width = 96, height = 96, background = "#FF0000FF",
                 padding = { top = 16, left = 16 }, child = rect {
                     width = 64, height = 64, radius = 32, clip = "rounded",
                     children = { rect {
                         width = 64, height = 64, radius = 32, clip = "rounded",
                         children = { rect { width = 64, height = 64, background = "#0000FFFF" } },
                     } },
-                } }"##,
-            LogicalSize { width: 96.0, height: 96.0 },
-        );
-        paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
+                } }"##;
+        let Some(mut painter) = painted(src, (96, 96)) else { return };
         let canvas = painter.canvas_mut();
         assert_eq!(pixel_at(canvas, 48, 48), (0, 0, 255, 255), "the middle of the disc");
         assert_eq!(pixel_at(canvas, 20, 20), (255, 0, 0, 255), "the corner of the box is outside the disc");
@@ -667,12 +651,10 @@ mod tests {
             let gl = test_gl(&instance);
             let mut stage = shader::ShaderStage::default();
             let list = surface_96x64(&src);
-            let whole = PhysicalRect { x0: 0, y0: 0, x1: 96, y1: 64 };
             let mut frames = Vec::new();
             for _ in 0..2 {
-                let (images, captures) = (&mut ImageCache::new(), &mut CaptureCache::default());
                 let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
-                let _ = execute("test", &mut painter, images, captures, &list, 1.0, (96.0, 64.0), &[whole], shaders);
+                paint_list(&mut painter, &mut ImageCache::new(), &list, 1.0, shaders);
                 frames.push(painter.canvas_mut().screenshot().expect("screenshot reads back the pbuffer"));
             }
             let worst =
@@ -755,20 +737,7 @@ mod tests {
             )
         };
         let clipped_cmd = |list: &super::super::DisplayList| -> DrawCmd {
-            fn find(cmds: &[DrawCmd]) -> Option<DrawCmd> {
-                for cmd in cmds {
-                    if matches!(cmd.draw, Draw::Clipped { .. }) {
-                        return Some(cmd.clone());
-                    }
-                    if let Some(nested) = cmd.draw.nested()
-                        && let Some(found) = find(nested)
-                    {
-                        return Some(found);
-                    }
-                }
-                None
-            }
-            find(&list.commands).expect("Draw::Clipped in card list")
+            find_draw(&list.commands, &|draw| matches!(draw, Draw::Clipped { .. })).cloned().expect("a clipped card")
         };
 
         // Frame 1 (rotated 4 deg): renders once snug and keeps 1 layer with zero pooled scratch.

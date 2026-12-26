@@ -195,7 +195,7 @@ pub(super) fn draw_layer(
     let (node::Effect { shadows, blur, tone, .. }, silhouette) = (&**effect, *silhouette);
     let (rect, clip) = (command.rect, command.clip);
     let size = rect_size(clip);
-    let area = LogicalRect { x: clip.x0 as f32, y: clip.y0 as f32, width: size.0 as f32, height: size.1 as f32 };
+    let area = clip.to_logical();
     // Composited at whole pixels under the transform in force now; a shadow moved or spread off
     // them samples its cast between texels (ADR-0370).
     let snug = !aligned(painter.canvas_mut());
@@ -333,12 +333,7 @@ pub(super) fn draw_layer(
                 }
                 None => {
                     content_size = rect_size(source_clip);
-                    content_area = LogicalRect {
-                        x: source_clip.x0 as f32,
-                        y: source_clip.y0 as f32,
-                        width: content_size.0 as f32,
-                        height: content_size.1 as f32,
-                    };
+                    content_area = source_clip.to_logical();
                     content
                 }
             };
@@ -717,12 +712,7 @@ pub(super) fn draw_backdrop(
     {
         release_scratch(painter, walk, read.copy);
     }
-    let area = LogicalRect {
-        x: clip.x0 as f32,
-        y: clip.y0 as f32,
-        width: (clip.x1 - clip.x0) as f32,
-        height: (clip.y1 - clip.y0) as f32,
-    };
+    let area = clip.to_logical();
     let inputs = (read.copy, frost.unwrap_or(read.copy));
     // A program that fails to build leaves the frost.
     let out = shader.as_ref().and_then(|shader| shaded(painter, walk, inputs, read.size, rect, read.at, shader));
@@ -909,7 +899,7 @@ mod tests {
 
     use super::super::shape::fill_rect;
     use crate::layout::node::Fill;
-    use crate::layout::paint::tests::resolved_surface;
+    use crate::layout::paint::tests::{find_draw, resolved_surface};
     use crate::layout::scene::LogicalSize;
 
     /// A 32px box at (16, 16) on a white 64x96 panel, painted with `effect` properties and read
@@ -1185,19 +1175,9 @@ mod tests {
                 [[100, 100, 100, 255].repeat(32 * 16), [0, 0, 0, 255].repeat(32 * 16)].concat()
             };
             captures.stage(node, PendingFrame { width: 32, height: 32, pixels });
-            let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
+            let (images, shaders) = (&mut ImageCache::new(), Some(Shaders { gl: &gl, stage: &mut stage }));
             let whole = PhysicalRect { x0: 0, y0: 0, x1: 64, y1: 32 };
-            let _ = execute(
-                "t",
-                &mut painter,
-                &mut ImageCache::new(),
-                &mut captures,
-                &list,
-                1.0,
-                (64.0, 32.0),
-                &[whole],
-                shaders,
-            );
+            let _ = execute("t", &mut painter, images, &mut captures, &list, 1.0, (64.0, 32.0), &[whole], shaders);
             for (y, alpha) in [(4, top), (28, bottom)] {
                 let px = pixel_at(painter.canvas_mut(), 16, y);
                 assert!(px.3.abs_diff(alpha) <= 1, "{body} at {y}: {px:?}");
@@ -1550,18 +1530,12 @@ mod tests {
     }
 
     /// A 32px box at (16, 16) on a white 64x96 panel with `effect.shader` running `frag`, read at
-    /// `points`. `shader` holds the keys after `source`, `body` the box's own.
-    fn paint_shader(frag: &str, shader: &str, body: &str, points: &[(usize, usize)]) -> Option<Vec<(u8, u8, u8, u8)>> {
+    /// `points`. `body` holds the box's own keys.
+    fn paint_shader(frag: &str, body: &str, points: &[(usize, usize)]) -> Option<Vec<(u8, u8, u8, u8)>> {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("effect.frag");
         std::fs::write(&path, frag).unwrap();
-        let src = format!(
-            r##"return panel {{ id = "bar", width = 64, height = 96, background = "#FFFFFFFF",
-                padding = {{ top = 16, left = 16 }}, child = rect {{ width = 32, height = 32,
-                effect = {{ shader = {{ source = "{}", {shader} }} }}, {body} }} }}"##,
-            path.display()
-        );
-        paint_with_gl(&src, (64, 96), points)
+        paint_effect_at(&format!(r#"effect = {{ shader = {{ source = "{}" }} }}, {body}"#, path.display()), points)
     }
 
     /// ADR-0336. The program reads the subtree and its output replaces it: an inversion turns a
@@ -1570,7 +1544,7 @@ mod tests {
     #[test]
     fn an_effect_shader_replaces_the_subtree_with_its_output() {
         let invert = "void main() { vec4 c = mantle_input(v_uv); fragColor = vec4(vec3(c.a) - c.rgb, c.a); }";
-        let Some(px) = paint_shader(invert, "", r##"background = "#FF0000FF""##, &[(32, 32), (8, 8)]) else { return };
+        let Some(px) = paint_shader(invert, r##"background = "#FF0000FF""##, &[(32, 32), (8, 8)]) else { return };
         assert!(near(px[0], (0, 255, 255)), "inverted: {px:?}");
         assert!(near(px[1], (255, 255, 255)), "outside the box: {px:?}");
 
@@ -1578,7 +1552,7 @@ mod tests {
         let halves = r##"children = { column { children = {
             rect { width = 32, height = 16, background = "#FF0000FF" },
             rect { width = 32, height = 16, background = "#0000FFFF" } } } }"##;
-        let Some(px) = paint_shader(same, "", halves, &[(32, 20), (32, 44)]) else { return };
+        let Some(px) = paint_shader(same, halves, &[(32, 20), (32, 44)]) else { return };
         assert!(near(px[0], (255, 0, 0)) && near(px[1], (0, 0, 255)), "top red, bottom blue: {px:?}");
     }
 
@@ -1593,7 +1567,7 @@ mod tests {
             let body = format!(
                 r##"opacity = {opacity}, children = {{ rect {{ width = 16, height = 16, background = "#FF0000FF" }} }}"##
             );
-            let Some(px) = paint_shader(rim, "", &body, &[(40, 40), (20, 20)]) else { return };
+            let Some(px) = paint_shader(rim, &body, &[(40, 40), (20, 20)]) else { return };
             assert!(near(px[0], outline) && near(px[1], red), "opacity {opacity}: {px:?}");
         }
     }
@@ -1639,12 +1613,6 @@ mod tests {
     /// whose unfiltered source is kept only for a tween with every sampler landed.
     #[test]
     fn a_layer_is_kept_only_once_its_samplers_have_landed() {
-        fn find(commands: &[DrawCmd], layer: bool) -> Option<&DrawCmd> {
-            commands.iter().find_map(|cmd| match (&cmd.draw, layer) {
-                (Draw::Layer { .. }, true) | (Draw::Clipped { .. }, false) => Some(cmd),
-                (draw, _) => draw.nested().and_then(|nested| find(nested, layer)),
-            })
-        }
         let Some((instance, mut painter)) = test_painter(64, 96) else { return };
         let dir = tempfile::tempdir().unwrap();
         let (frag, png) = (dir.path().join("effect.frag"), dir.path().join("blue.png"));
@@ -1674,15 +1642,14 @@ mod tests {
             (list(format!("{mask}, {node}")), false),
             (blurred(2), true),
         ] {
-            let kept = find(&list.commands, layer).unwrap();
+            let kept = find_draw(&list.commands, &|draw| {
+                matches!((draw, layer), (Draw::Layer { .. }, true) | (Draw::Clipped { .. }, false))
+            })
+            .unwrap();
             let images = &mut ImageCache::new();
             assert!(near(paint(&mut painter, images, &list), (0, 0, 0)), "blank while it decodes: {kept:?}");
             assert!(painter.layer("a", kept).is_none(), "and not kept: {kept:?}");
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while !list.draws_any_of(&images.poll()) {
-                assert!(std::time::Instant::now() < deadline, "the sampler never landed");
-                std::thread::yield_now();
-            }
+            crate::image::tests::wait_for(images, |images| list.draws_any_of(&images.poll()));
             assert!(paint(&mut painter, images, &list).2 > 100, "the landing's repaint shows it: {kept:?}");
             assert!(painter.layer("a", kept).is_some(), "kept once landed: {kept:?}");
         }

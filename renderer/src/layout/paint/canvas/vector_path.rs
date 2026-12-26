@@ -360,11 +360,6 @@ const ACCURACY: f64 = 0.01;
 /// the last, as across a vertex or a zero gap. Only rounding error parts them.
 const SAME: f64 = 1e-6;
 
-/// [`segments`] with each one's length.
-fn measured(path: &Path) -> Vec<(PathSeg, bool, f64)> {
-    segments(path).into_iter().map(|(s, begins)| (s, begins, s.arclen(ACCURACY))).collect()
-}
-
 /// Past this many dashes a stroke or border goes solid.
 /// ponytail: a dasher on the GPU would lift it.
 pub(super) const MAX_DASHES: f64 = 65536.0;
@@ -399,7 +394,7 @@ struct Piece {
 /// dash across a closed subpath's start is one dash, as is a subpath kept whole, which ends where
 /// it began and femtovg strokes as closed.
 fn trimmed(path: &Path, (start, end): (f32, f32), band: Option<(f64, f64)>, dash: &Dashes, px: f64) -> Vec<Run> {
-    let segments = measured(path);
+    let segments: Vec<_> = segments(path).into_iter().map(|(s, begins)| (s, begins, s.arclen(ACCURACY))).collect();
     let total: f64 = segments.iter().map(|s| s.2).sum();
     let period: f64 = dash.lengths.iter().sum();
     if dash.lengths.as_chunks::<2>().0.iter().all(|[on, _]| *on == 0.0) && !dash.lengths.is_empty() {
@@ -721,16 +716,22 @@ mod tests {
         assert!(px.iter().all(|p| p.3 == 255), "{px:?}");
     }
 
+    /// Each of `subpaths` as a polyline; `close` closes those of three points or more.
+    fn lines(subpaths: &[&[(f32, f32)]], close: bool) -> Path {
+        let mut path = Path::new();
+        for points in subpaths {
+            path.move_to(points[0].0, points[0].1);
+            points[1..].iter().for_each(|&(x, y)| path.line_to(x, y));
+            if close && points.len() > 2 {
+                path.close();
+            }
+        }
+        path
+    }
+
     #[test]
     fn a_taper_ramps_each_open_run_to_a_hairline_and_leaves_closed_ones_to_the_stroker() {
-        let lines = |points: &[(f32, f32)]| {
-            let mut path = Path::new();
-            path.move_to(points[0].0, points[0].1);
-            for &(x, y) in &points[1..] {
-                path.line_to(x, y);
-            }
-            path
-        };
+        let lines = |points: &[(f32, f32)]| lines(&[points], false);
         let mut paint = Paint::default();
         paint.set_line_width(10.0);
         let ring = |path: &Path, taper| {
@@ -831,14 +832,11 @@ mod tests {
         assert!(outline.verbs().count() < 100, "{}", outline.verbs().count());
 
         // Each subpath is its own run with its own ends.
-        let mut two = lines(&[(0.0, 0.0), (40.0, 0.0)]);
-        two.move_to(60.0, 0.0);
-        two.line_to(100.0, 0.0);
+        let two = self::lines(&[&[(0.0, 0.0), (40.0, 0.0)], &[(60.0, 0.0), (100.0, 0.0)]], false);
         let (_, outline) = tapered(runs(&two, 1.0), &paint, (10.0, 10.0), 1.0, true);
         assert_eq!(outline.verbs().filter(|verb| matches!(verb, Verb::MoveTo(..))).count(), 2);
 
-        let mut closed = lines(&[(0.0, 50.0), (10.0, 50.0), (10.0, 60.0)]);
-        closed.close();
+        let closed = self::lines(&[&[(0.0, 50.0), (10.0, 50.0), (10.0, 60.0)]], true);
         let (closed, outline) = tapered(runs(&closed, 1.0), &paint, (20.0, 30.0), 1.0, true);
         assert_eq!(segments(&closed).iter().map(|s| s.1).collect::<Vec<_>>(), [true, false, false]);
         assert_eq!(outline.verbs().count(), 0);
@@ -858,34 +856,21 @@ mod tests {
             ("trim_start=0.75", [0, 0, 0, 0, 255]),
             ("trim_start=0.5,trim_end=0.5", [0, 0, 0, 0, 0]),
         ] {
-            let src = format!(
-                r##"path {{ width=64,height=64,stroke='#ffffff',stroke_width=4,{trim},commands={{{square}}} }}"##
-            );
-            let px =
-                paint_points(&src, &[(24, 16), (40, 16), (48, 32), (32, 48), (16, 32)]).expect("headless EGL required");
-            assert_eq!(px.iter().map(|p| p.3).collect::<Vec<_>>(), expect, "{trim}: {px:?}");
+            let points = [(24, 16), (40, 16), (48, 32), (32, 48), (16, 32)];
+            assert_eq!(alphas_at(&format!("stroke_width=4,{trim}"), square, &points), expect, "{trim}");
         }
         // A taper measures the stroke as trimmed: the half square ends in a point at (48,48).
-        let src = format!(
-            r##"path {{ width=64,height=64,stroke='#ffffff',stroke_width=4,trim_end=0.5,taper_end=8,commands={{{square}}} }}"##
-        );
-        let px = paint_points(&src, &[(48, 40), (49, 46)]).expect("headless EGL required");
-        assert_eq!((px[0].3, px[1].3), (255, 0), "{px:?}");
+        assert_eq!(alphas_at("stroke_width=4,trim_end=0.5,taper_end=8", square, &[(48, 40), (49, 46)]), [255, 0]);
         // The length runs on across subpaths: three quarters is all of the first and half the second.
-        let src = r##"path { width=64,height=64,stroke='#ffffff',stroke_width=4,trim_end=0.75,commands={
-            {op='M',points={8,8}},{op='L',points={24,8}},{op='L',points={24,24}},{op='L',points={8,24}},{op='Z',points={}},
-            {op='A',points={48,48,8,0,360}}
-        } }"##;
-        let px = paint_points(src, &[(8, 16), (53, 53), (48, 56), (40, 48), (48, 40)]).expect("headless EGL required");
-        assert_eq!(px.iter().map(|p| p.3).collect::<Vec<_>>(), [255, 255, 255, 0, 0], "{px:?}");
+        let two = "{op='M',points={8,8}},{op='L',points={24,8}},{op='L',points={24,24}},{op='L',points={8,24}},{op='Z',points={}},
+            {op='A',points={48,48,8,0,360}}";
+        let points = [(8, 16), (53, 53), (48, 56), (40, 48), (48, 40)];
+        assert_eq!(alphas_at("stroke_width=4,trim_end=0.75", two, &points), [255, 255, 255, 0, 0]);
     }
 
     #[test]
     fn dashes_lie_on_the_untrimmed_path_join_at_corners_and_restart_each_subpath() {
         let square = "{op='M',points={16,16}},{op='L',points={48,16}},{op='L',points={48,48}},{op='L',points={16,48}},{op='Z',points={}}";
-        let alphas = |src: &str, points: &[(usize, usize)]| {
-            paint_points(src, points).expect("headless EGL required").iter().map(|p| p.3).collect::<Vec<_>>()
-        };
         // `{8}` repeats to 8 on, 8 off; offset 4 lays dashes at 0-4, 12-20, 28-36, 44-52, 60-68 and
         // 124-128 px along the path. The first ends at x = 20, so pixel 19 sees a 1 px shift.
         // 28-36 turns the top-right corner, so it needs the miter at (49,15); 60-68 turns the
@@ -893,39 +878,26 @@ mod tests {
         // at the start, one dash with the miter at (15,15).
         for (style, expect) in [
             ("", [255, 0, 255, 255, 255, 255]),
-            ("trim_end=0.5,", [255, 0, 255, 255, 0, 0]),
-            ("trim_axis='x',", [255, 0, 255, 255, 255, 255]),
+            (",trim_end=0.5", [255, 0, 255, 255, 0, 0]),
+            (",trim_axis='x'", [255, 0, 255, 255, 255, 255]),
         ] {
-            let src = format!(
-                r##"path {{ width=64,height=64,stroke='#ffffff',stroke_width=4,stroke_dash={{8}},stroke_dash_offset=4,{style}commands={{{square}}} }}"##
-            );
+            let style = format!("stroke_width=4,stroke_dash={{8}},stroke_dash_offset=4{style}");
             let points = [(19, 16), (24, 16), (32, 16), (49, 15), (45, 49), (15, 15)];
-            assert_eq!(alphas(&src, &points), expect, "{style}");
+            assert_eq!(alphas_at(&style, square, &points), expect, "{style}");
         }
         // Dashes at 0-8 and 12-16 of every 20 px, so x 12-20 and 24-28 on the second subpath. The
         // first is 42 px; a pattern run on would start the second 2 px in and end its dash at x = 18.
-        let src = r##"path { width=64,height=64,stroke='#ffffff',stroke_width=4,stroke_dash={8,4,4,4},commands={
-            {op='M',points={8,16}},{op='L',points={50,16}},{op='M',points={12,40}},{op='L',points={56,40}}
-        } }"##;
-        assert_eq!(alphas(src, &[(16, 40), (19, 40), (21, 40), (25, 40)]), [255, 255, 0, 255]);
-        let dashed = |pattern: &str, points: &[(usize, usize)]| {
-            alphas(
-                &format!(
-                    r##"path {{ width=64,height=64,stroke='#ffffff',stroke_width=4,{pattern},commands={{{square}}} }}"##
-                ),
-                points,
-            )
-        };
+        let two = "{op='M',points={8,16}},{op='L',points={50,16}},{op='M',points={12,40}},{op='L',points={56,40}}";
+        let points = [(16, 40), (19, 40), (21, 40), (25, 40)];
+        assert_eq!(alphas_at("stroke_width=4,stroke_dash={8,4,4,4}", two, &points), [255, 255, 0, 255]);
+        let dashed =
+            |pattern: &str, points: &[(usize, usize)]| alphas_at(&format!("stroke_width=4,{pattern}"), square, points);
         // The seam joins on a closed subpath followed by another, too.
-        assert_eq!(dashed("stroke_dash={8},stroke_dash_offset=4", &[(15, 15)]), [255]);
-        let src = format!(
-            r##"path {{ width=64,height=64,stroke='#ffffff',stroke_width=4,stroke_dash={{8}},stroke_dash_offset=4,commands={{{square},{{op='M',points={{56,60}}}},{{op='L',points={{60,60}}}}}} }}"##
-        );
-        assert_eq!(alphas(&src, &[(15, 15)]), [255]);
-        let src = format!(
-            r##"path {{ width=64,height=64,stroke='#ffffff',stroke_width=4,stroke_dash={{8}},stroke_dash_offset=4,commands={{{{op='M',points={{56,60}}}},{{op='L',points={{60,60}}}},{square}}} }}"##
-        );
-        assert_eq!(alphas(&src, &[(15, 15)]), [255], "and on a closed subpath after another");
+        let seam =
+            |commands: &str| alphas_at("stroke_width=4,stroke_dash={8},stroke_dash_offset=4", commands, &[(15, 15)]);
+        let other = "{op='M',points={56,60}},{op='L',points={60,60}}";
+        assert_eq!(seam(&format!("{square},{other}")), [255]);
+        assert_eq!(seam(&format!("{other},{square}")), [255], "and on a closed subpath after another");
         // A short dash with round caps is a dot.
         let dots = dashed("stroke_cap='round',stroke_dash={0.1,7.9}", &[(24, 16), (28, 16)]);
         assert!(dots[0] >= 250 && dots[1] == 0, "{dots:?}");
@@ -937,18 +909,15 @@ mod tests {
         assert_eq!(dashed("stroke_dash={0.0005}", &[(24, 16), (48, 40)]), [255, 255]);
         // Two subpaths of 32 + 1/8192 and 32 - 7/8192 px hold 65537 dashes of 1/2048 px between
         // them, past the ceiling though their length is 65535.25 periods.
-        let src = r##"path { width=64,height=64,stroke='#ffffff',stroke_width=4,stroke_dash={1/2048},commands={
-            {op='M',points={8,16}},{op='L',points={40.0001220703125,16}},
-            {op='M',points={8,40}},{op='L',points={39.9991455078125,40}}
-        } }"##;
-        assert_eq!(alphas(src, &[(20, 16), (20, 40)]), [255, 255]);
+        let two = "{op='M',points={8,16}},{op='L',points={40.0001220703125,16}},
+            {op='M',points={8,40}},{op='L',points={39.9991455078125,40}}";
+        assert_eq!(alphas_at("stroke_width=4,stroke_dash={1/2048}", two, &[(20, 16), (20, 40)]), [255, 255]);
     }
 
     #[test]
     fn a_cut_on_a_vertex_keeps_its_cap() {
         // 40 px along +x, then 13 px at `turn`. A cut rounded to f32 lands up to 2e-6 px past the
         // vertex, too short a last edge for femtovg to take a cap's direction from.
-        let all: Vec<_> = (0..64 * 64).map(|i| (i % 64, i / 64)).collect();
         for (turn, cap) in
             [30.0_f64, 60.0, 90.0, 120.0].into_iter().flat_map(|turn| [(turn, "round"), (turn, "square")])
         {
@@ -965,14 +934,13 @@ mod tests {
                     continue;
                 }
                 let shot = |style: &str| {
-                    let src = format!(
-                        r##"path {{ width=64,height=64,stroke='#ffffff',stroke_width=12,stroke_cap='{cap}',stroke_join='round',{style},commands={{
-                        {{op='M',points={from}}},{{op='L',points={{48,40}}}},{{op='L',points={to}}} }} }}"##
-                    );
-                    paint_points(&src, &all).expect("headless EGL required")
+                    alphas(
+                        &format!("stroke_width=12,stroke_cap='{cap}',stroke_join='round',{style}"),
+                        &format!("{{op='M',points={from}}},{{op='L',points={{48,40}}}},{{op='L',points={to}}}"),
+                    )
                 };
                 let (on, short) = (shot(cut), shot(short));
-                let lost = short.iter().zip(&on).map(|(short, on)| short.3.saturating_sub(on.3)).max();
+                let lost = short.iter().zip(&on).map(|(short, on)| short.saturating_sub(*on)).max();
                 assert!(lost < Some(20), "{cap}, {cut} at {turn}: {lost:?} of 255 lost");
             }
         }
@@ -990,8 +958,13 @@ mod tests {
     /// Every pixel's alpha of a 64 px white `path` with `style` and `commands`.
     fn alphas(style: &str, commands: &str) -> Vec<u8> {
         let all: Vec<_> = (0..64 * 64).map(|i| (i % 64, i / 64)).collect();
+        alphas_at(style, commands, &all)
+    }
+
+    /// [`alphas`] at `points` alone.
+    fn alphas_at(style: &str, commands: &str, points: &[(usize, usize)]) -> Vec<u8> {
         let src = format!("path {{ width=64,height=64,stroke='#ffffff',{style},commands={{{commands}}} }}");
-        paint_points(&src, &all).expect("headless EGL required").iter().map(|p| p.3).collect()
+        paint_points(&src, points).expect("headless EGL required").iter().map(|p| p.3).collect()
     }
 
     #[test]
@@ -1047,17 +1020,6 @@ mod tests {
 
     #[test]
     fn dashes_know_where_they_lie_on_the_trimmed_stroke() {
-        let lines = |subpaths: &[&[(f32, f32)]], close: bool| {
-            let mut path = Path::new();
-            for points in subpaths {
-                path.move_to(points[0].0, points[0].1);
-                points[1..].iter().for_each(|&(x, y)| path.line_to(x, y));
-                if close && points.len() > 2 {
-                    path.close();
-                }
-            }
-            path
-        };
         let tens = |offset: f64| Dashes { lengths: vec![10.0, 10.0], offset };
         let placed = |runs: &[Run]| {
             let round = |v: f64| (v * 1e3).round() / 1e3;
@@ -1160,18 +1122,12 @@ mod tests {
     #[test]
     fn an_x_trim_caps_its_cut_ends_and_shift_moves_the_geometry_not_the_band() {
         let line = "{op='M',points={0,32}},{op='L',points={64,32}}";
-        let alpha = |style: &str, at: &[(usize, usize)]| {
-            let src = format!(
-                r##"path {{ width=64,height=64,stroke='#ffffff',stroke_width=8,trim_axis='x',{style},commands={{{line}}} }}"##
-            );
-            paint_points(&src, at).expect("headless EGL required").iter().map(|p| p.3).collect::<Vec<_>>()
-        };
+        let alpha =
+            |style: &str, at: &[(usize, usize)]| alphas_at(&format!("stroke_width=8,trim_axis='x',{style}"), line, at);
         // The band is x 16..48; a round cap reaches 4 px past each cut, a butt end stops at it.
-        assert_eq!(
-            alpha("trim_start=0.25,trim_end=0.75,stroke_cap='round'", &[(13, 32), (50, 32), (10, 32)])[..2],
-            [255, 255]
-        );
-        assert_eq!(alpha("trim_start=0.25,trim_end=0.75", &[(13, 32), (50, 32), (10, 32)]), [0, 0, 0]);
+        let ends = [(13, 32), (50, 32), (10, 32)];
+        assert_eq!(alpha("trim_start=0.25,trim_end=0.75,stroke_cap='round'", &ends), [255, 255, 0]);
+        assert_eq!(alpha("trim_start=0.25,trim_end=0.75", &ends), [0, 0, 0]);
         // Shifted 20 px right the line spans 20..84; the band 0..32 does not follow it.
         assert_eq!(alpha("trim_end=0.5,shift={x=20,y=0}", &[(10, 32), (25, 32), (40, 32)]), [0, 255, 0]);
     }
