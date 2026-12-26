@@ -252,13 +252,11 @@ return rect {
 
 ### Show an OSD when volume changes
 
-`on_change` writes [named state](../guide/signals.md#named-state) that a panel binds, and a
-[`timer`](../guide/scripting.md#timer) hides the panel again:
+`on_change` writes [named state](../guide/signals.md#named-state) that a panel binds, and
+[`pulse`](../guide/signals.md#pulse-mark-a-change) shows the panel for two seconds after each change:
 
 ```lua
-local osd_text = state("osd_text", "")
-local osd_visible = state("osd_visible", false)
-local hide_timer
+local osd = state("osd", { text = "", n = 0 }) -- `n` makes each write a change, even with the same text
 
 local function default_sink(audio)
     for _, sink in ipairs(audio.sinks) do
@@ -276,12 +274,8 @@ mantle.audio:on_change(function(audio, previous)
     if sink.volume == before.volume and sink.muted == before.muted then
         return
     end
-    osd_text:set(sink.muted and "Muted" or string.format("Volume %d%%", math.floor(sink.volume + 0.5)))
-    osd_visible:set(true)
-    if hide_timer then
-        hide_timer:cancel()
-    end
-    hide_timer = timer(2000, function() osd_visible:set(false) end)
+    local text = sink.muted and "Muted" or string.format("Volume %d%%", math.floor(sink.volume + 0.5))
+    osd:set({ text = text, n = osd:get().n + 1 })
 end)
 
 local osd = panel {
@@ -289,11 +283,11 @@ local osd = panel {
     layer = "overlay",
     anchor = { bottom = true },
     margin = { bottom = 80 },
-    visible = osd_visible,
+    visible = pulse(osd, 2000),
     padding = 12,
     radius = 12,
     background = "#1E1E2ECC",
-    child = text { content = osd_text, font_size = 16 },
+    child = text { content = osd:map(function(entry) return entry.text end), font_size = 16 },
 }
 return osd
 ```
