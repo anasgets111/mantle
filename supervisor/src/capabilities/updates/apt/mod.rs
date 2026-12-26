@@ -18,7 +18,6 @@ const UPGRADE: [&str; 2] = ["upgrade", "--with-new-pkgs"];
 const NO_HOOKS: &str =
     "#clear APT::Update::Pre-Invoke;\n#clear APT::Update::Post-Invoke;\n#clear APT::Update::Post-Invoke-Success;\n";
 
-#[derive(Default)]
 pub struct AptBackend;
 
 impl Backend for AptBackend {

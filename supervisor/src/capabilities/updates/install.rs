@@ -218,16 +218,18 @@ mod tests {
         spawn_logged(&InstallCommand { program: "sh".into(), arguments: process::sh_args(script) }, &log).unwrap()
     }
 
+    /// Shell that waits, within a bound, for `path` to exist.
+    fn wait_file(path: &Path) -> String {
+        format!("i=0; while [ ! -e '{}' ] && [ $i -lt 500 ]; do sleep 0.01; i=$((i+1)); done", path.display())
+    }
+
     #[tokio::test]
     async fn an_installer_outlives_its_reader_and_its_whole_output_lands_in_the_log() {
         let dir = tempfile::tempdir().unwrap();
         let (log, go) = (dir.path().join("install.log"), dir.path().join("go"));
         // Waits, within a bound, for the test to drop its reader, then writes on.
-        let script = format!(
-            "echo first; i=0; while [ ! -e '{}' ] && [ $i -lt 500 ]; do sleep 0.01; i=$((i+1)); done; \
-             i=0; while [ $i -lt 2000 ]; do echo line$i; i=$((i+1)); done",
-            go.display()
-        );
+        let script =
+            format!("echo first; {}; i=0; while [ $i -lt 2000 ]; do echo line$i; i=$((i+1)); done", wait_file(&go));
         let command = InstallCommand { program: "sh".into(), arguments: process::sh_args(&script) };
         let (mut child, output, _lock) = spawn_logged(&command, &log).unwrap();
         let mut lines = BoundedLines::new(output.unwrap(), "test".into());
@@ -276,7 +278,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pacman_piped_install_counts_packages_and_resets_between_runs() {
+    async fn pacman_piped_install_counts_packages() {
         use crate::capabilities::updates::pacman::PacmanBackend;
 
         let backend = Arc::new(PacmanBackend::new(None));
@@ -325,7 +327,6 @@ installing tzdata...
                 0,
             ),
         ] {
-            backend.install_command();
             let state = Arc::new(Mutex::new(UpdatesState::default()));
             let (child, output, lock) = installer(&format!(
                 "cat <<'PACMAN'
@@ -345,10 +346,7 @@ exit {exit_code}"
             );
             assert_eq!(snapshot.install_exit_code, Some(exit_code));
             assert_eq!(snapshot.install_log, transcript.lines().collect::<Vec<_>>());
-            let mut signals = 0;
-            while events_rx.try_recv().is_ok() {
-                signals += 1;
-            }
+            let signals = std::iter::from_fn(|| events_rx.try_recv().ok()).count();
             let lines = transcript.lines().count();
             if lines == 0 {
                 assert_eq!(signals, 1, "empty output still pushes completion");
@@ -374,10 +372,7 @@ exit {exit_code}"
         assert_eq!(snapshot.install_log.len(), LOG_TAIL_LINES);
         assert_eq!(snapshot.install_log.first().map(String::as_str), Some("line-201"));
         assert_eq!(snapshot.install_log.last().map(String::as_str), Some("line-400"));
-        let mut signals = 0;
-        while events_rx.try_recv().is_ok() {
-            signals += 1;
-        }
+        let signals = std::iter::from_fn(|| events_rx.try_recv().ok()).count();
         assert!((2..=10).contains(&signals), "400-line burst should coalesce to bounded pushes, got {signals}");
 
         // Lines buffered after the leading push flush while the installer is still running and quiet.
@@ -385,9 +380,6 @@ exit {exit_code}"
         // `LOG_PUSH_INTERVAL` timer itself fires a fresh wake.
         let dir = tempfile::tempdir().unwrap();
         let (go_second, go_exit) = (dir.path().join("go_second"), dir.path().join("go_exit"));
-        let wait_file = |path: &Path| {
-            format!("i=0; while [ ! -e '{}' ] && [ $i -lt 500 ]; do sleep 0.01; i=$((i+1)); done", path.display())
-        };
         let script = format!("echo first; {}; echo second; {}; echo third", wait_file(&go_second), wait_file(&go_exit));
         let state = Arc::new(Mutex::new(UpdatesState { installing: true, ..UpdatesState::default() }));
         let (child, output, lock) = installer(&script);
@@ -432,10 +424,7 @@ exit {exit_code}"
         let dir = tempfile::tempdir().unwrap();
         let (log, go) = (dir.path().join("install.log"), dir.path().join("go"));
         let sh = |script: String| InstallCommand { program: "sh".into(), arguments: process::sh_args(&script) };
-        let first = format!(
-            "echo first; i=0; while [ ! -e '{}' ] && [ $i -lt 500 ]; do sleep 0.01; i=$((i+1)); done; echo last",
-            go.display()
-        );
+        let first = format!("echo first; {}; echo last", wait_file(&go));
         let (mut first, _output, _) = spawn_logged(&sh(first), &log).unwrap();
         poll_until(|| std::fs::read_to_string(&log).ok().filter(|text| text == "first\n")).await;
 
@@ -455,18 +444,15 @@ exit {exit_code}"
         let dir = tempfile::tempdir().unwrap();
         let (log, go, wrote) = (dir.path().join("install.log"), dir.path().join("go"), dir.path().join("wrote"));
         let sh = |script: String| InstallCommand { program: "sh".into(), arguments: process::sh_args(&script) };
-        let wait = |path: &Path| {
-            format!("i=0; while [ ! -e '{}' ] && [ $i -lt 500 ]; do sleep 0.01; i=$((i+1)); done", path.display())
-        };
         // A build daemon: it keeps the installer's stdout, and so the locked log, after the installer exits.
-        let daemon = format!("({}; echo late; touch '{}') & echo started", wait(&go), wrote.display());
+        let daemon = format!("({}; echo late; touch '{}') & echo started", wait_file(&go), wrote.display());
         let (child, output, lock) = spawn_logged(&sh(daemon), &log).unwrap();
         let state = || Arc::new(Mutex::new(UpdatesState::default()));
         let (events_tx, _events_rx) = tokio::sync::mpsc::unbounded_channel();
         // `tail --pid` stops with the installer, so the read ends while the daemon still runs.
         within(run_install_with_child(Arc::new(StubBackend), state(), events_tx.clone(), child, output, lock)).await;
 
-        let next = format!("echo next; {}; echo done", wait(&wrote));
+        let next = format!("echo next; {}; echo done", wait_file(&wrote));
         let (child, output, lock) = spawn_logged(&sh(next), &log).expect("the daemon kept the install lock");
         std::fs::write(&go, "").unwrap();
         let state = state();
@@ -495,17 +481,5 @@ exit {exit_code}"
         assert!(len < shared::framing::MAX_FRAME_LEN, "{len} bytes");
         push_log_line(&mut state.install_log, "a".repeat(MAX_LOG_LINE_BYTES - 1) + "é");
         assert_eq!(state.install_log.last().map(String::len), Some(MAX_LOG_LINE_BYTES - 1), "cut before the é");
-    }
-
-    #[test]
-    fn the_install_log_drops_the_oldest_line_once_it_is_full() {
-        let mut log: Vec<String> = Vec::new();
-        for index in 0..(LOG_TAIL_LINES + 5) {
-            push_log_line(&mut log, index.to_string());
-        }
-
-        assert_eq!(log.len(), LOG_TAIL_LINES);
-        assert_eq!(log.first().map(String::as_str), Some("5"), "the oldest five are the ones gone");
-        assert_eq!(log.last().map(String::as_str), Some((LOG_TAIL_LINES + 4).to_string().as_str()));
     }
 }

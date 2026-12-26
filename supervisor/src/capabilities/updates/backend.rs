@@ -75,7 +75,7 @@ pub fn detect() -> Option<Box<dyn Backend>> {
         return Some(Box::new(super::pacman::PacmanBackend::new(super::pacman::aur::detect_helper())));
     }
     if on_path("apt-get") && std::fs::metadata("/var/lib/dpkg/status").is_ok_and(|status| status.len() > 0) {
-        return Some(Box::<super::apt::AptBackend>::default());
+        return Some(Box::new(super::apt::AptBackend));
     }
     if on_path("dnf") {
         return Some(Box::new(super::dnf::DnfBackend));
