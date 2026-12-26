@@ -22,6 +22,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 - **`mantle.mpris:playlists_get`** keeps the page it asked for when the player reports a playlist change at the same moment. The previous page could replace it.
 - **Screen settings** saved after a crash or a full disk cut the previous save short are restored on the next start. They used to be lost.
 - **`mantle.windows`** stays empty for the run when its connection takes over 5 seconds, as the log says. Windows used to appear later with actions that did nothing.
+- **Polkit prompts (`mantle.polkit`)** ask you to try again when a second factor takes too long, as the lock screen does. They used to say PAM could not start.
 
 ## 0.18.3 - 2026-12-25
 

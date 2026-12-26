@@ -252,11 +252,9 @@ async fn converse_with_worker(
     match ended {
         // A worker that did not answer leaves the lock screen saying only "early eof" (the 2026-09-08
         // lockout had no other evidence), so log how it died, not just the on-screen error text.
-        // A slow second factor is a retry, not a broken PAM stack: `StartFailed` tells the user to
-        // repair it from a terminal.
         Exchange::Failed(err) if err.kind() == std::io::ErrorKind::TimedOut => {
             warn!("the worker timed out: {err}");
-            Exchange::Verdict(shared::PamOutcome::PamError("the module did not answer in time; try again".to_string()))
+            Exchange::Failed(err)
         }
         Exchange::Failed(err) => {
             let post_mortem = post_mortem(&reaped);
@@ -284,6 +282,11 @@ impl ReportOnDrop {
     fn finish(&mut self, ended: Exchange, label: &str) {
         let outcome = match ended {
             Exchange::Verdict(outcome) => outcome,
+            // A slow second factor is a retry, not a broken PAM stack: `StartFailed` tells the user to
+            // repair it from a terminal.
+            Exchange::Failed(err) if err.kind() == std::io::ErrorKind::TimedOut => {
+                shared::PamOutcome::PamError("the module did not answer in time; try again".to_string())
+            }
             Exchange::Failed(err) => shared::PamOutcome::StartFailed(err.to_string()),
             Exchange::Cancelled => {
                 self.pending = None;
@@ -424,8 +427,15 @@ mod tests {
         };
         let (ended, answer_tx) = within(async { tokio::join!(exchange, answer) }).await;
 
-        assert!(matches!(verdict(ended), shared::PamOutcome::PamError(_)));
+        assert!(matches!(reported(ended), shared::PamMessage::Outcome(shared::PamOutcome::PamError(_))));
         drop(answer_tx);
+    }
+
+    /// What the controller hears once a conversation ended this way; polkit's helper has no worker.
+    fn reported(ended: Exchange) -> shared::PamMessage {
+        let (events, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        ReportOnDrop { pending: Some((7, events)) }.finish(ended, "test");
+        heard.try_recv().expect("an outcome is owed").1
     }
 
     /// A frozen worker stays stopped, its pipes open, until the conversation is dropped, then dies.
@@ -484,8 +494,8 @@ mod tests {
             std::future::pending::<()>().await
         };
         let ended = tokio::select! { ended = task => ended, () = driver => unreachable!() };
-        let Exchange::Failed(err) = ended else { panic!("a module silent after the answer must time out") };
-        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        assert!(matches!(&ended, Exchange::Failed(err) if err.kind() == std::io::ErrorKind::TimedOut));
+        assert!(matches!(reported(ended), shared::PamMessage::Outcome(shared::PamOutcome::PamError(_))));
         assert_eq!(writer, b"hunter2\n");
     }
 
