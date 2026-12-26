@@ -356,8 +356,8 @@ impl Compositor for Hyprland {
 mod tests {
     use super::*;
     use crate::capabilities::keyboard::xkb::tests::{FIXTURE, layout};
-    use crate::capabilities::windows::controller::StatePublisher as WindowsPublisher;
-    use crate::capabilities::workspaces::controller::StatePublisher;
+    use crate::compositor::CompositorKind;
+    use crate::compositor::test_support::sinks;
 
     #[test]
     fn a_failed_read_is_tried_again() {
@@ -519,15 +519,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(".socket.sock");
         let server = serve_commands(&path);
-        let (ws_tx, ws_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (win_tx, win_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (mut sinks, (state, _), (ws_rx, win_rx)) = sinks(CompositorKind::Hyprland, "");
         let _receivers = (workspaces_listening.then_some(ws_rx), windows_listening.then_some(win_rx));
-        let state = std::sync::Arc::new(std::sync::Mutex::new(Default::default()));
-        let workspaces = StatePublisher::new(state.clone(), ws_tx, crate::compositor::CompositorKind::Hyprland);
-        let windows_publisher = WindowsPublisher::new(Default::default(), win_tx, "hyprland");
-
-        let keyboard = LayoutSink::new(Path::new(""));
-        let mut sinks = Sinks { workspaces, windows: windows_publisher, keyboard, reloads: Default::default() };
         let end = follow(BufReader::new(&b""[..]), &path, &mut sinks);
 
         server.join().unwrap();

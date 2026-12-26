@@ -4,9 +4,15 @@ use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-use super::Compositor;
+use shared::state::windows::WindowsState;
+use shared::state::workspaces::WorkspacesState;
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+
+use super::{Compositor, CompositorKind, Sinks};
+use crate::capabilities::keyboard::controller::LayoutSink;
+use crate::capabilities::{windows, workspaces};
 
 /// Records each write instead of sending it. The real backends read their socket path from the
 /// session's env, so a real one would reach the live compositor of the session running tests.
@@ -14,7 +20,7 @@ use super::Compositor;
 pub(crate) struct Recorder(pub(crate) Mutex<Vec<String>>);
 
 impl Compositor for Recorder {
-    fn spawn_reader(&self, _: super::Sinks) {}
+    fn spawn_reader(&self, _: Sinks) {}
     fn focus_workspace(&self, id: &str) {
         self.0.lock().unwrap().push(format!("focus_workspace {id}"));
     }
@@ -51,6 +57,26 @@ impl Compositor for Recorder {
     fn switch_layout(&self, index: usize) {
         self.0.lock().unwrap().push(format!("switch_layout {index}"));
     }
+}
+
+type Shared<T> = Arc<Mutex<T>>;
+
+/// The [`Sinks`] of a `kind` reader, whose keyboard reads `rules`, with what they publish into and
+/// each publisher's receiver. A reader stops once both receivers are dropped.
+#[expect(clippy::type_complexity)]
+pub(crate) fn sinks(
+    kind: CompositorKind,
+    rules: &str,
+) -> (Sinks, (Shared<WorkspacesState>, Shared<WindowsState>), (UnboundedReceiver<()>, UnboundedReceiver<()>)) {
+    let ((ws_tx, ws_rx), (win_tx, win_rx)) = (unbounded_channel(), unbounded_channel());
+    let (workspaces, windows) = (Shared::default(), Shared::default());
+    let sinks = Sinks {
+        workspaces: workspaces::controller::StatePublisher::new(Arc::clone(&workspaces), ws_tx, kind),
+        windows: windows::controller::StatePublisher::new(Arc::clone(&windows), win_tx, kind.name()),
+        keyboard: LayoutSink::new(Path::new(rules)),
+        reloads: Default::default(),
+    };
+    (sinks, (workspaces, windows), (ws_rx, win_rx))
 }
 
 /// Set on the test process [`run_writes`] spawns. A write test's child runs only with it, so

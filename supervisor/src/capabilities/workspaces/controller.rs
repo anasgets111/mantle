@@ -1,8 +1,8 @@
 //! [`WorkspacesController`]: `mantle.workspaces` state owner, write action, and compositor-neutral
 //! reduction. See `workspaces/mod.rs`.
 //!
-//! [`derive_state`] knows no compositor type. It consumes [`WorkspaceRow`]s and a
-//! [`FocusedWindow`]; the `crate::compositor` modules reduce their IPC into those rows.
+//! [`derive_state`] knows no compositor type. It consumes [`WorkspaceRow`]s and an
+//! [`ActiveClient`]; the `crate::compositor` modules reduce their IPC into those rows.
 
 pub use shared::state::workspaces::{
     ActiveClient, OutputWorkspaces, SpecialWorkspace, WorkspaceEntry, WorkspacesState,
@@ -38,23 +38,10 @@ pub struct WorkspaceRow {
     pub urgent: bool,
 }
 
-/// The focused toplevel reduced to the `active_client` fields.
-///
-/// The adaptor decides which window is focused (niri flags each one); [`derive_state`] maps the
-/// winner into the payload.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FocusedWindow {
-    pub title: String,
-    pub app_id: String,
-    pub floating: bool,
-    /// `None` when unreported; it stays absent in the payload.
-    pub fullscreen: Option<bool>,
-}
-
 /// Folds rows into the payload. Pure and unit-tested without a compositor. Sorts outputs by
 /// connector and workspaces by `number`, unnumbered last by name; omits an output with no active
 /// workspace rather than fabricating an id (should be unreachable).
-pub fn derive_state(workspaces: &[WorkspaceRow], focused: Option<&FocusedWindow>) -> WorkspacesState {
+pub fn derive_state(workspaces: &[WorkspaceRow], focused: Option<&ActiveClient>) -> WorkspacesState {
     let mut by_output: HashMap<&str, Vec<&WorkspaceRow>> = HashMap::new();
     for workspace in workspaces {
         let Some(output) = workspace.output.as_deref() else { continue };
@@ -85,13 +72,7 @@ pub fn derive_state(workspaces: &[WorkspaceRow], focused: Option<&FocusedWindow>
         .collect();
     outputs.sort_by(|a, b| a.name.cmp(&b.name));
 
-    let active_client = focused.map(|window| ActiveClient {
-        title: window.title.clone(),
-        app_id: window.app_id.clone(),
-        floating: window.floating,
-        fullscreen: window.fullscreen,
-    });
-
+    let active_client = focused.cloned();
     WorkspacesState { compositor: String::new(), outputs, active_client, special: None, overview_open: None }
 }
 
@@ -117,7 +98,7 @@ impl StatePublisher {
     pub fn publish(
         &mut self,
         workspaces: &[WorkspaceRow],
-        focused: Option<&FocusedWindow>,
+        focused: Option<&ActiveClient>,
         special: Option<&[SpecialWorkspace]>,
         overview_open: Option<bool>,
     ) -> bool {
@@ -202,8 +183,8 @@ mod tests {
         }
     }
 
-    fn window(title: &str, app_id: &str, floating: bool) -> FocusedWindow {
-        FocusedWindow { title: title.to_string(), app_id: app_id.to_string(), floating, fullscreen: None }
+    fn window(title: &str, app_id: &str, floating: bool) -> ActiveClient {
+        ActiveClient { title: title.to_string(), app_id: app_id.to_string(), floating, fullscreen: None }
     }
 
     #[test]

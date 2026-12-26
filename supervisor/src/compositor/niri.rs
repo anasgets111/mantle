@@ -1,7 +1,7 @@
 //! niri, reached over `$NIRI_SOCKET`.
 //!
 //! The only file naming `niri_ipc`. `workspaces/controller.rs` owns payload, reduction, and publish
-//! in terms of `WorkspaceRow`/`FocusedWindow`; this maps niri types and drives the loop.
+//! in terms of `WorkspaceRow`/`ActiveClient`; this maps niri types and drives the loop.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -438,8 +438,8 @@ impl Compositor for Niri {
 mod tests {
     use super::*;
     use crate::capabilities::keyboard::xkb::tests::{FIXTURE, layout};
-    use crate::capabilities::windows::controller::StatePublisher as WindowsPublisher;
-    use crate::capabilities::workspaces::controller::StatePublisher;
+    use crate::compositor::CompositorKind;
+    use crate::compositor::test_support::sinks;
 
     /// Fixtures deserialize niri wire JSON, copied from live `niri msg -j workspaces`/`-j windows`
     /// rather than struct literals. A renamed field breaks them; the wire contract is the niri
@@ -569,7 +569,7 @@ mod tests {
                 .collect()
         };
         let signals = |lines| {
-            let mut windows = run_follow(lines, true, true).win_rx.unwrap();
+            let mut windows = run_follow(lines).win_rx;
             std::iter::from_fn(|| windows.try_recv().ok()).count()
         };
 
@@ -621,58 +621,26 @@ mod tests {
         win_state: std::sync::Arc<std::sync::Mutex<shared::state::windows::WindowsState>>,
         keyboard: LayoutSink,
         reloads: usize,
-        ws_rx: Option<tokio::sync::mpsc::UnboundedReceiver<()>>,
-        win_rx: Option<tokio::sync::mpsc::UnboundedReceiver<()>>,
+        ws_rx: tokio::sync::mpsc::UnboundedReceiver<()>,
+        win_rx: tokio::sync::mpsc::UnboundedReceiver<()>,
     }
 
-    /// Drives `follow` over a real `UnixListener` and a `UnixStream`, writing `lines` then
-    /// closing for EOF. Runs `follow` on a bounded thread so a broken EOF guard fails fast.
-    fn run_follow(lines: Vec<String>, keep_ws: bool, keep_win: bool) -> FollowRun {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("niri.sock");
-        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
-        let server = std::thread::spawn(move || {
-            let (mut conn, _) = listener.accept().unwrap();
-            for line in lines {
-                if let Err(err) = conn.write_all(line.as_bytes()).and_then(|()| conn.write_all(b"\n")) {
-                    assert!(
-                        !keep_ws
-                            && !keep_win
-                            && matches!(
-                                err.kind(),
-                                std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
-                            ),
-                        "unexpected event write failure: {err}"
-                    );
-                    break;
-                }
-            }
-        });
-
-        let (ws_tx, ws_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (win_tx, win_rx) = tokio::sync::mpsc::unbounded_channel();
-        let ws_rx = keep_ws.then_some(ws_rx);
-        let win_rx = keep_win.then_some(win_rx);
-        let ws_state = std::sync::Arc::new(std::sync::Mutex::new(Default::default()));
-        let win_state = std::sync::Arc::new(std::sync::Mutex::new(Default::default()));
-        let workspaces = StatePublisher::new(ws_state.clone(), ws_tx, crate::compositor::CompositorKind::Niri);
-        let windows_publisher = WindowsPublisher::new(win_state.clone(), win_tx, "niri");
-        let keyboard = LayoutSink::new(Path::new(FIXTURE));
-
-        let socket = BufReader::new(UnixStream::connect(&path).unwrap());
+    /// Drives `follow` over `lines` to the end of input, on a bounded thread so a broken EOF guard
+    /// fails fast.
+    fn run_follow(lines: Vec<String>) -> FollowRun {
+        let (mut sinks, (ws_state, win_state), (ws_rx, win_rx)) = sinks(CompositorKind::Niri, FIXTURE);
         let (done_tx, done_rx) = std::sync::mpsc::channel();
-        let follow_keyboard = keyboard.clone();
+        let keyboard = sinks.keyboard.clone();
         let reloads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let (bell, rung) = (crate::compositor::ReloadBell::default(), reloads.clone());
-        bell.answer(move || {
+        let rung = reloads.clone();
+        sinks.reloads.answer(move || {
             rung.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         });
         std::thread::spawn(move || {
-            let mut sinks = Sinks { workspaces, windows: windows_publisher, keyboard: follow_keyboard, reloads: bell };
-            let _ = done_tx.send(follow(socket, &mut sinks));
+            let stream = std::io::Cursor::new(lines.join("\n") + "\n");
+            let _ = done_tx.send(follow(stream, &mut sinks));
         });
         let end = done_rx.recv_timeout(std::time::Duration::from_secs(5)).expect("follow did not finish in time");
-        server.join().unwrap();
         let reloads = reloads.load(std::sync::atomic::Ordering::Relaxed);
         FollowRun { end, ws_state, win_state, keyboard, ws_rx, win_rx, reloads }
     }
@@ -697,7 +665,7 @@ mod tests {
             event_line(&niri_ipc::Event::ConfigLoaded { failed: false }),
         ];
 
-        let mut ran = run_follow(lines, true, true);
+        let mut ran = run_follow(lines);
 
         assert_eq!(ran.end, End::Lost);
         assert_eq!(ran.reloads, 1, "a config niri refused changed nothing");
@@ -705,10 +673,8 @@ mod tests {
         assert!(ws.outputs.is_empty() && ws.active_client.is_none() && ws.overview_open == Some(false));
         assert!(ran.win_state.lock().unwrap().windows.is_empty());
         assert_eq!(ran.keyboard.state.lock().unwrap().active_layout, "Arabic");
-        let mut ws_rx = ran.ws_rx.take().unwrap();
-        let mut win_rx = ran.win_rx.take().unwrap();
-        assert_eq!(std::iter::from_fn(|| ws_rx.try_recv().ok()).count(), 4);
-        assert_eq!(std::iter::from_fn(|| win_rx.try_recv().ok()).count(), 3);
+        assert_eq!(std::iter::from_fn(|| ran.ws_rx.try_recv().ok()).count(), 4);
+        assert_eq!(std::iter::from_fn(|| ran.win_rx.try_recv().ok()).count(), 3);
     }
 
     #[test]

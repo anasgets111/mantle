@@ -1,7 +1,7 @@
 //! sway, reached over `$SWAYSOCK` (i3-compatible IPC).
 //!
 //! The only file that knows sway's JSON for workspaces, the tree and inputs. `workspaces/controller.rs`
-//! owns payload, reduction and publish in terms of `WorkspaceRow`/`FocusedWindow`; this maps
+//! owns payload, reduction and publish in terms of `WorkspaceRow`/`ActiveClient`; this maps
 //! sway's replies and drives the loop. A workspace's `id` is its name: sway focuses and moves by
 //! name, and a numeric id would not survive a rename or reorder.
 
@@ -482,6 +482,8 @@ impl Compositor for Sway {
 mod tests {
     use super::*;
     use crate::capabilities::keyboard::xkb::tests::{FIXTURE, layout};
+    use crate::compositor::CompositorKind;
+    use crate::compositor::test_support::sinks;
 
     use std::sync::{Arc, Mutex};
 
@@ -594,18 +596,11 @@ mod tests {
             subscribed_to
         });
 
-        let (ws_tx, mut ws_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (win_tx, _win_rx) = tokio::sync::mpsc::unbounded_channel();
-        let ws_state = Arc::new(Mutex::new(Default::default()));
-        let workspaces = StatePublisher::new(Arc::clone(&ws_state), ws_tx, crate::compositor::CompositorKind::Sway);
-        let windows_publisher = WindowsPublisher::new(Arc::default(), win_tx, "sway");
-        let keyboard = LayoutSink::new(Path::new(FIXTURE));
-
-        let (bell, rung) = (crate::compositor::ReloadBell::default(), Arc::new(Mutex::new(0)));
+        let (mut sinks, _states, (mut ws_rx, _win_rx)) = sinks(CompositorKind::Sway, FIXTURE);
+        let rung = Arc::new(Mutex::new(0));
         let count = Arc::clone(&rung);
-        bell.answer(move || *count.lock().unwrap() += 1);
+        sinks.reloads.answer(move || *count.lock().unwrap() += 1);
         let stream = subscribe(&path).unwrap();
-        let mut sinks = Sinks { workspaces, windows: windows_publisher, keyboard, reloads: bell };
         let end = follow(stream, &path, &mut sinks);
 
         assert_eq!(end, End::Lost);
@@ -792,13 +787,9 @@ mod tests {
                 sway_write(&mut conn, kind, reply.as_bytes()).unwrap();
             }
         });
-        let (ws_tx, _ws) = tokio::sync::mpsc::unbounded_channel();
-        let (win_tx, _win) = tokio::sync::mpsc::unbounded_channel();
-        let mut workspaces = StatePublisher::new(Arc::default(), ws_tx, crate::compositor::CompositorKind::Sway);
-        let mut windows = WindowsPublisher::new(Arc::default(), win_tx, "sway");
-        assert!(refresh(&path, &mut workspaces, &mut windows).unwrap());
-        let keyboard = LayoutSink::new(Path::new(FIXTURE));
-        keyboard.read_sway(&path);
-        assert_eq!(keyboard.state.lock().unwrap().active_layout, "English (US)");
+        let (mut sinks, _states, _receivers) = sinks(CompositorKind::Sway, FIXTURE);
+        assert!(refresh(&path, &mut sinks.workspaces, &mut sinks.windows).unwrap());
+        sinks.keyboard.read_sway(&path);
+        assert_eq!(sinks.keyboard.state.lock().unwrap().active_layout, "English (US)");
     }
 }

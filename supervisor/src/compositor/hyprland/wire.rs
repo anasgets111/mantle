@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader};
 use serde::Deserialize;
 
 use crate::capabilities::windows::controller::WindowEntry;
-use crate::capabilities::workspaces::controller::{FocusedWindow, SpecialWorkspace, WorkspaceRow};
+use crate::capabilities::workspaces::controller::{ActiveClient, SpecialWorkspace, WorkspaceRow};
 use crate::compositor::client_pid;
 use shared::debug;
 
@@ -179,7 +179,7 @@ pub(super) fn special_list(
 
 /// `j/activewindow` reply: `{}` without a focused toplevel. Any other non-client shape is a
 /// protocol change, logged once per occurrence rather than treated as no focus. `read_state` uses
-/// this once for both [`FocusedWindow`] and `windows`' per-client focus comparison.
+/// this once for both [`ActiveClient`] and `windows`' per-client focus comparison.
 pub(super) fn parse_active_client(json: &str) -> Option<HyprlandClient> {
     let value: serde_json::Value = match serde_json::from_str(json) {
         Ok(value) => value,
@@ -200,8 +200,8 @@ pub(super) fn parse_active_client(json: &str) -> Option<HyprlandClient> {
     }
 }
 
-pub(super) fn to_focused_window(client: &HyprlandClient) -> FocusedWindow {
-    FocusedWindow {
+pub(super) fn to_focused_window(client: &HyprlandClient) -> ActiveClient {
+    ActiveClient {
         title: client.title.clone(),
         app_id: client.class.clone(),
         floating: client.floating,
@@ -339,7 +339,7 @@ pub(super) fn mark_urgent(state: &mut State, urgent: &mut HashSet<String>) {
 }
 
 /// Workspace rows, focused window, specials and windows.
-pub(super) type State = (Vec<WorkspaceRow>, Option<FocusedWindow>, Vec<SpecialWorkspace>, Vec<WindowEntry>);
+pub(super) type State = (Vec<WorkspaceRow>, Option<ActiveClient>, Vec<SpecialWorkspace>, Vec<WindowEntry>);
 
 #[cfg(test)]
 mod tests {
@@ -482,7 +482,7 @@ mod tests {
         assert!(!rows[3].is_active);
     }
 
-    fn focused_window(json: &str) -> Option<FocusedWindow> {
+    fn focused_window(json: &str) -> Option<ActiveClient> {
         parse_active_client(json).as_ref().map(to_focused_window)
     }
 
@@ -491,7 +491,7 @@ mod tests {
         let focused = focused_window(&client("kitty", "~ - fish", 1, 0, true).to_string()).unwrap();
         assert_eq!(
             focused,
-            FocusedWindow {
+            ActiveClient {
                 title: "~ - fish".to_string(),
                 app_id: "kitty".to_string(),
                 floating: true,

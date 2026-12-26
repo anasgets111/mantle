@@ -381,10 +381,9 @@ impl Compositor for Mango {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capabilities::keyboard::controller::LayoutSink;
     use crate::capabilities::keyboard::xkb::tests::FIXTURE;
-    use crate::capabilities::windows::controller::StatePublisher as WindowsPublisher;
-    use crate::capabilities::workspaces::controller::StatePublisher;
+    use crate::compositor::CompositorKind;
+    use crate::compositor::test_support::sinks;
     use std::os::unix::net::UnixListener;
 
     // Trimmed from `get all-monitors` (`build_monitor_json`); tags 1 and 2 shown together on eDP-1.
@@ -492,19 +491,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("mango.sock");
         let server = serve(UnixListener::bind(&path).unwrap(), replies);
-        let (ws_tx, ws_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (win_tx, win_rx) = tokio::sync::mpsc::unbounded_channel();
-        let state = std::sync::Arc::new(std::sync::Mutex::new(Default::default()));
-        let windows = std::sync::Arc::new(std::sync::Mutex::new(Default::default()));
-        let workspaces = StatePublisher::new(state.clone(), ws_tx, crate::compositor::CompositorKind::Mango);
-        let windows_publisher = WindowsPublisher::new(windows.clone(), win_tx, "mango");
-        let mut sinks = Sinks {
-            workspaces,
-            windows: windows_publisher,
-            keyboard: LayoutSink::new(Path::new(FIXTURE)),
-            reloads: Default::default(),
-        };
-        let _receivers = listening.then_some((ws_rx, win_rx));
+        let (mut sinks, (state, windows), receivers) = sinks(CompositorKind::Mango, FIXTURE);
+        let _receivers = listening.then_some(receivers);
 
         let end = follow(BufReader::with_capacity(buffer, lines), &path, &mut sinks);
         let listener = server.join().unwrap();

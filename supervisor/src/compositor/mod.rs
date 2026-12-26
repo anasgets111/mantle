@@ -16,7 +16,7 @@ use shared::{debug, warn};
 use crate::capabilities::keyboard::controller::LayoutSink;
 use crate::capabilities::outputs::{Change, Head, Outcome};
 use crate::capabilities::windows::controller::{StatePublisher as WindowsPublisher, WindowEntry};
-use crate::capabilities::workspaces::controller::{FocusedWindow, StatePublisher};
+use crate::capabilities::workspaces::controller::{ActiveClient, StatePublisher};
 use crate::capabilities::{STABLE, next_delay};
 
 mod hyprland;
@@ -233,8 +233,8 @@ fn again<T>(read: impl Fn() -> std::io::Result<T>) -> std::io::Result<T> {
     read().or_else(|_| read()).or_else(|_| read())
 }
 
-fn focused_window(windows: &[WindowEntry]) -> Option<FocusedWindow> {
-    windows.iter().find(|window| window.focused).map(|window| FocusedWindow {
+fn focused_window(windows: &[WindowEntry]) -> Option<ActiveClient> {
+    windows.iter().find(|window| window.focused).map(|window| ActiveClient {
         title: window.title.clone(),
         app_id: window.app_id.clone(),
         floating: window.floating.unwrap_or(false),
