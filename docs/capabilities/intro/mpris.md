@@ -38,7 +38,7 @@ return rect {
 
 | Task | Answer |
 | :--- | :--- |
-| Show a live progress bar | Compare `position_updated_at / 1e6` with `mantle.clock:now()`, or stamp each new report in `on_change` and add the seconds since: [Media player](../cookbook/media-player.md) |
+| Show a live progress bar | While playing, add the time since `position_updated_at`, `mantle.clock.monotonic * 1e6 - position_updated_at` clamped at 0, to `position`: [Media player](../cookbook/media-player.md) |
 
 ## Gotchas
 
