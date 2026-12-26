@@ -152,8 +152,7 @@ impl WorkspacesController {
         compositor: Option<CompositorKind>,
         events: UnboundedSender<()>,
     ) -> Self {
-        if compositor.is_some() && *state.lock().expect("workspaces state mutex poisoned") != WorkspacesState::default()
-        {
+        if *state.lock().expect("workspaces state mutex poisoned") != WorkspacesState::default() {
             let _ = events.send(());
         }
         Self { state, compositor: backend_or_unsupported(compositor, "workspace") }
@@ -163,7 +162,6 @@ impl WorkspacesController {
         self.state.lock().expect("workspaces state mutex poisoned").clone()
     }
 
-    /// `workspaces:focus(id)`.
     pub fn focus(&self, id: &str) {
         self.compositor.focus_workspace(id);
     }
@@ -318,9 +316,6 @@ mod tests {
         assert_eq!(json["special"], serde_json::json!([]), "the compositor has specials and none exist right now");
     }
 
-    /// A reader started by an earlier capability already wrote real state before this one
-    /// attached; without a catch-up signal, `mantle.workspaces:get()` stays `nil` until the next
-    /// compositor event.
     #[test]
     fn new_sends_a_catch_up_signal_when_the_shared_state_is_already_populated() {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
