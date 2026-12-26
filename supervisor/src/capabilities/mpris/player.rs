@@ -173,31 +173,21 @@ async fn resync(
         return Resynced { state, identity, trackid };
     };
 
-    let local_art_path = resolve_album_art_path(parsed.art_url.as_deref());
-    state.album_art_path = if !local_art_path.is_empty() {
-        local_art_path
-    } else if same_track {
-        state.album_art_path
-    } else {
-        String::new()
-    };
-    state.art_url = match parsed.art_url {
-        Some(url) => url,
-        None if same_track => state.art_url,
-        None => String::new(),
-    };
-    state.length = match parsed.length_us {
-        Some(length) if length >= 0 => Some(length),
-        _ if same_track => state.length,
-        _ => None,
-    };
     // Keep artwork across same-track updates; players may drop metadata keys after a full
     // description.
-    state.url = match parsed.url {
-        Some(url) => url,
-        None if same_track => state.url,
-        None => String::new(),
-    };
+    if !same_track {
+        state.album_art_path.clear();
+        state.art_url.clear();
+        state.url.clear();
+        state.length = None;
+    }
+    let local_art_path = resolve_album_art_path(parsed.art_url.as_deref());
+    if !local_art_path.is_empty() {
+        state.album_art_path = local_art_path;
+    }
+    state.art_url = parsed.art_url.unwrap_or(state.art_url);
+    state.length = parsed.length_us.filter(|length| *length >= 0).or(state.length);
+    state.url = parsed.url.unwrap_or(state.url);
     state.title = parsed.title;
     state.artist = parsed.artist;
     state.album = parsed.album;
