@@ -35,7 +35,7 @@ One declared program: its current run, or what is left of its last one.
 | --- | --- | --- |
 | `exit_code?` | `integer` | Exit status of the last run; `nil` while running, before any run, or when a signal killed it. |
 | `pid?` | `integer` | Process id, also its process group id; kept after exit, `nil` before a spawn or after a failed `start`. |
-| `running` | `boolean` | Whether it is up now. Otherwise the fields below describe the last run. |
+| `running` | `boolean` | Whether it is up now. Otherwise the other fields describe the last run. |
 | `start_error` | `string` | Why the last `start` failed to spawn, e.g. a `cmd` not on `PATH`; empty when it spawned. |
 | `started_at?` | `integer` | Unix seconds when the run began; `nil` before a spawn or after a failed `start`. |
 

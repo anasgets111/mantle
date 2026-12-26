@@ -15,7 +15,7 @@ pub struct ProcessesState {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct SessionProcess {
-    /// Whether it is up now. Otherwise the fields below describe the last run.
+    /// Whether it is up now. Otherwise the other fields describe the last run.
     pub running: bool,
     /// Process id, also its process group id; kept after exit, `nil` before a spawn or after a failed `start`.
     pub pid: Option<u32>,
