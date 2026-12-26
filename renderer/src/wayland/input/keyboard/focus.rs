@@ -834,6 +834,29 @@ mod tests {
         );
     }
 
+    /// A surface Tab leaves has nothing focused to draw, which alone reads as unchanged since its last paint.
+    #[test]
+    fn tab_to_another_surface_repaints_the_one_it_left() {
+        let mut wire = crate::wayland::test_support::Wire::new(
+            r#"local function field() return textfield { width = 80, height = 20, on_change = function() end } end
+            local function under(id, parent) return popup { id = id, parent = parent, visible = true, grab = false,
+                anchor_rect = { x = 0, y = 0, width = 10, height = 10 }, width = 90, height = 30, child = field() } end
+            return { window { id = "win", child = field() }, under("outer", "win"), under("inner", "outer") }"#,
+        );
+        let app = &mut wire.app;
+        app.focus.keyboard = Some("win".into());
+        let tab = crate::wayland::input::keyboard::tests::key(Keysym::Tab, None);
+        app.apply_key(&tab, false, None);
+        for _ in 0..3 {
+            app.surfaces.iter_mut().for_each(|surface| surface.dirty = false); // As a paint leaves it.
+            let left = app.focus.control.clone().unwrap().surface_id;
+            app.apply_key(&tab, false, None);
+            assert_ne!(app.focus.control.as_ref().unwrap().surface_id, left);
+            let surface = app.surfaces.iter().find(|surface| surface.surface_id == left).unwrap();
+            assert!(surface.dirty, "{left} still shows the caret and focus ring it had");
+        }
+    }
+
     /// Tab finds a focused polkit field by its node although focus stamped the request id.
     #[test]
     fn tab_from_a_stamped_polkit_field_moves_on_from_that_field() {

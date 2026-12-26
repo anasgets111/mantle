@@ -185,7 +185,12 @@ impl App {
         Some(self.keyboard.as_ref()?.data::<KeyboardData<App, ()>>()?.seat().clone())
     }
 
+    /// Owes `surface_id` a repaint. One that focus left has nothing focused to draw, which a paint would
+    /// take for unchanged unless it is `dirty`.
     pub(in crate::wayland) fn mark_field_input_changed(&mut self, surface_id: &str) {
+        if let Some(surface) = self.surfaces.iter_mut().find(|surface| surface.surface_id == surface_id) {
+            surface.dirty = true;
+        }
         self.field_revision = self.field_revision.wrapping_add(1);
         self.caret_epoch = std::time::Instant::now();
         self.caret_painted_on = true;
