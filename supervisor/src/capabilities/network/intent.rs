@@ -147,8 +147,6 @@ mod tests {
         assert!(bool::try_from(hidden["802-11-wireless"]["hidden"].clone()).unwrap());
     }
 
-    /// The derive would have printed the password in full the first time an intent reached a log
-    /// line or an `unwrap` panic message.
     #[test]
     fn debug_redacts_the_password_but_still_says_whether_there_is_one() {
         let secured = connection_intent("net", false, b"hunter2").unwrap();

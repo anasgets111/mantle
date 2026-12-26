@@ -42,8 +42,7 @@ impl Profiles {
     }
 }
 
-/// One saved profile matched by SSID: the path for `ActivateConnection`, its proxy, and the
-/// settings already read by both callers.
+/// One saved profile: its path, proxy and settings.
 pub(super) struct SavedProfile {
     pub(super) path: OwnedObjectPath,
     pub(super) connection: SettingsConnectionProxy<'static>,

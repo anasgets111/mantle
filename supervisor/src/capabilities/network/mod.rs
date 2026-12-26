@@ -3,11 +3,7 @@
 //! rebuilds state and sends it to `main.rs`.
 //!
 //! Forwarder tasks feed one channel: wireless APs/association, each device's state, the manager's
-//! radio switches/default route, its device list, and saved-profile changes. ADR-0082: scan-only
-//! watching left connected machines reading offline for minutes.
-//!
-//! A device added or removed after startup, such as a USB adapter, rescans the device set and
-//! restarts its watchers ([`NetworkSignal::DevicesChanged`]).
+//! radio switches/default route, its device list, and saved-profile changes (ADR-0082).
 pub use shared::state::network::{AccessPointInfo, JoinError, NetworkState};
 
 use zbus::zvariant::ObjectPath;

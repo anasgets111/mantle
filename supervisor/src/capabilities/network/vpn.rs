@@ -147,14 +147,13 @@ impl NetworkController {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use std::time::Duration;
-
     use tokio::sync::mpsc::UnboundedReceiver;
     use zbus::zvariant::OwnedValue;
 
     use super::*;
     use crate::capabilities::network::connect::tests::{ListedProfiles, attempting};
     use crate::capabilities::network::tests::{Nm, SavedProfile, owned};
+    use crate::capabilities::test_support::within;
 
     pub(crate) const ACTIVE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/3";
     const PROFILE: &str = "/org/freedesktop/NetworkManager/Settings/5";
@@ -219,16 +218,12 @@ pub(super) mod tests {
     #[tokio::test]
     async fn a_listed_profile_reads_activating_and_its_activation_succeeds() {
         let (controller, _, _peer) = controller(FakeActive { state: 1, then: Some((2, 0)) }).await;
+        controller.read_profile_activity().await;
         assert_eq!(
-            {
-                controller.read_profile_activity().await;
-                controller.build_vpns()
-            },
+            controller.build_vpns(),
             [VpnInfo { id: "work".into(), kind: VpnKind::Vpn, uuid: "u-1".into(), active: false, activating: true }]
         );
-        tokio::time::timeout(Duration::from_secs(1), controller.connect_vpn("u-1", tokio::sync::oneshot::channel().0))
-            .await
-            .unwrap();
+        within(controller.connect_vpn("u-1", tokio::sync::oneshot::channel().0)).await;
         assert_eq!(vpn_error(&controller), None);
         assert!(controller.vpn.lock().unwrap().waiting.is_empty());
     }
@@ -236,9 +231,7 @@ pub(super) mod tests {
     #[tokio::test]
     async fn a_failure_queued_ahead_of_the_state_read_keeps_its_reason() {
         let (controller, _, _peer) = controller(FakeActive { state: 4, then: Some((4, 10)) }).await;
-        tokio::time::timeout(Duration::from_secs(1), controller.connect_vpn("u-1", tokio::sync::oneshot::channel().0))
-            .await
-            .unwrap();
+        within(controller.connect_vpn("u-1", tokio::sync::oneshot::channel().0)).await;
         assert_eq!(vpn_error(&controller).as_deref(), Some("login failed"));
     }
 

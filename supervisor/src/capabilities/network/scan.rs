@@ -22,11 +22,6 @@ pub(super) fn resolve_band(freq_mhz: u32) -> Option<&'static str> {
     }
 }
 
-/// Privacy, WPA or RSN flags mark an AP as secured.
-pub(super) fn access_point_is_secure(flags: u32, wpa_flags: u32, rsn_flags: u32) -> bool {
-    flags & AP_FLAGS_PRIVACY != 0 || wpa_flags != 0 || rsn_flags != 0
-}
-
 /// Keeps the strongest reading per SSID and any reading's `active` flag. Active and saved SSIDs
 /// outrank signal strength; SSID breaks ties across unordered map values.
 /// ponytail: more than 20 saved SSIDs still truncate; exempt saved rows to lift this ceiling.
@@ -76,11 +71,10 @@ impl ApReading {
             ssid: take(&mut all, "Ssid")?,
             strength: take(&mut all, "Strength")?,
             band: resolve_band(take(&mut all, "Frequency")?).unwrap_or_default(),
-            secure: access_point_is_secure(
-                flag(&mut all, "Flags"),
-                flag(&mut all, "WpaFlags"),
-                flag(&mut all, "RsnFlags"),
-            ),
+            // Privacy, WPA or RSN flags mark an AP as secured.
+            secure: flag(&mut all, "Flags") & AP_FLAGS_PRIVACY != 0
+                || flag(&mut all, "WpaFlags") != 0
+                || flag(&mut all, "RsnFlags") != 0,
         })
     }
 

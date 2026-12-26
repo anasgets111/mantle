@@ -219,6 +219,7 @@ pub(super) mod tests {
         ACTIVE_STATE_ACTIVATED, DeviceProxy, NetworkManagerProxy, SettingsProxy, WirelessProxy,
     };
     use crate::capabilities::network::tests::{Refused, SavedProfile};
+    use crate::capabilities::network::vpn::tests::FakeActive;
     use crate::capabilities::test_support::{p2p_pair_serving, poll_until, within};
 
     /// A controller bound to a peer serving what `serve` installs.
@@ -438,17 +439,6 @@ pub(super) mod tests {
         assert_eq!(created.lock().unwrap().len(), 1, "no profile with guessed or mangled bytes");
     }
 
-    /// An activation whose `State` reads the given value and never changes.
-    struct Activation(u32);
-
-    #[zbus::interface(name = "org.freedesktop.NetworkManager.Connection.Active")]
-    impl Activation {
-        #[zbus(property)]
-        fn state(&self) -> u32 {
-            self.0
-        }
-    }
-
     #[tokio::test]
     async fn only_an_activated_join_saves_its_typed_key() {
         const PROFILE: &str = "/org/freedesktop/NetworkManager/Settings/9";
@@ -456,7 +446,7 @@ pub(super) mod tests {
         let saves = Arc::default();
         let (controller, _receiver, _peer) = attempting(|peer| {
             peer.serve_at(ACTIVE, RejectedKey)?
-                .serve_at(ACCEPTED, Activation(ACTIVE_STATE_ACTIVATED))?
+                .serve_at(ACCEPTED, FakeActive { state: ACTIVE_STATE_ACTIVATED, then: None })?
                 .serve_at(PROFILE, FakeProfile(b"home", Arc::clone(&saves)))
         })
         .await;

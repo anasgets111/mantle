@@ -98,7 +98,7 @@ pub(super) fn drop_request(
     events: &UnboundedSender<NetworkSignal>,
     by_user: bool,
     matches: impl FnOnce(&PendingSecret) -> bool,
-) -> bool {
+) {
     let taken = {
         let mut vpn = vpn.lock().expect("mutex poisoned");
         let taken = vpn.secret.take_if(|pending| matches(pending));
@@ -107,10 +107,9 @@ pub(super) fn drop_request(
         }
         taken
     };
-    let Some(pending) = taken else { return false };
+    let Some(pending) = taken else { return };
     let _ = pending.reply.send(None);
     let _ = events.send(NetworkSignal::Changed);
-    true
 }
 
 /// NetworkManager's bus policy lets any root process call the agent, not only NetworkManager.
@@ -135,9 +134,7 @@ impl SecretAgent {
         if keys.is_empty() || flags & FLAG_ALLOW_INTERACTION == 0 || self.events.is_closed() {
             return Err(AgentError::NoSecrets("nothing to ask, or nobody to ask".into()));
         }
-        let text = |key: &str| {
-            connection.get("connection").and_then(|c| String::try_from(c.get(key)?.clone()).ok()).unwrap_or_default()
-        };
+        let text = |key: &str| read::<String>(connection.get("connection"), key).unwrap_or_default();
         let id = crate::capabilities::next_request_id().ok_or(AgentError::NoSecrets("request ids ran out".into()))?;
         let (reply, answered) = oneshot::channel();
         {
@@ -365,7 +362,7 @@ pub(super) mod tests {
         agent.vpn.lock().unwrap().waiting.insert(String::new(), "1".into());
         let cancel = async {
             changes.recv().await.unwrap();
-            assert!(drop_request(&agent.vpn, &agent.events, true, |_| true));
+            drop_request(&agent.vpn, &agent.events, true, |_| true);
         };
         let (declined, ()) = tokio::join!(ask(&agent, &["password"], FLAG_ALLOW_INTERACTION), cancel);
         assert!(matches!(declined, Err(AgentError::UserCanceled(_))));

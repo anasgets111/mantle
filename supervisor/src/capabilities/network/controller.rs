@@ -137,14 +137,6 @@ fn connectivity(state: u32) -> Connectivity {
     }
 }
 
-fn display_ssid(wired: bool, primary: Option<&WifiDeviceInfo>) -> Option<String> {
-    if wired { Some("Ethernet".into()) } else { primary.and_then(|device| device.ssid.clone()) }
-}
-
-fn promote_primary(devices: &mut [WifiDeviceInfo], index: usize) {
-    devices[..=index].rotate_right(1);
-}
-
 impl NetworkController {
     /// Resolves devices and starts their event forwarders.
     pub async fn new(
@@ -320,7 +312,7 @@ impl NetworkController {
             });
         }
         if let Some(index) = primary_wifi_index(route.as_ref(), &links) {
-            promote_primary(&mut wifi_devices, index);
+            wifi_devices[..=index].rotate_right(1);
         }
         let ethernet = self.activated_ethernet().await;
         let (ethernet_ip, ethernet_dns) =
@@ -331,7 +323,11 @@ impl NetworkController {
             // `ConnectivityCheckAvailable` may be true with the check off, so both have to be.
             connectivity_check: self.nm.connectivity_check_available().await.unwrap_or_default()
                 && self.nm.connectivity_check_enabled().await.unwrap_or_default(),
-            ssid: display_ssid(wired, wifi_devices.first()),
+            ssid: if wired {
+                Some("Ethernet".into())
+            } else {
+                wifi_devices.first().and_then(|device| device.ssid.clone())
+            },
             wifi_enabled: self.nm.wireless_enabled().await.unwrap_or_default(),
             wifi_present: !wifi.is_empty(),
             // `ethernet()` clones out, so no guard lives across the awaits below.
@@ -414,7 +410,6 @@ impl NetworkController {
         }
     }
 
-    /// `WirelessEnabled` is read-write.
     pub async fn set_wifi_enabled(&self, enabled: bool) {
         if let Err(err) = self.nm.set_wireless_enabled(enabled).await {
             debug!("failed to set wifi_enabled={enabled}: {err}");
@@ -451,6 +446,7 @@ impl NetworkController {
 
 #[cfg(test)]
 mod tests {
+    use super::super::devices::tests::started;
     use super::*;
     use crate::capabilities::test_support::{PrivateBus, p2p_pair_serving, poll_until, private_bus, within};
 
@@ -493,10 +489,7 @@ mod tests {
         let bus = private_bus().await;
         let device = "/org/freedesktop/NetworkManager/Devices/2";
         let first = serve_nm(&bus, device, DEVICE_STATE_ACTIVATED).await;
-        let (events, mut signals) = tokio::sync::mpsc::unbounded_channel();
-        let network = NetworkController::new(bus.connection().await, events, tokio::sync::mpsc::unbounded_channel().0)
-            .await
-            .unwrap();
+        let (network, mut signals) = started(&bus).await;
         let state = network.handle_signal(NetworkSignal::Changed).await;
         assert!(state.ethernet_present && state.ethernet_enabled);
         // This NetworkManager has no connectivity properties.
@@ -532,18 +525,9 @@ mod tests {
     async fn an_ip_config_change_alone_asks_for_a_rebuild() {
         let bus = private_bus().await;
         // `/` answers no device reads, so no watcher sends a startup signal to mistake for these.
-        let nm = bus
-            .builder()
-            .serve_at("/org/freedesktop/NetworkManager", FakeNm(OwnedObjectPath::try_from("/").unwrap()))
-            .and_then(|nm| nm.name("org.freedesktop.NetworkManager"))
-            .unwrap()
-            .build()
-            .await
-            .unwrap();
-        let (events, mut signals) = tokio::sync::mpsc::unbounded_channel();
-        let _network = NetworkController::new(bus.connection().await, events, tokio::sync::mpsc::unbounded_channel().0)
-            .await
-            .unwrap();
+        let fake = FakeNm(OwnedObjectPath::try_from("/").unwrap());
+        let nm = bus.serve("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager", fake).await;
+        let (_network, mut signals) = started(&bus).await;
         for family in ["IP4Config", "IP6Config"] {
             let path = format!("/org/freedesktop/NetworkManager/{family}/2");
             let interface = format!("org.freedesktop.NetworkManager.{family}");
@@ -761,10 +745,7 @@ mod tests {
         let iface = nm_conn.object_server().interface::<_, FakeDevice>(paths[0].clone()).await.unwrap();
         iface.get().await.2.store(50, Ordering::SeqCst);
 
-        let (events, mut signals) = tokio::sync::mpsc::unbounded_channel();
-        let network = NetworkController::new(bus.connection().await, events, tokio::sync::mpsc::unbounded_channel().0)
-            .await
-            .unwrap();
+        let (network, mut signals) = started(&bus).await;
         let initial = network.handle_signal(NetworkSignal::Changed).await;
         assert_eq!(initial.wifi_devices.len(), 1);
         assert_eq!(initial.wifi_devices[0].state, WifiDeviceState::Config);

@@ -163,7 +163,7 @@ impl NetworkController {
             ssid_bytes: self.resolve_ssid(&ssid),
             ssid,
             hidden,
-            device_id: id.map(str::to_owned).or_else(|| wifi.as_ref().map(|wifi| wifi.id.clone())).unwrap_or_default(),
+            device_id: wifi.as_ref().map(|wifi| wifi.id.clone()).unwrap_or_default(),
             device_path: wifi.map(|wifi| wifi.device_path),
         };
         let (old, attempt) = {

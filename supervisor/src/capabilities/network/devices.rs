@@ -131,9 +131,7 @@ pub(super) fn watch_devices(
     watchers
 }
 
-/// Forwards `org.freedesktop.NetworkManager.Device.Wireless` events to `events` until the
-/// connection drops. Spawned once by [`NetworkController::new`] so borrow-heavy streams stay out
-/// of `main.rs`'s top-level `select!`; a dropped receiver ends it on the next send.
+/// Forwards `Device.Wireless` events to `events` until aborted or the receiver is dropped.
 ///
 /// `ActiveAccessPoint` is the only watched property that moves when the radio joins or leaves.
 /// Watching only the AP set and `LastScan` left `connected` frozen, so an association after bar
@@ -187,10 +185,8 @@ fn spawn_wifi_forwarder(
 /// Forwards the associated AP's `Strength` as [`NetworkSignal::Changed`], keeping bars current
 /// between scans. `None` for NetworkManager's `/` path means no association.
 ///
-/// Watch only the associated AP. On real hardware over 180s it emitted 26 times, a quiet 6-second
-/// poll, versus 76 events across 17 APs, one every 2.4s indefinitely. The others are read after
-/// each scan, which is when NetworkManager moves them; ADR-0029 item 6 required this measured
-/// choice before adding debounce.
+/// Watch only the associated AP; the others are read after each scan, which is when NetworkManager
+/// moves them (ADR-0082).
 fn strength_forwarder(
     connection: &zbus::Connection,
     path: OwnedObjectPath,
@@ -524,15 +520,21 @@ pub(super) mod tests {
         (nm_conn, paths, reads)
     }
 
+    /// A controller on `bus`, and its signals.
+    pub(crate) async fn started(
+        bus: &PrivateBus,
+    ) -> (NetworkController, tokio::sync::mpsc::UnboundedReceiver<NetworkSignal>) {
+        let (events, signals) = tokio::sync::mpsc::unbounded_channel();
+        let profiles = tokio::sync::mpsc::unbounded_channel().0;
+        (NetworkController::new(bus.connection().await, events, profiles).await.unwrap(), signals)
+    }
+
     #[tokio::test]
     async fn connectivity_and_its_check_follow_networkmanager() {
         use shared::state::network::Connectivity;
         let bus = private_bus().await;
         let (nm_conn, ..) = serve_devices(&bus, &[]).await;
-        let (events, mut signals) = tokio::sync::mpsc::unbounded_channel();
-        let network = NetworkController::new(bus.connection().await, events, tokio::sync::mpsc::unbounded_channel().0)
-            .await
-            .unwrap();
+        let (network, mut signals) = started(&bus).await;
         // One startup signal per manager property the fake serves, so each later one is a change.
         drain_signals(&mut signals, 4, 0).await;
         let state = network.handle_signal(NetworkSignal::Changed).await;
