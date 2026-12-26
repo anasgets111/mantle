@@ -117,11 +117,8 @@ enum SignalKind {
     /// written quietly: a read sees the last layout, and a binding on it settles one pass later
     /// rather than dirtying the scene it was measured in.
     Geometry(CellId, Rc<RefCell<Value>>),
-    /// Text fitting result, published only after a successful retained-scene transaction.
-    Elided(CellId, Rc<RefCell<Value>>),
-    /// `settled(name)`: whether every tween on the declaring node is at rest. Written on the edge
-    /// by the pass and the tick, never by Lua.
-    Settled(CellId, Rc<RefCell<Value>>),
+    /// `elided(name)` or `settled(name)`, written on the edge by [`marks::publish`], never by Lua.
+    Mark(marks::Mark, CellId, Rc<RefCell<Value>>),
     /// `image_status(name)`: an `image`'s load, written by the pass for a changed `source` and by
     /// paint once its decode lands or fails.
     ImageStatus(CellId, Rc<RefCell<Value>>),
@@ -148,8 +145,8 @@ impl SignalKind {
             SignalKind::Delayed { .. } => "a delayed",
             SignalKind::Pulse { .. } => "a pulse",
             SignalKind::Geometry(..) => "a geometry",
-            SignalKind::Elided(..) => "an elided",
-            SignalKind::Settled(..) => "a settled",
+            SignalKind::Mark(marks::Mark::Elided, ..) => "an elided",
+            SignalKind::Mark(marks::Mark::Settled, ..) => "a settled",
             SignalKind::ImageStatus(..) => "an image_status",
         }
     }
@@ -239,11 +236,11 @@ impl Signal {
     }
 
     pub(crate) fn elided_id(&self) -> Option<CellId> {
-        if let SignalKind::Elided(id, _) = &self.0 { Some(*id) } else { None }
+        if let SignalKind::Mark(marks::Mark::Elided, id, _) = &self.0 { Some(*id) } else { None }
     }
 
     pub(crate) fn settled_id(&self) -> Option<CellId> {
-        if let SignalKind::Settled(id, _) = &self.0 { Some(*id) } else { None }
+        if let SignalKind::Mark(marks::Mark::Settled, id, _) = &self.0 { Some(*id) } else { None }
     }
 
     /// Hover write end for `crate::wayland`; `None` for other kinds by design.
@@ -297,8 +294,7 @@ impl Signal {
             | SignalKind::Scroll { id, cell, .. }
             | SignalKind::State { id, cell, .. }
             | SignalKind::Geometry(id, cell)
-            | SignalKind::Elided(id, cell)
-            | SignalKind::Settled(id, cell)
+            | SignalKind::Mark(_, id, cell)
             | SignalKind::ImageStatus(id, cell) => Some((*id, cell)),
             _ => None,
         }

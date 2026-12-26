@@ -9,8 +9,10 @@ use crate::lua::luacats::{SignalOf, lua_fn};
 
 /// A read-only boolean the scene writes: marked by a visible binding (text cut short, a tween running).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Mark {
+pub(super) enum Mark {
+    /// Text fitting result, published only after a successful retained-scene transaction.
     Elided,
+    /// Whether every tween on the declaring node is at rest.
     Settled,
 }
 
@@ -18,13 +20,6 @@ impl Mark {
     /// What a name reads with no visible binding marked.
     fn unmarked(self) -> bool {
         self == Self::Settled
-    }
-
-    fn signal(self, id: CellId, cell: Rc<RefCell<Value>>) -> SignalKind {
-        match self {
-            Self::Elided => SignalKind::Elided(id, cell),
-            Self::Settled => SignalKind::Settled(id, cell),
-        }
     }
 }
 
@@ -35,7 +30,9 @@ fn named(lua: &Lua, mark: Mark, name: String) -> Signal {
     crate::lua::app_data_or_default::<Registry>(lua)
         .0
         .entry((mark, name))
-        .or_insert_with(|| Signal(mark.signal(next_cell_id(), Rc::new(RefCell::new(Value::Boolean(mark.unmarked()))))))
+        .or_insert_with(|| {
+            Signal(SignalKind::Mark(mark, next_cell_id(), Rc::new(RefCell::new(Value::Boolean(mark.unmarked())))))
+        })
         .clone()
 }
 
@@ -82,8 +79,8 @@ pub(crate) fn publish(lua: &Lua, elided: &HashSet<CellId>, settled: &HashSet<Cel
         registry.0.retain(|_, signal| signal.held(lua, 1));
     }
     let Some(registry) = lua.app_data_ref::<Registry>() else { return };
-    for ((mark, _), signal) in &registry.0 {
-        let (SignalKind::Elided(id, cell) | SignalKind::Settled(id, cell)) = &signal.0 else { unreachable!() };
+    for signal in registry.0.values() {
+        let SignalKind::Mark(mark, id, cell) = &signal.0 else { unreachable!() };
         let marked = match mark {
             Mark::Elided => elided,
             Mark::Settled => settled,
