@@ -208,7 +208,9 @@ impl App {
     fn show_popup(&mut self, qh: &QueueHandle<App>, index: usize) {
         let surface_id = self.surfaces[index].surface_id.clone();
         if self.xdg_shell.is_none() {
-            error!("{surface_id}: this compositor advertises no xdg_wm_base, so no popup can be created for it");
+            if self.refusal_is_new(index, PopupRefusal::NoXdgShell) {
+                error!("{surface_id}: this compositor advertises no xdg_wm_base, so no popup can be created for it");
+            }
             return;
         }
         let TrackedRole::Popup { spec, requested, .. } = &self.surfaces[index].role else {

@@ -184,6 +184,8 @@ impl TrackedRole {
 /// (ADR-0049 amendment).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PopupRefusal {
+    /// The compositor advertises no `xdg_wm_base`.
+    NoXdgShell,
     /// `grab = true` without a serial this turn (ADR-0051 decision 3).
     Unarmed,
     /// `grab = true` but no compositor seat exists.
