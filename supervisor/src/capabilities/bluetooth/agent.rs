@@ -472,6 +472,18 @@ mod tests {
         Instant::now() + ACCEPT_GRACE
     }
 
+    /// The signal `call` sends as it raises its prompt; panics with `early` if it returns first.
+    async fn prompted(
+        call: std::pin::Pin<&mut impl Future>,
+        signals: &mut UnboundedReceiver<BluetoothSignal>,
+        early: &str,
+    ) -> Option<BluetoothSignal> {
+        tokio::select! {
+            _ = call => panic!("{early}"),
+            signal = signals.recv() => signal,
+        }
+    }
+
     #[tokio::test]
     async fn pin_and_passkey_entry_wait_for_the_matching_secure_target() {
         let (caller, _agent, prompts, mut signals) = agent_pair(true, DeviceRegistry::default()).await;
@@ -479,10 +491,7 @@ mod tests {
         let args = (dummy_device_path(),);
         let pin = proxy.call::<_, _, String>("RequestPinCode", &args);
         tokio::pin!(pin);
-        tokio::select! {
-            _ = &mut pin => panic!("PIN returned without a secure answer"),
-            _ = signals.recv() => {}
-        }
+        prompted(pin.as_mut(), &mut signals, "PIN returned without a secure answer").await;
         let request = prompts.lock().unwrap().as_ref().unwrap().request.clone();
         assert_eq!(request.kind, PairingKind::PinEntry);
         let target = format!("{}/{}", request.id, request.mac);
@@ -498,10 +507,7 @@ mod tests {
 
         let passkey = proxy.call::<_, _, u32>("RequestPasskey", &args);
         tokio::pin!(passkey);
-        tokio::select! {
-            _ = &mut passkey => panic!("passkey returned without a secure answer"),
-            _ = signals.recv() => {}
-        }
+        prompted(passkey.as_mut(), &mut signals, "passkey returned without a secure answer").await;
         let next = prompts.lock().unwrap().as_ref().unwrap().request.clone();
         assert_eq!(next.kind, PairingKind::PasskeyEntry);
         assert_ne!(request.id, next.id);
@@ -511,10 +517,7 @@ mod tests {
 
         let declined = proxy.call::<_, _, String>("RequestPinCode", &args);
         tokio::pin!(declined);
-        tokio::select! {
-            _ = &mut declined => panic!("PIN returned before a refusal"),
-            _ = signals.recv() => {}
-        }
+        prompted(declined.as_mut(), &mut signals, "PIN returned before a refusal").await;
         assert!(answer(&prompts, Some(MAC), false, Instant::now()));
         assert!(rejected(declined.await));
     }
@@ -535,10 +538,7 @@ mod tests {
             let args = (dummy_device_path(),);
             let call = proxy.call::<_, _, zbus::zvariant::OwnedValue>(method, &args);
             tokio::pin!(call);
-            tokio::select! {
-                _ = &mut call => panic!("entry returned without an answer"),
-                _ = signals.recv() => {}
-            }
+            prompted(call.as_mut(), &mut signals, "entry returned without an answer").await;
             let request = prompts.lock().unwrap().as_ref().unwrap().request.clone();
             assert!(submit(&prompts, &format!("{}/{}", request.id, request.mac), Zeroizing::new(bytes.to_vec())));
             assert!(rejected(call.await));
@@ -554,10 +554,8 @@ mod tests {
         let call = proxy.call::<_, _, ()>("RequestConfirmation", &args);
         tokio::pin!(call);
 
-        tokio::select! {
-            _ = &mut call => panic!("the call returned before the user answered"),
-            signal = signals.recv() => assert_eq!(signal, Some(BluetoothSignal::PairingChanged)),
-        }
+        let signal = prompted(call.as_mut(), &mut signals, "the call returned before the user answered").await;
+        assert_eq!(signal, Some(BluetoothSignal::PairingChanged));
         let request = prompts.lock().unwrap().as_ref().expect("the request is on screen").request.clone();
         assert_eq!(request.kind, PairingKind::Confirm);
         assert_eq!(request.code.as_deref(), Some("001234"), "a passkey keeps its leading zeros");
@@ -625,10 +623,7 @@ mod tests {
         let args = (dummy_device_path(), hid);
         let call = proxy.call::<_, _, ()>("AuthorizeService", &args);
         tokio::pin!(call);
-        tokio::select! {
-            _ = &mut call => panic!("a paired device's request waits for the user"),
-            _ = signals.recv() => {}
-        }
+        prompted(call.as_mut(), &mut signals, "a paired device's request waits for the user").await;
         assert_eq!(prompts.lock().unwrap().as_ref().map(|prompt| prompt.request.kind), Some(PairingKind::Service));
         assert!(answer(&prompts, Some(MAC), false, Instant::now()));
         assert!(rejected(call.await));
@@ -642,10 +637,7 @@ mod tests {
         let args = (dummy_device_path(), 1234u32);
         let call = proxy.call::<_, _, ()>("RequestConfirmation", &args);
         tokio::pin!(call);
-        tokio::select! {
-            _ = &mut call => panic!("the call returned before anyone answered"),
-            _ = signals.recv() => {}
-        }
+        prompted(call.as_mut(), &mut signals, "the call returned before anyone answered").await;
 
         let (waiting, cancelled) = tokio::join!(call, proxy.call::<_, _, ()>("Cancel", &()));
 
@@ -657,10 +649,7 @@ mod tests {
         let entry_args = (dummy_device_path(),);
         let entry = proxy.call::<_, _, String>("RequestPinCode", &entry_args);
         tokio::pin!(entry);
-        tokio::select! {
-            _ = &mut entry => panic!("the PIN returned before anyone answered"),
-            _ = signals.recv() => {}
-        }
+        prompted(entry.as_mut(), &mut signals, "the PIN returned before anyone answered").await;
         let (waiting, released) = tokio::join!(entry, proxy.call::<_, _, ()>("Release", &()));
         released.expect("Release must succeed");
         assert!(rejected(waiting));
