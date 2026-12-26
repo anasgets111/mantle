@@ -160,8 +160,14 @@ click moves the workspace shown on the first output, by connector name, to the f
 rect {
     on_click = function(_, button)
         local state = mantle.workspaces:get()
+        if state == nil then
+            return -- no push yet, or no supported compositor
+        end
         if button == "middle" then
-            mantle.workspaces:move_to_index(state.outputs[1].active_workspace, 1)
+            local first = state.outputs[1]
+            if first then
+                mantle.workspaces:move_to_index(first.active_workspace, 1)
+            end
         else
             mantle.workspaces:set_overview(not state.overview_open)
         end
