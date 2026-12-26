@@ -106,24 +106,13 @@ impl NotificationsController {
     /// takes over when it exits.
     pub async fn new(connection: zbus::Connection, events: UnboundedSender<()>, sound_tx: SoundSender) -> Self {
         let mut controller = Self { connection: Some(connection.clone()), ..Self::inert(events, sound_tx) };
-        match connection.object_server().at(NOTIFICATIONS_OBJECT_PATH, controller.clone()).await {
-            Ok(true) => {}
-            Ok(false) => {
-                warn!(
-                    "{NOTIFICATIONS_BUS_NAME} is already exported at {NOTIFICATIONS_OBJECT_PATH}; \
-                     disabling the D-Bus server for this run"
-                );
-                controller.connection = None;
-                return controller;
-            }
-            Err(err) => {
-                warn!(
-                    "failed to export {NOTIFICATIONS_BUS_NAME} at {NOTIFICATIONS_OBJECT_PATH}: {err}; \
-                     disabling the D-Bus server for this run"
-                );
-                controller.connection = None;
-                return controller;
-            }
+        if let Err(err) = connection.object_server().at(NOTIFICATIONS_OBJECT_PATH, controller.clone()).await {
+            warn!(
+                "failed to export {NOTIFICATIONS_BUS_NAME} at {NOTIFICATIONS_OBJECT_PATH}: {err}; \
+                 disabling the D-Bus server for this run"
+            );
+            controller.connection = None;
+            return controller;
         }
         match connection.request_name_with_flags(NOTIFICATIONS_BUS_NAME, BitFlags::<RequestNameFlags>::empty()).await {
             Ok(zbus::fdo::RequestNameReply::PrimaryOwner) => return controller,
