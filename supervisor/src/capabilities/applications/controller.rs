@@ -161,10 +161,6 @@ impl ApplicationsController {
     /// `Child` for its exit code (ADR-0026). For a GUI app that keeps two pipes and a child alive
     /// for its whole run; a Renderer replacement would reap it and close the editor.
     ///
-    /// [`crate::process::spawn_detached`] rather than a new process group: a group leader is still
-    /// a direct child of the Supervisor, so every launched app sat under the shell in the process
-    /// tree and depended on nobody putting it in the reap registry (ADR-0188).
-    ///
     /// ponytail: `Terminal=true` reads `$TERMINAL` and refuses when unset. Probing `PATH` for
     /// known emulators is the upgrade; a set variable gets exactly that terminal, while guessing
     /// wrong is worse than naming the missing variable.
@@ -202,13 +198,8 @@ impl ApplicationsController {
             .map_err(|err| LaunchError::Spawn(err.to_string()))
     }
 
-    /// After [`openable_url`] accepts it (ADR-0103), hands `url` to `xdg-open` detached. A
-    /// notification body is sender text, so the desktop chooses the user's default handler and
-    /// the shell still limits which schemes may reach it; config has no other link action.
-    ///
-    /// Uses `xdg-open`, which every desktop ships and the portal falls back to; this shell has not
-    /// met a target with a MIME database but no `xdg-utils`. A missing binary is a URL-tagged
-    /// spawn error.
+    /// After [`openable_url`] accepts it (ADR-0103), hands `url` to the user's default handler
+    /// through a detached `xdg-open`.
     pub fn open_url(&self, url: &str) -> Result<(), OpenUrlError> {
         openable_url(url).map_err(OpenUrlError::Refused)?;
         (self.spawn_url)("xdg-open", &[url.to_string()]).map_err(|err| OpenUrlError::Spawn(err.to_string()))

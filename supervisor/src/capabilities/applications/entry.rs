@@ -204,8 +204,7 @@ pub fn tokenize_exec(exec: &str) -> Option<(String, Vec<String>)> {
 /// keeping it lets the app complain instead of receiving a silently changed command line.
 ///
 /// ponytail: mixed tokens such as `--file=%f` keep the other text, yielding `--file=`. Dropping
-/// the token would fit that shape but not `%c` embedded in longer text. Neither case is common,
-/// and this launcher passes no files, so both spellings are currently unreachable.
+/// the token would fit that shape but not `%c` embedded in longer text. Neither case is common.
 fn expand_field_codes(token: &str) -> Option<String> {
     let mut out = String::new();
     let mut chars = token.chars();

@@ -42,7 +42,7 @@ pub(super) async fn run(dirs: Arc<[PathBuf]>, rescan: Arc<dyn Fn() + Send + Sync
         })
         .await
         else {
-            return; // the scan panicked; its mutex is poisoned and `refresh` panics the same way.
+            return; // the scan panicked; only `refresh` rescans now.
         };
         let mut stream = match watched.and_then(events) {
             Ok(stream) => stream,

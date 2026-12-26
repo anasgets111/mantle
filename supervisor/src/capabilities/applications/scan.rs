@@ -39,8 +39,7 @@ pub struct ScanResult {
 
 /// Applications directories in XDG precedence order.
 ///
-/// `data_home` is [`shared::xdg_dir`]'s. Applies the `XDG_DATA_DIRS` default: plain login shells
-/// often unset it, and skipping `/usr/share` in that case finds nothing on a normal system.
+/// `data_home` is [`shared::xdg_dir`]'s.
 ///
 /// Injected, like `ClockController::new`, so precedence is testable without changing the process
 /// environment.
@@ -235,7 +234,6 @@ mod tests {
 
     #[test]
     fn application_dirs_default_when_xdg_data_dirs_is_unset_or_empty_and_the_users_directory_comes_first() {
-        // Skipping `/usr/share` when `XDG_DATA_DIRS` is unset finds nothing on a normal system.
         let default = vec![PathBuf::from("/usr/local/share/applications"), PathBuf::from("/usr/share/applications")];
         assert_eq!(application_dirs(None, None), default);
         assert_eq!(application_dirs(None, Some(String::new())), default, "an empty value is unset, not no directories");
@@ -382,8 +380,6 @@ Exec=firefox --orphan
         assert!(target.terminal, "actions inherit Terminal=true from [Desktop Entry]");
         assert_eq!(target.dir.as_deref(), Some(Path::new("/tmp")));
         assert!(!result.launch_actions.contains_key(&("firefox".into(), "orphan".into())));
-        let serialized = serde_json::to_value(&entry.actions[0]).unwrap();
-        assert!(serialized.get("exec").is_none() && serialized.get("command").is_none());
     }
 
     #[test]

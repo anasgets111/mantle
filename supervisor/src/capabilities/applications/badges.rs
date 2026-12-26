@@ -238,9 +238,7 @@ async fn drain_until<T>(
     }
 }
 
-/// Arms one ordered [`zbus::MessageStream`] for both `NameOwnerChanged` departures and
-/// `LauncherEntry.Update`, then requests `com.canonical.Unity` (queued, non-replacing) so libunity
-/// clients start emitting and replay any active badges into the armed stream.
+/// Arms the ordered stream, then requests `com.canonical.Unity` (queued, non-replacing).
 pub(super) async fn subscribe(
     bus: zbus::Connection,
     state: &Mutex<ApplicationsState>,
@@ -538,8 +536,6 @@ mod tests {
         task.abort();
     }
 
-    /// libunity clients stay quiet until `com.canonical.Unity` has an owner and replay their state
-    /// as soon as that name appears; the listener claims it after arming its match rules.
     #[tokio::test]
     async fn claiming_unity_bus_name_wakes_libunity_senders_without_stealing_from_an_existing_owner() {
         let bus = private_bus().await;
