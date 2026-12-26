@@ -327,12 +327,8 @@ mod tests {
             (0.0001, 0.0001),
         ] {
             let spring = Spring::new(stiffness, damping, 0.0);
-            // Sampled across the whole window rather than at one instant: a barely damped spring
-            // is still ringing at its midpoint and may be heading either way there, so no single
-            // reading says whether it is alive. What every one of these must not be is *still* --
-            // a displacement of exactly `1` at every instant, with a rate of exactly `0`, which is
-            // the shape the cancellation produced. A spring in treacle is allowed to be slow, and
-            // one of these pairs really does need a hundred million seconds.
+            // Sampled across the whole window: a ringing spring may read 1 at any one instant. One in
+            // treacle may be slow, but none may be still.
             let mut moved = false;
             for step in 0..=20 {
                 let seconds = spring.settles.as_secs_f32() * step as f32 / 20.0;

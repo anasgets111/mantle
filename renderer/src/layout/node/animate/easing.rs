@@ -257,7 +257,7 @@ fn bezier_at(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
     // `y` of a bezier is unbounded, so `{ 0, 1000000, 1, 1000000 }` starts a tween half again past
     // its target rather than on its source.
     if t <= 0.0 || t >= 1.0 {
-        return t.clamp(0.0, 1.0);
+        return t;
     }
     let (mut low, mut high) = (0.0f32, 1.0f32);
     for _ in 0..20 {

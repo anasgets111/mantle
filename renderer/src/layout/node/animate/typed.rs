@@ -21,7 +21,7 @@ fn quantized(color: Rgba) -> Rgba {
     Rgba { r: channel(color.r), g: channel(color.g), b: channel(color.b), a: channel(color.a) }
 }
 
-fn to_value(sample: &Animatable, lua: &Lua) -> Result<mlua::Value, LayoutError> {
+pub(super) fn to_value(sample: &Animatable, lua: &Lua) -> Result<mlua::Value, LayoutError> {
     sample.to_value(lua).map_err(|e| invalid("animate", e.to_string()))
 }
 

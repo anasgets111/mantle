@@ -60,7 +60,7 @@ pub(super) fn parse_animate(
     let mut out = BTreeMap::new();
     let mut movement = None;
     for (property, entry) in raw {
-        // The one key that is not a property name (ADR-0150). Checked here rather than only when
+        // Not a property name (ADR-0150). Checked here rather than only when
         // the node departs, so a typo in the block is refused while the node is still in the tree.
         if property == "exit" {
             parse_exit(kind, &entry)?;
@@ -123,8 +123,7 @@ impl MoveSpec {
 /// `animate.move`'s timing form, in the property `field`.
 pub(crate) fn parse_move(field: &str, entry: &Value) -> Result<MoveSpec, LayoutError> {
     let Value::Table(table) = entry else {
-        let duration = parse_millis(field, "duration", entry, 1)?
-            .ok_or_else(|| invalid(field, format!("expected a duration in ms, got {}", preview_for_error(entry))))?;
+        let duration = required_duration(field, parse_millis(field, "duration", entry, 1)?)?;
         return Ok(MoveSpec { duration, delay: Duration::ZERO, easing: Easing::default() });
     };
     let MoveInput { duration, delay, easing } = MoveInput::read(field, table)?;
@@ -214,8 +213,7 @@ pub(super) fn parse_spec(property: &str, entry: &Value) -> Result<AnimationSpec,
         if matches!(entry, Value::UserData(_)) {
             return Err(LayoutError::UnsupportedSignalProperty(field));
         }
-        let duration = parse_millis(&field, "duration", entry, 1)?
-            .ok_or_else(|| invalid(&field, format!("expected a duration in ms, got {}", preview_for_error(entry))))?;
+        let duration = required_duration(&field, parse_millis(&field, "duration", entry, 1)?)?;
         let motion = Motion::Eased { duration, easing: Easing::default() };
         return Ok(AnimationSpec { motion, delay: Duration::ZERO, from: None, reversal: ReversalLength::default() });
     };

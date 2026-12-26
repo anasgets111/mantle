@@ -35,9 +35,6 @@ impl MoveTween {
     }
 
     pub(crate) fn holds_until(&self, now: Instant) -> Option<Instant> {
-        if self.spec.duration.is_zero() {
-            return None;
-        }
         let lead = self.spec.delay.saturating_sub(now.saturating_duration_since(self.started));
         (!lead.is_zero()).then_some(self.started + self.spec.delay)
     }

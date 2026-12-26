@@ -112,7 +112,7 @@ pub fn depart(
             Animatable::from_value(property, properties.get(property))?.unwrap_or_else(|| target.identity(property));
         let carried = carried_span(prior.iter().find(|tween| tween.property == property), &from, now);
         let tween = Tween { carried, ..Tween::new(property, from, target, now, spec.clone()) };
-        properties.insert(property, tween.at(now).to_value(lua).map_err(|e| invalid("animate", e.to_string()))?);
+        properties.insert(property, typed::to_value(&tween.at(now), lua)?);
         tweens.push(tween);
     }
     Ok(!tweens.is_empty())
@@ -188,10 +188,7 @@ impl Tween {
         duration.mul_f64(f64::from(self.reversal.as_ref().map_or(1.0, |reversal| reversal.factor)))
     }
 
-    /// How far into the motion itself `now` is: time since the tween started, less the spec's
-    /// `delay`. Saturating, so the whole delay window reads as zero and both callers below hold
-    /// at the beginning without a branch of their own -- every easing answers 0 at 0, and a
-    /// sequence's first frame is where it starts.
+    /// Time since the start less the spec's `delay`, zero through the delay.
     fn progressed(&self, now: Instant) -> Duration {
         now.saturating_duration_since(self.started).saturating_sub(self.spec.delay)
     }
@@ -337,7 +334,7 @@ pub fn retarget(
             // callbacks, or a re-delayed one resting so hard that `animating` never asks for the
             // first.
             tween.resting = tween.done(now);
-            properties.insert(property, tween.at(now).to_value(lua).map_err(|e| invalid("animate", e.to_string()))?);
+            properties.insert(property, typed::to_value(&tween.at(now), lua)?);
             tweens.push(tween);
             continue;
         }
@@ -357,10 +354,8 @@ pub fn retarget(
                 if displayed == target {
                     continue;
                 }
-                // A spring that is already moving hands its rate to the run replacing it, so a
-                // target that changes mid-flight bends the motion instead of restarting it from
-                // still (ADR-0154). An eased tween returning to its prior endpoint shortens its
-                // run unless the entry asks for the full one; another target begins a full one.
+                // An eased tween returning to its prior endpoint shortens its run unless the entry
+                // asks for the full one; another target begins a full one.
                 let reversal = if let Motion::Eased { duration, easing } = &spec.motion {
                     let previous = running.and_then(|prior| match (&prior.spec.motion, prior.reversal.clone()) {
                         (Motion::Eased { duration: old_duration, easing: old_easing }, Some(state))
@@ -418,7 +413,7 @@ pub fn retarget(
             }
             _ => continue,
         };
-        properties.insert(property, tween.at(now).to_value(lua).map_err(|e| invalid("animate", e.to_string()))?);
+        properties.insert(property, typed::to_value(&tween.at(now), lua)?);
         tweens.push(tween);
     }
     Ok((tweens, movement))
@@ -614,15 +609,7 @@ mod tests {
     #[test]
     fn a_four_number_easing_is_a_cubic_bezier() {
         let lua = Lua::new();
-        let parsed = |src: &str| {
-            parse_animate("rect", &rect_props(&lua, src))
-                .unwrap()
-                .0
-                .remove("width")
-                .expect("width has a spec")
-                .eased()
-                .1
-        };
+        let parsed = |src: &str| spec(&lua, src).eased().1;
         let linear = parsed("return { animate = { width = { duration = 1, easing = { 0, 0, 1, 1 } } } }");
         assert_eq!(linear, Easing::Bezier { x1: 0.0, y1: 0.0, x2: 1.0, y2: 1.0 });
         for step in 0..=10 {

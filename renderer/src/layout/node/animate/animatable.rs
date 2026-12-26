@@ -274,9 +274,9 @@ impl Animatable {
         }
     }
 
-    /// This value minus `to`, component by component, zero-padded to a fixed width so the four
-    /// shapes compare as one vector. Two shapes that cannot mix have no displacement between them
-    /// and answer zero, which is the same thing [`Self::lerp`] does with such a pair: snap.
+    /// This value minus `to`, component by component, zero-padded to a fixed width so they compare
+    /// as one vector. Two numbers, percents, colours, effects or tables of the same fields have a
+    /// displacement; every other pair answers zero.
     pub(super) fn delta(&self, to: &Self) -> [f32; 4] {
         let mut out = [0.0; 4];
         match (self, to) {
@@ -374,8 +374,7 @@ impl Animatable {
             }
             (Self::Path(a), Self::Path(b)) => a.lerp(b, t).map_or_else(|| to.clone(), |path| Self::Path(Rc::new(path))),
             (Self::Shape(a), Self::Shape(b)) => a.lerp(b, t).map_or_else(|| to.clone(), |o| Self::Shape(Rc::new(o))),
-            // The two shapes come from the same property, so this pair cannot be mixed; snap to
-            // the target rather than guess if it ever is.
+            // Two shapes of one property do not mix, so snap to the target.
             _ => to.clone(),
         }
     }

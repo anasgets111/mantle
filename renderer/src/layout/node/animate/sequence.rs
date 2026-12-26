@@ -55,7 +55,7 @@ pub struct Sequence {
     /// because the retained tree is cloned whole every frame and this list never changes after it
     /// is parsed -- a reference count moves instead of every keyframe in every running sequence.
     pub frames: Rc<[Keyframe]>,
-    /// `None` is `Animation.Infinite`: it repeats for as long as the entry is there.
+    /// `None` is `loops = "infinite"`: it repeats for as long as the entry is there.
     pub loops: Option<u32>,
     /// One time through, which is every segment but the first frame's. Summed once here because
     /// both `at` and `done` want it on every tick of every running sequence, and the frames it
@@ -293,22 +293,9 @@ mod tests {
     /// last one, and an endless run wraps rather than stopping.
     #[test]
     fn a_sequence_walks_its_frames_and_wraps_only_when_it_loops() {
-        let lua = Lua::new();
-        let sequence = |src: &str| {
-            parse_animate("rect", &rect_props(&lua, src)).unwrap().0.remove("opacity").unwrap().sequence().unwrap()
-        };
-        // Compared with a tolerance: the wrap is an `f32` remainder, so 250 ms into a 200 ms cycle
-        // lands a hair under 50 rather than on it.
-        let at = |sequence: &Sequence, millis: u64| {
-            let Animatable::Number(value) = sequence.at(Duration::from_millis(millis), "opacity") else {
-                panic!("an opacity sequence carries numbers")
-            };
-            value
-        };
+        let at = |sequence: &Sequence, millis| number(sequence.at(Duration::from_millis(millis), "opacity"));
 
-        let once = sequence(
-            r#"return { animate = { opacity = { duration = 100, easing = "linear", keyframes = { 0, 1, 0 } } } }"#,
-        );
+        let once = sequence_of("opacity", r#"{ duration = 100, easing = "linear", keyframes = { 0, 1, 0 } }"#);
         for (millis, want, why) in [
             (0, 0.0, "the first frame"),
             (50, 0.5, "halfway up"),
@@ -321,38 +308,21 @@ mod tests {
         }
         assert!(once.done(Duration::from_millis(200)) && !once.done(Duration::from_millis(199)));
 
-        let endless = sequence(
-            r#"return { animate = { opacity = { duration = 100, easing = "linear", loops = "infinite",
-                keyframes = { 0, 1, 0 } } } }"#,
+        let endless = sequence_of(
+            "opacity",
+            r#"{ duration = 100, easing = "linear", loops = "infinite", keyframes = { 0, 1, 0 } }"#,
         );
         assert!((at(&endless, 250) - 0.5).abs() < 1e-5, "back round the first segment: got {}", at(&endless, 250));
         assert!(!endless.done(Duration::from_secs(3_600)));
     }
 
-    /// An endless sequence runs as long as the shell does, so the phase has to come from whole
-    /// nanoseconds rather than seconds in an `f32`, whose mantissa is out of milliseconds after a
-    /// couple of hours and out of whole cycles after a fortnight.
     #[test]
     fn an_endless_sequence_keeps_its_phase_after_a_fortnight() {
-        let lua = Lua::new();
-        let sequence = parse_animate(
-            "rect",
-            &rect_props(
-                &lua,
-                r#"return { animate = { opacity = { duration = 100, easing = "linear", loops = "infinite",
-                    keyframes = { 0, 1 } } } }"#,
-            ),
-        )
-        .unwrap()
-        .0
-        .remove("opacity")
-        .unwrap()
-        .sequence()
-        .unwrap();
-        let at = |elapsed: Duration| match sequence.at(elapsed, "opacity") {
-            Animatable::Number(value) => value,
-            other => panic!("an opacity sequence carries numbers, got {other:?}"),
-        };
+        let sequence = sequence_of(
+            "opacity",
+            r#"{ duration = 100, easing = "linear", loops = "infinite", keyframes = { 0, 1 } }"#,
+        );
+        let at = |elapsed| number(sequence.at(elapsed, "opacity"));
         let fortnight = Duration::from_secs(14 * 24 * 60 * 60);
         for (offset, want) in [(0, 0.0), (25, 0.25), (50, 0.5), (75, 0.75)] {
             let elapsed = fortnight + Duration::from_millis(offset);
@@ -374,10 +344,7 @@ mod tests {
         let started = Instant::now();
         let tween =
             Tween::new("opacity", Animatable::Number(0.0), Animatable::Number(1.0), started, specs["opacity"].clone());
-        let at = |ms| match tween.at(started + Duration::from_millis(ms)) {
-            Animatable::Number(n) => n,
-            other => panic!("{other:?}"),
-        };
+        let at = |ms| number(tween.at(started + Duration::from_millis(ms)));
         assert!(at(0) < 1e-6 && at(40) < 1e-6, "held on the first frame through the delay");
         assert!((at(90) - 0.5).abs() < 1e-3, "half a cycle in, 40 ms late");
         assert!((at(190) - 0.5).abs() < 1e-3, "and half of the next one, still 40 ms late");
