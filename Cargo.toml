@@ -49,6 +49,7 @@ strip = true
 # On in release, which is not the default: `i32` geometry sizes allocations, so a wrapped subtraction
 # would ask for a huge one with no message. This aborts instead, and the Supervisor logs it and
 # restarts (ADR-0058).
+overflow-checks = true
 
 # A dev frame's cost is mostly dependencies' pixel loops, so those build at full optimization; this
 # workspace's own crates stay debuggable and quick to rebuild (ADR-0179).
