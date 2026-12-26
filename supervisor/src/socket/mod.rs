@@ -94,8 +94,8 @@ struct Entry {
 pub struct GenerationRegistry {
     connections: Arc<Mutex<HashMap<u32, Entry>>>,
     next_token: Arc<AtomicU64>,
-    /// `generation_id` to the pid of the Renderer Supervisor spawned for it. Written at spawn,
-    /// before the child can have connected, and read once per handshake.
+    /// `generation_id` to the pid of the Renderer Supervisor spawned for it. Written right
+    /// after spawn; [`Self::await_claim`] covers a child that connects first.
     expected_pids: Arc<Mutex<HashMap<u32, Pid>>>,
     /// Generations whose Renderer spoke another `PROTOCOL_VERSION`: their departure stops the
     /// Supervisor, since every replacement would come from the same binary.
@@ -176,8 +176,7 @@ impl GenerationRegistry {
     }
 
     /// Records the pid Supervisor spawned for `generation_id`, which is the only pid allowed to
-    /// claim it. Called immediately after the spawn returns, so it is always in place before the
-    /// child has had time to start, let alone connect.
+    /// claim it. Recorded right after the spawn; [`Self::await_claim`] covers a child that connects first.
     ///
     /// Replaces any previous entry: generation ids are handed out monotonically, and a reused id
     /// would mean a new process is the rightful holder anyway.
@@ -337,8 +336,6 @@ async fn handle_connection(
     let peer_pid = stream.peer_cred().ok().and_then(|cred| cred.pid()).map(Pid::from_raw);
     let (mut read_half, mut write_half) = stream.into_split();
 
-    // A peer that connects and says nothing holds this task and its buffers forever without the
-    // deadline; see `HANDSHAKE_TIMEOUT`.
     let handshake: ConnectionHandshake =
         match tokio::time::timeout(HANDSHAKE_TIMEOUT, framing::read_json_frame(&mut read_half)).await {
             Ok(handshake) => handshake?,
@@ -531,35 +528,20 @@ pub(crate) fn frame_fits(kind: &str, payload: &[u8]) -> bool {
     false
 }
 
-/// The capability a snapshot is for, or the frame's kind.
-fn frame_kind(frame: &SupervisorFrame) -> &str {
-    match frame {
-        SupervisorFrame::StateSnapshot(snapshot) => &snapshot.capability,
-        SupervisorFrame::CallResult(_) => "call answer",
-        _ => "non-snapshot",
-    }
-}
-
-/// Sends `frame`, logging rather than propagating failure. `NoConnection` is expected before boot
-/// Renderer registration; `connected.recv()` replays `last_snapshots`, so no early push is lost.
-/// Returns whether the frame was queued.
+/// Sends `frame`, logging rather than propagating failure. Returns whether the frame was queued.
 pub(crate) fn send_frame_logged(registry: &GenerationRegistry, generation_id: u32, frame: &SupervisorFrame) -> bool {
-    let Ok(payload) = serde_json::to_vec(frame).inspect_err(|err| {
-        debug!("failed to serialize a {} frame for generation {generation_id}: {err}", frame_kind(frame))
-    }) else {
+    let Ok(payload) = serde_json::to_vec(frame)
+        .inspect_err(|err| debug!("failed to serialize a non-snapshot frame for generation {generation_id}: {err}"))
+    else {
         return false;
     };
-    if !frame_fits(frame_kind(frame), &payload) {
+    if !frame_fits("non-snapshot", &payload) {
         return false;
     }
     if registry.send_to(generation_id, payload) {
         return true;
     }
-    // Silent for snapshots: the replay delivers them, and a respawn cooldown logged one line per
-    // snapshot for 30s.
-    if !matches!(frame, SupervisorFrame::StateSnapshot(_)) {
-        debug!("failed to push a {} frame to generation {generation_id}: no connection registered", frame_kind(frame));
-    }
+    debug!("failed to push a non-snapshot frame to generation {generation_id}: no connection registered");
     false
 }
 
@@ -786,24 +768,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (_registry, mut inbound, mut client) = connected_renderer(&dir.path().join("control.sock")).await;
 
-        let command = RendererFrame::Command(shared::CommandEnvelope {
-            params: shared::CommandParams {
-                generation_id: 5,
-                capability: "audio".to_string(),
-                action: "set_volume".to_string(),
-                arguments: vec![serde_json::json!(0.5)],
-                legacy_expected_revision: 0,
-            },
-            id: 1,
-        });
         let start = RendererFrame::StartCapability { capability: shared::Capability::Audio };
-        for frame in [command, start] {
+        for frame in [command_frame(5), start] {
             framing::write_json_frame(&mut client, &frame).await.unwrap();
 
-            let received = tokio::time::timeout(std::time::Duration::from_secs(2), inbound.recv())
-                .await
-                .expect("inbound frame did not arrive in time")
-                .expect("inbound channel closed unexpectedly");
+            let received = within(inbound.recv()).await.expect("inbound channel closed unexpectedly");
 
             assert_eq!(received.generation_id, 5);
             assert_eq!(received.frame, frame);
@@ -970,10 +939,7 @@ mod tests {
         let audio = RendererFrame::StartCapability { capability: shared::Capability::Audio };
         framing::write_json_frame(&mut client, &audio).await.unwrap();
 
-        let received = tokio::time::timeout(std::time::Duration::from_secs(2), inbound.recv())
-            .await
-            .expect("the frame after the unknown one did not arrive in time")
-            .expect("inbound channel closed unexpectedly");
+        let received = within(inbound.recv()).await.expect("inbound channel closed unexpectedly");
         assert_eq!(received.frame, audio);
     }
 }

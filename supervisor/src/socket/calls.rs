@@ -190,8 +190,6 @@ mod tests {
         let (tx, mut rx) = mpsc::channel::<Vec<u8>>(4);
         let id = routes.open(tx).unwrap();
 
-        // The id exists but `main` has not forwarded it yet, so no generation was asked. Consuming
-        // it here would strand the caller whose call is still on its way.
         assert!(routes.answer(7, result(id)).is_err());
         assert!(rx.try_recv().is_err());
         routes.dispatched(id, 7);
