@@ -829,4 +829,4 @@ return panel { id = "p", layer = "top", child = rect { width = "Wide", height = 
 /// `lua,shot` block matches its committed screenshot. The fence tags are documented in
 /// `docs/development/documenting.md`.
 #[cfg(test)]
-mod doc_examples;
+pub(crate) mod doc_examples;

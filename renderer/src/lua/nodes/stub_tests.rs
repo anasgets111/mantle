@@ -79,23 +79,9 @@ fn without_test_modules(text: &str) -> String {
 
 fn rust_sources(root: PathBuf) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    let mut stack = vec![root];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                stack.push(path);
-            // Not this file: like the test modules `without_test_modules` drops, it may name anything.
-            } else if path.extension().is_some_and(|extension| extension == "rs")
-                && !path.ends_with("lua/nodes/stub_tests.rs")
-            {
-                out.push(path);
-            }
-        }
-    }
+    crate::check::doc_examples::files(&root, "rs", &mut out);
+    // Not this file: like the test modules `without_test_modules` drops, it may name anything.
+    out.retain(|path| !path.ends_with("lua/nodes/stub_tests.rs"));
     out
 }
 

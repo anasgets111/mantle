@@ -35,7 +35,7 @@ const BACKDROP: [u8; 3] = [0x11, 0x11, 0x1b];
 const EPOCH: u64 = 1_790_253_900;
 
 /// Every file under `dir` with extension `extension`.
-fn files(dir: &Path, extension: &str, out: &mut Vec<PathBuf>) {
+pub(crate) fn files(dir: &Path, extension: &str, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).into_iter().flatten() {
         let path = entry.unwrap().path();
         if path.is_dir() {
