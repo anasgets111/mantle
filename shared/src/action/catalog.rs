@@ -643,6 +643,21 @@ pub enum PolkitAction {
 #[derive(Debug, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
+pub enum GreeterAction {
+    /// Names the account to log in, ending any other login. PAM starts at the first submit, because
+    /// ending a login that waits at a prompt counts as a failed password.
+    Login { user: String },
+    /// Starts PAM for `user` before anything is typed, for a fingerprint. Ignored while PAM runs.
+    Begin,
+    /// Ends the login and clears everything but `sessions`.
+    Cancel,
+    /// Starts the session `id` from `sessions` once `authenticated`, then exits Mantle.
+    StartSession { id: String },
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
 pub enum TrayAction {
     /// Left-click activation at screen coordinates `x`, `y`; a no-op when `item_is_menu`.
     Activate { id: String, x: i32, y: i32 },

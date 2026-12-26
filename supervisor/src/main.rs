@@ -32,6 +32,7 @@ use std::time::Duration;
 
 pub(crate) use action::parse_action;
 use capabilities::Capabilities;
+use capabilities::greeter::GREETD_SOCK;
 use capabilities::lock::{self, LockController};
 use capabilities::polkit::agent::PolkitAgent;
 use generation::{Renderer, renderer_binary_path};
@@ -373,6 +374,11 @@ async fn run_supervisor(
             }
             Some(request) = agent_requests.recv() => supervisor.handle_polkit_request(request),
             Some((serial, message)) = polkit_events.recv() => supervisor.record_polkit_message(serial, message),
+            event = supervisor.greeter.next() => {
+                if supervisor.record_greeter_event(event) {
+                    break;
+                }
+            }
             Some(generation_id) = connected.recv() => supervisor.hydrate(generation_id),
             Some(generation_id) = kill_requests.recv() => supervisor.kill_hung_up(generation_id),
             Some(theme) = icon_themes.recv() => supervisor.set_icon_theme(theme),
@@ -434,6 +440,10 @@ async fn run_supervisor(
                         // Built at boot; starting it registers the agent (ADR-0070 decision 5,
                         // ADR-0114).
                         Capability::Polkit => polkit_agent.register(&connection),
+                        Capability::Greeter => {
+                            supervisor.greeter.open(std::env::var_os(GREETD_SOCK).map(PathBuf::from));
+                            supervisor.push_greeter_state();
+                        }
                         capability => supervisor.capabilities.start(capability).await,
                     }
                 }

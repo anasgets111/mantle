@@ -30,6 +30,7 @@ pub mod clock;
 mod dbus;
 pub(crate) mod file_url;
 pub mod folders;
+pub mod greeter;
 pub mod idle;
 pub mod keyboard;
 mod latest_writes;

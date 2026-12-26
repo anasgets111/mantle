@@ -5,6 +5,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
@@ -27,6 +28,13 @@ pub mod registry;
 /// Not `renderer_binary_path()`'s problem: that one calls `with_file_name`, which drops the whole
 /// " (deleted)" filename and rebuilds a real sibling path.
 pub const SELF_EXE: &str = "/proc/self/exe";
+
+/// Whether `path`, a `PATH` value, holds an executable `program`. An absolute one is checked as it is.
+pub fn program_is_in(path: &OsStr, program: &str) -> bool {
+    std::env::split_paths(path).any(|directory| {
+        directory.join(program).metadata().is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0)
+    })
+}
 
 /// Waits up to `grace`; `None` means still running. A real exit can land at the deadline, so an
 /// elapsed timeout re-checks with `try_wait()`. Used after both SIGTERM and SIGKILL in
@@ -401,5 +409,25 @@ mod tests {
         assert!(done.status.success(), "a process whose binary was unlinked must still spawn itself: {out}");
         // A filter that matches nothing also exits zero, so the pass has to be a test that ran.
         assert!(out.contains("1 passed"), "the child must have actually run the probe: {out}");
+    }
+
+    #[test]
+    fn program_is_in_wants_an_executable_file_on_some_path_entry() {
+        let [empty, real] = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        for (name, mode) in [("program", 0o755), ("data", 0o644)] {
+            let path = real.path().join(name);
+            std::fs::write(&path, "").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        // `PATH` entries must hold files, not a directory named like the program.
+        std::fs::create_dir(real.path().join("directory")).unwrap();
+        let path = std::env::join_paths([empty.path(), real.path()]).unwrap();
+
+        assert!(program_is_in(&path, "program"), "found in the second of several entries");
+        assert!(program_is_in(empty.path().as_os_str(), real.path().join("program").to_str().unwrap()), "absolute");
+        for program in ["missing", "data", "directory"] {
+            assert!(!program_is_in(&path, program), "{program}");
+        }
+        assert!(!program_is_in(OsStr::new(""), "program"), "an empty path finds nothing");
     }
 }

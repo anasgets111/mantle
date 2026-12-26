@@ -155,15 +155,10 @@ pub(super) fn nonzero(code: Option<i32>, _stderr: &str) -> bool {
     code != Some(0)
 }
 
-/// Whether `program` is a file in this process's `PATH`; avoids spawning a shell during capability
+/// Whether `program` is in this process's `PATH`; avoids spawning a shell during capability
 /// startup.
 fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|path| program_is_in(&path, program))
-}
-
-/// [`on_path`] against an explicit `PATH`, so tests avoid mutating the process environment.
-pub(super) fn program_is_in(path: &std::ffi::OsStr, program: &str) -> bool {
-    std::env::split_paths(path).any(|directory| directory.join(program).is_file())
+    std::env::var_os("PATH").is_some_and(|path| crate::process::program_is_in(&path, program))
 }
 
 #[cfg(test)]
@@ -197,19 +192,8 @@ mod tests {
     }
 
     #[test]
-    fn program_is_in_wants_a_file_on_some_path_entry() {
-        let empty = tempfile::tempdir().unwrap();
-        let real = tempfile::tempdir().unwrap();
-        std::fs::write(real.path().join("fake-manager"), "").unwrap();
-        // `PATH` entries must hold files, not a directory named like the program.
-        std::fs::create_dir(real.path().join("pacman")).unwrap();
-        let path = std::env::join_paths([empty.path(), real.path()]).unwrap();
-
-        assert!(program_is_in(&path, "fake-manager"), "found in the second of several entries");
-        assert!(!program_is_in(&path, "some-other-manager"));
-        assert!(!program_is_in(&path, "pacman"), "a directory is not a program");
-        assert!(!program_is_in(std::ffi::OsStr::new(""), "pacman"), "an empty path finds nothing");
-        // `on_path` reads this process's `PATH`, which holds a shell wherever the tests run.
+    fn on_path_reads_this_processs_path() {
+        // It holds a shell wherever the tests run.
         assert!(on_path("sh"));
         assert!(!on_path("mantle-no-such-manager"));
     }

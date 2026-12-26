@@ -138,6 +138,11 @@ group = "sup_auth"
 paths = ["supervisor/src/capabilities/polkit"]
 
 [[box]]
+name = "Greeter"
+group = "sup_auth"
+paths = ["supervisor/src/capabilities/greeter"]
+
+[[box]]
 name = "PAM"
 group = "sup_auth"
 paths = ["supervisor/src/pam"]

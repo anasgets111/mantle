@@ -875,6 +875,7 @@ secret or its length.
 | :--- | :--- |
 | `{ capability = "lock", action = "authenticate" }` | Checked by PAM; success unlocks the session. A `lock` surface needs exactly one reachable field with this target ([lock](../surfaces/lock.md)) |
 | `{ capability = "polkit", action = "authenticate" }` | Answers the current polkit request ([polkit](../capabilities/polkit.md)) |
+| `{ capability = "greeter", action = "authenticate" }` | Answers greetd's current prompt in a login screen ([greeter](../capabilities/greeter.md)) |
 | `{ capability = "network", action = "connect" }` | The password for the network being joined ([network](../capabilities/network.md)) |
 | `{ capability = "network", action = "vpn_secret", name = request.id .. "/" .. field }` | One secret of a VPN activation's pending request ([network](../capabilities/network.md)) |
 | `{ capability = "bluetooth", action = "pair", name = request.id .. "/" .. request.mac }` | Answers a Bluetooth PIN or passkey entry request ([bluetooth](../capabilities/bluetooth.md)) |
@@ -885,7 +886,7 @@ secret or its length.
 | :--- | :--- |
 | Arming | When the surface gains keyboard focus, the sole visible secure field in it (and in popups shown under it) is armed with no click. With two or more, a press picks one. A field revealed later under existing focus arms if none is armed |
 | Keys | Typed text appends, Backspace removes one character, Escape clears the buffer, stays armed and calls the field's `on_cancel(cleared)`. There is no caret or selection, and no `on_key`; `on_change` and `on_submit` never fire |
-| Sending | Enter, or a click on a `submits_secure = true` node, sends the buffer and wipes it. An empty buffer is sent only to `network`/`connect`, where it joins an open network |
+| Sending | Enter, or a click on a `submits_secure = true` node, sends the buffer and wipes it. An empty buffer is sent only to `network`/`connect`, where it joins an open network, and to `greeter`/`authenticate`, where it logs in an account that has no password |
 | Focus | A click on anything but a field keeps the field armed, so a `submits_secure = true` node works. Tab to a named button keeps the buffer too: typing stops, Enter on a `submits_secure = true` button sends it, and Escape still clears it and calls `on_cancel`. Focusing another field, plain or secure, or the keyboard leaving the surface, disarms it and wipes the buffer |
 | Priority | While a secure field is armed, plain fields in the same focus take no keys |
 | `on_escape` | A surface's `on_escape` fires when the buffer is empty and the field has no `on_cancel`, so it reveals that one bit (ADR-0320) |

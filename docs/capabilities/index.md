@@ -110,6 +110,7 @@ pages. On the LuaLS library path, `mantle.audio:get().` completes fields and
 | [`bluetooth`](bluetooth.md) | Adapter power, devices, discovery, pairing prompts | |
 | [`brightness`](brightness.md) | Screen backlight percentage | `nil` without a backlight |
 | [`folders`](folders.md) | Listings of watched folders | Lists nothing until `watch` |
+| [`greeter`](greeter.md) | A greetd login: prompts, installed sessions, starting one | Inert unless greetd started Mantle |
 | [`idle`](idle.md) | Who holds the session awake; idle thresholds and inhibits | Methods, not actions |
 | [`keyboard`](keyboard.md) | Active layout, lock keys, keyboard backlight | `nil` until the compositor reports a layout or a lock key changes |
 | [`lock`](lock.md) | Lock held, authentication progress, last failure | No `unlock`: only a correct password unlocks |

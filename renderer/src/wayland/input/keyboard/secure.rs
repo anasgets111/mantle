@@ -19,7 +19,7 @@ pub(super) fn secure_on_cancel(tree: &layout::ResolvedNode, field: &FocusedField
         .flatten()
 }
 
-/// A secure submit frame, or `None` for an empty field unless it joins an open network. The refusal
+/// A secure submit frame, or `None` for an empty field unless its target takes one. The refusal
 /// logs: a dropped submit looks like a lock screen that stopped accepting the password, and nothing
 /// downstream can report it. Never log the secret or its length.
 fn submit_frame_for(
@@ -27,9 +27,11 @@ fn submit_frame_for(
     target: &node::SecureSubmitTarget,
     buffer: &mut shared::SecureBuffer,
 ) -> Option<RendererFrame> {
-    // Empty joins an open network (ADR-0029); anywhere else it is no password, and to lock or
-    // polkit it would spend a PAM attempt and the `pam_unix` failure delay.
-    if buffer.is_empty() && target.action != shared::SecureAction::NetworkConnect {
+    // Empty joins an open network (ADR-0029) and starts a greeter login, whose account may have no
+    // password; the Supervisor lets it answer only a visible prompt. Anywhere else it is no password,
+    // and to lock or polkit it would spend a PAM attempt and the `pam_unix` failure delay.
+    use shared::SecureAction as A;
+    if buffer.is_empty() && !matches!(target.action, A::NetworkConnect | A::GreeterAuthenticate) {
         debug!(2; "secure submit to {} dropped: the field is empty", target.action);
         return None;
     }
@@ -654,20 +656,32 @@ mod tests {
     }
 
     #[test]
-    fn a_polkit_push_scrubs_and_rearms_a_static_field_without_layout() {
-        let (mut app, _dir) =
-            prompt_app(r#"textfield { secure_submit = { capability = "polkit", action = "authenticate" } }"#);
-        while app.client.re_resolve_if_dirty() {}
-        push_request(&mut app, "polkit", "1");
-        arm(&mut app);
-        for (id, expected) in [("2", Some("2")), ("", None)] {
-            press(&mut app, Keysym::a, "a");
-            assert!(!app.focus.secure.as_ref().unwrap().buffer.is_empty());
-            push_request(&mut app, "polkit", id);
-            assert!(!app.client.re_resolve_if_dirty());
-            let focus = app.focus.secure.as_ref().unwrap();
-            assert!(focus.buffer.is_empty());
-            assert_eq!(focus.target.name.as_deref(), expected);
+    fn a_new_request_scrubs_and_rearms_a_static_field_without_layout() {
+        for capability in ["polkit", "greeter"] {
+            let (mut app, _dir) = prompt_app(&format!(
+                r#"textfield {{ secure_submit = {{ capability = "{capability}", action = "authenticate" }} }}"#
+            ));
+            while app.client.re_resolve_if_dirty() {}
+            push_request(&mut app, capability, "1");
+            arm(&mut app);
+            for (id, expected) in [("2", Some("2")), ("", None)] {
+                press(&mut app, Keysym::a, "a");
+                assert!(!app.focus.secure.as_ref().unwrap().buffer.is_empty());
+                push_request(&mut app, capability, id);
+                assert!(!app.client.re_resolve_if_dirty());
+                let focus = app.focus.secure.as_ref().unwrap();
+                assert!(focus.buffer.is_empty());
+                assert_eq!(focus.target.name.as_deref(), expected);
+            }
+        }
+    }
+
+    /// A passwordless account logs in on Enter alone; an empty field sends the lock nothing.
+    #[test]
+    fn only_a_target_that_takes_an_empty_answer_gets_one() {
+        for (capability, sent) in [("greeter", true), ("lock", false)] {
+            let target = target(capability, "authenticate");
+            assert_eq!(submit_frame_for(1, &target, &mut shared::SecureBuffer::new()).is_some(), sent, "{capability}");
         }
     }
 

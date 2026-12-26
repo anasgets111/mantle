@@ -276,6 +276,11 @@
 ---@field temp? integer GPU temperature in whole Celsius, or `nil` if no sensor reported.
 ---@field util_percent? integer GPU core utilization percentage, 0 to 100.
 
+---@class GreeterSession
+---One file from a `wayland-sessions` or `xsessions` directory.
+---@field id string For `start_session`, and stable enough to remember, e.g. `"wayland-sessions/niri"`.
+---@field name string
+
 ---@class IdleInhibitor
 ---One holder blocking idle or sleep.
 ---@field who string Free-text holder name, e.g. `"mpv"`; draw it, never match it. Cut at 256 bytes, like `why`.
@@ -908,6 +913,19 @@
 ---@field prompt? PamPrompt The helper's pending question, as on `mantle.lock`. `nil` until the first submit starts it.
 ---@field request_id string Current request ID. The renderer binds password input to it automatically. Changes with the challenge or selected identity and is empty while inactive.
 
+---@class GreeterState
+---`mantle.greeter`'s payload: one greetd login, from the user name to the started session.
+---@field authenticated boolean PAM accepted the user: `start_session` works now.
+---@field authenticating boolean An answer is with PAM, or typed before its prompt and held for it.
+---@field available boolean greetd started this shell: `$GREETD_SOCK` is set. Every action is ignored otherwise.
+---@field error string Drawable reason for the last failure. The next submit tries the same user again.
+---@field messages PamNotice[] PAM's info and error lines, as on `mantle.lock`, but those from before the first prompt, such as a lockout, stay past the first answer.
+---@field prompt? PamPrompt The question greetd's PAM waits on, as on `mantle.lock`. `nil` until a submit or `begin` starts it.
+---@field request_id string Current login ID. The renderer binds typed answers to it automatically. Changes with each `login` and is empty without one.
+---@field sessions GreeterSession[] Installed sessions sorted by id, without `Hidden` and `NoDisplay` ones, those whose `TryExec` program is missing, those someone but root can edit, and X11 ones when `startx` is missing.
+---@field starting boolean greetd has been asked to start a session. Mantle exits once it accepts.
+---@field user string The account `login` named; empty without one.
+
 ---@class BatteryState
 ---`mantle.battery`'s payload. Without a system battery, `present = false`; peripherals may remain.
 ---@field charge_threshold? ChargeThreshold System battery charge threshold from UPower, or `nil` when UPower does not expose threshold properties.
@@ -1153,6 +1171,13 @@ local PrivacyCapability = {}
 ---@field cancel fun(self: PolkitCapability) Dismisses the prompt; the requesting program sees the request cancelled.
 ---@field select_identity fun(self: PolkitCapability, uid: integer) Authenticates as `uid`, one of `identities`. Clears the prompt and error; the next submit starts PAM for it. After a submit it ends that conversation, which PAM may count as a failure.
 
+---[docs](https://anasgets111.github.io/mantle/capabilities/greeter.html)
+---@class GreeterCapability: Capability<GreeterState>, userdata
+---@field login fun(self: GreeterCapability, user: string) Names the account to log in, ending any other login. PAM starts at the first submit, because ending a login that waits at a prompt counts as a failed password.
+---@field begin fun(self: GreeterCapability) Starts PAM for `user` before anything is typed, for a fingerprint. Ignored while PAM runs.
+---@field cancel fun(self: GreeterCapability) Ends the login and clears everything but `sessions`.
+---@field start_session fun(self: GreeterCapability, id: string) Starts the session `id` from `sessions` once `authenticated`, then exits Mantle.
+
 ---[docs](https://anasgets111.github.io/mantle/capabilities/battery.html)
 ---@class BatteryCapability: Capability<BatteryState>, userdata
 ---@field enable_charge_threshold fun(self: BatteryCapability, enabled: boolean) Turns the system battery's charge threshold on or off through UPower (`EnableChargeThreshold`, polkit-guarded). Ignored when no system battery reports `charge_threshold`.
@@ -1295,6 +1320,7 @@ local AudioLevelsCapability = {}
 ---@field updates UpdatesCapability Pending package upgrades (pacman, dnf or apt; optionally AUR), install progress and whether a reboot is due.
 ---@field lock LockCapability The session lock: whether it is held, authentication progress and the last failure.
 ---@field polkit PolkitCapability The pending polkit authentication request, its progress and the last failure.
+---@field greeter GreeterCapability A greetd login: its prompts, the installed sessions and starting one.
 ---@field battery BatteryCapability UPower: system battery charge, state, time estimates and charge threshold, plus peripheral batteries.
 ---@field clock ClockCapability Wall and monotonic clocks, pushed once a second until `configure` sets the interval.
 ---@field brightness BrightnessCapability The screen backlight percentage; `nil` without a backlight.

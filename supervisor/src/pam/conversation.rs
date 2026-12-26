@@ -44,6 +44,12 @@ pub struct Dialogue {
     /// Not polkit's: with pam_fprintd in its stack every submit would close the helper, which
     /// faillock may count.
     pub info_refuses: bool,
+    /// No line refuses: the greeter's, since greetd's one stack also runs pam_fprintd before the
+    /// prompt, and a restart would scan again and count toward faillock. What came before the first
+    /// prompt stays up past the first answer instead, because it may be the lockout.
+    pub early_lines_stay: bool,
+    /// The running conversation was given an answer.
+    answered: bool,
 }
 
 /// What a frame did to the state.
@@ -73,6 +79,7 @@ impl Dialogue {
         self.serial = next_id();
         self.prompted = false;
         self.refused_early = false;
+        self.answered = false;
         self.live = Some(start(self.serial));
     }
 
@@ -101,15 +108,21 @@ impl Dialogue {
         if self.refused_early {
             self.stop(state);
         }
-        if self.live.is_none() {
+        let fresh = self.live.is_none();
+        if fresh {
             self.start(start);
         }
         let (prompt, messages, authenticating) = state.pam();
         let Some(live) = &self.live else { return false };
-        messages.clear();
+        if fresh || self.answered || !self.early_lines_stay {
+            messages.clear();
+        }
         *authenticating = true;
         match prompt.take() {
-            Some(_) => live.answer(secret),
+            Some(_) => {
+                self.answered = true;
+                live.answer(secret);
+            }
             None => self.held = Some(secret),
         }
         true
@@ -137,7 +150,10 @@ impl Dialogue {
             PamMessage::Prompt { text, echo } => {
                 self.prompted = true;
                 match self.held.take() {
-                    Some(secret) if !echo => live.answer(secret),
+                    Some(secret) if !echo => {
+                        self.answered = true;
+                        live.answer(secret);
+                    }
                     // An answer typed early never goes to a prompt PAM shows: it may be the password.
                     _ => {
                         *authenticating = false;
@@ -146,7 +162,8 @@ impl Dialogue {
                 }
             }
             PamMessage::Message { kind, text } => {
-                self.refused_early |= !self.prompted && (kind == PamNoticeKind::Error || self.info_refuses);
+                self.refused_early |=
+                    !self.prompted && !self.early_lines_stay && (kind == PamNoticeKind::Error || self.info_refuses);
                 if messages.len() == MAX_MESSAGES {
                     messages.remove(0);
                 }
@@ -326,5 +343,37 @@ mod tests {
         dialogue.hear(&mut fields, serial, prompt("Password:", false));
         assert!(dialogue.submit(&mut fields, secret(b"hunter2"), unused), "the same helper answers");
         assert_eq!(answers.try_recv().unwrap().as_slice(), b"hunter2");
+    }
+
+    /// Counting conversations: `unused` panics if a submit starts a second one.
+    #[test]
+    fn lines_that_stay_never_restart_pam_and_outlast_only_the_first_answer() {
+        let line = |text: &str, kind| PamMessage::Message { kind, text: text.into() };
+        for kind in [PamNoticeKind::Error, PamNoticeKind::Info] {
+            for early in [false, true] {
+                let (mut dialogue, serial, mut answers) = started();
+                dialogue.early_lines_stay = true;
+                let mut fields = Fields::default();
+                dialogue.hear(&mut fields, serial, line("locked, or no match", kind));
+                if early {
+                    assert!(dialogue.submit(&mut fields, secret(b"hunter2"), unused), "held for the prompt");
+                }
+                dialogue.hear(&mut fields, serial, prompt("Password:", false));
+                if !early {
+                    assert!(dialogue.submit(&mut fields, secret(b"hunter2"), unused), "answers the one that waits");
+                }
+                assert_eq!(answers.try_recv().unwrap().as_slice(), b"hunter2");
+                assert_eq!(fields.1.len(), 1, "a lockout is still on screen at the verdict");
+
+                dialogue.hear(&mut fields, serial, prompt("Code:", true));
+                dialogue.submit(&mut fields, secret(b"9"), unused);
+                assert!(fields.1.is_empty());
+                dialogue.hear(&mut fields, serial, line("late", kind));
+                dialogue.hear(&mut fields, serial, PamMessage::Outcome(PamOutcome::AuthFailed));
+                assert_eq!(fields.1.len(), 1);
+                dialogue.submit(&mut fields, secret(b"again"), |_| Conversation::detached().0);
+                assert!(fields.1.is_empty(), "a new attempt starts clean");
+            }
+        }
     }
 }

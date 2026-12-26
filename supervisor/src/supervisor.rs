@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use shared::{Capability, SecureAction, SupervisorFrame, debug, error, info, notice, warn};
 
+use crate::capabilities::greeter::{self, GreeterController};
 use crate::capabilities::lock::{self, LockController};
 use crate::capabilities::polkit::agent::AgentRequest;
 use crate::capabilities::polkit::{self, Answer, PolkitController};
@@ -43,6 +44,8 @@ pub(crate) struct Supervisor {
     polkit: PolkitController,
     /// Polkit counterpart to `pam_events_tx`.
     polkit_events_tx: pam::Events,
+    /// The greetd login, built here like `lock`.
+    pub(crate) greeter: GreeterController,
 
     /// Persistent `$XDG_RUNTIME_DIR/mantle/session-locked-$WAYLAND_DISPLAY` marker (ADR-0060).
     locked_flag: lock::SessionLockedFlag,
@@ -137,6 +140,7 @@ impl Supervisor {
             pam_events_tx,
             polkit: PolkitController::default(),
             polkit_events_tx,
+            greeter: GreeterController::new(),
             locked_flag,
             session_bridge,
             last_snapshots: HashMap::new(),
@@ -187,6 +191,27 @@ impl Supervisor {
         );
     }
 
+    pub(crate) fn push_greeter_state(&mut self) {
+        push_snapshot(
+            &self.registry,
+            self.authoritative.generation_id,
+            &mut self.last_snapshots,
+            Capability::Greeter,
+            &self.greeter.snapshot(),
+        );
+    }
+
+    /// Applies what greetd answered; `true` stops the loop, because greetd runs an accepted session
+    /// once its greeter exits and kills one that is still up 5 s later.
+    pub(crate) fn record_greeter_event(&mut self, event: greeter::Event) -> bool {
+        let accepted = self.greeter.hear(event);
+        self.push_greeter_state();
+        if accepted {
+            notice!("greetd accepted the session; exiting so it can start");
+        }
+        accepted
+    }
+
     /// Handles a polkitd challenge or withdrawal (ADR-0114).
     pub(crate) fn handle_polkit_request(&mut self, request: AgentRequest) {
         let changed = match request {
@@ -219,6 +244,15 @@ impl Supervisor {
             // ADR-0028, ADR-0114.
             SecureAction::PolkitAuthenticate => {
                 self.begin_polkit_authentication(submit.name.as_deref(), secret, generation_id);
+            }
+            SecureAction::GreeterAuthenticate => {
+                if self.greeter.submit(submit.name.as_deref(), secret) {
+                    self.push_greeter_state();
+                } else {
+                    warn!(
+                        "generation {generation_id}'s secure_submit to {target} named no current login, was empty at a hidden prompt, or PAM is busy; dropping"
+                    );
+                }
             }
             // ADR-0029: empty secret means open network; non-empty is the WPA-PSK password.
             SecureAction::NetworkConnect => self.capabilities.connect_prompted(generation_id, secret),
@@ -424,13 +458,19 @@ impl Supervisor {
         }
     }
 
-    /// Routes a roster command to its controller (ADR-0037); `lock` and `polkit` are answered here
-    /// (ADR-0052, ADR-0114).
+    /// Routes a roster command to its controller (ADR-0037); `lock`, `polkit` and `greeter` are
+    /// answered here (ADR-0052, ADR-0114).
     pub(crate) fn dispatch_capability_command(&mut self, capability: Capability, envelope: &shared::CommandEnvelope) {
         // Keep polkit here beside the cancel path (ADR-0114).
         if capability == Capability::Polkit {
             if polkit::dispatch(&mut self.polkit, envelope) {
                 self.push_polkit_state();
+            }
+            return;
+        }
+        if capability == Capability::Greeter {
+            if self.greeter.dispatch(envelope) {
+                self.push_greeter_state();
             }
             return;
         }

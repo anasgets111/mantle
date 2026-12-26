@@ -7,6 +7,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+### Added
+
+- **Login screens (`mantle.greeter`)** can be written in Lua and run under greetd: name a user, answer PAM's prompts through a secure field, list the installed sessions and start one. A password never reaches Lua ([greeter](capabilities/greeter.md)).
+
 ### Fixed
 
 - **Input methods in a popup's `textfield`** work while the panel or window under it holds the keyboard, so Chinese, Japanese and other composed text can be typed there, with the candidate window at the caret. They stay off while a `secure_submit` field shows on that panel or window or on any of its popups ([textfield](nodes/textfield.md)).

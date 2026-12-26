@@ -7,7 +7,7 @@ use std::process::Command;
 
 use shared::state::updates::UpdateCandidate;
 
-use super::super::backend::{program_is_in, run};
+use super::super::backend::run;
 use super::check::parse_upgrades;
 
 /// Detection order when several are installed.
@@ -20,7 +20,7 @@ pub fn detect_helper() -> Option<&'static str> {
 }
 
 fn first_helper(path: &OsStr) -> Option<&'static str> {
-    HELPERS.into_iter().find(|helper| program_is_in(path, helper))
+    HELPERS.into_iter().find(|helper| crate::process::program_is_in(path, helper))
 }
 
 /// Where polkit reads the packaged rules from and we can look: `/etc/polkit-1/rules.d` is closed to users.

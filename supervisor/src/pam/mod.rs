@@ -7,6 +7,7 @@
 //! It does not reuse `RendererFrame`/`SupervisorFrame`, which cross a different boundary.
 
 pub mod conversation;
+pub mod greetd;
 mod polkit_helper;
 mod worker;
 

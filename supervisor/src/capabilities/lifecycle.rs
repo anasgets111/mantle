@@ -553,8 +553,8 @@ impl Capabilities {
             // Pushes nothing until `audio:set_level_meters` names a device.
             Capability::AudioLevels => self.ensure_mixer_thread(),
             // `LockController` is boot-built in `main.rs` (ADR-0060); polkit starts its agent
-            // there.
-            Capability::Lock | Capability::Polkit => {}
+            // there, and `greeter` starts in the Supervisor.
+            Capability::Lock | Capability::Polkit | Capability::Greeter => {}
         }
     }
 
@@ -664,7 +664,7 @@ impl Capabilities {
             Capability::Clock => to!(self.clock, clock::dispatch),
             // Answered in `Supervisor::dispatch_capability_command`, where their controllers live
             // beside the state pushes and lock phase they change.
-            Capability::Lock | Capability::Polkit => {}
+            Capability::Lock | Capability::Polkit | Capability::Greeter => {}
             // Read-only: no action enum; a named command is malformed Renderer input.
             Capability::Appearance
             | Capability::AudioLevels

@@ -16,17 +16,19 @@ pub enum SecureAction {
     PolkitAuthenticate,
     SecretsStore,
     BluetoothPair,
+    GreeterAuthenticate,
 }
 
 impl SecureAction {
     /// In the order a config error lists them.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::LockAuthenticate,
         Self::NetworkConnect,
         Self::NetworkVpnSecret,
         Self::PolkitAuthenticate,
         Self::SecretsStore,
         Self::BluetoothPair,
+        Self::GreeterAuthenticate,
     ];
 
     pub const fn capability(self) -> Capability {
@@ -36,19 +38,20 @@ impl SecureAction {
             Self::PolkitAuthenticate => Capability::Polkit,
             Self::SecretsStore => Capability::Secrets,
             Self::BluetoothPair => Capability::Bluetooth,
+            Self::GreeterAuthenticate => Capability::Greeter,
         }
     }
 
     /// Whether the Renderer stamps the capability's current `request_id` on the field, so an answer
     /// never reaches a request that replaced the one it was typed for (ADR-0420).
     pub const fn binds_request(self) -> bool {
-        matches!(self, Self::PolkitAuthenticate)
+        matches!(self, Self::PolkitAuthenticate | Self::GreeterAuthenticate)
     }
 
     /// The Lua `action` spelling.
     pub const fn action(self) -> &'static str {
         match self {
-            Self::LockAuthenticate | Self::PolkitAuthenticate => "authenticate",
+            Self::LockAuthenticate | Self::PolkitAuthenticate | Self::GreeterAuthenticate => "authenticate",
             Self::NetworkConnect => "connect",
             Self::NetworkVpnSecret => "vpn_secret",
             Self::SecretsStore => "store",
@@ -80,5 +83,11 @@ mod tests {
         }
         assert_eq!(SecureAction::from_pair("lock", "connect"), None);
         assert_eq!(SecureAction::NetworkVpnSecret.to_string(), "network/vpn_secret");
+    }
+
+    #[test]
+    fn only_a_capability_that_publishes_a_request_id_binds_one() {
+        let bound = SecureAction::ALL.into_iter().filter(|target| target.binds_request());
+        assert_eq!(bound.collect::<Vec<_>>(), [SecureAction::PolkitAuthenticate, SecureAction::GreeterAuthenticate]);
     }
 }

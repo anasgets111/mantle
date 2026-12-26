@@ -251,7 +251,7 @@ impl Prop for SecureSubmitTarget {
             A::NetworkVpnSecret => Some(
                 "`network`/`vpn_secret` needs a request id and key in `name`, without control characters, at most 128 bytes",
             ),
-            A::LockAuthenticate | A::NetworkConnect | A::PolkitAuthenticate => None,
+            A::LockAuthenticate | A::NetworkConnect | A::PolkitAuthenticate | A::GreeterAuthenticate => None,
         };
         if let Some(message) = needs_name {
             if !name.as_deref().is_some_and(shared::valid_secret_name) {
@@ -311,7 +311,7 @@ mod tests {
             (r#""network.connect""#, ""),
             (
                 r#"{ capability = "lock", action = "connect" }"#,
-                "`capability`/`action` receives no password, got string \"lock/connect\"; expected one of `lock/authenticate`, `network/connect`, `network/vpn_secret`, `polkit/authenticate`, `secrets/store`, `bluetooth/pair`",
+                "`capability`/`action` receives no password, got string \"lock/connect\"; expected one of `lock/authenticate`, `network/connect`, `network/vpn_secret`, `polkit/authenticate`, `secrets/store`, `bluetooth/pair`, `greeter/authenticate`",
             ),
             (
                 r#"{ capability = "lock", action = "authenticate", acton = "x" }"#,

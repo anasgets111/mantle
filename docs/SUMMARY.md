@@ -74,6 +74,7 @@
   - [bluetooth](capabilities/bluetooth.md)
   - [brightness](capabilities/brightness.md)
   - [folders](capabilities/folders.md)
+  - [greeter](capabilities/greeter.md)
   - [idle](capabilities/idle.md)
   - [keyboard](capabilities/keyboard.md)
   - [lock](capabilities/lock.md)

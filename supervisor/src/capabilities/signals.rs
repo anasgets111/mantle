@@ -147,7 +147,7 @@ capability_channels! {
     }
     // `lock` has no channel: boot-built in `main.rs` for relock (ADR-0060), it reports through
     // existing `LockOutcome` frames, not a `StateSnapshot` (ADR-0052 decision 4).
-    without_channel { Lock, Polkit }
+    without_channel { Lock, Polkit, Greeter }
 }
 
 #[cfg(test)]
