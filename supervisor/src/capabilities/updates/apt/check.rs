@@ -39,13 +39,14 @@ pub fn fill_sizes(packages: &mut [UpdateCandidate], stdout: &str) {
     for stanza in stdout.split("\n\n") {
         let field = |key: &str| stanza.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix(": "));
         let (Some(name), Some(version)) = (field("Package"), field("Version")) else { continue };
+        // apt lists a foreign-architecture package as `name:i386`; its stanza has the two apart.
+        let foreign = format!("{name}:{}", field("Architecture").unwrap_or_default());
+        let name = if packages.iter().any(|package| package.name == foreign) { foreign } else { name.to_string() };
         let number = |key| field(key).and_then(|value| value.trim().parse::<i64>().ok()).unwrap_or(0);
         sizes.entry((name, version)).or_insert((number("Size"), number("Installed-Size") * 1024));
     }
     for package in packages {
-        // A foreign-architecture `name:i386` is plain `name` in its stanza.
-        let name = package.name.split(':').next().unwrap_or(&package.name);
-        if let Some(&(download, installed)) = sizes.get(&(name, package.new_version.as_str())) {
+        if let Some(&(download, installed)) = sizes.get(&(package.name.clone(), package.new_version.as_str())) {
             package.download_size = download;
             package.installed_size = installed;
         }
@@ -157,5 +158,26 @@ Size: 1825574
         assert_eq!((packages[0].download_size, packages[0].installed_size), (99_204, 244 * 1024));
         assert_eq!((packages[1].download_size, packages[1].installed_size), (1_825_574, 7919 * 1024));
         assert_eq!((packages[2].download_size, packages[2].installed_size), (0, 0), "no stanza, no guess");
+    }
+
+    #[test]
+    fn a_package_and_its_foreign_architecture_twin_keep_their_own_sizes() {
+        let show = "\
+Package: libc6
+Architecture: amd64
+Version: 2.39-2
+Installed-Size: 13000
+Size: 3200000
+
+Package: libc6
+Architecture: i386
+Version: 2.39-2
+Installed-Size: 12000
+Size: 3000000
+";
+        let mut packages =
+            [candidate("libc6:i386", "2.39-1", "2.39-2", ""), candidate("libc6", "2.39-1", "2.39-2", "")];
+        fill_sizes(&mut packages, show);
+        assert_eq!(packages.map(|package| package.download_size), [3_000_000, 3_200_000]);
     }
 }
