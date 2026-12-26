@@ -134,7 +134,7 @@ async fn connect_power_profiles(system_bus: &zbus::Connection) -> Option<PowerPr
 }
 
 /// Reads every available field. Failed reads become `None`, not stale values: a stopped daemon is
-/// worth showing, and this codebase has hit the live-looking stale-number failure three times.
+/// worth showing.
 async fn read_state(
     upower: &UPowerProxy<'static>,
     device: &DisplayDeviceProxy<'static>,
@@ -299,7 +299,6 @@ mod tests {
 
     struct FakeProfiles {
         active: String,
-        sets: mpsc::UnboundedSender<String>,
     }
 
     #[zbus::interface(name = "org.freedesktop.UPower.PowerProfiles")]
@@ -310,7 +309,6 @@ mod tests {
         }
         #[zbus(property)]
         fn set_active_profile(&mut self, value: String) {
-            self.sets.send(value.clone()).unwrap();
             self.active = value;
         }
         #[zbus(property)]
@@ -319,38 +317,25 @@ mod tests {
         }
     }
 
-    /// A power-profiles-daemon listing `power-saver` and `balanced`, a controller that has read it,
-    /// and each profile the daemon is asked to set.
+    /// A power-profiles-daemon listing `power-saver` and `balanced`, and a controller that has
+    /// read it.
     async fn serve_profiles(
         bus: &PrivateBus,
-    ) -> (
-        zbus::Connection,
-        PowerController,
-        zbus::object_server::InterfaceRef<FakeProfiles>,
-        mpsc::UnboundedReceiver<String>,
-    ) {
-        let (sets, set_requests) = mpsc::unbounded_channel();
-        let daemon = bus
-            .builder()
-            .serve_at("/org/freedesktop/UPower/PowerProfiles", FakeProfiles { active: "power-saver".into(), sets })
-            .unwrap()
-            .name("org.freedesktop.UPower.PowerProfiles")
-            .unwrap()
-            .build()
-            .await
-            .unwrap();
+    ) -> (zbus::Connection, PowerController, zbus::object_server::InterfaceRef<FakeProfiles>) {
+        let path = "/org/freedesktop/UPower/PowerProfiles";
+        let fake = FakeProfiles { active: "power-saver".into() };
+        let daemon = bus.serve("org.freedesktop.UPower.PowerProfiles", path, fake).await;
         let (events, mut changed) = mpsc::unbounded_channel();
         let power = PowerController::new(bus.connection().await, events);
         within(changed.recv()).await;
-        let fake =
-            daemon.object_server().interface::<_, FakeProfiles>("/org/freedesktop/UPower/PowerProfiles").await.unwrap();
-        (daemon, power, fake, set_requests)
+        let fake = daemon.object_server().interface::<_, FakeProfiles>(path).await.unwrap();
+        (daemon, power, fake)
     }
 
     #[tokio::test]
     async fn set_profile_writes_only_a_name_the_daemon_lists() {
         let bus = private_bus().await;
-        let (_daemon, power, fake, _sets) = serve_profiles(&bus).await;
+        let (_daemon, power, fake) = serve_profiles(&bus).await;
 
         power.set_profile("turbo").await;
         assert_eq!(fake.get().await.active, "power-saver", "an unlisted name never reaches the daemon");
