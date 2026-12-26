@@ -2,39 +2,24 @@
 
 use super::*;
 
-/// Call `on_click` with its node rect in surface logical coordinates (ADR-0050 decision 3), the
-/// button, and `position` as a node-local pointer like `on_drag`'s. The rect round-trips to popup
-/// `anchor_rect` through Lua. Error labels distinguish building the engine's argument from a
-/// raised config handler.
+/// Call `on_click` or `on_press`, as `event` says, with its node rect in surface logical coordinates
+/// (ADR-0050 decision 3), the button, and `position` as a node-local pointer like `on_drag`'s. The
+/// rect round-trips to popup `anchor_rect` through Lua. Error labels distinguish building the
+/// engine's argument from a raised config handler.
 pub(in crate::wayland::input) fn call_on_click(
     lua: &Lua,
-    on_click: &Function,
+    event: &str,
+    handler: &Function,
     rect: LogicalRect,
     button: &str,
     local: crate::geometry::LogicalPoint,
     modifiers: [bool; 4],
-) -> Result<(), (&'static str, mlua::Error)> {
-    let argument = rect_table(lua, rect).map_err(|e| ("could not build on_click's rect argument", e))?;
-    let pointer = local_pointer_table(lua, local).map_err(|e| ("could not build on_click's pointer argument", e))?;
-    let modifiers =
-        modifiers_table(lua, modifiers).map_err(|e| ("could not build on_click's modifiers argument", e))?;
-    on_click.call::<()>((argument, button, pointer, modifiers)).map_err(|e| ("on_click raised, ignoring it", e))
-}
-
-/// Call `on_press` like `on_click`: rect, button name and node-local pointer.
-pub(super) fn call_on_press(
-    lua: &Lua,
-    on_press: &Function,
-    target: &PressTarget,
-    button: &str,
-    modifiers: [bool; 4],
-) -> Result<(), (&'static str, mlua::Error)> {
-    let rect = rect_table(lua, target.rect).map_err(|e| ("could not build on_press's rect argument", e))?;
-    let pointer =
-        local_pointer_table(lua, target.at).map_err(|e| ("could not build on_press's pointer argument", e))?;
-    let modifiers =
-        modifiers_table(lua, modifiers).map_err(|e| ("could not build on_press's modifiers argument", e))?;
-    on_press.call::<()>((rect, button, pointer, modifiers)).map_err(|e| ("on_press raised, ignoring it", e))
+) -> Result<(), (String, mlua::Error)> {
+    let unbuilt = |what| move |e| (format!("could not build {event}'s {what} argument"), e);
+    let rect = rect_table(lua, rect).map_err(unbuilt("rect"))?;
+    let pointer = local_pointer_table(lua, local).map_err(unbuilt("pointer"))?;
+    let modifiers = modifiers_table(lua, modifiers).map_err(unbuilt("modifiers"))?;
+    handler.call::<()>((rect, button, pointer, modifiers)).map_err(|e| (format!("{event} raised, ignoring it"), e))
 }
 
 /// Call `on_drag` with the rect, pointer in node-local coordinates, gesture phase (ADR-0116
@@ -101,6 +86,7 @@ mod tests {
             .unwrap();
         call_on_click(
             &lua,
+            "on_click",
             &seen,
             LogicalRect { x: 12.0, y: 4.0, width: 40.0, height: 24.0 },
             "right",

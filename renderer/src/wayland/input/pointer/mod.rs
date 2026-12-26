@@ -24,7 +24,7 @@ pub(in crate::wayland) use touch::Finger;
 pub(in crate::wayland) use wheel::Fingers;
 
 pub(in crate::wayland::input) use callbacks::call_on_click;
-use callbacks::{call_on_drag, call_on_press};
+use callbacks::call_on_drag;
 use drag::Motion;
 pub(in crate::wayland::input) use drag_out::DragResult;
 pub(in crate::wayland) use drag_out::{ArmedDragOut, DragOut};
@@ -202,8 +202,15 @@ impl App {
                 crate::lua::toplevel::begin_press(self.client.lua(), position);
                 if runs
                     && let (Some(target), Some(name)) = (hit.press, pointer_button_name(button))
-                    && let Err((what, e)) =
-                        call_on_press(self.client.lua(), &target.handler, &target, name, self.modifiers_held())
+                    && let Err((what, e)) = call_on_click(
+                        self.client.lua(),
+                        "on_press",
+                        &target.handler,
+                        target.rect,
+                        name,
+                        target.at,
+                        self.modifiers_held(),
+                    )
                 {
                     crate::lua::report_raised(&target.handler, format!("{instance_id}: {what}"), &e);
                 }
@@ -530,7 +537,9 @@ impl App {
         }
         // `signal:set()` marks its own dirty flag (ADR-0044 decision 5); this call need not.
         crate::lua::focus::begin_callback(self.client.lua(), instance_id, keyboard);
-        if let Err((what, e)) = call_on_click(self.client.lua(), on_click, rect, button, local, self.modifiers_held()) {
+        if let Err((what, e)) =
+            call_on_click(self.client.lua(), "on_click", on_click, rect, button, local, self.modifiers_held())
+        {
             crate::lua::report_raised(on_click, format!("{instance_id}: {what}"), &e);
         }
         crate::lua::focus::end_callback(self.client.lua());

@@ -20,23 +20,12 @@ fn click_target(
             return None;
         }
         let rect = layout::hit::absolute_rect(&path[..=depth])?;
-        let at = local_pointer(&path[..=depth], rect, point);
+        let at = layout::hit::node_local(&path[..=depth], point)?;
         Some(Clickable { rect, handler: on_click, link: None, submits_secure, at })
     })
 }
 
-/// `point` in the untransformed space of `path`'s last node, relative to its box. An empty path or a
-/// degenerate transform has no inverse; the raw point minus `rect` then stands, as before transforms.
-fn local_pointer(
-    path: &[&layout::ResolvedNode],
-    rect: LogicalRect,
-    point: crate::geometry::LogicalPoint,
-) -> crate::geometry::LogicalPoint {
-    layout::hit::node_local(path, point)
-        .unwrap_or(crate::geometry::LogicalPoint { x: point.x - rect.x, y: point.y - rect.y })
-}
-
-/// A held drag's rect and [`local_pointer`], through the node's current path, so a node that moves
+/// A held drag's rect and [`layout::hit::node_local`], through the node's current path, so a node that moves
 /// under its own drag reports one frame. Each lookup that finds the node stores its rect and
 /// transform on `drag`; a node hidden or gone from `root` keeps answering against the last pair.
 pub(super) fn drag_local(
@@ -67,7 +56,8 @@ pub(super) fn press_target(
         let node = path[depth];
         let handler = handler(node)?;
         let rect = layout::hit::absolute_rect(&path[..=depth])?;
-        let (at, matrix) = (local_pointer(&path[..=depth], rect, point), layout::hit::path_transform(&path[..=depth]));
+        let matrix = layout::hit::path_transform(&path[..=depth]);
+        let at = layout::hit::local_in(rect, matrix, point)?;
         Some(PressTarget { rect, handler, at, id: node.id, matrix })
     })
 }
@@ -142,7 +132,7 @@ pub(super) struct Clickable {
     /// `submits_secure = true` sends the scope's armed `secure_submit` field on release, like Enter
     /// (ADR-0114); it is the only pointer path to a password, with no Lua callback.
     pub(super) submits_secure: bool,
-    /// Pointer in the node's own coordinates ([`local_pointer`]).
+    /// Pointer in the node's own coordinates ([`layout::hit::node_local`]).
     pub(super) at: crate::geometry::LogicalPoint,
 }
 
@@ -310,7 +300,7 @@ mod tests {
         let path = layout::hit::hit_path(&root, at);
         let target =
             press_target(&path, at, 0, on_press).expect("the bar carries on_press; its icon child is transparent");
-        call_on_press(&lua, &target.handler, &target, "right", [false; 4]).unwrap();
+        call_on_click(&lua, "on_press", &target.handler, target.rect, "right", target.at, [false; 4]).unwrap();
         assert_eq!(*seen.borrow(), vec![(40.0, "right".to_string(), 10.0)]);
         let bare = hit_node(&lua, "column", (0.0, 0.0, 100.0, 32.0), false);
         assert!(press_target(&[&bare], at, 0, on_press).is_none());
