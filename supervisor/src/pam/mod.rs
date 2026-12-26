@@ -250,8 +250,6 @@ async fn converse_with_worker(
         warn!("failed to reap pam worker: {err}");
     }
     match ended {
-        // A worker that did not answer leaves the lock screen saying only "early eof" (the 2026-09-08
-        // lockout had no other evidence), so log how it died, not just the on-screen error text.
         Exchange::Failed(err) if err.kind() == std::io::ErrorKind::TimedOut => {
             warn!("the worker timed out: {err}");
             Exchange::Failed(err)
@@ -328,11 +326,8 @@ fn spawn_worker(username: &str, mode: &str) -> std::io::Result<tokio::process::C
     )
 }
 
-/// How the worker died, for a [`converse_with_worker`] that failed.
-///
-/// `reap_process_group` sends `SIGTERM` before waiting, so a live worker dies by our hand and
-/// reports signal 15. That is not the ambiguity it looks like: this runs only when the pipe already
-/// closed, which a live process does not do, so in practice the status is the worker's own.
+/// How the worker died, for a [`converse_with_worker`] that failed. The reap sends `SIGTERM` first, so
+/// signal 15 may be ours.
 fn post_mortem(reaped: &std::io::Result<std::process::ExitStatus>) -> String {
     match reaped {
         // The worker prints its own reason to the inherited stderr before exiting non-zero, so a code
@@ -402,8 +397,7 @@ mod tests {
     #[tokio::test]
     async fn an_undecodable_frame_fails_and_the_worker_is_still_reaped() {
         let script = r#"printf '\000\000\000\004evil'; sleep 30"#;
-        let child = crate::process::spawn_group_leader_stdio_piped("sh", &crate::process::sh_args(script), &[])
-            .expect("failed to spawn the fake worker");
+        let child = fake_worker(&[], script);
         let pid = child.id().expect("freshly spawned child has a pid");
         let (ended, _) = with_worker(child, TEST_TIMEOUT).await;
         assert!(matches!(verdict(ended), shared::PamOutcome::StartFailed(_)));
@@ -461,9 +455,7 @@ mod tests {
     #[tokio::test]
     async fn a_worker_that_dies_without_answering_reports_how_it_died() {
         for (script, expected) in [("exit 3", "exited with code 3"), ("kill -KILL $$", "was killed by signal 9")] {
-            let child = crate::process::spawn_group_leader_stdio_piped("sh", &crate::process::sh_args(script), &[])
-                .expect("failed to spawn the fake worker");
-            let (ended, _) = with_worker(child, TEST_TIMEOUT).await;
+            let (ended, _) = with_worker(fake_worker(&[], script), TEST_TIMEOUT).await;
             let shared::PamOutcome::StartFailed(message) = verdict(ended) else { panic!("{script}: not StartFailed") };
             assert!(message.contains(expected), "`{script}` should report `{expected}`, got: {message}");
         }

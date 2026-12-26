@@ -33,8 +33,7 @@ const PAM_VENDOR_DIR: &str = "/usr/lib/pam.d";
 /// Service name for Mantle's installed stack (`packaging/pam.d/mantle`).
 const MANTLE_SERVICE: &str = "mantle";
 
-/// [`run_conversation`] fallback when `packaging/pam.d/mantle` is absent. This system lacks
-/// `/etc/pam.d/polkit-1`, so `"login"` is the disclosed fallback (ADR-0028).
+/// [`pam_service_in`]'s fallback when Mantle's stack is not installed.
 const FALLBACK_SERVICE: &str = "login";
 
 /// `packaging/pam.d/mantle-fingerprint`. No fallback: any other stack asks for a password.
@@ -128,7 +127,6 @@ fn exit_now() -> ! {
     std::process::exit(1)
 }
 
-/// Blocking because nonstick's conversation callbacks are synchronous FFI.
 pub(super) fn write_frame(writer: impl std::io::Write, message: &shared::PamMessage) -> std::io::Result<()> {
     let payload = serde_json::to_vec(message).map_err(std::io::Error::other)?;
     Ok(shared::framing::write_frame_blocking(writer, &payload)?)
@@ -141,8 +139,7 @@ fn read_frame(reader: impl std::io::Read) -> std::io::Result<shared::PamMessage>
     serde_json::from_slice(&payload).map_err(std::io::Error::other)
 }
 
-/// Maps a `nonstick` failure to the [`shared::PamOutcome`] the spawn side handles. Pure and
-/// directly testable without PAM.
+/// Maps a `nonstick` failure to the [`shared::PamOutcome`] the spawn side handles.
 fn outcome_for_error(err: nonstick::ErrorCode) -> shared::PamOutcome {
     use nonstick::ErrorCode::*;
     match err {
@@ -188,10 +185,7 @@ fn run_conversation(username: &str, service: &str) -> shared::PamOutcome {
     }
 }
 
-/// ADR-0028/ADR-0241 worker path for `MANTLE_PAM_WORKER=1`. `main.rs` enters it before
-/// D-Bus/runtime/audio setup. Every `stdin`/`stdout` round trip PAM asks for happens inside
-/// `run_conversation`; this only writes the frame that ends it. Plain blocking I/O throughout, so
-/// no runtime is spun up here.
+/// Runs the conversation, which relays every message itself, then writes the `Outcome` frame that ends it.
 pub fn run_worker() -> Result<(), Box<dyn std::error::Error>> {
     let username = std::env::var(USERNAME_ENV)?;
     let mode = std::env::var(MODE_ENV)?;
