@@ -82,18 +82,25 @@ fn events(
 fn watch(dirs: &[PathBuf]) -> std::io::Result<Inotify> {
     let inotify = Inotify::init()?;
     let changes = crate::capabilities::folders::controller::watch_mask();
+    let add = |path: &std::path::Path, mask| match inotify.watches().add(path, mask) {
+        // Removed since the walk: the scan that follows sees it gone.
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err),
+        _ => Ok(()),
+    };
     for dir in dirs {
-        let mut walked = Vec::new();
-        walk(dir, 0, &mut walked, &mut Vec::new());
-        let ancestor = walked.is_empty().then(|| dir.ancestors().skip(1).find(|path| path.is_dir())).flatten();
-        let watches = walked.iter().map(|path| (path.as_path(), changes));
-        for (path, mask) in watches.chain(ancestor.map(|path| (path, WatchMask::CREATE | WatchMask::MOVED_TO))) {
-            // Removed since the walk: the scan that follows sees it gone.
-            if let Err(err) = inotify.watches().add(path, mask)
-                && err.kind() != std::io::ErrorKind::NotFound
-            {
-                return Err(err);
+        // A directory created between the walk and the ancestor's watch sent no event, so walk again
+        // until the nearest ancestor is the one watched. At most one round per level of the path.
+        let mut watched = None;
+        for _ in dir.ancestors() {
+            let mut walked = Vec::new();
+            walk(dir, 0, &mut walked, &mut Vec::new());
+            for path in &walked {
+                add(path, changes)?;
             }
+            let ancestor = walked.is_empty().then(|| dir.ancestors().skip(1).find(|path| path.is_dir())).flatten();
+            let Some(ancestor) = ancestor.filter(|ancestor| watched != Some(*ancestor)) else { break };
+            add(ancestor, WatchMask::CREATE | WatchMask::MOVED_TO)?;
+            watched = Some(ancestor);
         }
     }
     Ok(inotify)
