@@ -159,8 +159,6 @@ mod tests {
     fn entry(id: &str, workspace_id: Option<i64>) -> WindowEntry {
         WindowEntry {
             id: id.to_string(),
-            title: String::new(),
-            app_id: String::new(),
             workspace_id: workspace_id.map(|id| id.to_string()),
             ..WindowEntry::default()
         }
@@ -193,9 +191,6 @@ mod tests {
         );
     }
 
-    /// A reader started by an earlier capability already wrote real state before this one
-    /// attached; without a catch-up signal, `mantle.windows:get()` stays `nil` until the next
-    /// compositor event.
     #[tokio::test]
     async fn new_sends_a_catch_up_signal_only_when_the_shared_state_is_already_populated() {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();

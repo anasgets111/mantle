@@ -272,13 +272,9 @@ fn connect_blocking(publisher: Arc<Mutex<Option<StatePublisher>>>) -> Option<Han
 
     let handle = Arc::new(Wlr { connection, seat, handles });
     std::thread::spawn(move || {
-        loop {
-            if event_queue.blocking_dispatch(&mut thread_state).is_err() || !thread_state.listening {
-                debug!("zwlr_foreign_toplevel_manager_v1 dispatch thread exiting");
-                thread_state.retire();
-                break;
-            }
-        }
+        while event_queue.blocking_dispatch(&mut thread_state).is_ok() && thread_state.listening {}
+        debug!("zwlr_foreign_toplevel_manager_v1 dispatch thread exiting");
+        thread_state.retire();
     });
     Some(handle)
 }
