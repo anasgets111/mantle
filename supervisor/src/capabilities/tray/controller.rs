@@ -20,7 +20,7 @@ use super::menu::fetch_menu_via;
 use super::proxies::StatusNotifierWatcherClientProxy;
 use super::registration::{ResolvedRegistration, item_id, resolve_registration};
 use super::registry::{
-    ItemEntry, ItemKey, ItemRegistry, RegisterOutcome, ordered_items, register_item,
+    ItemEntry, ItemKey, ItemRegistry, RegisterOutcome, ordered_items, reap_menu_icons, register_item,
     spawn_name_owner_changed_forwarder, store_menu,
 };
 use super::watcher::StatusNotifierWatcher;
@@ -221,10 +221,14 @@ impl TrayController {
                 let current = |entry: &&mut ItemEntry| {
                     entry.menu.as_ref().map(|bound| bound.inner().path()) == Some(menu.inner().path())
                 };
-                let changed = guard.items.get_mut(&key).filter(current).is_some_and(|entry| {
+                let changed = if let Some(entry) = guard.items.get_mut(&key).filter(current) {
                     enforce_menu_budget(&entry.last_known.id, &mut items, budget);
                     store_menu(entry, items)
-                });
+                } else {
+                    let kept = guard.items.get(&key).and_then(|entry| entry.last_known.menu.as_deref());
+                    reap_menu_icons(id, &items, kept.unwrap_or_default());
+                    false
+                };
                 drop(guard);
                 if changed {
                     let _ = self.events.send(());
@@ -388,6 +392,53 @@ mod tests {
             let _ = self.0.send(format!("AboutToShow {id}"));
             false
         }
+    }
+
+    /// Its item leaves the tray while `GetLayout` runs, and its one node carries an icon.
+    struct DepartingMenu(ItemRegistry);
+
+    #[zbus::interface(name = "com.canonical.dbusmenu")]
+    impl DepartingMenu {
+        fn about_to_show(&self, _id: i32) -> bool {
+            true
+        }
+        fn get_layout(
+            &self,
+            _parent: i32,
+            _depth: i32,
+            _names: Vec<String>,
+        ) -> (u32, super::super::proxies::RawMenuLayout) {
+            self.0.lock().unwrap().items.clear();
+            let icon = std::collections::HashMap::from([("icon-data", Value::from(b"\x89PNG\r\n\x1a\n".to_vec()))]);
+            let node = Value::from((1, icon, Vec::<Value>::new()));
+            (1, (0, std::collections::HashMap::new(), vec![node.try_into().unwrap()]))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_menu_fetched_as_its_item_leaves_keeps_no_icon_files() {
+        use super::super::proxies::bind_dbusmenu;
+        use super::super::registry::tests::{entry, key};
+        use crate::capabilities::shm_icons;
+        shm_icons::init_test_spool();
+        let registry = ItemRegistry::default();
+        let (connection, _peer) =
+            p2p_pair_serving(|peer| peer.serve_at("/MenuBar", DepartingMenu(registry.clone()))).await;
+        let destination = zbus::names::OwnedBusName::try_from("org.example.Item").unwrap();
+        let path = OwnedObjectPath::try_from("/MenuBar").unwrap();
+        let id = item_id(":1.77", DEFAULT_ITEM_OBJECT_PATH);
+        let mut leaving = entry(&connection, &id, 0).await;
+        leaving.menu = Some(bind_dbusmenu(&connection, &destination, &path).await.unwrap());
+        registry.lock().unwrap().items.insert(key(":1.77"), leaving);
+        let (events, _pushed) = tokio::sync::mpsc::unbounded_channel();
+        let controller = TrayController { registry, events };
+
+        // Where the fetch spools node 1's icon.
+        let name = format!("{}_menu_1.png", icon_filename_stem(&id));
+        let spooled = shm_icons::write_png(super::super::icon::SPOOL_SUBDIR, &name, b"old").unwrap();
+        controller.menu_will_show(&id, 0).await;
+        assert!(controller.registry.lock().unwrap().items.is_empty(), "the item left during the fetch");
+        assert!(!std::path::Path::new(&spooled).exists());
     }
 
     /// Lua's six actions reach the item or its menu through `dispatch`; an unknown id, `activate`

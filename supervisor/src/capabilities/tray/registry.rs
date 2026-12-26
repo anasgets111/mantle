@@ -404,7 +404,10 @@ fn spawn_menu_signal_forwarder(
                 Ok(mut items) => {
                     let mut guard = registry.lock().expect("mutex poisoned");
                     let budget = remaining_menu_budget(&guard, &key);
-                    let Some(entry) = guard.items.get_mut(&key) else { break };
+                    let Some(entry) = guard.items.get_mut(&key) else {
+                        reap_menu_icons(&item_id(key.0.as_str(), key.1.as_str()), &items, &[]);
+                        break;
+                    };
                     enforce_menu_budget(&entry.last_known.id, &mut items, budget);
                     let changed = store_menu(entry, items);
                     drop(guard);
