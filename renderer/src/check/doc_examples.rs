@@ -81,7 +81,8 @@ const UNRETURNED: &str = "returns nothing, so the test lays out nothing; `return
 /// block as an expression first, as the loader's own `eval` does. A block that builds a node or
 /// surface and returns nothing is refused, since nothing in it would be laid out.
 fn shell(block: &str) -> String {
-    let kinds: String = crate::lua::nodes::node_kinds()
+    let kinds: String = crate::layout::node::properties::KINDS
+        .into_iter()
         .chain(["panel", "window", "popup", "lock"])
         .map(|kind| format!("{kind:?}, "))
         .collect();

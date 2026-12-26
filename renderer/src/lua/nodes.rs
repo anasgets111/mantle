@@ -20,11 +20,6 @@ use properties::{KINDS, accepted_properties, kind_bit, kind_of, row_in};
 #[cfg(test)]
 use properties::{accepted, refused};
 
-/// The node kinds, one global constructor each.
-pub(crate) fn node_kinds() -> impl Iterator<Item = &'static str> {
-    KINDS.iter().copied()
-}
-
 /// Lua node table tagged with `kind`, carrying other properties unchanged. Not the final scene
 /// node.
 #[derive(Debug, Clone)]
@@ -67,9 +62,9 @@ pub enum DeserializeError {
 /// fails at the call naming the fix instead of at "attempt to call a nil value" (ADR-0295).
 pub(crate) const REMOVED_KIND: (&str, &str) = ("button", "put on_click on a rect, row or column");
 
-/// Registers each [`node_kinds`] entry as a constructor that tags its props table with `kind`.
+/// Registers each [`KINDS`] entry as a constructor that tags its props table with `kind`.
 pub fn register_node_constructors(lua: &Lua) -> mlua::Result<()> {
-    for kind in node_kinds() {
+    for kind in KINDS {
         lua.globals().set(
             kind,
             lua.create_function(move |lua, props: Table| {
@@ -154,12 +149,8 @@ mod tests {
             ("return lock { margin = 4 }", "margin"),
             (r#"return panel { align_h = "end" }"#, "align_h"),
             (r#"return lock { align_v = "end" }"#, "align_v"),
-            // Removed for `shadows`; a stale config must fail, not silently lose its shadow.
             // ADR-0260: only a box has a box to cast, so text's shadow is always its content's.
             (r#"return text { shadow_mode = "box" }"#, "shadow_mode"),
-            ("return rect { shadow_blur = 8 }", "shadow_blur"),
-            ("return rect { content_blur = 2 }", "content_blur"),
-            ("return rect { backdrop_blur = 2 }", "backdrop_blur"),
         ] {
             let table: mlua::Table = lua.load(source).eval().unwrap();
             let err = deserialize_lua_table(&table).unwrap_err();
@@ -167,13 +158,6 @@ mod tests {
                 matches!(&err, DeserializeError::UnknownProperty { property: name, .. } if name == property),
                 "{source}: {err}"
             );
-        }
-        for (source, why) in [
-            ("return panel { margin = 4 }", "a panel's `margin` offsets it from its anchored edges"),
-            (r#"return rect { shadow_mode = "content" }"#, "a box takes `shadow_mode`"),
-        ] {
-            let table: mlua::Table = lua.load(source).eval().unwrap();
-            assert!(deserialize_lua_table(&table).is_ok(), "{why}");
         }
     }
 

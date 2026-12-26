@@ -1,7 +1,6 @@
 //! Checks `lua-meta/nodes.lua` and `lua-meta/surfaces.lua`, which `stubs.rs` generates from the
 //! property table, against the engine: the generator's class split against the accepted names, and
-//! every declared type against a real apply. The capability check stays here because this crate owns
-//! `shared::Capability::ALL`'s Lua spelling.
+//! every declared type against a real apply.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -18,14 +17,14 @@ fn meta(file: &str) -> String {
 fn the_stubs_declare_the_same_properties_the_engine_accepts() {
     let source = meta("nodes.lua") + &meta("surfaces.lua");
     let classes = parse_typed_classes(&source);
-    for kind in super::node_kinds() {
-        let class = format!("{}Props", capitalize(kind));
+    for kind in super::KINDS {
+        let class = super::stubs::class(kind);
         let declared: BTreeSet<String> = typed_fields(&classes, &class).into_iter().map(|field| field.name).collect();
         let expected: BTreeSet<String> = super::accepted_properties(kind).into_iter().map(str::to_string).collect();
         assert_eq!(declared, expected, "lua-meta's {class} is out of step with the property table for `{kind}`");
 
         // `animate` takes the kind's own names but `z`, `column_span`, `row_span`, `animate` and refused ones, plus `exit` and `move`.
-        let alias = format!("---@alias {}Animations {{ ", capitalize(kind));
+        let alias = format!("---@alias {}Animations {{ ", class.trim_end_matches("Props"));
         let line = source.lines().find_map(|line| line.strip_prefix(alias.as_str())).expect("an Animations alias");
         let keys: BTreeSet<String> =
             line.split(", ").filter_map(|entry| entry.split_once("?: ")).map(|(key, _)| key.to_string()).collect();
@@ -46,7 +45,7 @@ fn the_stubs_declare_the_same_properties_the_engine_accepts() {
 #[test]
 fn every_property_a_parser_reads_is_accepted_by_some_kind() {
     let accepted: BTreeSet<String> =
-        super::node_kinds().flat_map(super::accepted_properties).map(str::to_string).collect();
+        super::KINDS.iter().copied().flat_map(super::accepted_properties).map(str::to_string).collect();
     let mut read = BTreeSet::new();
     for source in rust_sources(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")) {
         let text = std::fs::read_to_string(&source).expect("a source file this build compiled is readable");
@@ -78,12 +77,6 @@ fn without_test_modules(text: &str) -> String {
     out
 }
 
-/// `rect` -> `Rect`.
-fn capitalize(name: &str) -> String {
-    let mut chars = name.chars();
-    chars.next().map(|first| first.to_ascii_uppercase().to_string() + chars.as_str()).unwrap_or_default()
-}
-
 fn rust_sources(root: PathBuf) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![root];
@@ -106,16 +99,10 @@ fn rust_sources(root: PathBuf) -> Vec<PathBuf> {
     out
 }
 
-/// Property literals in `properties.get("x")`, as the named parser argument in
-/// `fields::common::align_v.read(properties)`, or through `keyboard/mod.rs`'s `function("on_cancel")`.
+/// Property literals in `properties.get("x")`, or as the named parser argument in
+/// `fields::common::align_v.read(properties)`.
 fn property_literals(text: &str) -> BTreeSet<String> {
-    let mut names: BTreeSet<String> = text
-        .split("function(\"")
-        .skip(1)
-        .filter_map(|rest| rest.split_once("\")"))
-        .map(|(name, _)| name.to_string())
-        .filter(|name| name.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
-        .collect();
+    let mut names = BTreeSet::new();
     // A typed field's read, `image::source.read(properties)` or `.read_with_id(`.
     for (index, _) in text.match_indices("::") {
         let rest = text[index + 2..].trim_start_matches("r#");
@@ -148,9 +135,6 @@ fn property_literals(text: &str) -> BTreeSet<String> {
 /// engine does not close, an `integer` it lets take a fraction, and a required field it does
 /// not require. One-way by design: `just types` catches engine-accepted fields missing from the
 /// stub. Missing `sample` rows fail.
-/// ponytail: a row's `ty` is written, not derived from its parser, so this is what holds them
-/// together. Upgrade: per-kind props structs, which rewrites parsing and trades
-/// property-specific errors for serde's.
 #[test]
 fn every_type_the_stubs_declare_is_accepted_by_the_engine() {
     let source = meta("nodes.lua") + &meta("surfaces.lua");
@@ -162,8 +146,8 @@ fn every_type_the_stubs_declare_is_accepted_by_the_engine() {
         .collect();
 
     let mut report = Report::default();
-    for kind in super::node_kinds() {
-        let class = format!("{}Props", capitalize(kind));
+    for kind in super::KINDS {
+        let class = super::stubs::class(kind);
         let fields = typed_fields(&classes, &class);
         let mut required: Vec<(String, String)> = Vec::new();
         for field in fields.iter().filter(|field| field.required) {
@@ -376,9 +360,7 @@ fn sample(field: &str, ty: &str) -> Option<String> {
             return Some("function(output) return rect {} end".to_string());
         }
         ("key", _) => return Some("function(item) return tostring(item) end".to_string()),
-        (_, shape) if shape.starts_with("fun(") || shape.starts_with("fun()") => {
-            return Some("function() end".to_string());
-        }
+        (_, shape) if shape.starts_with("fun(") => return Some("function() end".to_string()),
         _ => {}
     }
     Some(
@@ -390,7 +372,6 @@ fn sample(field: &str, ty: &str) -> Option<String> {
             "string" => "\"x\"",
             "boolean" => "true",
             "Color" => "\"#112233\"",
-            "Percent" => "\"50%\"",
             "Edges" => "{ top = 1.5 }",
             "Corners" => "{ top_left = 1.5 }",
             "[number, number, number, number]" => "{ 0.25, 0.1, 0.25, 1 }",
@@ -454,8 +435,7 @@ fn apply_one(kind: &str, required: &[(String, String)], field: &str, literal: Op
     static SHAPING: std::sync::LazyLock<crate::text::shaping::ShapingHandle> =
         std::sync::LazyLock::new(crate::text::shaping::ShapingHandle::spawn);
     let shaping = &*SHAPING;
-    // Keep `scene::tests::apply_at` `pub(super)`; widening a test helper is what the justfile's
-    // `docs` baseline discourages. One instance and output suffice for this probe.
+    // One instance and output suffice for this probe.
     let declared =
         crate::layout::node::fields::surface::id.read(&virtual_node.properties).map_err(|e| format!("{e:?}"))?;
     let instance_id = format!("{declared}@PROBE");

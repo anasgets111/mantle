@@ -3,7 +3,7 @@
 //! below is the only caller: `just stubs` rewrites, a stale file fails `cargo test`.
 //!
 //! A table shape inside a property is the `lua_shape!` stub of its parser's input declaration, in
-//! its header's `{Name}` placeholder ([`NODE_SHAPES`], [`SURFACE_SHAPES`]). Composite input types
+//! its header's `{Name}` placeholder ([`NODE_SHAPES`]). Composite input types
 //! supply their unions and projections beside their parsers.
 
 use shared::DOCS_URL;
@@ -53,9 +53,6 @@ const NODE_SHAPES: [fn(&str) -> String; 28] = [
     fill::<MaskSlots>,
 ];
 
-/// As [`NODE_SHAPES`], for [`SURFACES_HEADER`].
-const SURFACE_SHAPES: [fn(&str) -> String; 1] = [fill::<LogicalRect>];
-
 /// `header` with `T`'s stub at its `{Name}`, which must be there.
 fn fill<T: LuaType>(header: &str) -> String {
     let at = format!("{{{}}}", T::lua());
@@ -75,7 +72,7 @@ const BEGIN: &str =
 const END: &str = "<!-- End of the generated table. -->";
 
 /// `row` -> `Row`.
-fn class(kind: &str) -> String {
+pub(super) fn class(kind: &str) -> String {
     kind[..1].to_ascii_uppercase() + &kind[1..] + "Props"
 }
 
@@ -229,7 +226,7 @@ fn nodes_lua() -> String {
 fn surfaces_lua() -> String {
     let header = SURFACES_HEADER.replace("{POPUP_ANCHOR}", &union(PopupAnchor::NAMES));
     render_stub(
-        &SURFACE_SHAPES.iter().fold(header, |header, fill| fill(&header)),
+        &fill::<LogicalRect>(&header),
         &KINDS.iter().copied().filter(|kind| kind_bit(kind) & SURFACES != 0).collect::<Vec<_>>(),
     )
 }
