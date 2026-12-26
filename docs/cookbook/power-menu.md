@@ -20,6 +20,12 @@ local function log_out()
         process.detach("niri", { "msg", "action", "quit", "--skip-confirmation" })
     elseif compositor == "hyprland" then
         process.detach("hyprctl", { "dispatch", "exit" })
+    elseif compositor == "sway" then
+        process.detach("swaymsg", { "exit" })
+    elseif compositor == "mango" then
+        process.detach("mmsg", { "dispatch", "quit" })
+    else
+        log.warn("power menu: no log out command for this compositor")
     end
 end
 
