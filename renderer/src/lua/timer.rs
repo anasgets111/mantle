@@ -184,8 +184,8 @@ pub fn next_deadline(lua: &Lua) -> Option<Instant> {
 /// deadline is always past the cutoff. Draining the prefix once is what holds that for one armed
 /// with a deadline already behind `now`, and is why the batch cannot grow while it runs.
 ///
-/// An interval re-arms under its id before its callback runs, so `cancel` and `clear` from inside
-/// reach it. It goes into the live list even mid-evaluation: it belongs to the evaluation that
+/// An interval re-arms under its id before its callback runs, so `cancel` from inside reaches
+/// it. It goes into the live list even mid-evaluation: it belongs to the evaluation that
 /// armed it, which the next `promote` replaces.
 pub fn dispatch_due(lua: &Lua, now: Instant) {
     let batch = {
@@ -197,8 +197,7 @@ pub fn dispatch_due(lua: &Lua, now: Instant) {
 
     for index in 0..batch {
         // Re-borrowed per timer, and released before Lua runs: a callback arming or cancelling a
-        // timer takes this same `RefCell`. A `clear` from inside one empties `firing`, which is why
-        // the slot is read through `get_mut` rather than indexed.
+        // timer takes this same `RefCell`.
         let taken = lua.app_data_mut::<TimerRegistry>().and_then(|mut registry| {
             let entry = registry.firing.get_mut(index).and_then(Option::take)?;
             if let Some(every) = entry.every {
@@ -213,9 +212,6 @@ pub fn dispatch_due(lua: &Lua, now: Instant) {
         // batch, so a config arming many timers for one moment can still spend that many budgets in
         // one turn -- the same ceiling a capability with many `on_change` handlers already has.
         warn_raised(&callback, CpuBudget::call(lua, &callback, ()), "timer callback");
-    }
-    if let Some(mut registry) = lua.app_data_mut::<TimerRegistry>() {
-        registry.firing.clear();
     }
 }
 
@@ -253,11 +249,6 @@ mod tests {
     use super::*;
     use crate::lua::tests::lua_registered;
 
-    /// Runs whatever is due a day from now, which is every timer any of these tests arms.
-    fn fire_everything(lua: &Lua) {
-        dispatch_due(lua, Instant::now() + Duration::from_secs(MAX_MS / 1000));
-    }
-
     /// A turn `days` days out, so each call is past an interval the previous one re-armed.
     fn fire_after_days(lua: &Lua, days: u64) {
         dispatch_due(lua, Instant::now() + Duration::from_secs(days * MAX_MS / 1000));
@@ -268,8 +259,8 @@ mod tests {
         let lua = lua_registered(register);
         lua.load("fired = 0; timer(1, function() fired = fired + 1 end)").exec().unwrap();
 
-        fire_everything(&lua);
-        fire_everything(&lua);
+        fire_after_days(&lua, 1);
+        fire_after_days(&lua, 1);
 
         assert_eq!(lua.globals().get::<i64>("fired").unwrap(), 1, "a one-shot is consumed by firing");
     }
@@ -298,10 +289,10 @@ mod tests {
         .exec()
         .unwrap();
 
-        fire_everything(&lua);
+        fire_after_days(&lua, 1);
         assert_eq!(lua.globals().get::<i64>("fired").unwrap(), 1, "the re-armed timer is next turn's work");
 
-        fire_everything(&lua);
+        fire_after_days(&lua, 1);
         assert_eq!(lua.globals().get::<i64>("fired").unwrap(), 2);
     }
 
@@ -316,7 +307,7 @@ mod tests {
         assert!(earliest < Instant::now() + Duration::from_secs(30), "the 10ms one, not the 60s one");
     }
 
-    /// The replacement is the point: ids must keep counting across `clear`, or the stale handle
+    /// The replacement is the point: ids must keep counting across `begin_evaluation`, or the stale handle
     /// would cancel whatever reused its number.
     #[test]
     fn clear_disarms_everything_and_a_stale_handle_cannot_cancel_a_later_timer() {
@@ -327,7 +318,7 @@ mod tests {
         promote(&lua);
         lua.load("replacement_fired = false; timer(1, function() replacement_fired = true end)").exec().unwrap();
         lua.load("kept:cancel()").exec().expect("a handle outliving its registration still answers");
-        fire_everything(&lua);
+        fire_after_days(&lua, 1);
 
         assert!(!lua.globals().get::<bool>("stale_fired").unwrap(), "clear disarmed it");
         assert!(lua.globals().get::<bool>("replacement_fired").unwrap(), "the stale handle cancelled nothing");
@@ -343,7 +334,7 @@ mod tests {
         lua.load("fired = false; timer(1, function() fired = true end)").exec().unwrap();
 
         assert!(next_deadline(&lua).is_some(), "armed live, not staged");
-        fire_everything(&lua);
+        fire_after_days(&lua, 1);
 
         assert!(lua.globals().get::<bool>("fired").unwrap());
     }

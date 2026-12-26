@@ -41,7 +41,7 @@ pub(crate) fn surface_specs(output: &LoadOutput) -> Result<Vec<SurfaceSpec>, Loa
             "window" => SurfaceSpec::Window(layout::node::window_spec(&surface.properties).map_err(invalid)?),
             "popup" => SurfaceSpec::Popup(layout::node::popup_spec(&surface.properties).map_err(invalid)?),
             "lock" => SurfaceSpec::Lock(layout::node::lock_spec(&surface.properties).map_err(invalid)?),
-            // `lua::require_surface` admits exactly four roles; keep this arm explicit so a fifth
+            // `lua::surface` admits exactly four roles; keep this arm explicit so a fifth
             // cannot reach a generation unvalidated.
             other => return Err(LoaderError::Invalid(format!("`{other}` is not a surface role"))),
         });
@@ -69,11 +69,6 @@ pub(crate) fn surface_specs(output: &LoadOutput) -> Result<Vec<SurfaceSpec>, Loa
     // **At most one `lock`, checked here on startup and `Reevaluate`.** This is the only place
     // that can enforce it: every declaration passes through this function on both paths. Other
     // roles may repeat.
-    // Two locks make `expand_instances` produce two per-output instances and
-    // `App::ensure_lock_surfaces` send two `get_lock_surface` requests. ext-session-lock-v1 calls
-    // this `duplicate_output`; the compositor disconnects without unlocking, leaving only a VT
-    // switch.
-    // `lock` has no `output` and one surface per output, so two screens have no valid layout.
     let locks = specs.iter().filter(|spec| matches!(spec, SurfaceSpec::Lock(_))).count();
     if locks > 1 {
         return Err(LoaderError::Invalid(format!(

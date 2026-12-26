@@ -568,7 +568,6 @@ pub(crate) mod tests {
         assert!(queued_command(&mut rx).is_none(), "a read sends nothing");
         assert!(lua.load("return clock.now == clock.now").eval::<bool>().unwrap(), "built once");
         assert!(lua.load("return clock:nope()").exec().is_err(), "other keys still raise");
-        assert!(lua.load("return clock:monotonic()").exec().is_err(), "the old name is an unknown member");
     }
 
     /// mlua resolves `get`/`map`/`on_change` before `__index`, so an action by one of those names

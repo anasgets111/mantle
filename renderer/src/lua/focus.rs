@@ -58,7 +58,7 @@ pub(crate) fn normalize_newlines(text: &str) -> std::borrow::Cow<'_, str> {
 
 /// The paste path's limits, so a set or seeded text is one a paste could have typed.
 pub(crate) fn is_settable(text: &str, multiline: bool) -> bool {
-    super::marshal::check_string(text).is_ok() && !refuses(text, multiline)
+    super::marshal::check_string_len(text.len()).is_ok() && !refuses(text, multiline)
 }
 
 lua_class! {

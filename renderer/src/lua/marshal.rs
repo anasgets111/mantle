@@ -110,11 +110,6 @@ pub fn check_string_len(len: usize) -> Result<(), MarshalError> {
     if len <= MAX_STRING_BYTES { Ok(()) } else { Err(MarshalError::StringTooLong { len }) }
 }
 
-pub fn check_string(value: &str) -> Result<&str, MarshalError> {
-    check_string_len(value.len())?;
-    Ok(value)
-}
-
 /// Refuses a key of a config sub-table (`padding`, `anchor`, a `session_process` spec, ...) that
 /// is not in `keys`: nothing would read it, so a typo there did nothing, silently. The error names
 /// the lowest-sorting unknown key, so two typos always report the same one; the caller adds whose
@@ -185,18 +180,8 @@ const MAX_ERROR_VALUE_PREVIEW_BYTES: usize = 200;
 /// Formats a rejected Lua value for an error message without first formatting an oversized
 /// string in full:
 /// `rect { radius = string.rep("x", 20 * 1024 * 1024) }` would otherwise allocate and escape 20 MB
-/// on the Wayland dispatch thread. [`check_string`]'s 64KB cap does not apply because the
-/// wrong-type path never reaches `layout::node::checked_string`. Measured against this function:
-///
-/// | size | `format!("{value:?}")` | this function |
-/// |---|---|---|
-/// | 1 MB | 1.64 ms | 0.0088 ms |
-/// | 20 MB | 23.96 ms | 0.0057 ms |
-/// | 100 MB | 93.88 ms | 0.0061 ms |
-///
-/// Cost follows the cap, not input size: 23.96 ms exceeds one 60fps frame. Paint does not validate
-/// `background`/`radius` (ADR-0068), so the cap bounds the `rescue` message, not a frame.
-/// `oversized_string_property_error_still_names_type_and_shows_a_recognizable_prefix` guards this.
+/// on the Wayland dispatch thread. [`check_string_len`]'s 64KB cap does not apply because the
+/// wrong-type path never reaches `layout::node::checked_string`.
 pub(crate) fn preview_for_error(value: &Value) -> String {
     match value {
         Value::Nil => "nil".into(),

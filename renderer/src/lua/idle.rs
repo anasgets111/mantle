@@ -1,12 +1,7 @@
 //! `mantle.idle`: idle-notify thresholds and the logind inhibit pair (ADR-0032).
 //!
-//! **A roster capability with three extra methods.** Until ADR-0141 it exposed only methods: a
-//! threshold crossing was treated as an event with no idle state. That missed whether anything
-//! holds the session awake and which application does it, state the Supervisor already knows
-//! (ADR-0139's gate). A config could otherwise draw "nothing is holding this awake" while every
-//! threshold event was inhibited, with no way to represent the truth.
-//!
-//! `mantle.idle` is now a `Capability`'s read half (`get`, `map`, `on_change`, hydrated by
+//! It has readable state so a config can show whether anything holds the session awake (ADR-0141).
+//! `mantle.idle` is a `Capability`'s read half (`get`, `map`, `on_change`, hydrated by
 //! `StateSnapshot`) wrapped in userdata that adds the three callbacks that cannot cross the wire.
 //! No actions: `register` needs those callbacks, and `forget_thresholds` is the reload path's.
 //!
@@ -76,11 +71,6 @@ impl IdleRegistry {
         }
     }
 
-    /// Read half for the wrapper's `get`/`map` and `signal::from_userdata`.
-    pub fn state(&self) -> &Capability {
-        &self.state
-    }
-
     /// `idle:register_threshold(sec, on_idle, on_resume)`.
     ///
     /// Registration is local; the command asks the Supervisor to create the listener, with no
@@ -123,21 +113,10 @@ impl IdleRegistry {
         self.state.commands().send("idle", "cancel", vec![serde_json::json!(sec)]);
     }
 
-    /// `idle:inhibit(reason)` (ADR-0032). The Supervisor counts holds per generation, so two
-    /// callers hold two references to one logind fd and either release leaves the other alive.
-    fn inhibit(&self, reason: &str) {
-        self.state.commands().send("idle", "inhibit", vec![serde_json::json!(reason)]);
-    }
-
-    /// `idle:release_inhibit()`, releasing one hold rather than every hold.
-    fn release_inhibit(&self) {
-        self.state.commands().send("idle", "release_inhibit", Vec::new());
-    }
-
-    /// Dispatches `SupervisorFrame::IdleEvent` to every callback for `threshold_sec`. An
-    /// unregistered threshold is ignored, as after reload the Supervisor keeps its listener.
-    /// Clone callbacks first so one can register another threshold, or raise, without invalidating
-    /// the borrow being walked.
+    /// Dispatches `SupervisorFrame::IdleEvent` to every callback for `threshold_sec`. An unregistered
+    /// threshold is ignored: its event was in flight when the callbacks were dropped, or the inhibitor
+    /// gate replayed it after a reload. Clone callbacks first so one can register another threshold, or
+    /// raise, without invalidating the borrow being walked.
     pub fn dispatch_event(&self, threshold_sec: u64, state: shared::IdleState) {
         let callbacks: Vec<Function> = {
             let mut inner = self.inner.borrow_mut();
@@ -170,12 +149,8 @@ impl IdleRegistry {
     }
 
     /// Drops local registrations before each evaluation, and tells the Supervisor to drop the
-    /// fan-out entries feeding them (ADR-0158).
-    ///
-    /// The command matters as much as the local clear. Both travel this generation's one ordered
-    /// socket, so the new tree's registrations land behind it and survive. Silent
-    /// when nothing was registered, so a config that never asked for a threshold is not the reason
-    /// `idle` starts.
+    /// fan-out entries feeding them (ADR-0158). Silent when nothing was registered, so a config
+    /// that never asked for a threshold is not the reason `idle` starts.
     pub fn forget_thresholds(&self) {
         let mut inner = self.inner.borrow_mut();
         if inner.thresholds.is_empty() {
@@ -202,19 +177,19 @@ pub struct IdleMember(IdleRegistry);
 impl IdleMember {
     /// Wrapped capability read signal for `signal::from_userdata`.
     pub fn signal(&self) -> crate::lua::signal::Signal {
-        self.0.state().signal()
+        self.0.state.signal()
     }
 }
 
 impl UserData for IdleMember {
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         // Delegate the read half so `mantle.idle` reads like `mantle.privacy` (ADR-0141).
-        methods.add_method("get", |lua, this, ()| this.0.state().signal().get_value(lua));
+        methods.add_method("get", |lua, this, ()| this.0.state.signal().get_value(lua));
         methods.located_function("map", |lua, (ud, f, before): (mlua::AnyUserData, Function, mlua::Value)| {
             crate::lua::signal::Signal::mapped(lua, ud, f, before)
         });
         methods.located_method("on_change", |_, this, f: Function| {
-            this.0.state().add_handler(f);
+            this.0.state.add_handler(f);
             Ok(())
         });
         methods.located_method("cancel_threshold", |_, this, id: i64| {
@@ -238,11 +213,13 @@ impl UserData for IdleMember {
             },
         );
         methods.located_method("inhibit", |_, this, reason: String| {
-            this.0.inhibit(&reason);
+            // The Supervisor counts holds per generation, so two callers hold two references to one
+            // logind fd and either release leaves the other alive (ADR-0032).
+            this.0.state.commands().send("idle", "inhibit", vec![serde_json::json!(reason)]);
             Ok(())
         });
         methods.add_method("release_inhibit", |_, this, ()| {
-            this.0.release_inhibit();
+            this.0.state.commands().send("idle", "release_inhibit", Vec::new());
             Ok(())
         });
     }
@@ -306,9 +283,7 @@ mod tests {
     }
 
     /// ADR-0158: the fan-out entries must go when the callbacks they feed go, and the command must
-    /// lead the registrations behind it. It did not exist. The Supervisor cleared on its own
-    /// timing, after them, so every in-place reload left a config registered locally and reachable
-    /// by nothing.
+    /// lead the registrations behind it.
     #[test]
     fn forgetting_thresholds_tells_the_supervisor_before_the_new_tree_registers() {
         let (lua, registry, mut rx) = lua_with_idle(4);

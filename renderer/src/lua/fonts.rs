@@ -19,9 +19,6 @@ use super::luacats::{As, spelled};
 #[derive(Default)]
 struct FontRegistry(Vec<String>, Vec<PathBuf>);
 
-/// The config directory a relative `files` path resolves against.
-struct FilesRoot(PathBuf);
-
 /// `fonts`' argument: family names, plus an optional `files` list.
 struct Chain;
 
@@ -30,7 +27,7 @@ spelled!(Chain => r#"{ [integer]: string, files?: string[], [string]: "no such p
 /// Registers `fonts(chain)`, resolving relative `files` against `config_dir`. Last call wins:
 /// appending would build a chain neither call asked for.
 pub fn register(lua: &Lua, config_dir: &Path) -> mlua::Result<()> {
-    lua.set_app_data(FilesRoot(config_dir.to_path_buf()));
+    let root = config_dir.to_path_buf();
     super::luacats::lua_fn!(
         lua,
         /// Declares the font fallback chain. Each glyph falls back across it, so one chain covers body text,
@@ -67,7 +64,6 @@ pub fn register(lua: &Lua, config_dir: &Path) -> mlua::Result<()> {
                             return Err(mlua::Error::runtime(format!("fonts: files entry {index} must be a path string, got {got}")));
                         };
                         let path = super::marshal::expand_path(&format!("fonts: files entry {index}"), &path.to_str()?)?;
-                        let root = lua.app_data_ref::<FilesRoot>().map(|root| root.0.clone()).unwrap_or_default();
                         files.push(root.join(path));
                     }
                 }

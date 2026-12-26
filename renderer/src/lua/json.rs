@@ -19,9 +19,8 @@ pub fn to_lua(lua: &Lua, json: &serde_json::Value) -> mlua::Result<Value> {
     lua.to_value_with(json, options)
 }
 
-/// Parse and conversion failures become one message for `json.decode`; a convention that requires
-/// `pcall` is a raise with extra steps. The conversion error may be unreachable (`from_slice`'s
-/// recursion limit trips first) but [`register`]'s contract promises the path.
+/// The conversion error may be unreachable (`from_slice`'s recursion limit trips first) but
+/// [`register`]'s contract promises the path.
 fn decode(lua: &Lua, bytes: &[u8]) -> Result<Value, String> {
     let json: serde_json::Value = serde_json::from_slice(bytes).map_err(|err| err.to_string())?;
     to_lua(lua, &json).map_err(|err| format!("decoded, but could not be converted to a Lua value: {err}"))
@@ -232,10 +231,7 @@ mod tests {
             )
             .eval()
             .unwrap();
-        assert_eq!(
-            title, "\u{25d0} Docs/build-steps.md next step",
-            "a \\uXXXX escape has to come back out as the character it names"
-        );
+        assert_eq!(title, "\u{25d0} Docs/build-steps.md next step", "non-ASCII text survives");
         assert!(scrolling_absent, "a null two levels down has to erase its key like a top-level one");
         assert_eq!(width, 1536, "an integer array element stays an integer, not a float");
     }

@@ -54,11 +54,6 @@ fn fold(byte: u8, case_sensitive: bool) -> u8 {
     if case_sensitive { byte } else { byte.to_ascii_lowercase() }
 }
 
-fn try_skip(input: &[u8], case_sensitive: bool, wanted: u8, start: usize) -> Option<usize> {
-    let upper = (!case_sensitive && wanted.is_ascii_lowercase()).then(|| wanted - 32);
-    (start..input.len()).find(|&index| input[index] == wanted || Some(input[index]) == upper)
-}
-
 /// Where the scan may start: one character before the earliest in-order occurrence, so the
 /// character preceding the first possible match still sets its word class. `None` when the needle
 /// is not a subsequence at all, which rejects most candidates before the DP allocates anything.
@@ -66,7 +61,7 @@ fn ascii_fuzzy_index(input: &[u8], pattern: &[u8], case_sensitive: bool) -> Opti
     let mut search = 0;
     let mut first_match_start = 0;
     for (pattern_index, &wanted) in pattern.iter().enumerate() {
-        search = try_skip(input, case_sensitive, wanted, search)?;
+        search += input[search..].iter().position(|&byte| fold(byte, case_sensitive) == wanted)?;
         if pattern_index == 0 && search > 0 {
             first_match_start = search - 1;
         }
@@ -128,7 +123,6 @@ fn fuzzy_match_v2(case_sensitive: bool, input: &[u8], pattern: &[u8]) -> Option<
         } else {
             let gap = if in_gap { SCORE_GAP_EXTENSION } else { SCORE_GAP_START };
             first_row_scores[input_index] = (previous_score + gap).max(0);
-            first_row_consecutive[input_index] = 0;
             in_gap = true;
         }
         previous_score = first_row_scores[input_index];
@@ -149,7 +143,6 @@ fn fuzzy_match_v2(case_sensitive: bool, input: &[u8], pattern: &[u8]) -> Option<
         &first_row_consecutive,
         &first_match_by_pattern,
         last_match_index,
-        max_score,
     ))
 }
 
@@ -166,14 +159,13 @@ fn score_multi_byte_match(
     first_row_consecutive: &[i32],
     first_match_by_pattern: &[usize],
     last_match_index: usize,
-    initial_max_score: i32,
 ) -> (i32, usize) {
     let first_match_index = first_match_by_pattern[0];
     let mut previous_scores = first_row_scores[first_match_index..=last_match_index].to_vec();
     let mut previous_consecutive = first_row_consecutive[first_match_index..=last_match_index].to_vec();
     let mut scores = vec![0i32; previous_scores.len()];
     let mut consecutive_matches = vec![0i32; previous_scores.len()];
-    let mut max_score = initial_max_score;
+    let mut max_score = 0;
 
     for pattern_index in 1..pattern.len() {
         let first_input_index = first_match_by_pattern[pattern_index];
@@ -343,7 +335,6 @@ mod tests {
     #[test]
     fn the_better_match_scores_higher() {
         for (better, worse, needle, case) in [
-            // The five-tier scorer put both in one bucket, then preferred the shorter name.
             (
                 "Visual Studio Code",
                 "Advanced Settings Configurator",

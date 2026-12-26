@@ -258,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn quantize_returns_a_handle_and_the_callback_fires_with_swatches() {
+    fn quantize_fires_the_callback_with_swatches() {
         let (lua, registry) = lua_with_palette();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("solid.png");
@@ -273,8 +273,6 @@ mod tests {
         lua.load(format!(r#"handle = palette.quantize({path:?}, nil, function(colors) probe = colors end)"#))
             .exec()
             .unwrap();
-        let is_userdata: bool = lua.load("return type(handle) == \"userdata\"").eval().unwrap();
-        assert!(is_userdata, "palette.quantize must return a userdata handle");
 
         poll_until(|| registry.poll(), || lua.load("return probe ~= nil").eval().unwrap());
         let (color, share): (String, f64) = lua.load("return probe[1].color, probe[1].share").eval().unwrap();

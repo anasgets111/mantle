@@ -515,17 +515,17 @@ fn value_as_f32(property: &str, value: &Value) -> Result<Option<f32>, LayoutErro
     }
 }
 
-/// Runs a Lua string through `marshal::check_string`'s 64KB cap and returns it owned.
+/// Runs a Lua string through `marshal::check_string_len`'s 64KB cap and returns it owned.
 fn checked_string(property: &str, s: &mlua::LuaString) -> Result<String, LayoutError> {
     let s = s.to_string_lossy();
-    marshal::check_string(&s).map_err(|e| invalid(property, e.to_string()))?;
+    marshal::check_string_len(s.len()).map_err(|e| invalid(property, e.to_string()))?;
     Ok(s)
 }
 
 /// [`parse_hex_color`] of a Lua string, borrowed rather than copied when it is UTF-8.
 fn lua_hex_color(property: &str, s: &mlua::LuaString) -> Result<Rgba, LayoutError> {
     let text = s.to_str().map_err(|_| invalid(property, "hex colour is not valid UTF-8"))?;
-    marshal::check_string(&text).map_err(|e| invalid(property, e.to_string()))?;
+    marshal::check_string_len(text.len()).map_err(|e| invalid(property, e.to_string()))?;
     parse_hex_color(property, &text)
 }
 

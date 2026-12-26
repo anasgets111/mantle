@@ -5,7 +5,7 @@
 
 use std::marker::PhantomData;
 
-use mlua::{AnyUserData, FromLua, Function, IntoLua, Lua, LuaString, Table, Value, Variadic};
+use mlua::{FromLua, Function, IntoLua, Lua, LuaString, Table, Value, Variadic};
 
 /// A function's typed arguments. Converting is mlua's own stack path, so a call costs nothing
 /// over a bare tuple. A conversion error is held in `.0` for the body to reword and raise, as
@@ -106,7 +106,6 @@ spelled!(String, &str, LuaString => "string");
 spelled!(Value => "any");
 spelled!(Table => "table");
 spelled!(Function => "function");
-spelled!(AnyUserData => "userdata");
 spelled!(() => "");
 spelled!(std::time::Duration => f32::lua());
 spelled!(std::path::PathBuf => String::lua());
@@ -516,7 +515,7 @@ macro_rules! lua_class {
                     params: &[$($crate::lua::luacats::param!(stringify!($param), [$($param_doc)*], $param_ty, <$param_ty as $crate::lua::luacats::LuaType>::lua)),*],
                     returns: &[$($crate::lua::luacats::param!("", [], $ret, <$ret as $crate::lua::luacats::LuaType>::lua))?],
                 })),*];
-                $crate::lua::luacats::class(out, stringify!($class), concat!($($doc, "\n",)* ""), "", METHODS);
+                $crate::lua::luacats::class(out, stringify!($class), concat!($($doc, "\n",)* ""), METHODS);
             }
         }
     };
@@ -697,11 +696,11 @@ pub(crate) fn shape_stub(form: &str, name: &str, doc: &str, keys: &[(&str, bool,
     out
 }
 
-/// Pushes a `---@class` block, its `fields`, then for a handle `local Name = {}` and one stub per
-/// method, unless `out` already holds it.
+/// Pushes a `---@class` block, then for a handle `local Name = {}` and one stub per method,
+/// unless `out` already holds it.
 #[cfg(test)]
-pub(crate) fn class(out: &mut Vec<String>, name: &str, doc: &str, fields: &str, methods: &[(&str, Signature)]) {
-    let mut class = format!("---@class {name}\n{}{fields}", comment(doc));
+pub(crate) fn class(out: &mut Vec<String>, name: &str, doc: &str, methods: &[(&str, Signature)]) {
+    let mut class = format!("---@class {name}\n{}", comment(doc));
     if !methods.is_empty() {
         class += &format!("local {name} = {{}}\n");
     }

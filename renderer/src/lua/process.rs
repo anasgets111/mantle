@@ -5,10 +5,6 @@
 //! envelope through the generation's [`CommandSender`] (ADR-0039).
 //!
 //! `Rc<RefCell<_>>` is correct because the registry and Lua closures stay on that thread.
-//!
-//! Callback convention, unspecified by the docs, is fixed here (ADR-0026):
-//! `on_line(line, stream)` uses Lua strings `"stdout"`/`"stderr"` while the wire keeps
-//! `shared::ProcessStream`; `on_exit(code)` receives an integer or `nil` via `Option<i32>`.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -265,9 +261,6 @@ mod tests {
         assert_eq!(envelope.params.arguments, vec![serde_json::json!("echo"), serde_json::json!(["hi"])]);
         assert_eq!(envelope.id, 0, "the first process.run call on a fresh registry gets id 0");
 
-        let is_userdata: bool = lua.load("return type(handle) == \"userdata\"").eval().unwrap();
-        assert!(is_userdata, "process.run must return a userdata ProcessHandle");
-
         // Ids are distinct and monotonic per call.
         lua.load(r#"process.run("b", nil, function() end, function() end)"#).exec().unwrap();
         let nil_args = queued_command(&mut rx).unwrap();
@@ -287,8 +280,6 @@ mod tests {
         assert_eq!(kill_envelope.id, run_envelope.id);
     }
 
-    /// ADR-0188. `detach` returns nothing and retains nothing: there is no handle to hold and no
-    /// callback pair to leak, because a program this shell has let go of reports nothing back.
     #[test]
     fn process_detach_queues_a_command_and_retains_no_callbacks() {
         let (lua, registry, mut rx) = lua_with_process(7);

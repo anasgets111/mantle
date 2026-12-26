@@ -515,10 +515,6 @@ pub(crate) mod tests {
         output.surfaces[0].properties.get("background").unwrap().as_string().unwrap().to_string_lossy().to_string()
     }
 
-    /// A config once produced a surface element that was a path string, reported as
-    /// `shell.lua failed to evaluate: error converting Lua string to table`, naming neither element
-    /// nor value. Lua 5.4 `require` returns module and path; in final table position
-    /// `return { require(a), require(b) }` expands to three elements, the last a string.
     #[test]
     fn a_non_node_in_the_surface_list_names_which_element_and_what_it_was() {
         let loader = test_loader();
