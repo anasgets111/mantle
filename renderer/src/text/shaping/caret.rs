@@ -163,23 +163,17 @@ mod tests {
     use super::super::*;
     use super::*;
 
+    fn glyph(x: f32, advance: f32, start: u32, end: u32, rtl: bool) -> Glyph {
+        Glyph { face: fontdb::ID::dummy(), coords: 0, id: 0, x, y: 0.0, advance, start, end, rtl }
+    }
+
     /// One cluster can shape to several glyphs, each carrying the cluster's whole byte range --
     /// `س` is two in the face this shell draws with. Measured live: the caret landed at 11.72 in a
     /// letter 23.44 wide, dead centre, because the first of the two glyphs ends where the other
     /// begins.
     #[test]
     fn a_cluster_drawn_as_two_glyphs_puts_the_caret_at_the_whole_letter_s_edge() {
-        let half = |x: f32| Glyph {
-            face: fontdb::ID::dummy(),
-            coords: 0,
-            id: 0,
-            x,
-            y: 0.0,
-            advance: 11.72,
-            start: 0,
-            end: 2,
-            rtl: true,
-        };
+        let half = |x: f32| glyph(x, 11.72, 0, 2, true);
         let line = ShapedLine { rtl: true, width: 23.44, baseline: 0.0, glyphs: vec![half(11.72), half(0.0)].into() };
 
         assert_eq!(caret_x("س", &line, 2), 0.0, "after the letter is its left edge, not between its halves");
@@ -196,18 +190,7 @@ mod tests {
             rtl,
             width: advance,
             baseline: 0.0,
-            glyphs: vec![Glyph {
-                face: fontdb::ID::dummy(),
-                coords: 0,
-                id: 0,
-                x: 0.0,
-                y: 0.0,
-                advance,
-                start: 0,
-                end,
-                rtl,
-            }]
-            .into(),
+            glyphs: vec![glyph(0.0, advance, 0, end, rtl)].into(),
         };
 
         // LTR 2-grapheme ligature `fi`: stops at 0, 1, 2 across [0, 12].
@@ -294,28 +277,14 @@ mod tests {
     /// the pieces -- for an underline, and for the selection behind a `textfield` (ADR-0236).
     #[test]
     fn a_run_split_around_other_text_is_drawn_under_each_piece() {
-        let glyph = |x: f32, start: u32| Glyph {
-            face: fontdb::ID::dummy(),
-            coords: 0,
-            id: 0,
-            x,
-            y: 0.0,
-            advance: 10.0,
-            start,
-            end: start + 1,
-            rtl: false,
-        };
-        let glyphs = [glyph(0.0, 4), glyph(10.0, 5), glyph(20.0, 0), glyph(30.0, 6)];
-        assert_eq!(x_spans("", &glyphs, 4..9), vec![(0.0, 20.0), (30.0, 40.0)]);
-        assert_eq!(x_spans("", &glyphs, 9..10), Vec::new());
-        // Bytes 4..7 are contiguous in the source and two boxes on screen, which is why a
-        // selection cannot be one rect.
-        let (lo, hi) = (4, 7);
+        let glyphs =
+            [(0.0, 4), (10.0, 5), (20.0, 0), (30.0, 6)].map(|(x, start)| glyph(x, 10.0, start, start + 1, false));
         assert_eq!(
-            x_spans("", &glyphs, lo..hi),
+            x_spans("", &glyphs, 4..9),
             vec![(0.0, 20.0), (30.0, 40.0)],
             "one rect per visually contiguous stretch"
         );
+        assert_eq!(x_spans("", &glyphs, 9..10), Vec::new());
         // Half-open: the glyph ending at `lo` and the one starting at `hi` are outside it.
         assert_eq!(x_spans("", &glyphs, 1..5), vec![(0.0, 10.0)]);
     }

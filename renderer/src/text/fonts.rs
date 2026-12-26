@@ -97,7 +97,7 @@ fn scan_files(files: &[PathBuf]) -> Vec<FaceInfo> {
 }
 
 /// The file a face came from. Every face here was loaded from a path.
-fn face_path(face: &FaceInfo) -> &Path {
+pub(super) fn face_path(face: &FaceInfo) -> &Path {
     match &face.source {
         Source::File(path) | Source::SharedFile(path, _) => path,
         Source::Binary(_) => Path::new(""),
@@ -129,7 +129,7 @@ fn load_file(db: &mut Database, registered: &[FaceInfo], path: &Path, loaded_pat
 /// policy, not a designer's pick. With Font Awesome installed, `:charset=1f600` resolves to it
 /// rather than to an emoji face. A shell that cares names the family in its chain.
 pub fn covering_file(ch: char) -> Option<PathBuf> {
-    fc_match_raw(&format!(":charset={:x}", ch as u32)).map(|(path, _)| path)
+    answer(ask(&format!(":charset={:x}", ch as u32))).map(|(path, _)| path)
 }
 
 /// Loads `path`, the file [`covering_file`] answered for `ch`. `true` when the database gained a
@@ -231,12 +231,10 @@ pub(crate) fn load_chain(
         let Some(path) = path else {
             // Every file of the family, variants included: the config listed the ones it wants.
             debug!(2; "font chain: {name:?} -> registered files ({resolved_family:?})");
-            let paths: Vec<PathBuf> = registered
+            registered
                 .iter()
                 .filter(|face| face.families.iter().any(|(family, _)| family.eq_ignore_ascii_case(&resolved_family)))
-                .map(|face| face_path(face).to_path_buf())
-                .collect();
-            paths.iter().for_each(|path| load_file(db, registered, path, loaded_paths));
+                .for_each(|face| load_file(db, registered, face_path(face), loaded_paths));
             set_generic(db, name, &resolved_family);
             primary_family.get_or_insert(resolved_family);
             continue;
@@ -368,11 +366,9 @@ fn system_primary(db: &Database) -> Option<String> {
 /// asked for, case-insensitively -- except `GENERIC_ALIASES`, where substitution is intended and
 /// any result counts.
 ///
-/// ponytail: one `fc-match` subprocess per chain entry, roughly three at startup, run side by side. Linking libfontconfig directly (the `fontconfig-parser` crate fontdb's
+/// ponytail: one `fc-match` subprocess per chain entry, roughly three at startup, run side by side; a
+/// subprocess adds no crate. Linking libfontconfig directly (the `fontconfig-parser` crate fontdb's
 /// own `fontconfig` feature already pulls in) is the fix if that ever shows up in a profile.
-/// A subprocess is preferred today for two reasons: it adds no new crate to this workspace, and
-/// fontconfig's own configuration file is the system's declared font policy -- a better default
-/// than "first face in scan order", which is what this whole module replaces.
 fn fc_match(name: &str, asked: Option<Asked>) -> Option<(PathBuf, String)> {
     let (path, families) = answer(asked)?;
 
@@ -386,13 +382,6 @@ fn fc_match(name: &str, asked: Option<Asked>) -> Option<(PathBuf, String)> {
         families.split(',').find(|family| family.trim().eq_ignore_ascii_case(family_asked))?
     };
     Some((path, resolved.trim().to_string()))
-}
-
-/// The file `fc-match` answers `pattern` with, and the families that file holds, before any check
-/// that the answer is a hit rather than fontconfig's substitution -- which [`covering_file`],
-/// asking by codepoint, has no family name to make.
-fn fc_match_raw(pattern: &str) -> Option<(PathBuf, String)> {
-    answer(ask(pattern))
 }
 
 #[cfg(test)]

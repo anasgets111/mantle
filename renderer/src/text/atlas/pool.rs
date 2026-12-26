@@ -214,25 +214,19 @@ impl TextPainter {
         self.layers.sort_unstable_by_key(|(.., held)| std::cmp::Reverse(*held));
         self.sources.sort_unstable_by_key(|(.., held)| std::cmp::Reverse(*held));
         let (paints, mut bytes) = (self.paints, 0);
-        let (kept, retired): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.layers).into_iter().partition(|(on, _, images, _, _, held)| {
-                let live = if on == surface { *held == paints } else { paints - held <= LAYER_PAINTS };
-                let size = self.layer_bytes(images);
-                live && bytes + size <= LAYER_BYTES && {
-                    bytes += size;
-                    true
-                }
-            });
+        let mut fits = |on: &str, held: u64, size: usize| {
+            let live = if on == surface { held == paints } else { paints - held <= LAYER_PAINTS };
+            let fits = live && bytes + size <= LAYER_BYTES;
+            bytes += if fits { size } else { 0 };
+            fits
+        };
+        let (kept, retired): (Vec<_>, Vec<_>) = std::mem::take(&mut self.layers)
+            .into_iter()
+            .partition(|(on, _, images, _, _, held)| fits(on, *held, self.layer_bytes(images)));
         self.layers = kept;
-        let (kept_sources, retired_sources): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.sources).into_iter().partition(|(on, _, _, id, held)| {
-                let live = if on == surface { *held == paints } else { paints - held <= LAYER_PAINTS };
-                let size = self.image_bytes(*id);
-                live && bytes + size <= LAYER_BYTES && {
-                    bytes += size;
-                    true
-                }
-            });
+        let (kept_sources, retired_sources): (Vec<_>, Vec<_>) = std::mem::take(&mut self.sources)
+            .into_iter()
+            .partition(|(on, _, _, id, held)| fits(on, *held, self.image_bytes(*id)));
         self.sources = kept_sources;
         self.pooled(
             retired

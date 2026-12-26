@@ -198,18 +198,7 @@ pub(super) fn shape(
     glyphs: bool,
 ) -> (ShapeResult, Vec<char>, bool) {
     if fonts.chain_data.is_empty() {
-        return (
-            ShapeResult {
-                width: 0.0,
-                height: 0.0,
-                line_ranges: Vec::new().into(),
-                shaped: Vec::new().into(),
-                coords: Vec::new().into(),
-                strikes: Vec::new().into(),
-            },
-            Vec::new(),
-            false,
-        );
+        return Default::default();
     }
 
     // Fontique has no system fallback when discovery is disabled. Give Parley the same loaded
@@ -386,15 +375,12 @@ fn counts_toward_coverage(ch: char) -> bool {
 /// Every loaded face for FemtoVG (ADR-0211). Parley may choose a collection's second face,
 /// a bold face, or a named family's face, so the painter receives all of them.
 ///
-/// Maps rather than reads, the entire memory story here: `Noto Color Emoji` is an 11MB CBDT bitmap
-/// font, and the `data.to_vec()` this replaces held it three times over (worker `Vec<Vec<u8>>`,
-/// FemtoVG's `add_font_mem` copy, and the shaper's mapping); dropping it on an idle eleven-surface
-/// session cut the Renderer's private-dirty memory from 49.7MB to 22.7MB. `make_shared_face_data`
+/// Maps rather than reads, or each reader would copy every font (ADR-0065). `make_shared_face_data`
 /// rewrites every face sharing the path to `Source::SharedFile`. Parley receives that same mapping.
 ///
 /// SAFETY: `make_shared_face_data` is `unsafe` because the font file is mmapped, and a file
 /// rewritten or truncated in place changes under the mapping: that can fault (SIGBUS) or yield bad
-/// glyphs. A private copy per font would defend against that, at the memory cost measured above.
+/// glyphs. A private copy per font would defend against that, at the memory cost ADR-0065 measured.
 /// Accepted.
 ///
 /// A face whose mapping cannot be established is skipped rather than fatal, matching

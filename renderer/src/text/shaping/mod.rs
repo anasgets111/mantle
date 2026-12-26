@@ -64,7 +64,7 @@ pub struct ShapeRequest {
 ///
 /// Behind an `Arc` because [`ShapingHandle::shape`] hands a clone back on every memo hit, and a
 /// hit is the common case: `Scene::apply` re-measures every text node it resolves.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ShapeResult {
     pub width: f32,
     pub height: f32,
@@ -178,16 +178,8 @@ enum Request {
     /// (ADR-0043 decision 2). Replies once the new font set is live, so the next
     /// `font_chain_data` call answers with the new faces.
     SetChain(Vec<String>, Vec<PathBuf>, mpsc::Sender<()>),
-    /// Resolve a family without measuring anything (ADR-0144). A `text` node with an explicit
-    /// width *and* height is never handed to taffy's measure callback (`compute_leaf_layout`
-    /// returns early when both are known) and, without `elide` or `wrap`, never reaches
-    /// `fit_text_to_box`'s shaping either -- so nothing would ever resolve its family and it would
-    /// paint in the declared chain.
+    /// See [`ShapingHandle::ensure_family`].
     EnsureFamily(Arc<str>, mpsc::Sender<()>),
-    // Test-only (`#[cfg(test)]`, not `#[allow(dead_code)]`): nothing outside a test binary sends
-    // this. `fonts::resolve_chain`'s own logging is the production diagnostic.
-    #[cfg(test)]
-    ResolvedPrimaryFamily(mpsc::Sender<String>),
 }
 
 /// Slack on every width a text is fitted to: a box's content width is its border box minus its
@@ -218,12 +210,9 @@ const SHAPE_GLYPH_BYTES: usize = 8 << 20;
 const PROBE_QUEUE: usize = 1024;
 
 /// What a measurement is keyed by: every field of a [`ShapeRequest`] plus whether glyphs are kept.
-/// Keying on a subset would be a wrong-answer bug, not a slow one, which is why `line_height` is
-/// here even though every caller today derives it as `font_size * 1.2`. Floats compare and hash by
-/// bit pattern because `f32` is not `Hash` or `Eq`, making equality stricter than `==` in both
-/// harmless directions: `NaN`s sharing a bit pattern share an entry `==` would call different, and
-/// `0.0`/`-0.0` get separate entries `==` would call equal. Neither direction can return another
-/// request's answer.
+/// Keying on a subset would answer with another request's result. Floats compare and hash by bit
+/// pattern because `f32` is not `Hash` or `Eq`: a `NaN` matches itself and `0.0` misses `-0.0`, and
+/// neither can return another request's answer.
 struct ShapeKey(ShapeRequest, bool);
 
 impl ShapeKey {
@@ -427,10 +416,6 @@ impl ShapingHandle {
                             generation.fetch_add(1, Ordering::Release);
                             let _ = reply.send(());
                         }
-                        #[cfg(test)]
-                        Request::ResolvedPrimaryFamily(reply) => {
-                            let _ = reply.send(fonts.primary_family.clone());
-                        }
                     }
                 }
             })
@@ -519,11 +504,7 @@ impl ShapingHandle {
                     .iter()
                     .filter_map(|run| {
                         let (from, to) = (run.range.start.max(range.start), run.range.end.min(range.end));
-                        (from < to).then(|| FontRun {
-                            range: from - range.start..to - range.start,
-                            bold: run.bold,
-                            italic: run.italic,
-                        })
+                        (from < to).then(|| FontRun { range: from - range.start..to - range.start, ..*run })
                     })
                     .collect();
                 let request = face.request(text[range.clone()].to_string(), max_width, runs);
@@ -650,14 +631,8 @@ impl ShapingHandle {
         rx.recv().expect("mantle-text-shaping worker thread died before replying")
     }
 
-    /// Resolves `family` without measuring anything, so a node that names one is drawn in it even
-    /// when nothing ever measures that node (ADR-0144).
-    ///
-    /// Needed because measurement is not guaranteed. A `text` with an explicit width *and* height
-    /// never reaches taffy's measure callback, and without `elide` or `wrap` never reaches
-    /// `layout::scene::fit::fit_text_to_box`'s shaping either -- so its family would never be loaded and
-    /// paint would fall back to the declared chain. `layout::scene` calls this for every named
-    /// family it prepares.
+    /// Resolves `family` without measuring anything, for a node nothing measures (ADR-0144); why is at
+    /// its call in `layout::scene::fit::fit_text_to_box`.
     ///
     /// One channel round trip per distinct family for the life of a chain, and a hash lookup after
     /// that; `set_chain` clears the memo along with the worker's.
@@ -676,9 +651,6 @@ impl ShapingHandle {
     /// How many times the font database has changed (ADR-0144). The painter records this
     /// alongside the faces it registered with femtovg and re-syncs when the two differ, which is
     /// what makes a family first named at runtime reach paint as well as measurement.
-    ///
-    /// Read once a frame, so it is an atomic rather than a request: hearing "nothing changed"
-    /// must not cost a channel round trip and a worker wake-up.
     pub fn font_generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
     }
@@ -686,15 +658,6 @@ impl ShapingHandle {
     /// How many faces joined a family registered before them (#133). Bumped before the generation.
     pub fn restyles(&self) -> u64 {
         self.restyles.load(Ordering::Acquire)
-    }
-
-    /// Returns the font chain's resolved primary family: the same name `shape()` asks
-    /// Parley with highest priority. Test-only. See `Request::ResolvedPrimaryFamily`.
-    #[cfg(test)]
-    pub fn resolved_primary_family(&self) -> String {
-        let (reply_tx, reply_rx) = mpsc::channel();
-        self.requests.send(Request::ResolvedPrimaryFamily(reply_tx)).expect("mantle-text-shaping worker thread died");
-        reply_rx.recv().expect("mantle-text-shaping worker thread died before replying")
     }
 }
 
@@ -877,12 +840,16 @@ pub(crate) mod tests {
     #[test]
     fn a_declared_chain_replaces_the_one_the_worker_started_with() {
         let handle = ShapingHandle::spawn();
-        let Some(wanted) = another_family(&handle.resolved_primary_family()) else {
+        let Some(wanted) = another_family(&handle.font_database().primary_family) else {
             eprintln!("skip: no second family installed, so the chain could not change");
             return;
         };
         handle.set_chain(std::slice::from_ref(&wanted), &[]);
-        assert_eq!(handle.resolved_primary_family(), wanted, "the worker measures against what the config asked for");
+        assert_eq!(
+            handle.font_database().primary_family,
+            wanted,
+            "the worker measures against what the config asked for"
+        );
     }
 
     // ---- styled runs (ADR-0104) ----
@@ -1008,16 +975,15 @@ pub(crate) mod tests {
     #[test]
     fn an_empty_declaration_leaves_the_default_chain_standing() {
         let handle = ShapingHandle::spawn();
-        let before = handle.resolved_primary_family();
+        let before = handle.font_database().primary_family;
         handle.set_chain(&[], &[]);
-        assert_eq!(handle.resolved_primary_family(), before, "declaring nothing is not declaring an empty chain");
+        assert_eq!(handle.font_database().primary_family, before, "declaring nothing is not declaring an empty chain");
         // Files alone register over the default chain rather than being dropped with the no-op.
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/variable/InterVariable-subset.ttf");
         handle.set_chain(&[], std::slice::from_ref(&file));
         let fonts = handle.font_database();
         assert!(
-            fonts.db.faces().any(|face| matches!(&face.source,
-                fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) if *path == file)),
+            fonts.db.faces().any(|face| fonts::face_path(face) == file),
             "the registered file reaches the worker's database"
         );
     }
@@ -1331,10 +1297,7 @@ pub(crate) mod tests {
 
         assert_eq!(handle.font_generation(), before + 1, "one face, one reshape");
         let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/shots/fonts");
-        let from_fixture = |face: &fontdb::FaceInfo| match &face.source {
-            fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => path.starts_with(&fixtures),
-            fontdb::Source::Binary(_) => false,
-        };
+        let from_fixture = |face: &fontdb::FaceInfo| fonts::face_path(face).starts_with(&fixtures);
         let symbols = |face: &fontdb::FaceInfo| face.families.iter().any(|(name, _)| name == "Noto Sans Symbols 2");
         assert!(faces.db.faces().any(|face| symbols(face) && from_fixture(face)), "looked up under the fixture");
         let mut fds = [nix::poll::PollFd::new(waker.fd(), nix::poll::PollFlags::POLLIN)];
