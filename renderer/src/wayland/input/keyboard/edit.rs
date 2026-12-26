@@ -345,7 +345,7 @@ impl FocusedTextField {
                 {
                     self.history.record(snapshot, typed.then_some(self.selection.1));
                 }
-                // A bare modifier, such as the Shift before a capital, does nothing and ends no run.
+                // `apply_plain_key` ends the run for an ignored key that is no bare modifier.
                 if !typed && !matches!(action, KeyAction::Ignore) {
                     self.history.break_typing();
                 }

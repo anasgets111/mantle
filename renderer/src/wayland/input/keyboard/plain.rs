@@ -461,6 +461,13 @@ impl App {
         if matches!(action, KeyAction::Append(_)) && self.text_input.owns_text() {
             return true;
         }
+        // A key the field does not use, such as the arrow that moves a launcher's selection, ends the typing run.
+        if matches!(action, KeyAction::Ignore)
+            && !event.keysym.is_modifier_key()
+            && let Some(field) = self.focus.text_field.as_mut()
+        {
+            field.history.break_typing();
+        }
         let mut composing = false;
         if matches!(action, KeyAction::Clear) {
             composing = self.focus.text_field.as_ref().is_some_and(|field| {

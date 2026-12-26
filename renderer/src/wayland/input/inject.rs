@@ -494,6 +494,17 @@ mod tests {
         (app, dir, queue, mock)
     }
 
+    /// Shift before a capital keeps the typing run; a key the field leaves to the config ends it.
+    #[test]
+    fn a_modifier_keeps_an_undo_step_and_any_other_unused_key_ends_it() {
+        for (between, undone) in [("Shift_L", "a:"), ("Down", "a:a"), ("F5", "a:a")] {
+            let (mut app, _dir, _queue, _mock) = bar_with_field(false);
+            let steps = ["a", between, "b", "ctrl+z"].map(|key| shared::InputStep::Key(key.into())).to_vec();
+            app.inject_input(&shared::Inject { surface: "bar".into(), steps }).unwrap();
+            assert_eq!(app.lua_log(), ["a:", "a:a", "a:ab", undone], "{between}");
+        }
+    }
+
     /// The main loop's two focus phases, run by hand: a resolve that hides the focused field drops it
     /// before the turn's end, which searches only while the keyboard is here.
     #[test]
