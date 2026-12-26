@@ -196,7 +196,6 @@ impl StorageController {
                 return;
             };
             if let Some(writes) = &mut store.pending {
-                // Replayed and saved when the first read lands.
                 writes.insert(key.to_string(), value);
                 return;
             }
@@ -491,11 +490,6 @@ mod tests {
         assert!(leftovers.is_empty(), "the rename is the write; nothing else may survive it: {leftovers:?}");
     }
 
-    /// Waits for a push, or fails after the inotify round trip should long have landed.
-    async fn pushed(rx: &mut tokio::sync::mpsc::UnboundedReceiver<()>) {
-        within(rx.recv()).await;
-    }
-
     #[tokio::test(start_paused = true)]
     async fn a_second_shell_writing_after_the_first_saved_keeps_both_keys() {
         let dir = tempfile::tempdir().unwrap();
@@ -507,10 +501,10 @@ mod tests {
         while b.try_recv().is_ok() {}
 
         first.set(&path, "wallpaper", json!("/w/1.jpg"));
-        pushed(&mut b).await;
+        within(b.recv()).await.unwrap();
         while a.try_recv().is_ok() {}
         second.set(&path, "theme", json!("latte"));
-        pushed(&mut a).await; // the first shell saw the second's save land
+        within(a.recv()).await.unwrap(); // the first shell saw the second's save land
 
         let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(written, json!({ "wallpaper": "/w/1.jpg", "theme": "latte" }));
@@ -524,16 +518,16 @@ mod tests {
         std::fs::write(&file, r#"{"theme":"mocha"}"#).unwrap();
         let (controller, mut rx) = controller();
         opened(&controller, &path, json!({ "dnd": false })).await;
-        pushed(&mut rx).await;
+        within(rx.recv()).await.unwrap();
 
         let renamed = dir.path().join("sedXYZ");
         std::fs::write(&renamed, r#"{"theme":"latte"}"#).unwrap();
         std::fs::rename(&renamed, &file).unwrap();
-        pushed(&mut rx).await;
+        within(rx.recv()).await.unwrap();
         assert_eq!(controller.snapshot().contents[&path], json!({ "theme": "latte", "dnd": false }), "defaults stay");
 
         std::fs::write(&file, r#"{"theme":"frappe"}"#).unwrap();
-        pushed(&mut rx).await;
+        within(rx.recv()).await.unwrap();
         assert_eq!(controller.snapshot().contents[&path]["theme"], json!("frappe"));
     }
 
@@ -552,7 +546,7 @@ mod tests {
 
         let fixed = r#"{"wallpaper":"/w/1.jpg"}"#;
         std::fs::write(&file, fixed).unwrap();
-        pushed(&mut rx).await;
+        within(rx.recv()).await.unwrap();
         assert_eq!(controller.snapshot().contents[&path], json!({ "wallpaper": "/w/1.jpg" }), "the newer edit wins");
         tokio::time::sleep(SAVE_DEBOUNCE + Duration::from_millis(150)).await;
         assert_eq!(std::fs::read_to_string(&file).unwrap(), fixed, "nothing rewrites a file the shell agrees with");
