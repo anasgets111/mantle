@@ -709,7 +709,7 @@ pub enum WorkspacesAction {
     /// Focuses a `WorkspaceEntry.id`. Hyprland creates a missing number and sway a missing name;
     /// niri ignores it. mango shows only that tag on its output and focuses the output.
     Focus { id: String },
-    /// Shows or hides a `special[].name` on Hyprland, creating an unknown one; no-op on niri.
+    /// Shows or hides a `special[].name` on Hyprland, creating an unknown one; no-op elsewhere.
     ToggleSpecial {
         #[serde(deserialize_with = "super::non_empty")]
         name: String,

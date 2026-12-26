@@ -13,8 +13,8 @@ pub struct WorkspacesState {
     /// The focused window, or `nil` when none has focus. One per session, not per output.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub active_client: Option<ActiveClient>,
-    /// Hyprland special workspaces, sorted by name (ADR-0119). `nil` on niri; empty means none
-    /// exist.
+    /// Hyprland special workspaces, sorted by name (ADR-0119). `nil` on other compositors;
+    /// empty means none exist.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub special: Option<Vec<SpecialWorkspace>>,
     /// Whether niri's overview is open; `nil` on other backends. Set it with `"set_overview"`.

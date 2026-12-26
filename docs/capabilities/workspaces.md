@@ -41,7 +41,7 @@ panel {
 | `compositor` | `string` | `"niri"`, `"hyprland"`, `"sway"` or `"mango"`. |
 | `outputs` | `OutputWorkspaces[]` | One entry per output, sorted by connector name. |
 | `overview_open?` | `boolean` | Whether niri's overview is open; `nil` on other backends. Set it with `"set_overview"`. |
-| `special?` | `SpecialWorkspace[]` | Hyprland special workspaces, sorted by name. `nil` on niri; empty means none exist. |
+| `special?` | `SpecialWorkspace[]` | Hyprland special workspaces, sorted by name. `nil` on other compositors; empty means none exist. |
 
 ### `ActiveClient`
 
@@ -98,7 +98,7 @@ Call each as `mantle.workspaces:<action>(arguments...)`; `?` marks an argument y
 | Action | Arguments | Description |
 | --- | --- | --- |
 | `focus` | `id: string` | Focuses a `WorkspaceEntry.id`. Hyprland creates a missing number and sway a missing name; niri ignores it. mango shows only that tag on its output and focuses the output. |
-| `toggle_special` | `name: string` | Shows or hides a `special[].name` on Hyprland, creating an unknown one; no-op on niri. |
+| `toggle_special` | `name: string` | Shows or hides a `special[].name` on Hyprland, creating an unknown one; no-op elsewhere. |
 | `move_to_index` | `id: string, index: integer` | Moves a `WorkspaceEntry.id` to a 1-based position on its own output, counted as `number` is. `0` counts as `1`, and an index past the end as the last. An unknown id is ignored. niri only. |
 | `set_overview` | `open: boolean` | Opens or closes the overview; no change when it already is. On mango it acts on the focused output. No-op on Hyprland and sway. |
 

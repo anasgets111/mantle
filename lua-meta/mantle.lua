@@ -934,7 +934,7 @@
 ---@field compositor string `"niri"`, `"hyprland"`, `"sway"` or `"mango"` (ADR-0119).
 ---@field outputs OutputWorkspaces[] One entry per output, sorted by connector name.
 ---@field overview_open? boolean Whether niri's overview is open; `nil` on other backends. Set it with `"set_overview"`.
----@field special? SpecialWorkspace[] Hyprland special workspaces, sorted by name (ADR-0119). `nil` on niri; empty means none exist.
+---@field special? SpecialWorkspace[] Hyprland special workspaces, sorted by name (ADR-0119). `nil` on other compositors; empty means none exist.
 
 ---@class RadioState
 ---`mantle.radio`'s payload; the capability stays `nil` without `/dev/rfkill` or until a radio exists.
@@ -1169,7 +1169,7 @@ local PrivacyCapability = {}
 ---[docs](https://anasgets111.github.io/mantle/capabilities/workspaces.html)
 ---@class WorkspacesCapability: Capability<WorkspacesState>, userdata
 ---@field focus fun(self: WorkspacesCapability, id: string) Focuses a `WorkspaceEntry.id`. Hyprland creates a missing number and sway a missing name; niri ignores it. mango shows only that tag on its output and focuses the output.
----@field toggle_special fun(self: WorkspacesCapability, name: string) Shows or hides a `special[].name` on Hyprland, creating an unknown one; no-op on niri.
+---@field toggle_special fun(self: WorkspacesCapability, name: string) Shows or hides a `special[].name` on Hyprland, creating an unknown one; no-op elsewhere.
 ---@field move_to_index fun(self: WorkspacesCapability, id: string, index: integer) Moves a `WorkspaceEntry.id` to a 1-based position on its own output, counted as `number` is. `0` counts as `1`, and an index past the end as the last. An unknown id is ignored. niri only.
 ---@field set_overview fun(self: WorkspacesCapability, open: boolean) Opens or closes the overview; no change when it already is. On mango it acts on the focused output. No-op on Hyprland and sway.
 
