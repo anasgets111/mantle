@@ -1139,7 +1139,10 @@ row {
 ### Dim the background behind a modal
 
 ```lua
-panel {
+local open = state("modal_open", false)
+local function close() open:set(false) end
+
+return panel {
     id = "modal",
     layer = "overlay",
     anchor = { top = true, bottom = true, left = true, right = true },
@@ -1147,11 +1150,13 @@ panel {
     height = "fill",
     exclusive_zone = "ignore",
     keyboard_interactivity = "on_demand",
+    visible = open,
+    on_escape = close,
     child = rect {
         width = "fill",
         height = "fill",
         children = {
-            rect { width = "fill", height = "fill", background = "#11111B99" },
+            rect { width = "fill", height = "fill", background = "#11111B99", on_click = close },
             column {
                 align_h = "center",
                 align_v = "center",
@@ -1173,7 +1178,7 @@ panel {
 ```
 
 A full-screen [panel](../surfaces/panel.md) whose first child is a translucent scrim and whose
-second is the dialog. Dim with a colour rather than `compositor_blur = true` on the scrim: the compositor's
+second is the dialog. `mantle toggle modal_open` opens it; Escape or a click on the scrim closes it. Dim with a colour rather than `compositor_blur = true` on the scrim: the compositor's
 blur does not fade with `opacity`, so a fading scrim would blur at full strength until it hits 0.
 
 ## Gotchas
