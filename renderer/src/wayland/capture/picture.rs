@@ -397,8 +397,10 @@ mod tests {
         p.offer(32, XRGB);
         p.land(None, |x, _| if x < 16 { [255, 0, 0, 0] } else { [0, 0, 255, 0] });
         p.paint();
-        let (size, _) = p.picture();
+        let (size, pixels) = p.picture();
         assert_eq!(size, (32, 32));
+        let halves = |row: &[[u8; 4]]| row[..16] == [[0, 0, 255, 255]; 16] && row[16..] == [[255, 0, 0, 255]; 16];
+        assert!(pixels.chunks(32).all(halves), "{pixels:?}");
         assert_eq!(p.frames(), 2);
     }
 

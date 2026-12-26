@@ -1,9 +1,6 @@
 //! `capture` node protocol client (ADR-0248): ext-image-copy-capture-v1 first, wlr-screencopy
 //! fallback or for a `region`. Hand-dispatched beside SCTK, like ADR-0009's text-input-v3. dma-buf negotiation
 //! (ADR-0248 amendment) lives in `gpu`, using `wayland::dmabuf`; `picture` reads landed frames for a paint.
-//!
-//! Only the decision functions and teardown are unit tested; the rest is thin
-//! protocol translation a mock isn't worth writing.
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -48,6 +45,7 @@ pub(super) use picture::read_landed;
 use shm::NegotiatedBuffer;
 
 /// The capture protocols this compositor offers, bound once at startup (ADR-0248 decision 1).
+#[derive(Default)]
 struct Backend {
     ext: Option<ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1>,
     outputs: Option<ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1>,
@@ -276,6 +274,7 @@ impl CaptureSource {
 }
 
 /// Per-node capture sources for this generation's live `capture` nodes (ADR-0248).
+#[derive(Default)]
 pub(super) struct CaptureRegistry {
     backend: Backend,
     sources: HashMap<NodeId, CaptureSource>,
@@ -305,17 +304,7 @@ impl CaptureRegistry {
         let wlr = globals.bind::<zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1, _, _>(qh, 1..=3, ()).ok();
         let backend = Backend { ext, outputs, windows, wlr };
         let dmabuf_manager = globals.bind::<zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1, _, _>(qh, 2..=2, ()).ok();
-        CaptureRegistry {
-            backend,
-            sources: HashMap::new(),
-            warned_no_backend: HashSet::new(),
-            dmabuf_manager,
-            dmabuf_probe: DmabufProbe::default(),
-            scratch: None,
-            pending_free: Vec::new(),
-            desktops: HashMap::new(),
-            warned_locked: false,
-        }
+        CaptureRegistry { backend, dmabuf_manager, ..Default::default() }
     }
 
     fn forget(&mut self, id: NodeId, cache: &mut CaptureCache) {
@@ -415,16 +404,13 @@ impl App {
     /// that wants one. Called after a repaint that drew, once `last_painted` has settled, and as a
     /// session lock starts and ends.
     pub(super) fn sync_captures(&mut self) {
-        let mut wanted: HashMap<NodeId, CaptureNode> = HashMap::new();
+        let mut nodes = Vec::new();
         for surface in &self.surfaces {
             if let Some((_, list)) = &surface.last_painted {
-                let mut nodes = Vec::new();
                 list.capture_nodes(&mut nodes);
-                for node in nodes {
-                    wanted.insert(node.node, node);
-                }
             }
         }
+        let mut wanted: HashMap<NodeId, CaptureNode> = nodes.into_iter().map(|node| (node.node, node)).collect();
         self.desktop_captures(&mut wanted);
 
         let gone: Vec<NodeId> = self.captures.sources.keys().copied().filter(|id| !wanted.contains_key(id)).collect();
@@ -504,9 +490,7 @@ impl App {
 
     /// Requests every deferred frame whose cap now allows it. Called once per loop turn.
     pub(super) fn request_due_captures(&mut self) {
-        let deferred: Vec<NodeId> =
-            self.captures.sources.iter().filter(|(_, source)| source.deferred).map(|(id, _)| *id).collect();
-        for id in deferred {
+        for id in self.captures.sources_where(|source| source.deferred) {
             self.request_when_due(id);
         }
     }
@@ -546,11 +530,8 @@ impl App {
             Some(request_slot(source.last_request, source.live.unwrap_or(f32::INFINITY), Instant::now()));
         let (paint_cursor, protocol, region) = (source.paint_cursor, source.protocol, source.region);
         // `in_flight` was false, so no frame holds the session being replaced.
-        if matches!(&source.proto, Some(Proto::Ext(ext)) if ext.paint_cursor != paint_cursor)
-            && let Some(Proto::Ext(ext)) = source.proto.take()
-            && let Some(session) = ext.session
-        {
-            session.destroy();
+        if matches!(&source.proto, Some(Proto::Ext(ext)) if ext.paint_cursor != paint_cursor) {
+            destroy_proto(source.proto.take());
         }
         let existing_session = match &mut source.proto {
             Some(Proto::Ext(ext)) => ext.session.clone().map(|session| (session, ext.pending_done.take())),
@@ -911,27 +892,13 @@ mod tests {
         w.send(session, 4, &[]);
     }
 
-    fn registry() -> CaptureRegistry {
-        CaptureRegistry {
-            backend: Backend { ext: None, outputs: None, windows: None, wlr: None },
-            sources: HashMap::new(),
-            warned_no_backend: HashSet::new(),
-            dmabuf_manager: None,
-            dmabuf_probe: DmabufProbe::Pending,
-            scratch: None,
-            pending_free: Vec::new(),
-            desktops: HashMap::new(),
-            warned_locked: false,
-        }
-    }
-
     pub(super) fn capture_node(node: NodeId, target: CaptureTarget, live: Option<f32>) -> CaptureNode {
         CaptureNode { node, target, live, paint_cursor: false, region: None }
     }
 
     #[test]
     fn switching_capture_targets_retires_old_pixels_even_when_the_new_backend_is_missing() {
-        let mut registry = registry();
+        let mut registry = CaptureRegistry::default();
         let mut cache = CaptureCache::default();
         let mut node = capture_node(NodeId::test(7), CaptureTarget::Output("DP-1".into()), Some(30.0));
         assert!(registry.reconcile_source(&node, Some(Protocol::Wlr), &mut cache).is_some());
@@ -958,7 +925,7 @@ mod tests {
     #[test]
     fn a_stopped_output_restarts_and_a_stopped_window_stays_stopped() {
         for live in [Some(30.0), Some(f32::INFINITY), None] {
-            let mut registry = registry();
+            let mut registry = CaptureRegistry::default();
             let mut cache = CaptureCache::default();
             let output = NodeId::test(1);
             let window = NodeId::test(2);

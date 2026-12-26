@@ -95,10 +95,11 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, NodeId> for App {
                         // `dmabuf_format`): trust EGL's own importable set for it instead, the
                         // same "or EGL's own" allowance amendment decision 1 makes for a device.
                         state.captures.ensure_probed(state.egl.as_ref());
-                        let offered: Vec<FormatModifier> = match (state.captures.support(), state.egl.as_ref()) {
-                            (Some(support), Some(egl)) => support.importable_modifiers(egl, fourcc),
-                            _ => Vec::new(),
-                        };
+                        let offered: Vec<FormatModifier> =
+                            match (state.captures.dmabuf_probe.support(), state.egl.as_ref()) {
+                                (Some(support), Some(egl)) => support.importable_modifiers(egl, fourcc),
+                                _ => Vec::new(),
+                            };
                         let offer = DmabufOffer { id: *id, width, height, offered: &offered };
                         state.captures.negotiate_dmabuf(state.egl.as_ref(), &qh, offer)
                     }

@@ -25,6 +25,15 @@ pub(super) enum DmabufProbe {
     Supported(DmabufSupport),
 }
 
+impl DmabufProbe {
+    pub(super) fn support(&self) -> Option<&DmabufSupport> {
+        match self {
+            DmabufProbe::Supported(support) => Some(support),
+            _ => None,
+        }
+    }
+}
+
 impl CaptureSource {
     /// Marks this source's dma-buf attempt permanently failed (amendment decision 4): warned
     /// once, shm from here on until the source is recreated for a new target.
@@ -50,13 +59,6 @@ impl CaptureRegistry {
                     DmabufProbe::Unsupported
                 }
             };
-        }
-    }
-
-    pub(super) fn support(&self) -> Option<&DmabufSupport> {
-        match &self.dmabuf_probe {
-            DmabufProbe::Supported(support) => Some(support),
-            _ => None,
         }
     }
 
@@ -109,11 +111,7 @@ impl CaptureRegistry {
         let Some(source) = sources.get_mut(&id) else { return false };
         let Some(shape) = source.dmabuf_state.shape() else { return false };
         // `Shaped` implies both exist; checked inside the allocation so a matching slot answers alone.
-        let support = match dmabuf_probe {
-            DmabufProbe::Supported(support) => Some(&*support),
-            _ => None,
-        };
-        let alloc = || dmabuf::allocate(support?, dmabuf_manager.as_ref()?, qh, shape, id);
+        let alloc = || dmabuf::allocate(dmabuf_probe.support()?, dmabuf_manager.as_ref()?, qh, shape, id);
         let (ok, discarded) = source.dmabuf.ensure_back(shape, alloc);
         if let Some(mut discarded) = discarded
             && let Some(freed) = discarded.take_texture()

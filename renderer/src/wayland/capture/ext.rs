@@ -137,9 +137,7 @@ impl App {
         }
         let qh = self.queue_handle.clone();
         let frame = session.create_frame(&qh, id);
-        let has_dmabuf_shape =
-            self.captures.sources.get(&id).is_some_and(|source| source.dmabuf_state.shape().is_some());
-        let use_dmabuf = has_dmabuf_shape && self.captures.ensure_dmabuf_back(&qh, id);
+        let use_dmabuf = self.captures.ensure_dmabuf_back(&qh, id);
         let Some(source) = self.captures.sources.get_mut(&id) else {
             frame.destroy();
             return;
@@ -197,23 +195,17 @@ impl App {
         let qh = self.queue_handle.clone();
         let negotiation = DmabufOffer { id, width, height, offered: &dmabuf_formats };
         let used_dmabuf = self.captures.negotiate_dmabuf(self.egl.as_ref(), &qh, negotiation);
-        {
-            let Some(source) = self.captures.sources.get_mut(&id) else { return };
-            let Some(Proto::Ext(ext)) = source.proto.as_mut() else { return };
-            // Per batch: a dma-buf-only offer must not leave an older size's shm fallback behind.
-            ext.shm_negotiated = shm_format.map(|format| (width, height, format));
-            if used_dmabuf {
-                ext.buffer = None;
-            } else if let Some((width, height, format)) = ext.shm_negotiated {
-                let existing = ext.buffer.take();
-                ext.buffer = negotiate_buffer(&self.shm, existing, width, height, stride(width, format), format);
-            }
+        let Some(source) = self.captures.sources.get_mut(&id) else { return };
+        let Some(Proto::Ext(ext)) = source.proto.as_mut() else { return };
+        // Per batch: a dma-buf-only offer must not leave an older size's shm fallback behind.
+        ext.shm_negotiated = shm_format.map(|format| (width, height, format));
+        if used_dmabuf {
+            ext.buffer = None;
+        } else if let Some((width, height, format)) = ext.shm_negotiated {
+            let existing = ext.buffer.take();
+            ext.buffer = negotiate_buffer(&self.shm, existing, width, height, stride(width, format), format);
         }
-        let session = self.captures.sources.get(&id).and_then(|s| match &s.proto {
-            Some(Proto::Ext(ext)) => ext.session.clone(),
-            _ => None,
-        });
-        if let Some(session) = session {
+        if let Some(session) = ext.session.clone() {
             self.create_ext_frame(id, &session);
         }
     }
