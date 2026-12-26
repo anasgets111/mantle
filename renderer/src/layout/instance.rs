@@ -30,7 +30,7 @@ pub struct SurfaceInstance {
     /// this surface asked for and writing it back would make the measurement its own cap.
     ///
     /// A `window` or `lock` root resolves a `Content` axis to `available` outright
-    /// (`scene::pass::forced_root_size`), so its configure *is* its allocation and neither axis is ever
+    /// (`scene::pass::root_axis`), so its configure *is* its allocation and neither axis is ever
     /// measured. A `popup` seeds these here; a `panel` has them pushed by
     /// `RendererClient::set_measured_axes` instead, because only the *resolved* spec can tell an
     /// omitted extent from a signal-bound one (see `wayland::layer::measured_axes`).
