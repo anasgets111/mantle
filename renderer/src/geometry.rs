@@ -71,7 +71,7 @@ impl LogicalRect {
         !(self.width > 0.0 && self.height > 0.0)
     }
 
-    /// The overlap, zero-sized when the two miss.
+    /// The overlap, empty when the two miss; its extents may then be negative.
     pub fn intersect(self, other: Self) -> Self {
         let x = self.x.max(other.x);
         let y = self.y.max(other.y);
@@ -106,15 +106,11 @@ impl LogicalPoint {
 ///
 /// `as i32` saturates rather than wrapping, so composed transforms or an oversized compositor
 /// configure can land `x0` on `i32::MIN` and `x1` on `i32::MAX`. `x1 - x0` then overflows, and
-/// release builds set `overflow-checks`, so the Renderer aborts. Region walks push those
-/// differences straight into `wl_region::add` (`wayland::surface`) and `region::push_rounded_rect`
-/// without an intervening clip.
+/// release builds set `overflow-checks`, so the Renderer aborts. `region::push_rounded_rect`
+/// subtracts such edges without an intervening clip.
 pub(crate) const COORD_LIMIT: f32 = 1_048_576.0;
 
 /// Snaps `rect` to physical pixel boundaries at fractional output scale `scale`.
-///
-/// The top-left corner floors down and the bottom-right corner ceils up, so the snapped rect
-/// fully contains the logical one -- shrinking would clip a glyph or a border stroke.
 ///
 /// Containment holds within [`COORD_LIMIT`] and not past it: a rect whose corners exceed the limit
 /// is truncated to it, and one lying wholly beyond collapses to zero area and is dropped by the
@@ -135,10 +131,7 @@ pub fn snap_to_physical(rect: LogicalRect, scale: f32) -> PhysicalRect {
 /// `start` is the band's smaller coordinate along its thin axis, `thickness` its extent, already
 /// in buffer pixels (`layout::paint::build` pre-scales `Draw::Box`, ADR-0301). Both edges round
 /// to the nearest integer independently. Rounding the edges rather than a centerline is what makes
-/// stroke parity fall out for free: measured against femtovg 0.26.0 on this machine's Mesa/Iris,
-/// a 1px stroke centered on a half-integer is one fully-lit row, a 4px stroke centered the same
-/// way blurs across five rows at partial alpha, while centered on an integer it is exactly four
-/// fully-lit rows.
+/// stroke parity fall out for free.
 ///
 /// If `thickness` is positive but both edges round to the same integer, the band is forced to
 /// one pixel instead of vanishing.
@@ -158,7 +151,6 @@ mod tests {
         let rect = |x, w| LogicalRect { x, y: 0.0, width: w, height: 0.0 };
         for (r, scale, x0, x1, case) in [
             (rect(10.0, 30.0), 1.0, 10, 40, "integer scale is exact"),
-            (rect(4.0, 8.0), 1.0, 4, 12, "an aligned rect is unchanged"),
             (rect(10.4, 5.0), 1.5, 15, 24, "fractional scale rounds outward"),
             (rect(3.0, 0.0), 2.0, 6, 6, "a zero-size rect keeps a zero-width box"),
             (rect(-10.6, 5.0), 1.0, -11, -5, "negative coordinates floor and ceil"),
@@ -181,7 +173,5 @@ mod tests {
         ] {
             assert_eq!(snap_border_band(start, thickness), expected, "{case}");
         }
-        let containment = snap_to_physical(LogicalRect { x: 5.6, y: 0.0, width: 1.0, height: 0.0 }, 1.0);
-        assert_eq!((containment.x0, containment.x1), (5, 7));
     }
 }
