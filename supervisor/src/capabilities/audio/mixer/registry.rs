@@ -39,10 +39,6 @@ use super::{meters, null_sinks};
 /// `Rc` state are single-threaded and non-`Send`: call from
 /// `std::thread::spawn`, never async.
 ///
-/// `updates` feeds `mantle.audio`; `privacy_updates` feeds `privacy::PrivacyController`, describing
-/// cameras (ADR-0034), microphones and screencasts (ADR-0137). No shutdown path: `main_loop.run()`
-/// ends at process exit.
-///
 /// An unreachable or lost PipeWire is retried, so a restart or a late start at login recovers. A
 /// lost connection first publishes empty state, the snapshot of a machine with no audio hardware.
 pub fn run(
@@ -396,8 +392,6 @@ fn on_node_global(state: &Rc<RefCell<MixerState>>, registry: &pw::registry::Regi
                 return;
             }
             let Some(value) = decode(param) else { return };
-            // As for master sinks, a node can advertise multiple Props objects; missing
-            // channelVolumes means this is not a mixer update, not zero volume.
             let mut state_mut = state_for_param.borrow_mut();
             let muted = state_mut.app_props.get(&node_id).is_some_and(|props| props.mute);
             let Some(raw) = master::extract_sink_props(&value, muted) else {
@@ -418,9 +412,6 @@ fn on_node_global(state: &Rc<RefCell<MixerState>>, registry: &pw::registry::Regi
 
 /// Binds an `Audio/Sink` or `Audio/Source` and subscribes to its `Props` param, where PipeWire
 /// keeps volume/mute. `node.name` is present in the first `global` props, unlike a stream pid.
-///
-/// `extract_sink_props` rejects the second of a sink's two `Props` objects; treating its missing
-/// mixer fields as zero was a shipped bug.
 fn bind_device_node(
     state: &Rc<RefCell<MixerState>>,
     registry: &pw::registry::RegistryRc,
@@ -477,8 +468,6 @@ fn bind_device_node(
         })
         .register();
 
-    // Subscribe after listener registration; neither call dispatches until main_loop.run(), so
-    // order doesn't matter.
     node.subscribe_params(&[pw::spa::param::ParamType::Props]);
 
     let mut state_mut = state.borrow_mut();
@@ -704,11 +693,6 @@ mod tests {
 
     /// A private PipeWire with one null sink and no session manager, listening at `dir/pipewire-0`.
     fn daemon(dir: &std::path::Path) -> Daemon {
-        daemon_with(dir, "")
-    }
-
-    /// [`daemon`] with `extra` `context.objects` entries beside the sink.
-    fn daemon_with(dir: &std::path::Path, extra: &str) -> Daemon {
         let config = dir.join("pipewire.conf");
         std::fs::write(
             &config,
@@ -722,8 +706,7 @@ mod tests {
             context.objects = [ { factory = adapter args = {
                 factory.name = support.null-audio-sink node.name = test-sink media.class = Audio/Sink
                 audio.position = [ FL FR ]
-            } } EXTRA ]"
-                .replace("EXTRA", extra),
+            } } ]",
         )
         .unwrap();
         let child = Command::new("pipewire")
@@ -737,10 +720,7 @@ mod tests {
         Daemon(child)
     }
 
-    fn until(
-        updates: &mut tokio::sync::mpsc::UnboundedReceiver<AudioState>,
-        done: impl Fn(&AudioState) -> bool,
-    ) -> AudioState {
+    fn until<T>(updates: &mut tokio::sync::mpsc::UnboundedReceiver<T>, done: impl Fn(&T) -> bool) -> T {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             match updates.try_recv() {
@@ -821,24 +801,14 @@ mod tests {
         let stream = until_nodes(dir.path(), "Stream/Input/Audio", |found| found.len() == 1);
         while mixer.levels.try_recv().is_ok() {}
         mixer.commands.send(AudioCommand::SetLevelMeters(vec![sink])).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while mixer.levels.try_recv().is_err() {
-            assert!(Instant::now() < deadline, "the repeat call pushed nothing");
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        until(&mut mixer.levels, |_| true);
         assert_eq!(nodes(dir.path(), "Stream/Input/Audio"), stream, "the repeat call kept the same stream");
 
         mixer.commands.send(AudioCommand::SetLevelMeters(Vec::new())).unwrap();
         until_nodes(dir.path(), "Stream/Input/Audio", <[_]>::is_empty);
-        let mut last = None;
-        while let Ok(state) = mixer.levels.try_recv() {
-            last = Some(state);
-        }
+        let last = std::iter::from_fn(|| mixer.levels.try_recv().ok()).last();
         assert_eq!(last, Some(AudioLevelsState::default()), "the emptied list is pushed");
-        let mut audio = None;
-        while let Ok(state) = mixer.published.try_recv() {
-            audio = Some(state);
-        }
+        let audio = std::iter::from_fn(|| mixer.published.try_recv().ok()).last();
         assert!(audio.is_none_or(|audio| audio.apps.is_empty()), "the meter is not an app");
     }
 

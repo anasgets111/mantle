@@ -116,7 +116,7 @@ fn parse_stream_props(
         process_name: known
             .filter(|app| app.pid == pid)
             .and_then(|app| app.process_name.clone())
-            .or_else(|| resolve_process_name(proc_root, pid)),
+            .or_else(|| crate::capabilities::sysfs::read_comm(proc_root, pid.try_into().ok()?)),
         binary: prop(*keys::APP_PROCESS_BINARY),
         icon: prop(*keys::APP_ICON_NAME).or_else(|| prop(*keys::MEDIA_ICON_NAME)),
         recording,
@@ -125,15 +125,6 @@ fn parse_stream_props(
         target: None,
         pinned_to: None,
     })
-}
-
-/// Reads `{proc_root}/{pid}/comm`; `None` if the process exited or procfs is unreadable.
-///
-/// Takes the root rather than hard-coding `/proc`, which is the repository rule for every procfs
-/// reader in `capabilities/` -- it is what lets the tests below point at a tempdir. Shares
-/// `sysfs::read_comm`, which was already built that way.
-fn resolve_process_name(proc_root: &Path, pid: i32) -> Option<String> {
-    crate::capabilities::sysfs::read_comm(proc_root, pid.try_into().ok()?)
 }
 
 /// Applies a bound node's `info`. Gate upsert/remove on `NodeChangeMask::PROPS`: state-only events

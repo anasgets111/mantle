@@ -79,7 +79,7 @@ fn port_type(info: &[Value]) -> Option<String> {
 }
 
 /// One `EnumRoute` entry: a port a card can route to, such as speakers or headphones.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Port {
     pub index: i32,
     pub name: String,
@@ -98,16 +98,7 @@ pub(super) struct Port {
 pub(super) fn extract_port(value: &Value) -> Option<Port> {
     let Value::Object(object) = value else { return None };
     let (mut index, mut output) = (None, None);
-    let mut port = Port {
-        index: 0,
-        name: String::new(),
-        description: String::new(),
-        port_type: None,
-        output: false,
-        available: true,
-        profiles: Vec::new(),
-        devices: Vec::new(),
-    };
+    let mut port = Port { available: true, ..Port::default() };
     for property in &object.properties {
         match (property.key, &property.value) {
             (spa_sys::SPA_PARAM_ROUTE_index, Value::Int(value)) => index = Some(*value),

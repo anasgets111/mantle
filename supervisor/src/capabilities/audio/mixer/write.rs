@@ -243,9 +243,7 @@ fn write_node_props(
     })
 }
 
-/// Serializes `object` and hands the pod to `send`, logging `what` when either step fails. The
-/// bytes live only in this frame: `Pod::from_bytes` borrows them and `set_param` reads that borrow
-/// into C, so dropping the `Vec` before the send would hand PipeWire a dangling pointer.
+/// Serializes `object` and hands the pod to `send`, logging `what` when either step fails.
 fn with_pod(object: &pw::spa::pod::Value, what: std::fmt::Arguments, send: impl FnOnce(&pw::spa::pod::Pod)) {
     let Some(bytes) = master::serialize_pod(object) else {
         debug!(2; "failed to serialize {what}; ignored");

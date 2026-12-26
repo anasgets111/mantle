@@ -80,7 +80,7 @@ impl LinkGraph {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::HashMap;
 
     use super::*;
@@ -105,7 +105,7 @@ mod tests {
         graph
     }
 
-    fn link(output: &str, input: &str) -> HashMap<String, String> {
+    pub(in super::super) fn link(output: &str, input: &str) -> HashMap<String, String> {
         props(&[("link.output.node", output), ("link.input.node", input)])
     }
 

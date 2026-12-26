@@ -97,6 +97,7 @@ mod tests {
     use tokio::sync::watch;
 
     use super::super::devices::{AudioCard, AudioDevice, Card, CardProfile, DeviceEntry, DeviceNames, DeviceRoute};
+    use super::super::graph::tests::link;
     use super::super::streams::CaptureApp;
     use super::*;
     use crate::capabilities::audio::route;
@@ -272,13 +273,9 @@ mod tests {
     fn publish_privacy_carries_camera_consumers_and_the_daemon_pid_until_the_stream_goes() {
         let (mut state, _, privacy_rx) = mixer_state();
         let camera = HashMap::from([("device.id".to_string(), "54".to_string())]);
-        let link = HashMap::from([
-            ("link.output.node".to_string(), "63".to_string()),
-            ("link.input.node".to_string(), "94".to_string()),
-        ]);
         state.graph.core_pid = Some(7842);
         state.graph.add_camera(63, &camera);
-        state.graph.add_link(70, &link);
+        state.graph.add_link(70, &link("63", "94"));
         state.camera_streams.insert(94, CaptureApp { node_id: 94, pid: None, app_name: None, running: true });
 
         state.publish_privacy();
@@ -317,12 +314,6 @@ mod tests {
         state.sources = HashMap::from([(60, sink_at("alsa_input.analog", None, None))]);
         state.apps.insert(101, sample_stream(101));
         state.apps.insert(102, AppStream { recording: true, ..sample_stream(102) });
-        let link = |output: &str, input: &str| {
-            HashMap::from([
-                ("link.output.node".to_string(), output.to_string()),
-                ("link.input.node".to_string(), input.to_string()),
-            ])
-        };
         state.graph.add_link(80, &link("101", "59"));
         state.graph.add_link(81, &link("60", "102"));
         // A recording reads from the source, not from the sink a playback link also names.

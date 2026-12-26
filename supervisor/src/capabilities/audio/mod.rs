@@ -67,9 +67,6 @@ impl Drop for Audio {
 /// Unlike every other capability's adapter, this has no controller to call. It dispatches each
 /// action as an [`AudioCommand`] on the PipeWire thread (ADR-0037); no result is awaited here.
 /// Lua volumes are percents; PipeWire's are fractions.
-///
-/// `play_sound(sound)` and `set_event_sounds_enabled(en)` are not actions: they'd need a sound
-/// player, event-sound theme, and toggle storage, none of which exists.
 pub fn dispatch(audio: &Audio, envelope: &shared::CommandEnvelope) {
     let Some(action) = crate::parse_action::<AudioAction>(&envelope.params) else { return };
     let sent = match command(action) {

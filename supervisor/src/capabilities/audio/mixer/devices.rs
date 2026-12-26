@@ -178,19 +178,14 @@ pub(super) fn device_list(
     list
 }
 
-/// The display name: `node.description`, then `node.nick`; [`DeviceNames::display`] falls back to
-/// `node.name`. Live `pw-dump` shows both absent on streams and present on every sink/source.
-pub(super) fn device_display_name(props: &impl PropsLookup) -> Option<String> {
-    props.get_prop(*keys::NODE_DESCRIPTION).or_else(|| props.get_prop(*keys::NODE_NICK)).map(str::to_string)
-}
-
 /// Reads [`DeviceNames`] from `global` or `info` props; `None` if `node.name` is absent.
 pub(super) fn device_names(props: &impl PropsLookup) -> Option<DeviceNames> {
     let hint = |key: &str| props.get_prop(key).map(str::to_string);
     Some(DeviceNames {
         node_name: props.get_prop(*keys::NODE_NAME)?.to_string(),
         serial: hint("object.serial"),
-        description: device_display_name(props),
+        // Live `pw-dump` shows both absent on streams and present on every sink/source.
+        description: hint(*keys::NODE_DESCRIPTION).or_else(|| hint(*keys::NODE_NICK)),
         icon: hint(*keys::DEVICE_ICON_NAME),
         bus: hint(*keys::DEVICE_BUS),
         form_factor: hint(*keys::DEVICE_FORM_FACTOR),

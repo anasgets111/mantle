@@ -148,17 +148,8 @@ pub fn resolve_default_device<'a>(
     default_name: Option<&str>,
     names: impl Iterator<Item = (u32, &'a str)>,
 ) -> Option<u32> {
-    let mut matched: Option<u32> = None;
-    let mut lowest: Option<u32> = None;
-    for (id, name) in names {
-        if default_name == Some(name) {
-            // Lowest id wins a tie, not map iteration order: HashMap order isn't stable, and
-            // without this the active device would flip between publishes of an unchanged map.
-            matched = Some(matched.map_or(id, |current| current.min(id)));
-        }
-        lowest = Some(lowest.map_or(id, |low| low.min(id)));
-    }
-    matched.or(lowest)
+    // The id breaks a tie: map order isn't stable, so the active device would flip between publishes.
+    names.min_by_key(|&(id, name)| (default_name != Some(name), id)).map(|(id, _)| id)
 }
 
 /// Inverse of [`master_volume_from_props`]'s cube root: scales `current` so its loudest channel
@@ -274,15 +265,8 @@ mod tests {
         RawSinkProps { mute: false, channel_volumes: channel_volumes.to_vec(), channel_map: channel_map.to_vec() }
     }
 
-    /// Regression test: `wpctl get-volume` said 0.45, but the next `mantle.audio` push reported
-    /// `0.0` with no real change in between. Root cause, found with a live probe: a sink's Props
-    /// param isn't one object, it's two, delivered back to back -- `index=0`
-    /// carries `volume`/`mute`/`channelVolumes`; `index=1` carries
-    /// unrelated ALSA device settings with none of those keys. This is `index=1`'s real shape,
-    /// keys taken verbatim from that probe (257/258/261 are `device`/`deviceName`/`cardName`,
-    /// 65550 is `SPA_PROP_latencyOffsetNsec`, 524289 a nested `params` struct). Before the fix
-    /// this returned a "parsed" zero that clobbered the value `index=0` had just set; it must
-    /// return `None` so the caller leaves the previously tracked volume alone.
+    /// `index=1`'s shape, from a live probe: 257/258/261 are `device`/`deviceName`/`cardName`, 65550
+    /// is `SPA_PROP_latencyOffsetNsec`, 524289 a nested `params` struct.
     #[test]
     fn extract_sink_props_ignores_the_alsa_device_settings_props_object() {
         let device_settings_object = Value::Object(pipewire::spa::pod::Object {

@@ -53,10 +53,7 @@ pub enum AudioCommand {
 
 /// Listener-owned state and snapshot channels. Held for the thread lifetime.
 pub(super) struct MixerState {
-    /// False until PipeWire has answered for everything the listener asked for at startup, which
-    /// `registry::run_inner` decides with a `core.sync` barrier re-armed behind each new global. Both publishers build their
-    /// payload from the maps and send nothing while it is false, so the first snapshot a config
-    /// ever sees is a complete one rather than a default it will watch get corrected.
+    /// False until PipeWire answered the startup requests (`registry::run_inner`'s barrier).
     ///
     /// The maps keep updating throughout. This gates sending, not tracking. Set only through
     /// `MixerState::hydrate`, which also starts the virtual devices' child (#108).
