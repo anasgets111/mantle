@@ -10,6 +10,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 ### Breaking
 
 - **`session_process`'s `start`** raises on a hole or a named key in `args`, as `process.run` does. It used to drop every argument after a `nil` and start the program anyway ([session_process](guide/processes.md#session_process)). **Edit:** build `args` without `nil`.
+- **`configure` on `mantle.clock`, `mantle.sysinfo` and `mantle.updates`** raises on a key it does not know. A misspelled one used to be ignored, so the setting never applied ([updates](capabilities/updates.md)). **Edit:** correct or remove the key the error names.
 
 ### Fixed
 

@@ -35,7 +35,7 @@ Call each as `mantle.clock:<action>(arguments...)`; `?` marks an argument you ma
 
 ### `ClockConfigure`
 
-`clock:configure`'s table. An absent `interval` keeps the current one.
+`clock:configure`'s table. An absent `interval` keeps the current one; an unknown key raises at the call.
 
 | Field | Type | Description |
 | --- | --- | --- |

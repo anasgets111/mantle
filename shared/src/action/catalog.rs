@@ -585,9 +585,10 @@ pub enum SysinfoAction {
     Configure { intervals: SysinfoConfigure },
 }
 
-/// `sysinfo:configure`'s table. Absent keys keep their interval; one wrong-typed key raises at the call.
+/// `sysinfo:configure`'s table. Absent keys keep their interval; an unknown or wrong-typed key raises at the call.
 #[derive(Debug, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct SysinfoConfigure {
     /// Seconds between CPU reads; `0` (the default) stops them.
     pub cpu_interval: Option<u64>,
@@ -681,9 +682,10 @@ pub enum UpdatesAction {
     Install,
 }
 
-/// `configure`'s table. One wrong-typed key raises at the call.
+/// `configure`'s table. An unknown or wrong-typed key raises at the call.
 #[derive(Debug, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct UpdatesConfigure {
     /// Seconds between scheduled checks, the first at once unless `last_successful_check` is
     /// younger; `0` checks only on `check`. Time asleep counts. A failed check retries after 5
@@ -817,9 +819,10 @@ pub enum ClockAction {
     Configure { settings: ClockConfigure },
 }
 
-/// `clock:configure`'s table. An absent `interval` keeps the current one.
+/// `clock:configure`'s table. An absent `interval` keeps the current one; an unknown key raises at the call.
 #[derive(Debug, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct ClockConfigure {
     /// Seconds between pushes, each on a multiple of it since the epoch, so `60` lands on every
     /// minute; `1` is the default and `0` stops them.

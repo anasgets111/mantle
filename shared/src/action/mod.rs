@@ -252,6 +252,9 @@ mod tests {
             (decode::<ApplicationsAction>("launch", json!(["a", {"env": {"A": "x\u{0}"}}])), Err("NUL")),
             (decode::<ApplicationsAction>("launch", json!(["a", {"env": {"A": true}}])), Err("expected a string")),
             (decode::<ApplicationsAction>("launch", json!(["a", {"envs": {}}])), Err("unknown field")),
+            (decode::<ClockAction>("configure", json!([{"intervall": 60}])), Err("unknown field")),
+            (decode::<SysinfoAction>("configure", json!([{"cpu": 1}])), Err("unknown field")),
+            (decode::<UpdatesAction>("configure", json!([{"interval": 60, "AUR": true}])), Err("unknown field")),
             // A Lua `nil` value arrives as a missing argument and means delete.
             (
                 decode::<StorageAction>("set", json!(["/s.json", "theme"])),
