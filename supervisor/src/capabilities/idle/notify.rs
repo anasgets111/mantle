@@ -232,13 +232,9 @@ pub(crate) fn connect_wayland_idle()
     event_queue.roundtrip(&mut state)?;
 
     std::thread::spawn(move || {
-        loop {
-            if event_queue.blocking_dispatch(&mut state).is_err() {
-                // Compositor/socket died; exit quietly rather than spin.
-                debug!("ext_idle_notifier_v1 dispatch thread exiting");
-                break;
-            }
-        }
+        while event_queue.blocking_dispatch(&mut state).is_ok() {}
+        // Compositor/socket died; exit quietly rather than spin.
+        debug!("ext_idle_notifier_v1 dispatch thread exiting");
     });
 
     let live = LiveNotify {
@@ -399,10 +395,7 @@ mod tests {
         );
     }
 
-    /// This list is destinations, not registrations. The Renderer runs every callback it holds at
-    /// a duration for each event, so a second entry for one generation ran every callback twice.
-    /// Two `register_threshold(300, ...)` calls fired four times. The earlier version of this test
-    /// asserted the duplicate as correct: each half looked right alone, only the pair was wrong.
+    /// This list is destinations, not registrations.
     #[test]
     fn a_generations_repeated_registration_adds_no_second_destination() {
         let mut fanout = HashMap::new();
@@ -428,10 +421,7 @@ mod tests {
         assert_eq!(wayland_inhibited(&HashSet::new(), &HashSet::new()), None);
     }
 
-    /// The shortest fired threshold is the whole answer. Releasing an inhibitor restarts the gated
-    /// timers, so a seat idle at 1s and 300s gets its 1s listener back a second later and its 300s
-    /// one five minutes later. Any-of held a released inhibitor true for those five minutes, and an
-    /// earlier version of this test asserted that as correct.
+    /// The shortest fired threshold is the whole answer.
     #[test]
     fn the_shortest_fired_threshold_answers_and_a_slower_one_does_not_outvote_it() {
         let input = HashSet::from([secs(1), secs(300)]);

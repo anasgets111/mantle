@@ -150,8 +150,6 @@ impl IdleController {
     /// is owned. Subscribes to departures first so no client can take a hold and leave unseen
     /// while `add_match` is still in flight.
     pub(super) async fn export_session_services(&mut self, session_bus: zbus::Connection) {
-        // Filtered by the bus on `new_owner == ""`, not here: every application start and exit on
-        // the session bus changes some name, and none of those need to wake this shell.
         let lost = "a crashed inhibit client's hold would outlive it";
         let departures = match zbus::fdo::DBusProxy::new(&session_bus).await {
             Ok(proxy) => crate::capabilities::name_departures(&proxy, lost).await,
@@ -160,19 +158,11 @@ impl IdleController {
                 None
             }
         };
-        self.export_session_services_with(session_bus, departures).await;
-    }
-
-    async fn export_session_services_with(
-        &mut self,
-        session_bus: zbus::Connection,
-        departures: Option<zbus::fdo::NameOwnerChangedStream>,
-    ) {
         let controller = self.without_lease();
         // Start draining `departures` before claiming names so a burst of bus exits cannot fill
         // zbus's 64-message socket-reader queue while `claim_service` awaits `RequestName`.
         let watcher = departures.map(|names| {
-            let watch = watch_bus_peers(names, controller.clone(), session_bus.clone(), DEPARTURE_QUEUE_CAP);
+            let watch = watch_bus_peers(names, controller.clone(), session_bus.clone());
             AbortOnDrop(crate::task::spawn(watch))
         });
         let lease = BusLease { _watcher: watcher, _connection: session_bus.clone() };
@@ -249,9 +239,8 @@ async fn watch_bus_peers(
     mut names: zbus::fdo::NameOwnerChangedStream,
     controller: IdleController,
     connection: zbus::Connection,
-    cap: usize,
 ) {
-    let (tx, mut rx) = tokio::sync::mpsc::channel(cap);
+    let (tx, mut rx) = tokio::sync::mpsc::channel(DEPARTURE_QUEUE_CAP);
     let overflowed = AtomicBool::new(false);
     let drain = async {
         while let Some(signal) = futures_util::StreamExt::next(&mut names).await {
@@ -271,7 +260,7 @@ async fn watch_bus_peers(
         while let Some(departed) = rx.recv().await {
             if overflowed.swap(false, Ordering::AcqRel) {
                 while rx.try_recv().is_ok() {}
-                warn!("departure queue overflowed ({cap}); reconciling live inhibit holders");
+                warn!("departure queue overflowed ({DEPARTURE_QUEUE_CAP}); reconciling live inhibit holders");
                 for (kind, emitter) in services {
                     let peers: BTreeSet<String> = controller
                         .bus_target(kind)

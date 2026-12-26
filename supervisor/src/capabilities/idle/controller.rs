@@ -254,7 +254,7 @@ impl IdleController {
     }
 
     /// Supervisor half of `idle:register_threshold(sec, on_idle, on_resume)` (ADR-0032). Inert
-    /// notify queues nothing here; live notify applies [`register_threshold_entry`] and creates a
+    /// notify queues it for replay; live notify applies [`register_threshold_entry`] and creates a
     /// new listener if needed.
     pub fn register_threshold(&self, generation_id: u32, sec: u64) {
         let notify = self.notify.read().expect("rwlock poisoned");

@@ -10,11 +10,6 @@
 //! Setup waits for a slow compositor in the background, logged after `IDLE_NOTIFY_SETUP_TIMEOUT`, so
 //! [`IdleController::new`] returns before a hung one. Inhibit rides the required system
 //! bus, so only its per-request `Inhibit` call can fail (see [`IdleController::inhibit`]).
-//!
-//! Pure seams hold the decisions: [`notify::register_threshold_entry`] and
-//! [`notify::cleanup_generation_thresholds`] for notify, [`inhibit::apply_inhibit`],
-//! [`inhibit::apply_release_inhibit`] and [`inhibit::cleanup_generation_inhibit`] for refcounts.
-//! [`IdleController`] wraps them with async/Wayland operations.
 
 mod bus;
 pub mod controller;
@@ -56,10 +51,7 @@ pub fn dispatch(controller: &IdleController, envelope: &shared::CommandEnvelope)
     let generation_id = envelope.params.generation_id;
     let Some(action) = crate::parse_action::<IdleAction>(&envelope.params) else { return };
     match action {
-        // Both threshold arms run inline rather than in a spawned task. A forget and the
-        // registrations that follow it come off one ordered socket, and two tasks would be free to
-        // apply them the other way round, which is the whole failure this pair exists to stop
-        // (ADR-0158).
+        // Inline, not spawned: a forget and the registrations behind it must apply in socket order (ADR-0158).
         IdleAction::Register { seconds } => controller.register_threshold(generation_id, seconds),
         IdleAction::Cancel { seconds } => controller.cancel_threshold(generation_id, seconds),
         IdleAction::ForgetThresholds => controller.reset_thresholds(generation_id),

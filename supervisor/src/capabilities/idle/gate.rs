@@ -3,14 +3,10 @@
 //! Mantle is the idle daemon here: idleness comes from the compositor (`ext_idle_notifier_v1`), and
 //! nothing sets logind's `IdleHint`, so logind never acts on it. This shell must honor inhibitors itself.
 //!
-//! ADR-0032 gave `mantle.idle` `inhibit`/`release_inhibit` writes but no read half. A config could
-//! ask logind to prevent idle and still receive `on_idle`; external `systemd-inhibit
-//! --what=idle mpv film.mkv` had the same problem.
-//!
-//! The gate closes both. `Manager.BlockInhibited` is a change-notified, colon-separated list, so
-//! one property watch answers whether any holder, including this shell, blocks idle. While it
-//! names `idle`, idle thresholds stop and `idle:inhibit(reason)` has its expected effect. An input
-//! resume still reaches a threshold that was already idle when the hold began.
+//! `Manager.BlockInhibited` is a change-notified, colon-separated list, so one property watch
+//! answers whether any holder, including this shell, blocks idle. While it names
+//! `idle`, idle thresholds stop and `idle:inhibit(reason)` has its expected effect. An input resume
+//! still reaches a threshold that was already idle when the hold began.
 //!
 //! The compositor's regular listener honours surface inhibitors; its input-only twin reports
 //! input even when a hold suppresses ordinary idle notifications.

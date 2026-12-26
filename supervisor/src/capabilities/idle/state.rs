@@ -1,10 +1,5 @@
 //! What `mantle.idle` publishes: whether anything holds the session awake, and who.
 //!
-//! ADR-0139 kept the gate out of Lua: a read-state roster would buy only push machinery because
-//! `register_threshold` callbacks cannot cross the wire. That hid why a countdown stopped while
-//! the Supervisor dropped every threshold event: observed live with `systemd-inhibit --what=idle
-//! --who=mpv`, the screen said nothing. ADR-0141 adds the roster.
-//!
 //! [`IdleState::inhibited`] is true for any kind of holder: a logind inhibitor named by
 //! `Manager.BlockInhibited`, a Wayland surface inhibitor detected from the compositor's silence
 //! (ADR-0160), or an `org.freedesktop.ScreenSaver` client this shell answers for (ADR-0231).

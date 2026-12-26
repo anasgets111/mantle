@@ -1,10 +1,5 @@
 //! Inhibit half of `mantle.idle` (ADR-0032): login1 `Inhibit` on the existing system bus, with
 //! per-holder refcounts, a hand-written proxy, and shared fd state.
-//!
-//! Holds arrive from config (`idle:inhibit(reason)`), `org.freedesktop.ScreenSaver.Inhibit`
-//! (ADR-0231), and `org.freedesktop.PowerManagement.Inhibit`. Config and ScreenSaver share one
-//! `idle` logind fd; PowerManagement shares a `sleep` logind fd, which never closes the idle gate
-//! (ADR-0412).
 
 use std::collections::{BTreeMap, HashMap};
 
