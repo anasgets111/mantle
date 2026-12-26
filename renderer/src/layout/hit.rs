@@ -281,7 +281,6 @@ fn descend<'a>(
 pub(crate) mod tests {
     use super::*;
     use crate::layout::node::{ClipShape, Mask, MaskSource, MoveTween, StyleRun, TextAlign};
-    use crate::text::shaping::ShapeRequest;
     use mlua::Value;
 
     fn solid(kind: &'static str, rect: (f32, f32, f32, f32), children: Vec<ResolvedNode>) -> ResolvedNode {
@@ -461,20 +460,7 @@ pub(crate) mod tests {
     }
 
     fn width_of(shaping: &ShapingHandle, text: &str) -> f32 {
-        shaping
-            .shape(ShapeRequest {
-                letter_spacing: 0.0,
-                font_weight: 400.0,
-                italic: false,
-                variations: Default::default(),
-                text: text.to_string(),
-                font_size: 14.0,
-                line_height: 14.0 * 1.2,
-                max_width: None,
-                runs: Vec::new(),
-                font: None,
-            })
-            .width
+        shaping.shape(face().request(text.to_string(), None, Vec::new())).width
     }
 
     pub(crate) fn face() -> Typeface {
