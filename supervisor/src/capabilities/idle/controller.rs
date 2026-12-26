@@ -511,8 +511,8 @@ pub(super) mod tests {
     /// compositor. The connection keeps logind answering.
     pub(in super::super) async fn controller() -> (IdleController, UnboundedReceiver<Inhibited>, zbus::Connection) {
         let (locks, taken) = unbounded_channel();
-        let (system_bus, logind) =
-            p2p_pair_serving(|peer| peer.serve_at("/org/freedesktop/login1", StubLogin1Manager { calls: locks })).await;
+        let stub = StubLogin1Manager { refusals: 0, calls: locks };
+        let (system_bus, logind) = p2p_pair_serving(|peer| peer.serve_at("/org/freedesktop/login1", stub)).await;
         let controller = IdleController {
             pending: Arc::default(),
             notify: Arc::new(RwLock::new(NotifyState::Inert)),

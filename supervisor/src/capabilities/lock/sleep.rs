@@ -107,6 +107,7 @@ mod tests {
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
     use super::*;
+    use crate::capabilities::logind::tests::StubLogin1Manager;
     use crate::capabilities::test_support::{p2p_pair_serving, poll_until, within};
 
     type Inhibited = ((String, String, String, String), std::io::PipeReader);
@@ -119,36 +120,10 @@ mod tests {
         locked
     }
 
-    /// logind refusing the first `refusals` asks, as it does while polkit restarts, then granting. A
-    /// refused ask reaches the test too, its lock already closed.
-    struct StubLogind {
-        refusals: u32,
-        calls: UnboundedSender<Inhibited>,
-    }
-
-    #[zbus::interface(name = "org.freedesktop.login1.Manager")]
-    impl StubLogind {
-        fn inhibit(
-            &mut self,
-            what: String,
-            who: String,
-            why: String,
-            mode: String,
-        ) -> zbus::fdo::Result<zbus::zvariant::OwnedFd> {
-            let (lock, held) = std::io::pipe().expect("a pipe to stand in for the lock");
-            let _ = self.calls.send(((what, who, why, mode), lock));
-            if self.refusals > 0 {
-                self.refusals -= 1;
-                return Err(zbus::fdo::Error::AccessDenied("refused".into()));
-            }
-            Ok(std::os::fd::OwnedFd::from(held).into())
-        }
-    }
-
     /// A stub logind and the guard running against it with a bound no test reaches.
     async fn guard(refusals: u32) -> (zbus::Connection, UnboundedReceiver<Inhibited>, Requests) {
         let (calls_tx, calls) = unbounded_channel();
-        let stub = StubLogind { refusals, calls: calls_tx };
+        let stub = StubLogin1Manager { refusals, calls: calls_tx };
         let (system_bus, logind) = p2p_pair_serving(|peer| peer.serve_at("/org/freedesktop/login1", stub)).await;
         let (requests_tx, requests) = unbounded_channel();
         tokio::spawn(delay_sleep_until_locked(system_bus, requests_tx, Duration::from_secs(60)));

@@ -94,6 +94,9 @@ pub(in crate::capabilities) mod tests {
     /// Stand-in for logind's `org.freedesktop.login1.Manager`. Its lock is a fresh pipe's write end;
     /// the read end goes to the test with the call, and reads EOF once every copy of the lock closes.
     pub(in crate::capabilities) struct StubLogin1Manager {
+        /// Asks to refuse before granting, as while polkit restarts. Unlike a [`REFUSED`] one, each
+        /// reaches the test, its lock already closed.
+        pub(in crate::capabilities) refusals: u32,
         pub(in crate::capabilities) calls:
             tokio::sync::mpsc::UnboundedSender<((String, String, String, String), std::io::PipeReader)>,
     }
@@ -102,7 +105,7 @@ pub(in crate::capabilities) mod tests {
     impl StubLogin1Manager {
         #[zbus(name = "Inhibit")]
         fn inhibit(
-            &self,
+            &mut self,
             what: String,
             who: String,
             why: String,
@@ -113,6 +116,10 @@ pub(in crate::capabilities) mod tests {
             }
             let (lock, held) = std::io::pipe().expect("a pipe to stand in for the lock");
             let _ = self.calls.send(((what, who, why, mode), lock));
+            if self.refusals > 0 {
+                self.refusals -= 1;
+                return Err(zbus::fdo::Error::AccessDenied(REFUSED.into()));
+            }
             Ok(std::os::fd::OwnedFd::from(held).into())
         }
     }
