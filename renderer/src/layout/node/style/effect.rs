@@ -298,40 +298,25 @@ impl Prop for Effects {
         let within = |key: &str, range, n: Option<f32>| {
             n.map(|n| within_range(&format!("{}.{key}", row.name), range, n)).transpose()
         };
-        let backdrop = match keys.backdrop {
-            Some(b) => Some(BackdropKeys {
-                blur: within("backdrop.blur", SHADOW_BLUR, b.blur)?,
-                saturate: within("backdrop.saturate", TONE, b.saturate)?,
-                brightness: within("backdrop.brightness", TONE, b.brightness)?,
-                contrast: within("backdrop.contrast", TONE, b.contrast)?,
-                mask: match b.mask {
-                    Some(Mask { source: MaskSource::Node(_), .. }) => {
-                        return Err(invalid("effect.backdrop.mask", "takes a `gradient` or a `source`, not a `node`"));
-                    }
-                    mask => mask,
-                },
-            }),
-            None => None,
-        };
-        let shader = match keys.shader {
-            Some(shader) => {
-                absolute_shader("effect.shader.source", &shader.source)?;
-                Some(ShaderKeys {
-                    padding: within("shader.padding", SHADER_PADDING, shader.padding)?,
-                    progress: within("shader.progress", range_of("progress"), shader.progress)?,
-                    ..shader
-                })
+        if let Some(b) = &keys.backdrop {
+            within("backdrop.blur", SHADOW_BLUR, b.blur)?;
+            within("backdrop.saturate", TONE, b.saturate)?;
+            within("backdrop.brightness", TONE, b.brightness)?;
+            within("backdrop.contrast", TONE, b.contrast)?;
+            if let Some(Mask { source: MaskSource::Node(_), .. }) = b.mask {
+                return Err(invalid("effect.backdrop.mask", "takes a `gradient` or a `source`, not a `node`"));
             }
-            None => None,
-        };
-        Ok(EffectKeys {
-            blur: within("blur", SHADOW_BLUR, keys.blur)?,
-            shader,
-            saturate: within("saturate", TONE, keys.saturate)?,
-            brightness: within("brightness", TONE, keys.brightness)?,
-            contrast: within("contrast", TONE, keys.contrast)?,
-            backdrop,
-        })
+        }
+        if let Some(shader) = &keys.shader {
+            absolute_shader("effect.shader.source", &shader.source)?;
+            within("shader.padding", SHADER_PADDING, shader.padding)?;
+            within("shader.progress", range_of("progress"), shader.progress)?;
+        }
+        within("blur", SHADOW_BLUR, keys.blur)?;
+        within("saturate", TONE, keys.saturate)?;
+        within("brightness", TONE, keys.brightness)?;
+        within("contrast", TONE, keys.contrast)?;
+        Ok(keys)
     }
 }
 

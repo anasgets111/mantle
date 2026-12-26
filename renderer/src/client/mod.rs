@@ -56,8 +56,8 @@ pub struct RendererClient {
     /// [`Self::re_resolve_if_dirty`].
     instances: Vec<SurfaceInstance>,
     /// Whether this process holds or requested a lock. Arms
-    /// [`crate::layout::secure_submit::lock_stays_authenticatable`]: `SurfaceFingerprint::Lock`
-    /// carries only `id`, so editing `child` rebuilds nothing and
+    /// [`crate::layout::secure_submit::lock_stays_authenticatable`]: a lock's fingerprint
+    /// is only its `id`, so editing `child` rebuilds nothing and
     /// reloads in place; deleting the password while locked would leave only a VT switch. Written
     /// by `crate::wayland::App::set_session_lock` and teardown. **A `bool`, not instance ids**:
     /// hotplug replaces instances, so the veto reads [`Self::instances`].
@@ -939,7 +939,7 @@ pub(crate) mod tests {
 
     #[test]
     fn an_in_place_reload_may_restyle_a_live_lock_screen() {
-        // `SurfaceFingerprint::Lock` carries only `id`, so edits inside the lock rebuild nothing. Restyles must
+        // A lock's fingerprint is only its `id`, so edits inside the lock rebuild nothing. Restyles must
         // land (ADR-0052 decision 2); the veto on removing the way out is the test below.
         let (_dir, path, mut client, _outbound_rx) = client_for(&lock_config("#101010FF"));
         assert!(run_startup(&mut client));

@@ -103,7 +103,7 @@ impl RendererClient {
         let applied = &self.state.applied_specs;
         let rebuilt = specs
             .iter()
-            .filter(|spec| !applied.iter().any(|old| old.fingerprint() == spec.fingerprint()))
+            .filter(|spec| !applied.iter().any(|old| old.same_creation(spec)))
             .map(|spec| spec.declared_id().to_string())
             .collect();
         Some((specs.clone(), rebuilt))

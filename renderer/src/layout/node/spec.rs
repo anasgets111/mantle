@@ -73,25 +73,15 @@ impl SurfaceSpec {
         }
     }
 
-    pub fn fingerprint(&self) -> SurfaceFingerprint {
-        match self {
-            SurfaceSpec::Panel(spec) => SurfaceFingerprint::Panel(spec.topology.clone()),
-            SurfaceSpec::Window(spec) => SurfaceFingerprint::Window(spec.id.clone()),
-            SurfaceSpec::Popup(spec) => SurfaceFingerprint::Popup(spec.id.clone()),
-            SurfaceSpec::Lock(spec) => SurfaceFingerprint::Lock(spec.id.clone()),
+    /// Whether `other` has this declaration's fingerprint, its creation-time fields: one whose
+    /// fingerprint changed is rebuilt in place (ADR-0216). A `panel` compares all five topology fields;
+    /// `window`, `popup`, and `lock` only `id` because their other fields update live or rebuild per open.
+    pub fn same_creation(&self, other: &Self) -> bool {
+        match (self, other) {
+            (SurfaceSpec::Panel(a), SurfaceSpec::Panel(b)) => a.topology == b.topology,
+            _ => self.role() == other.role() && self.declared_id() == other.declared_id(),
         }
     }
-}
-
-/// A declaration's creation-time fields: one whose fingerprint changed is rebuilt in place
-/// (ADR-0216). A `panel` carries all five topology fields; `window`, `popup`, and `lock` carry only
-/// `id` because their other fields update live or rebuild per open.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SurfaceFingerprint {
-    Panel(SurfaceTopology),
-    Window(String),
-    Popup(String),
-    Lock(String),
 }
 
 /// [`deserialize_lua_table`] with a refused kind kept as itself, so a child of an unsupported kind

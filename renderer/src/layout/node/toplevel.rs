@@ -27,12 +27,7 @@ impl Prop for SizeHint {
     type Out = Option<SizeHint>;
     fn read(row: &Property, value: Option<&Value>) -> Result<Option<SizeHint>, LayoutError> {
         let property = row.name;
-        let Some(value) = value else {
-            return Ok(None);
-        };
-        let Value::Table(table) = value else {
-            return Err(expected(property, "a `{ width, height }` table", value));
-        };
+        let Some(table) = optional_table(property, "a `{ width, height }` table", value)? else { return Ok(None) };
         only_keys(property, table, &["width", "height"])?;
         let axis = |key: &str| -> Result<f32, LayoutError> {
             let n = input::field::<Option<f32>>(property, table, key)?.ok_or_else(|| {

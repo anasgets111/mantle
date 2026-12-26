@@ -613,18 +613,6 @@ mod tests {
     fn a_leading_tilde_slash_is_home_in_every_node_path() {
         let lua = Lua::new();
         let mask = r#"return { kind = "rect", mask = { source = "~/m.png" } }"#;
-        if shared::expand_tilde("~/x").is_err() {
-            for src in [
-                r#"return { kind = "image", source = "~/a.png" }"#,
-                r#"return { kind = "icon", name = "~/a.svg" }"#,
-                r#"return { kind = "shader", source = "~/s.frag" }"#,
-                r#"return { kind = "shader", images = { m = "~/m.png" } }"#,
-                mask,
-            ] {
-                assert!(style(&lua, src).is_err(), "{src}: no $HOME, no expansion");
-            }
-            return;
-        }
         let at = |rest: &str| shared::expand_tilde(&format!("~/{rest}")).unwrap().into_owned();
         let parsed = style(&lua, r#"return { kind = "image", source = "~/a.png" }"#);
         assert!(matches!(parsed, Ok(Some(PaintStyle::Image { source, .. })) if source == at("a.png")));
