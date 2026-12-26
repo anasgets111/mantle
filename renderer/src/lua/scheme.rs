@@ -121,22 +121,8 @@ fn options(opts: Option<Table>) -> Result<(bool, M3Variant, f64), String> {
         Value::Boolean(dark) => dark,
         other => return Err(format!("`dark` must be a boolean, got {}", preview_for_error(&other))),
     };
-    let variant = match opts.get::<Value>("variant").map_err(|e| e.to_string())? {
-        Value::Nil => M3Variant::TonalSpot,
-        Value::String(name) => {
-            VARIANTS.into_iter().find(|(known, _)| name.as_bytes() == known.as_bytes()).map(|(_, v)| v).ok_or_else(
-                || {
-                    let known = VARIANTS.map(|(name, _)| name);
-                    let got = preview_for_error(&Value::String(name.clone()));
-                    format!(
-                        "`variant` is not a variant, {}",
-                        super::marshal::expected_one_of(&known, &name.to_string_lossy(), &got)
-                    )
-                },
-            )?
-        }
-        other => return Err(format!("`variant` must be a string, got {}", preview_for_error(&other))),
-    };
+    let variant = opts.get::<Value>("variant").map_err(|e| e.to_string())?;
+    let variant = super::marshal::named("variant", &variant, VARIANTS, M3Variant::TonalSpot)?;
     let given = opts.get::<Value>("contrast").map_err(|e| e.to_string())?;
     let contrast = match given {
         Value::Nil => 0.0,

@@ -60,17 +60,17 @@ pub(crate) fn build(
     let idle = idle.expect("shared::Capability::ALL must contain Idle");
     loader.register_idle(idle.clone());
     let rescue_state = mlua::Value::Table(rescue_table(loader, false, "")?);
-    let rescue = seeded_member("rescue", rescue_state, &table, dirty.clone(), commands)?;
+    // `rescue` and `screens` are not in `shared::Capability::ALL` or the Supervisor's `StateSnapshot`
+    // roster: `mantle.rescue` is the engine's own state, and `smithay_client_toolkit`'s `OutputState`
+    // sources `mantle.screens` (ADR-0037/ADR-0041 decision 2).
+    let (member, rescue) = Capability::seeded("rescue", rescue_state, dirty.clone(), commands.clone());
+    table.set("rescue", member)?;
     // Seed with an empty list, not `nil`, so `mantle.screens` loops zero times; pass it to
     // `new_live` rather than `set` so initialization does not dirty an unapplied scene.
     let screens_payload = serde_json::Value::Array(Vec::new());
-    let screens = seeded_member(
-        "screens",
-        super::json::to_lua(loader.lua(), &screens_payload)?,
-        &table,
-        dirty.clone(),
-        commands,
-    )?;
+    let screens_state = super::json::to_lua(loader.lua(), &screens_payload)?;
+    let (member, screens) = Capability::seeded("screens", screens_state, dirty.clone(), commands.clone());
+    table.set("screens", member)?;
     table.set("version", version_table(loader)?)?;
     // Parent of the loaded `shell.lua`, so config can name adjacent files without disagreeing with
     // `shared::config_dir()`. Static string beside `version`, not a pushing capability.
@@ -111,22 +111,6 @@ fn install_capability_index(
     meta.set("__index", index)?;
     mantle.set_metatable(Some(meta))?;
     Ok(())
-}
-
-/// A renderer-sourced `mantle.<name>`, seeded with `initial` and returning its update handle. Not in
-/// `shared::Capability::ALL` or the Supervisor's `StateSnapshot` roster: `mantle.rescue` is the
-/// engine's own state, and `smithay_client_toolkit`'s `OutputState` sources `mantle.screens`
-/// (ADR-0037/ADR-0041 decision 2).
-fn seeded_member(
-    name: &str,
-    initial: mlua::Value,
-    mantle: &mlua::Table,
-    dirty: DirtyFlag,
-    commands: &CommandSender,
-) -> mlua::Result<CapabilityHandle> {
-    let (member, handle) = Capability::seeded(name, initial, dirty, commands.clone());
-    mantle.set(name, member)?;
-    Ok(handle)
 }
 
 /// Renderer version as `{ major, minor, patch }` integers from `CARGO_PKG_VERSION_*`.

@@ -15,8 +15,7 @@ use crate::image::quantize::{Method, Source, quantize};
 use crate::image::{DECODE_STACK_BYTES, thumbnails};
 use crate::layout::node::prop::icon_names;
 use crate::lua::call_logged;
-use crate::lua::marshal::preview_for_error;
-use crate::lua::marshal::{expected_one_of, out_of_range};
+use crate::lua::marshal::out_of_range;
 
 const DEFAULT_DEPTH: i64 = 3;
 /// A freedesktop "normal" thumbnail's edge, so the default hits a thumbnail already on disk.
@@ -177,23 +176,8 @@ fn method(opts: Option<&Table>) -> mlua::Result<Method> {
         Some(opts) => opts.get::<Value>("method")?,
         None => Value::Nil,
     };
-    let valid = Method::NAMES.map(|(name, _)| name);
-    match value {
-        Value::Nil => Ok(Method::Celebi),
-        Value::String(name) => {
-            Method::NAMES.into_iter().find(|(known, _)| name.as_bytes() == known.as_bytes()).map(|(_, m)| m).ok_or_else(
-                || {
-                    let got = preview_for_error(&Value::String(name.clone()));
-                    let hint = expected_one_of(&valid, &name.to_string_lossy(), &got);
-                    mlua::Error::runtime(format!("palette.quantize: options: `method` is not a method, {hint}"))
-                },
-            )
-        }
-        other => Err(mlua::Error::runtime(format!(
-            "palette.quantize: options: `method` must be a string, got {}",
-            preview_for_error(&other)
-        ))),
-    }
+    super::marshal::named("method", &value, Method::NAMES, Method::Celebi)
+        .map_err(|detail| mlua::Error::runtime(format!("palette.quantize: options: {detail}")))
 }
 
 fn opt(opts: Option<&Table>, key: &str, default: i64) -> mlua::Result<i64> {

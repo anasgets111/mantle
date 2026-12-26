@@ -134,6 +134,25 @@ pub(crate) fn expected_one_of(names: &[&str], got: &str, shown: &str) -> String 
     format!("got {shown}; {}", super::hint::hint(got, names))
 }
 
+/// What `names` gives the string `value` of option `key`, `default` for `nil`.
+pub(crate) fn named<T, const N: usize>(
+    key: &str,
+    value: &mlua::Value,
+    names: [(&str, T); N],
+    default: T,
+) -> Result<T, String> {
+    let name = match value {
+        mlua::Value::Nil => return Ok(default),
+        mlua::Value::String(name) => name,
+        other => return Err(format!("`{key}` must be a string, got {}", preview_for_error(other))),
+    };
+    let known = names.each_ref().map(|(known, _)| *known);
+    names.into_iter().find(|(known, _)| name.as_bytes() == known.as_bytes()).map(|(_, v)| v).ok_or_else(|| {
+        let hint = expected_one_of(&known, &name.to_string_lossy(), &preview_for_error(value));
+        format!("`{key}` is not a {key}, {hint}")
+    })
+}
+
 /// A config list's entries `1..=n` in order, ending at the first hole, which reads as `nil` so
 /// the caller's per-entry check names its index. `ipairs` and `sequence_values` stop at a hole and
 /// `#` may count past it, so either silently drops or pads entries; walking every key catches
