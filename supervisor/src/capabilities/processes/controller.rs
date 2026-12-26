@@ -1,15 +1,7 @@
 //! [`ProcessesController`] owns the programs a config declared with `session_process`.
 //!
-//! The difference from `process.run` is lifetime, and it is the whole feature. A `process.run`
-//! child belongs to the generation that spawned it, and `reap_processes` kills its
-//! group when that Renderer is replaced; a config wanting a program to survive has to orphan it
-//! with `setsid` and then re-find it through a lock file and `/proc`, because by then nothing in
-//! the shell still holds it. That costs a config a pid, the pid's kernel start time, and a
-//! two-second poll, all to answer a question the kernel would answer for free to whoever held the
-//! handle.
-//!
-//! Here the Supervisor holds it. The Supervisor outlives every Renderer, so a replacement is not
-//! an event a session process can observe, and the identity question never arises.
+//! A `process.run` child dies with the generation that spawned it. The Supervisor outlives every
+//! Renderer, so a replacement is not an event a session process can observe.
 //!
 //! ## One task per running program, and why signalling goes through it
 //!
@@ -28,7 +20,7 @@ use std::time::{Duration, SystemTime};
 
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
-use shared::{debug, error, warn};
+use shared::{debug, warn};
 use tokio::process::Child;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
@@ -37,11 +29,8 @@ use crate::capabilities::epoch_seconds;
 
 /// How long a stopping program has after its declared stop signal before `SIGKILL`.
 ///
-/// Deliberately not `process::DEFAULT_REAP_GRACE`. That 100ms suits a `process.run` helper that
-/// has nothing to finish; a session process is declared precisely because it is doing something
-/// long, and the first thing that will use this writes a video container whose index is appended
-/// on the way out. Killing it at 100ms would leave the file unplayable, which is the failure the
-/// declared stop signal exists to avoid. Tests wait it out in real time, so they get a shorter one.
+/// Not `process::DEFAULT_REAP_GRACE`: at 100ms a recorder dies before it writes its container's
+/// index. Tests wait it out in real time, so they get a shorter one.
 const STOP_GRACE: Duration = Duration::from_millis(if cfg!(test) { 2000 } else { 5000 });
 
 /// What [`supervise`] accepts while its program is up.
@@ -201,11 +190,7 @@ async fn supervise(
     entries: Entries,
     signal_tx: UnboundedSender<()>,
 ) {
-    let Some(raw_pid) = child.id() else {
-        error!("{name:?} spawned without a pid; nothing to supervise");
-        return;
-    };
-    let pid = Pid::from_raw(raw_pid as i32);
+    let pid = Pid::from_raw(child.id().expect("a child not yet waited on has a pid") as i32);
 
     let status = loop {
         tokio::select! {
@@ -264,6 +249,7 @@ mod tests {
 
     use super::*;
     use crate::capabilities::test_support::dispatcher;
+    use crate::process::sh_args;
 
     /// A controller whose programs die with the test. A panic drops `supervise` with its child
     /// unreaped, and the loops below would run on under the user's session.
@@ -321,18 +307,14 @@ mod tests {
     /// must still end by themselves.
     const IDLE: &str = "for _ in $(seq 600); do sleep 0.05; done";
 
-    fn shell(script: &str) -> (String, Vec<String>) {
-        ("sh".to_string(), vec!["-c".to_string(), script.to_string()])
-    }
-
     /// A shell that installs `trap`, then touches `marker`, then idles.
     ///
     /// The marker is the point of this: `start` sets `running` synchronously, before the child has
     /// reached its own first instruction, so a test that signals as soon as `running` is true
     /// races the `exec` and kills a process whose trap does not exist yet. That race produced a
     /// signalled death with no status, which is exactly what these tests assert did not happen.
-    fn trapping_shell(trap: &str, marker: &Path) -> (String, Vec<String>) {
-        shell(&format!("{trap}; : > {}; {IDLE}", marker.display()))
+    fn trapping_shell(trap: &str, marker: &Path) -> Vec<String> {
+        sh_args(&format!("{trap}; : > {}; {IDLE}", marker.display()))
     }
 
     async fn until_ready(marker: &Path) {
@@ -348,8 +330,8 @@ mod tests {
             controller.declare("t", Signal::SIGTERM);
             // Two statuses so the signal that arrived is readable: 11 is the one `supervise` used to
             // capture at `start` and keep.
-            let (cmd, args) = trapping_shell("trap 'exit 11' TERM; trap 'exit 22' INT", &marker);
-            controller.start("t", &cmd, &args);
+            let args = trapping_shell("trap 'exit 11' TERM; trap 'exit 22' INT", &marker);
+            controller.start("t", "sh", &args);
             until_ready(&marker).await;
 
             // A reload re-sends every declaration. This one changed and the program did not restart.
@@ -381,10 +363,10 @@ mod tests {
 
         dispatch("declare", vec!["t".into(), "INT".into()]);
         let script = format!("trap ': > {}' USR1", signalled.display());
-        let (cmd, args) = trapping_shell(&format!("{script}; trap 'exit 9' INT; trap '' TERM"), &marker);
+        let args = trapping_shell(&format!("{script}; trap 'exit 9' INT; trap '' TERM"), &marker);
         dispatch("start", vec!["t".into(), "".into(), serde_json::json!(args)]);
         assert!(!session(&controller, "t").running, "an empty command is refused");
-        dispatch("start", vec!["t".into(), cmd.into(), serde_json::json!(args)]);
+        dispatch("start", vec!["t".into(), "sh".into(), serde_json::json!(args)]);
         until_ready(&marker).await;
 
         dispatch("signal", vec!["t".into(), "BOGUS".into()]);
@@ -403,12 +385,12 @@ mod tests {
     async fn a_second_start_leaves_the_running_program_alone() {
         let controller = controller();
         controller.declare("t", Signal::SIGTERM);
-        let (cmd, args) = shell(IDLE);
-        controller.start("t", &cmd, &args);
+        let args = sh_args(IDLE);
+        controller.start("t", "sh", &args);
         until(&controller, "t", |s| s.running).await;
         let first = session(&controller, "t").pid;
 
-        controller.start("t", &cmd, &args);
+        controller.start("t", "sh", &args);
         assert_eq!(session(&controller, "t").pid, first, "start twice is the same program, not two of it");
 
         controller.reap_all().await;
@@ -421,8 +403,8 @@ mod tests {
         controller.start("t", "mantle-no-such-binary", &[]);
         assert!(!session(&controller, "t").start_error.is_empty());
 
-        let (cmd, args) = shell("exit 0");
-        controller.start("t", &cmd, &args);
+        let args = sh_args("exit 0");
+        controller.start("t", "sh", &args);
         assert!(session(&controller, "t").start_error.is_empty(), "a new run must not wear the last one's failure");
         until(&controller, "t", |s| !s.running).await;
         assert_eq!(session(&controller, "t").exit_code, Some(0));
@@ -436,8 +418,8 @@ mod tests {
         let ready = tempfile::tempdir().expect("tempdir");
         let marker = ready.path().join("armed");
         controller.declare("t", Signal::SIGTERM);
-        let (cmd, args) = trapping_shell("trap 'exit 9' TERM", &marker);
-        controller.start("t", &cmd, &args);
+        let args = trapping_shell("trap 'exit 9' TERM", &marker);
+        controller.start("t", "sh", &args);
         until_ready(&marker).await;
 
         controller.signal("t", Signal::SIGSTOP);
