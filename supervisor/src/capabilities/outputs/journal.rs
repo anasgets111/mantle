@@ -55,10 +55,10 @@ impl Journal {
         if crate::instance::take_lock(&file).is_err() {
             return (journal, Ledger::default());
         }
-        let mut text = String::new();
-        let _ = file.read_to_string(&mut text);
+        let mut bytes = Vec::new();
+        let _ = file.read_to_end(&mut bytes);
         journal.file = Some(file);
-        let last = text.lines().rev().find_map(|line| serde_json::from_str::<Ledger>(line).ok());
+        let last = bytes.rsplit(|&byte| byte == b'\n').find_map(|line| serde_json::from_slice::<Ledger>(line).ok());
         match last {
             Some(ledger) => journal.written = ledger,
             None => {
@@ -85,7 +85,9 @@ impl Journal {
             crate::instance::take_lock(&file).map_err(|_| io::Error::other("another Mantle is changing screens"))?;
             self.file = Some(file);
         }
-        let mut line = serde_json::to_vec(&ledger).map_err(io::Error::other)?;
+        // A line break first: a torn write before this one left no end to its line.
+        let mut line = vec![b'\n'];
+        serde_json::to_writer(&mut line, &ledger).map_err(io::Error::other)?;
         line.push(b'\n');
         let file = self.file.as_mut().expect("opened above");
         file.write_all(&line)?;
@@ -129,6 +131,14 @@ mod tests {
         let (next, seen) = Journal::recover(path.clone());
         assert_eq!(seen, ledger(1.0));
         drop(next);
+
+        // Torn inside a character, as a screen's name can be.
+        OpenOptions::new().append(true).open(&path).unwrap().write_all(b"{\"undo\":\"\xc3").unwrap();
+        let (mut next, seen) = Journal::recover(path.clone());
+        assert_eq!(seen, ledger(1.0));
+        next.write(ledger(3.0)).unwrap();
+        drop(next);
+        assert_eq!(Journal::recover(path.clone()).1, ledger(3.0), "a write after a tear is its own line");
         std::fs::write(&path, "{").unwrap();
         let (_, seen) = Journal::recover(path.clone());
         assert!(seen == Ledger::default() && !path.exists(), "a broken one is dropped");

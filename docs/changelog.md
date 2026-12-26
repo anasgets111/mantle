@@ -20,6 +20,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 - **`mantle check`** reports every error it finds when an `on_change` handler raises on its sample data. It used to report only the handler's error and hide layout errors found before it.
 - **Unplugging a mouse** while it drags or hovers ends the drag (`on_drag` gets its `"end"`) and the hover, even when the compositor sends no leave first.
 - **`mantle.mpris:playlists_get`** keeps the page it asked for when the player reports a playlist change at the same moment. The previous page could replace it.
+- **Screen settings** saved after a crash or a full disk cut the previous save short are restored on the next start. They used to be lost.
 
 ## 0.18.3 - 2026-12-25
 
