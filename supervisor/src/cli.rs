@@ -80,7 +80,7 @@ USAGE:
                                 synthesise input into one surface:
                                 move X Y | press [BUTTON] | release [BUTTON]
                                 click X Y [BUTTON] | drag X1 Y1 X2 Y2 [BUTTON]
-                                wheel X Y DY | key COMBO | type TEXT
+                                leave | wheel X Y DY | key COMBO | type TEXT
     mantle log [-f]             print the shell's stdout and stderr
     mantle list                 show running shells: PID UPTIME DIR CONFIG
     mantle stop                 stop a running shell and wait for it to exit
