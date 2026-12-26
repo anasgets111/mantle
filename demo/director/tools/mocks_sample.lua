@@ -20,7 +20,7 @@ local seeds = {
     mock_updates = feeds.updates(),
     mock_polkit = { active = true, user = "you", message = "Authentication is required." },
     mock_lock = feeds.lock({ attempts = 1, error = "authentication failed" }),
-    notif_drag = { id = "1", x = 40 },
+    notif_drag = { id = 1, x = 40 },
     volume_osd = { volume = 60, muted = false },
     cpu_history = { 20, 40, 35, 60, 45 },
     -- Popups as the take shows them, with the code pane off.
