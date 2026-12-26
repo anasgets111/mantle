@@ -9928,3 +9928,20 @@ default action and reply. The entry stays. KDE does the same; GNOME removes the 
 
 Cost: a script that sends with one program and listens with another loses its buttons, because the
 bus cannot tell it from an app that quit.
+
+## 0439. A notification's action carries an activation token
+
+Under Wayland an app cannot raise itself without an `xdg-activation` token, so a clicked notification
+left its window behind. GNOME, KDE, mako and SwayNC send one in `ActivationToken` before `ActionInvoked`.
+
+1. The Renderer asks for the token, since only it has the click's serial and surface. It asks in the
+   same turn, before the popup can close, and names the surface only while it has focus: wlroots refuses
+   the token otherwise, and Sway focuses only for a token that names one.
+2. The command goes at once and the token follows in its own frame, so later commands keep their order.
+   The Supervisor waits up to 500 ms, then sends the action without one.
+3. A call with no input behind it gets no token: a timer must not take focus.
+4. The compositor's own policy stands. Hyprland marks the window urgent unless `misc:focus_on_activate`
+   is on.
+
+Rejected: focusing the window through each compositor's IPC, which needs a guess at which window the
+notification meant and overrides the user's focus policy.

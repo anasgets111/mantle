@@ -92,10 +92,16 @@ impl MockWayland {
         self.send(self.lock_object(), 0, &[]);
     }
 
-    /// The `LockReport`s queued since the last call.
-    pub(in crate::wayland) fn lock_reports(&self) -> Vec<LockReport> {
+    /// The frames queued for the Supervisor since the last call.
+    pub(in crate::wayland) fn outbound_frames(&self) -> Vec<RendererFrame> {
         let mut outbound = self.outbound.lock().unwrap();
-        std::iter::from_fn(|| outbound.try_recv().ok())
+        std::iter::from_fn(|| outbound.try_recv().ok()).collect()
+    }
+
+    /// The `LockReport`s queued since the last call; other frames are dropped.
+    pub(in crate::wayland) fn lock_reports(&self) -> Vec<LockReport> {
+        self.outbound_frames()
+            .into_iter()
             .filter_map(|frame| match frame {
                 RendererFrame::LockReport(report) => Some(report),
                 _ => None,
@@ -183,6 +189,7 @@ fn spawn_mock_wayland_server(mut stream: UnixStream, wire: Option<(WireLog, Rect
             (11, "wp_viewporter", 1),
             (12, "wp_single_pixel_buffer_manager_v1", 1),
             (13, "zwp_keyboard_shortcuts_inhibit_manager_v1", 1),
+            (14, "xdg_activation_v1", 1),
         ];
         let mut reply = Vec::new();
         for &(name, iface, version) in &all_globals[..if wire.is_some() { all_globals.len() } else { 4 }] {
@@ -202,6 +209,7 @@ fn spawn_mock_wayland_server(mut stream: UnixStream, wire: Option<(WireLog, Rect
             return;
         };
         let (mut lock_mgr_id, mut inhibit_mgr_id) = (None, None);
+        let (mut activation_id, mut token_id) = (None, None);
         let mut hdr = [0u8; 8];
         while stream.read_exact(&mut hdr).is_ok() {
             let object_id = u32::from_ne_bytes(hdr[0..4].try_into().unwrap());
@@ -231,10 +239,17 @@ fn spawn_mock_wayland_server(mut stream: UnixStream, wire: Option<(WireLog, Rect
                     }
                     Some("ext_session_lock_manager_v1") => lock_mgr_id = Some(new_id),
                     Some("zwp_keyboard_shortcuts_inhibit_manager_v1") => inhibit_mgr_id = Some(new_id),
+                    Some("xdg_activation_v1") => activation_id = Some(new_id),
                     _ => {}
                 }
             } else if lock_mgr_id == Some(object_id) && opcode == 1 {
                 lock_id.store(arg0, Ordering::Release);
+            } else if activation_id == Some(object_id) && opcode == 1 {
+                token_id = Some(arg0);
+            } else if token_id == Some(object_id) && opcode == 3 {
+                let mut token = Vec::new();
+                push_wire_str(&mut token, "token");
+                push_wire_msg(&mut out, object_id, 0, &token);
             } else if inhibit_mgr_id == Some(object_id) && opcode == 1 {
                 let surface = u32::from_ne_bytes(payload[4..8].try_into().unwrap());
                 let at = requests.lock().unwrap().len();
@@ -306,7 +321,7 @@ impl App {
 
     /// Same as [`App::test_app`], with `wl_output`, `ext_background_effect_manager_v1` (Blur),
     /// `ext_session_lock_manager_v1`, a `wl_seat` that announces nothing, `wl_data_device_manager`,
-    /// `zwp_keyboard_shortcuts_inhibit_manager_v1` and a wire request log synchronized via `event_queue.roundtrip`.
+    /// `zwp_keyboard_shortcuts_inhibit_manager_v1`, `xdg_activation_v1` (every token is `token`) and a wire request log synchronized via `event_queue.roundtrip`.
     pub(in crate::wayland) fn test_app_with_wire(
         source: &str,
     ) -> (Self, tempfile::TempDir, EventQueue<App>, MockWayland) {

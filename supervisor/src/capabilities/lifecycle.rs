@@ -194,6 +194,13 @@ impl Capabilities {
         }
     }
 
+    /// `RendererFrame::ActivationToken`, for the `invoke_action` before it.
+    pub fn activation_token_arrived(&self, id: u32, token: Option<String>) {
+        if let Some(notifications) = &self.notifications {
+            notifications.activation_token_arrived(id, token);
+        }
+    }
+
     /// Tells senders their open notifications are gone. Bounded: a stuck bus must not hold exit.
     pub async fn close_notifications(&self) {
         if let Some(notifications) = &self.notifications {
@@ -812,9 +819,10 @@ mod tests {
         );
     }
 
-    /// A sender hears that its notification is gone before the Supervisor goes.
+    /// A click's token reaches the sender, which also hears that its notifications are gone before the
+    /// Supervisor goes.
     #[tokio::test]
-    async fn close_notifications_tells_every_sender() {
+    async fn senders_hear_a_clicks_token_and_the_close_at_exit() {
         use futures_util::StreamExt;
         let (mut shell, bus) = shell().await;
         let (senders, sound_tx) =
@@ -831,6 +839,14 @@ mod tests {
             let message = ("app", 0u32, "", "summary", "", Vec::<String>::new(), &hints, 0i32);
             sent.push((proxy.call::<_, _, u32>("Notify", &message).await.unwrap(), 4u32));
         }
+        let mut tokens = proxy.receive_signal("ActivationToken").await.unwrap();
+        let message = ("app", 0u32, "", "summary", "", vec!["default", ""], &hints, 0i32);
+        let clicked = proxy.call::<_, _, u32>("Notify", &message).await.unwrap();
+        shell.dispatch(Capability::Notifications, "invoke_action", vec![clicked.into(), "default".into()]);
+        shell.capabilities.activation_token_arrived(clicked, Some("token".into()));
+        let heard = within(tokens.next()).await.unwrap().body().deserialize::<(u32, String)>().unwrap();
+        assert_eq!(heard, (clicked, "token".into()));
+        within(closed.next()).await.unwrap();
 
         shell.capabilities.close_notifications().await;
         let mut heard = Vec::new();

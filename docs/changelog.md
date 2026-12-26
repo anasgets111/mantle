@@ -7,6 +7,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+### Added
+
+- **Clicking a notification (`mantle.notifications`)** can bring its app to the front: `invoke_action` from a click or key press passes the app permission to raise its window. The compositor decides whether to focus it, and on Hyprland that needs `misc:focus_on_activate` ([details](capabilities/notifications.md#backend)).
+
 ### Changed
 
 - **Notification buttons (`mantle.notifications`)** go away when the app that sent them quits, since nothing would answer: `actions` empties, and `has_default_action` and `has_reply` turn false. A script must stay running to offer actions, as `notify-send -A` does ([details](capabilities/notifications.md#backend)).

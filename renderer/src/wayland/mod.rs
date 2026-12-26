@@ -39,6 +39,7 @@ use wayland_client::{Connection, Proxy, QueueHandle};
 use wayland_egl::WlEglSurface;
 use wayland_protocols::ext::background_effect::v1::client::ext_background_effect_manager_v1;
 use wayland_protocols::wp::keyboard_shortcuts_inhibit::zv1::client::zwp_keyboard_shortcuts_inhibit_manager_v1::ZwpKeyboardShortcutsInhibitManagerV1;
+use wayland_protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
 use wayland_protocols::xdg::shell::client::{xdg_positioner, xdg_surface};
 
 use capture::CaptureRegistry;
@@ -59,6 +60,7 @@ use crate::text::atlas::TextPainter;
 use crate::text::shaping::ShapingHandle;
 
 mod accessibility;
+mod activation;
 mod capture;
 mod dmabuf;
 mod egl_ext;
@@ -119,6 +121,8 @@ pub struct App {
     background_effect: BackgroundEffectState,
     /// `None` when the compositor lacks it.
     shortcuts_inhibit: Option<ZwpKeyboardShortcutsInhibitManagerV1>,
+    /// `None` when the compositor lacks it.
+    activation: Option<XdgActivationV1>,
     /// Whether the manager announces `blur`. [`BackgroundEffectState`] holds the same bit, but only
     /// the current one, and `update_capabilities` needs the previous value to tell a change from a
     /// repeat. Only a change invalidates every surface's pushed region. A compositor may advertise
@@ -311,6 +315,7 @@ impl App {
             field_edits: 0,
             waker: waker.clone(),
             shortcuts_inhibit: globals.bind(qh, 1..=1, ()).ok(),
+            activation: globals.bind(qh, 1..=1, ()).ok(),
             blur_supported: false,
             hyprland: false,
             session_lock: None,

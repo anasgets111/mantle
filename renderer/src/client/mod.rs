@@ -459,6 +459,11 @@ impl RendererClient {
         self.mark_layout_readers();
     }
 
+    /// Notifications whose action was invoked since the last call, in order.
+    pub(crate) fn take_activations(&self) -> Vec<u32> {
+        self.commands.take_activations()
+    }
+
     /// This generation's `Lua` builds the `on_click` argument (ADR-0050 decision 3):
     /// `crate::wayland::App` holds the `mlua::Function`, not a VM. Do not hold the borrow across
     /// the call; see [`crate::wayland::App::fire_on_click`].

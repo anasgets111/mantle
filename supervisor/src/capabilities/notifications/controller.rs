@@ -9,7 +9,7 @@ use enumflags2::BitFlags;
 use futures_util::StreamExt;
 use shared::{debug, warn};
 use tokio::sync::mpsc::UnboundedSender;
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 // Use tokio's clock: deadlines move with `tokio::time::pause`, so countdowns test without sleeping.
 use tokio::time::Instant;
 use zbus::fdo::RequestNameFlags;
@@ -42,6 +42,8 @@ struct NotificationsQueueState {
     muted_apps: HashSet<String>,
     /// Expiry task per live notification, with its incarnation; aborted on replace, removal and eviction.
     timers: HashMap<u32, (u64, tokio::task::AbortHandle)>,
+    /// `invoke_action`s waiting for their activation token, by notification, in call order.
+    tokens: HashMap<u32, VecDeque<oneshot::Sender<Option<String>>>>,
 }
 
 impl NotificationsQueueState {
@@ -55,6 +57,7 @@ impl NotificationsQueueState {
             sound_registry: HashMap::new(),
             muted_apps: HashSet::new(),
             timers: HashMap::new(),
+            tokens: HashMap::new(),
         }
     }
 
@@ -99,6 +102,9 @@ pub struct NotificationsController {
     /// Deadline stopping all expiry countdowns, or `None` (ADR-0094). A `watch` wakes spawned
     /// countdowns when it changes; a queue field would only be seen on their next check.
     expiry_hold: watch::Sender<Option<Instant>>,
+    /// Held across a config action's signals, so a `dismiss` after an `invoke_action` that waits for its
+    /// token cannot close the notification first.
+    signals: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl NotificationsController {
@@ -162,6 +168,7 @@ impl NotificationsController {
             trusted_roots: default_trusted_icon_roots().into(),
             sound_roots: default_trusted_sound_roots().into(),
             expiry_hold: watch::Sender::new(None),
+            signals: Arc::default(),
         }
     }
 
@@ -174,6 +181,12 @@ impl NotificationsController {
     async fn emit_notification_closed(&self, id: u32, reason: CloseReason) {
         if let Some(emitter) = self.emitter() {
             let _ = Self::notification_closed(&emitter, id, reason as u32).await;
+        }
+    }
+
+    async fn emit_activation_token(&self, id: u32, token: String) {
+        if let Some(emitter) = self.emitter() {
+            let _ = Self::activation_token(&emitter, id, token).await;
         }
     }
 
@@ -246,6 +259,7 @@ impl NotificationsController {
     /// `notifications:dismiss(id)` removes the entry, lets its expiry task no-op on
     /// recheck, emits `NotificationClosed(..., Dismissed)`, and pushes state. Unknown ids no-op.
     pub async fn dismiss(&self, id: u32) {
+        let _signals = self.signals.lock().await;
         let removed = self.state.lock().expect("mutex poisoned").remove(id);
         if removed.is_none() {
             debug!("dismiss({id}) ignored: no notification with that id is currently queued");
@@ -298,6 +312,7 @@ impl NotificationsController {
     /// amendment says why. `Dismissed` rather than `ClosedByMethod`, because a sent reply is the
     /// user finishing with the notification.
     pub async fn reply(&self, id: u32, text: String) {
+        let _signals = self.signals.lock().await;
         let outcome = self.take_unless_resident(
             id,
             &format!("reply({id}, ...)"),
@@ -313,7 +328,11 @@ impl NotificationsController {
     /// `key`, emits `ActionInvoked`, then removes unless `resident` is set. It checks rather than
     /// forwards unknown keys because a key the sender never offered means nothing to it. Unknown
     /// keys log/no-op; non-resident removal also emits `NotificationClosed`.
-    pub async fn invoke_action(&self, id: u32, key: String) {
+    ///
+    /// `ActivationToken` goes first when `token` brings one (ADR-0439); past [`TOKEN_WAIT`] the
+    /// action goes without.
+    pub async fn invoke_action(&self, id: u32, key: String, token: oneshot::Receiver<Option<String>>) {
+        let _signals = self.signals.lock().await;
         let outcome = self.take_unless_resident(
             id,
             &format!("invoke_action({id}, {key:?})"),
@@ -321,8 +340,33 @@ impl NotificationsController {
             "that notification declares no such action",
         );
         let Some(removed) = outcome else { return };
+        if let Ok(Ok(Some(token))) = tokio::time::timeout(TOKEN_WAIT, token).await {
+            self.emit_activation_token(id, token).await;
+        }
         self.emit_action_invoked(id, key).await;
         self.retire(id, removed, CloseReason::ClosedByMethod).await;
+    }
+
+    /// The token the Renderer sends after an `invoke_action` on `id`.
+    pub(super) fn expect_token(&self, id: u32) -> oneshot::Receiver<Option<String>> {
+        let (sender, token) = oneshot::channel();
+        self.state.lock().expect("mutex poisoned").tokens.entry(id).or_default().push_back(sender);
+        token
+    }
+
+    /// `RendererFrame::ActivationToken`: hands `token` to `id`'s oldest action still waiting.
+    pub fn activation_token_arrived(&self, id: u32, mut token: Option<String>) {
+        let mut state = self.state.lock().expect("mutex poisoned");
+        let Some(waiting) = state.tokens.get_mut(&id) else { return };
+        while let Some(sender) = waiting.pop_front() {
+            match sender.send(token) {
+                Ok(()) => break,
+                Err(unsent) => token = unsent,
+            }
+        }
+        if waiting.is_empty() {
+            state.tokens.remove(&id);
+        }
     }
 
     /// `notifications:set_sound(urgency, path)` (ADR-0033) registers an existing file under the
@@ -389,6 +433,10 @@ impl NotificationsController {
 /// Maximum single hold. A hold means somebody is interacting now; five minutes of continuous
 /// interaction with one notification is past anything real. It bounds a config asking for a week.
 pub const MAX_EXPIRY_HOLD_SECS: u64 = 300;
+
+/// How long an action waits for its activation token. The Renderer always answers; this covers one that
+/// died or a compositor that did not.
+const TOKEN_WAIT: Duration = Duration::from_millis(500);
 
 /// How long a spooled icon outlives its notification's removal. The renderer loads the file on
 /// its next paint, which can land after a synchronous unlink, so a notification can lose the race
@@ -681,6 +729,14 @@ impl NotificationsController {
         action_key: String,
     ) -> zbus::Result<()>;
 
+    /// Sent just before `ActionInvoked`: an `xdg-activation` token the app may raise its window with.
+    #[zbus(signal, name = "ActivationToken")]
+    async fn activation_token(
+        signal_emitter: &zbus::object_server::SignalEmitter<'_>,
+        id: u32,
+        activation_token: String,
+    ) -> zbus::Result<()>;
+
     /// The KDE inline-reply extension's signal, which is what advertising `"inline-reply"`
     /// promises. Outside the base spec, so only a client that sent `x-kde-reply` is listening.
     #[zbus(signal, name = "NotificationReplied")]
@@ -706,6 +762,13 @@ mod tests {
         let (events, _rx) = tokio::sync::mpsc::unbounded_channel();
         let (sound_tx, _sound_rx) = std::sync::mpsc::sync_channel(1);
         (events, sound_tx)
+    }
+
+    /// What the Renderer answers without a click.
+    fn no_token() -> oneshot::Receiver<Option<String>> {
+        let (sender, token) = oneshot::channel();
+        sender.send(None).unwrap();
+        token
     }
 
     /// `notify` from `app`, summarised as `app`, with no icon, body or hints.
@@ -801,6 +864,9 @@ mod tests {
         quits.close().await.unwrap();
         within(pushed.recv()).await.unwrap();
         assert_eq!((offers(ids[0]), offers(ids[1])), ((false, false, 0), (true, true, 1)));
+
+        controller.sender_left(&gone);
+        assert!(pushed.try_recv().is_err(), "nothing left to withdraw");
 
         // Queued after its sender had already left, so no departure is still to come.
         for only in ["open", "default", "inline-reply"] {
@@ -914,6 +980,7 @@ mod tests {
         let listed = || controller.snapshot().feed.iter().any(|n| n.id == plain);
         send("invoke_action", vec![json!(plain), json!("open")]);
         send("invoke_action", vec![json!(button), json!("open")]);
+        controller.activation_token_arrived(button, None);
         gone(button).await;
         assert!(listed(), "plain declares no open action");
         send("reply", vec![json!(plain), json!("hi")]);
@@ -951,7 +1018,21 @@ mod tests {
             .unwrap();
         assert_eq!(controller.snapshot().feed.len(), 1);
 
-        controller.invoke_action(id, "open".into()).await;
+        // The token precedes the action, and the dismiss after it waits for both.
+        let mut signals = proxy.receive_all_signals().await.unwrap();
+        let token = controller.expect_token(id);
+        let ((), (), ()) =
+            tokio::join!(controller.invoke_action(id, "open".into(), token), controller.dismiss(id), async {
+                tokio::task::yield_now().await;
+                controller.activation_token_arrived(id, Some("token".into()));
+            });
+        for expected in ["ActivationToken", "ActionInvoked", "NotificationClosed"] {
+            let signal = within(signals.next()).await.unwrap();
+            assert_eq!(signal.header().member().unwrap().as_str(), expected);
+            if expected == "ActivationToken" {
+                assert_eq!(signal.body().deserialize::<(u32, String)>().unwrap(), (id, "token".into()));
+            }
+        }
         let signal = within(invoked.next()).await.unwrap();
         assert_eq!(signal.body().deserialize::<(u32, String)>().unwrap(), (id, "open".into()));
         let signal = within(closed.next()).await.unwrap();
@@ -978,7 +1059,7 @@ mod tests {
         let retired = notify_as(&controller, "app", 0, vec!["open".into(), "Open".into()], 600_000).await;
         controller.expire(retired, controller.snapshot().feed[0].incarnation).await;
         assert!(controller.snapshot().feed[0].expired);
-        controller.invoke_action(retired, "open".into()).await;
+        controller.invoke_action(retired, "open".into(), no_token()).await;
         let signal = within(invoked.next()).await.unwrap();
         assert_eq!(signal.body().deserialize::<(u32, String)>().unwrap(), (retired, "open".into()));
         let signal = within(closed.next()).await.unwrap();
@@ -998,6 +1079,24 @@ mod tests {
         assert!(controller.snapshot().feed.is_empty());
         let signal = within(closed.next()).await.unwrap();
         assert_eq!(signal.body().deserialize::<(u32, u32)>().unwrap(), (open, 4));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_action_goes_without_a_token_that_never_comes_and_tokens_pass_over_calls_that_gave_up() {
+        let (events, sound_tx) = test_channels();
+        let controller = NotificationsController::inert(events, sound_tx);
+        let id = notify_as(&controller, "app", 0, vec!["open".into(), "Open".into()], 0).await;
+        let started = Instant::now();
+        controller.invoke_action(id, "open".into(), controller.expect_token(id)).await;
+        assert_eq!(started.elapsed(), TOKEN_WAIT);
+        assert!(controller.snapshot().feed.is_empty(), "the action went");
+
+        // The call above is still queued, given up; the next token is not lost on it.
+        let (first, second) = (controller.expect_token(id), controller.expect_token(id));
+        controller.activation_token_arrived(id, Some("a".into()));
+        controller.activation_token_arrived(id, None);
+        assert_eq!((first.await, second.await), (Ok(Some("a".into())), Ok(None)));
+        assert!(controller.state.lock().unwrap().tokens.is_empty());
     }
 
     /// Paused tokio time makes this exact and instant.

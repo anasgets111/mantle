@@ -254,6 +254,7 @@ pub fn run(
         app.apply_focus_request();
         app.send_toplevel_state_requests();
         app.apply_field_actions();
+        app.request_activation_tokens();
         app.sync_selection();
         if re_resolved {
             settle_focus_after_resolve(&mut app);

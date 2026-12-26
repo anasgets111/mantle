@@ -414,6 +414,9 @@ async fn run_supervisor(
                 match frame {
                 RendererFrame::LockReport(_) => {} // Routed by `route_inbound`.
                 RendererFrame::CanLock(can_lock) => supervisor.record_can_lock(can_lock),
+                RendererFrame::ActivationToken { id, token } => {
+                    supervisor.capabilities.activation_token_arrived(id, token);
+                }
                 RendererFrame::OutputsFile(path) => supervisor.capabilities.open_outputs(path).await,
                 RendererFrame::Command(envelope) => match envelope.params.capability.as_str() {
                     // `process` is addressable but never started, so it is not a roster capability.

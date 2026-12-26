@@ -33,7 +33,9 @@ pub fn dispatch(controller: &NotificationsController, envelope: &shared::Command
             crate::task::spawn(async move { spawned.dismiss(id).await });
         }
         NotificationsAction::InvokeAction { id, key } => {
-            crate::task::spawn(async move { spawned.invoke_action(id, key).await });
+            // Now, not in the task: the token's frame is read right after this command.
+            let token = controller.expect_token(id);
+            crate::task::spawn(async move { spawned.invoke_action(id, key, token).await });
         }
         NotificationsAction::Reply { id, text } => {
             crate::task::spawn(async move { spawned.reply(id, text).await });

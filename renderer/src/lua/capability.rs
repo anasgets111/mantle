@@ -59,6 +59,8 @@ pub struct CommandSender {
     /// The last `CanLock` sent. The first is sent even when `false`: a sleep waits for it.
     can_lock: Rc<Cell<Option<bool>>>,
     folders: Rc<RefCell<FolderStaging>>,
+    /// Notifications whose `invoke_action` still owes the Supervisor an `ActivationToken` frame.
+    activations: Rc<RefCell<Vec<u32>>>,
     outbound_tx: UnboundedSender<RendererFrame>,
 }
 
@@ -71,6 +73,7 @@ impl CommandSender {
             started: Rc::new(RefCell::new(HashSet::new())),
             can_lock: Rc::default(),
             folders: Rc::default(),
+            activations: Rc::default(),
             outbound_tx,
         }
     }
@@ -173,7 +176,16 @@ impl CommandSender {
                 return;
             }
         }
+        if (capability, action) == ("notifications", "invoke_action")
+            && let Some(id) = arguments.first().and_then(serde_json::Value::as_u64)
+        {
+            self.activations.borrow_mut().push(id as u32);
+        }
         self.send_as(self.next_id(), capability, action, arguments);
+    }
+
+    pub(crate) fn take_activations(&self) -> Vec<u32> {
+        self.activations.take()
     }
 
     /// A fresh JSON-RPC request id, for a caller that names a later command by it (`process`).

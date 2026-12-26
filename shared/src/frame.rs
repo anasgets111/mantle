@@ -69,7 +69,7 @@ impl ConnectionHandshake {
 /// fails until the bump is made and its recorded shape updated with it.
 /// `ConnectionHandshake`'s `generation_id` and `protocol` never change shape: they are how a
 /// mismatch is read at all.
-pub const PROTOCOL_VERSION: u32 = 5;
+pub const PROTOCOL_VERSION: u32 = 6;
 
 /// Control clients (`mantle set`, `mantle toggle`) use this `generation_id` in
 /// [`ConnectionHandshake`] (ADR-0112). It is not a generation: the Supervisor registers no
@@ -440,6 +440,12 @@ pub enum RendererFrame {
     /// The file `outputs_file` named, or its default when that exists, from the applied evaluation. Not an
     /// action: a config that never reads `mantle.outputs` still gets its kept screens.
     OutputsFile(std::path::PathBuf),
+    /// Follows every `notifications:invoke_action(id, ...)` command: the compositor's `xdg-activation`
+    /// token for the click behind it, or `None` without one (ADR-0439).
+    ActivationToken {
+        id: u32,
+        token: Option<String>,
+    },
 }
 
 impl RendererFrame {
@@ -453,6 +459,7 @@ impl RendererFrame {
             Self::StartCapability { .. } => "StartCapability",
             Self::CanLock(_) => "CanLock",
             Self::OutputsFile(_) => "OutputsFile",
+            Self::ActivationToken { .. } => "ActivationToken",
             Self::CallResult(_) => "CallResult",
             // Control-client frames (ADR-0112, ADR-0197), named so no wildcard hides a new variant.
             Self::SetState { .. } => "SetState",
@@ -530,7 +537,7 @@ mod tests {
     /// when the frame types' diff shows no wire change; a needless bump makes a running `mantle`
     /// exit 76 on upgrade. Upgrade path for the schemars case: pin it to an exact version.
     #[cfg(feature = "schema")]
-    const WIRE_SHAPE: (u32, u64) = (5, 0x60f1_a888_0579_bda0);
+    const WIRE_SHAPE: (u32, u64) = (6, 0x943d_bf82_e0a0_3c5e);
 
     /// `value` as JSON with sorted keys and no doc-comment descriptions, so a reworded comment, or
     /// a `serde_json` that keeps insertion order, leaves the shape alone.
