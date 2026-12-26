@@ -945,8 +945,9 @@ return lock {
 
 **Right-click menu.** `on_click` reports the mouse button and the node's rect, which is what a
 [popup](../surfaces/popup.md)'s `anchor_rect` wants. The click is a pointer release, so the popup may
-take its grab. The menu hangs from the node, not the click point: no handler reports the pointer
-position of a click.
+take its grab. This menu hangs from the node. To open it at the click instead, take `on_click`'s third
+argument, `pointer`, which counts from the node's corner, and anchor to
+`{ x = rect.x + pointer.x, y = rect.y + pointer.y, width = 1, height = 1 }`.
 
 <!-- shot-alt: A context menu with New window and Downloads open beneath a Files button with a folder icon. -->
 ```lua,shot
