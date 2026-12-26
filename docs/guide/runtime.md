@@ -72,12 +72,14 @@ The engine adds these globals. Every module sees the same ones.
 | Global | Kind | Owning page |
 | :--- | :--- | :--- |
 | `panel`, `window`, `popup`, `lock` | Surface constructors | [surfaces](../surfaces/index.md) |
-| `rect`, `row`, `column`, `text`, `icon`, `image`, `capture`, `shader`, `list`, `textfield` | Node constructors | [nodes](../nodes/index.md) |
-| `state`, `computed`, `delay`, `pulse`, `geometry` | Signal constructors | [signals](signals.md) |
-| `hover`, `hover_rect`, `scroll`, `focus_target` | Input signals and the textfield focus handle | [input](input.md) |
+| `rect`, `row`, `column`, `text`, `icon`, `image`, `path`, `capture`, `shader`, `list`, `textfield` | Node constructors | [nodes](../nodes/index.md) |
+| `state`, `computed`, `delay`, `pulse`, `geometry`, `elided`, `image_status` | Signal constructors | [signals](signals.md) |
+| `settled` | Animation signal | [animation](animation.md#settled-know-when-a-node-stops-moving) |
+| `hover`, `hover_rect`, `pointer`, `drop_hover`, `scroll`, `focused`, `focus_visible`, `has_selection`, `focus_target` | Input signals and the textfield focus handle | [input](input.md) |
 | `mantle` | Capabilities and renderer members | [capabilities](../capabilities/index.md) |
 | `process`, `session_process` | Processes | [processes](processes.md) |
-| `persistent_table`, `timer`, `action`, `json`, `log`, `fuzzy`, `palette`, `fonts` | Scripting | [scripting](scripting.md) |
+| `toplevel` | Window move, resize and state requests | [window](../surfaces/window.md#custom-title-bar) |
+| `persistent_table`, `file`, `timer`, `interval`, `action`, `json`, `log`, `fuzzy`, `palette`, `fonts`, `icon_theme`, `outputs_file` | Scripting | [scripting](scripting.md) |
 
 ## Modules and require
 
