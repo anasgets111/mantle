@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+## 0.19.1 - 2026-12-26
+
 Fixes notification buttons and replies that stopped working from the history once the popup timed out, and lets a clicked notification bring its app to the front. No config needs an edit; on Hyprland, raising the app needs `misc:focus_on_activate` in its own settings.
 
 ### Added
