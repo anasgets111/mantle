@@ -82,9 +82,6 @@ fn append(
     root: bool,
     plain: Option<(layout::scene::NodeId, &str)>,
 ) {
-    if (!node.visible || node.leaving) && !root {
-        return;
-    }
     let rect = node.at(origin.0, origin.1);
     let target = if node.kind == "textfield" {
         match node.paint.as_ref() {
@@ -210,7 +207,7 @@ impl App {
                                 .filter(|field| &field.surface_id == id)
                                 .filter(|field| {
                                     input::keyboard::secure_target_at(root, field.id)
-                                        .is_some_and(|target| field.matches_target(target))
+                                        .is_some_and(|target| field.target.matches_declared(target))
                                 })
                                 .map(|field| field.id)
                         })

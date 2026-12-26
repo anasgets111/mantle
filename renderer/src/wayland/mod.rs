@@ -117,7 +117,7 @@ pub struct App {
     /// without the global is not an error: `compositor_blur = true` there is silently nothing, the same answer
     /// every other unavailable compositor feature gets here.
     background_effect: BackgroundEffectState,
-    /// Bound at the first `inhibit_shortcuts`; `None` inside when the compositor lacks it, logged then.
+    /// `None` when the compositor lacks it.
     shortcuts_inhibit: Option<ZwpKeyboardShortcutsInhibitManagerV1>,
     /// Whether the manager announces `blur`. [`BackgroundEffectState`] holds the same bit, but only
     /// the current one, and `update_capabilities` needs the previous value to tell a change from a

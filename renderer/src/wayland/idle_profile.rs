@@ -1,10 +1,8 @@
 //! Reports what wakes the Renderer's poll loop, what work it does, and its CPU cost under
-//! `mantle --profile`. It replaces ad-hoc probes, where each question meant a temporary
-//! `eprintln!`, one reading, then deletion. ADR-0124 made polling timeout-free, so a wake with no
-//! work means an unnecessary re-arm and a spin. All figures here are release-build measurements.
-//! Idle costs 0.34% of a core; `dev` resolves roughly four times slower, so compare like builds.
+//! `mantle --profile`. ADR-0124 made polling timeout-free, so a wake with no work means an unnecessary
+//! re-arm and a spin. `dev` resolves roughly four times slower than release, so compare like builds.
 //!
-//! Off costs two predicted branches per turn and no clock reads, since the profiler is an `Option`.
+//! Off reads no clock, since the profiler is an `Option`.
 
 use std::time::{Duration, Instant};
 
@@ -16,9 +14,9 @@ use shared::{debug, info};
 pub struct Turn {
     /// `dispatch_pending` handed handlers a Wayland event.
     pub dispatched: bool,
-    /// `re_resolve_if_dirty` rebuilt the tree, or a tween tick relaid it out.
+    /// `re_resolve_if_dirty` rebuilt the tree.
     pub re_resolved: bool,
-    /// A compositor frame callback advanced a tween (ADR-0145); a subset of `re_resolved`.
+    /// A compositor frame callback advanced a tween (ADR-0145).
     pub ticked: bool,
     /// A keystroke changed a text field.
     pub typed: bool,
@@ -97,16 +95,15 @@ impl Phases {
     }
 }
 
-/// Readiness of the two polled fds. Both or neither can be ready; zero or an error is retried and
-/// counted as neither.
+/// What the poll found ready: Wayland, and the waker or a file watch. Neither means a deadline passed
+/// or `poll` failed.
 #[derive(Clone, Copy)]
 pub struct Wake {
     pub wayland: bool,
     pub waker: bool,
 }
 
-/// One report window, separate from [`IdleProfile`] so [`render`] stays pure and testable without
-/// waiting ten seconds.
+/// One report window, reset after each report.
 #[derive(Default, Clone, Copy)]
 pub struct Counters {
     turns: u64,

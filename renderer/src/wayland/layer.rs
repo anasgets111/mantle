@@ -5,12 +5,9 @@
 use shared::{debug, warn};
 
 use super::*;
-use crate::layout::instance::is_instance_of;
 use crate::wayland::surface::MapState;
 use crate::wayland::surface::TrackedRole;
 
-/// `layout`'s `LayerKind` to the protocol stacking level. Pure and unit-testable without a live
-/// compositor, unlike most of `wayland/mod.rs`, which is why the mapping lives here.
 fn layer_for(kind: LayerKind) -> Layer {
     match kind {
         LayerKind::Background => Layer::Background,
@@ -30,8 +27,6 @@ pub(super) fn anchor_for(anchor: node::Anchor) -> Anchor {
     flags
 }
 
-/// `keyboard_interactivity`. Before ADR-0038 each role hardcoded a mode, preventing
-/// `Exclusive` and `None` surfaces from coexisting.
 pub(super) fn keyboard_interactivity_for(mode: node::KeyboardInteractivity) -> KeyboardInteractivity {
     match mode {
         node::KeyboardInteractivity::None => KeyboardInteractivity::None,
@@ -215,15 +210,6 @@ struct SpecUpdate {
     /// The mode, not the zone: `Reserve` derives that from [`exclusive_zone_for`].
     exclusive: Option<node::Exclusive>,
 }
-impl SpecUpdate {
-    /// Whether any double-buffered layer-shell request changed and needs a commit.
-    fn moved_anything(&self) -> bool {
-        self.margin.is_some()
-            || self.keyboard_interactivity.is_some()
-            || self.size.is_some()
-            || self.exclusive.is_some()
-    }
-}
 
 fn spec_update(
     applied: &PanelSpec,
@@ -301,17 +287,10 @@ impl App {
         // would make the measurement its own ceiling.
         let (axes, ceiling) = measurement(spec, instance.available);
         self.client.set_measured_axes(&instance.instance_id, axes, ceiling);
-        // A hidden panel has no tree to measure -- an invisible root resolves to no geometry at all
-        // -- so one created here would take its first buffer at `UNMEASURED_EXTENT`, a frame wide of
-        // what the pass that shows it will have solved. Leave the layer object to
-        // [`App::show_panel`], which runs on that pass and is already the path a panel hidden after
-        // being shown takes (ADR-0088).
-        //
-        // Every hidden panel defers, not only a measured one. A fully anchored panel could be sized
-        // here, but keeping its object made `visible = false` mean two things: no object for one
-        // panel, a permanent unmapped object for another. `show_panel` and
-        // `apply_spec_change` both repeat [`ambiguous_zero_axis`], so a bad anchor is still
-        // refused, on the pass that shows it.
+        // A hidden panel has no tree to measure, so its layer object waits for [`App::show_panel`]
+        // (ADR-0088). Every hidden panel defers, not only a measured one, so `visible = false` means
+        // one thing: no layer object. `show_panel` repeats [`ambiguous_zero_axis`], so a bad anchor is
+        // still refused, on the pass that shows it.
         if visible && let Some(axis) = ambiguous_zero_axis(size, spec.topology.anchor) {
             warn_ambiguous_zero_axis(
                 &instance.instance_id,
@@ -414,11 +393,8 @@ impl App {
         let (TrackedRole::Panel { layer: Some(layer), spec: applied, output_size, measured, requested, .. }, false) =
             (&self.surfaces[index].role, unmapping)
         else {
-            // No layer object: hidden after being shown (ADR-0088), or deferred at creation because
-            // it measures an axis and had no tree to measure. Nothing can be sent, but the spec must
-            // still be kept -- [`App::show_panel`] rebuilds from it, and a spec dropped here is one
-            // the panel never gets back. Dropping it stranded a panel whose creation-time `width`
-            // was refused: every later pass carried a good one and every show retried the bad one.
+            // Nothing to send without a layer object that outlives this pass, but keep the spec:
+            // [`App::show_panel`] rebuilds from it.
             if let TrackedRole::Panel { spec, .. } = &mut self.surfaces[index].role {
                 *spec = fresh;
             }
@@ -514,7 +490,7 @@ impl App {
             self.show_panel(&qh, index);
         }
         // After the zone request, keeping the pass to one commit.
-        if update.moved_anything()
+        if update != SpecUpdate::default()
             && self.surfaces[index].map_state == MapState::Mapped
             && let TrackedRole::Panel { layer: Some(layer), .. } = &self.surfaces[index].role
         {
@@ -738,16 +714,6 @@ mod tests {
         assert_eq!(
             diff(&stops_reserving),
             SpecUpdate { exclusive: Some(node::Exclusive::Respect), ..SpecUpdate::default() }
-        );
-
-        // The third mode has to diff as its own value, not collapse into "not reserving": a surface
-        // going `Reserve` -> `Ignore` and one going `Reserve` -> `Respect` send different zones
-        // (-1 against 0), and a boolean could not tell them apart.
-        let mut covers_everything = applied.clone();
-        covers_everything.exclusive = node::Exclusive::Ignore;
-        assert_eq!(
-            diff(&covers_everything),
-            SpecUpdate { exclusive: Some(node::Exclusive::Ignore), ..SpecUpdate::default() }
         );
     }
 

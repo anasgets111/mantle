@@ -260,9 +260,7 @@ impl Dispatch<wl_callback::WlCallback, u64> for App {
     }
 }
 
-/// `ext_session_lock_v1` handler (ADR-0042, ADR-0052). `SessionLockState` binds once from the
-/// `GlobalList` in [`run`], not through `registry_handlers!`; its `GlobalProxy` reports a missing
-/// global to [`App::set_session_lock`].
+/// `ext_session_lock_v1` handler (ADR-0042, ADR-0052).
 impl SessionLockHandler for App {
     /// The compositor granted the lock (ADR-0042): the session is locked, every other client's
     /// content is hidden, and this process owns what is on screen until unlock. Usually surfaces
@@ -295,15 +293,11 @@ impl SessionLockHandler for App {
     /// `SessionLockInner::Drop`'s unconditional `destroy` is harmless here.
     fn finished(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, session_lock: SessionLock) {
         let outcome = finished_outcome(session_lock.is_locked());
-        // Teardown before dropping the lock object; the compositor already ended the lock.
         self.teardown_lock_surfaces();
         if session_lock.is_locked() {
-            // The only legal verb after `locked`.
             session_lock.unlock();
         }
-        // Before `locked`, `Drop` sends plain `destroy`.
         self.session_lock = None;
-        // No lock remains, so [`App::release_session_lock`] is disarmed.
         self.session_lock_changed(false);
         let reason = match &outcome {
             LockOutcome::Finished => LOCK_TORN_DOWN,

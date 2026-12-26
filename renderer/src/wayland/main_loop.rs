@@ -146,7 +146,7 @@ pub fn run(
         if app.exit {
             break;
         }
-        // Before the turn reads `field_input_changed`, so a repeat lands in this turn's repaint
+        // Before the turn reads `field_input_surfaces`, so a repeat lands in this turn's repaint
         // rather than waiting for the next wake.
         app.fire_due_repeat();
         app.expire_drag_out(std::time::Instant::now());
@@ -324,7 +324,7 @@ pub fn run(
             turn::Repaint::Nothing => {}
         }
         app.finish_reload();
-        phases.mark_repaint(app.take_repaint_split());
+        phases.mark_repaint(std::mem::take(&mut app.repaint_split));
         // Skip focus maintenance on a truly idle turn (ADR-0124): it walks the focused scope's trees
         // for fields.
         let active = dispatched || re_resolved || typed || !landed.is_empty();
@@ -379,8 +379,6 @@ pub fn run(
         if app.exit {
             break;
         }
-        // This is the flush that actually caught the log out: it propagated, `run` returned, and
-        // `App`'s destructor then drove EGL into a compositor that was gone.
         let mut wayland_events = nix::poll::PollFlags::POLLIN;
         match event_queue.flush() {
             // The socket is full, not gone: libwayland keeps the rest, and it goes out once there is room.
@@ -446,23 +444,21 @@ pub fn run(
                 let file_ready = woke && fds[2].any().unwrap_or(false);
                 profile.wake(idle_profile::Wake { wayland: wayland_ready, waker: waker_ready || file_ready });
             }
-            if woke {
-                if wayland_ready {
-                    match guard.read() {
-                        // The read side, and the one a killed compositor actually reaches first:
-                        // `poll` reports the fd readable because the peer closed it, and the read
-                        // that follows is what sees the broken pipe.
-                        Err(wayland_client::backend::WaylandError::Io(err)) => {
-                            exit_because_the_compositor_is_gone("reading from the Wayland connection", &err)
-                        }
-                        Err(err) => return Err(err.into()),
-                        Ok(_) => {}
+            if wayland_ready {
+                match guard.read() {
+                    // The read side, and the one a killed compositor actually reaches first:
+                    // `poll` reports the fd readable because the peer closed it, and the read
+                    // that follows is what sees the broken pipe.
+                    Err(wayland_client::backend::WaylandError::Io(err)) => {
+                        exit_because_the_compositor_is_gone("reading from the Wayland connection", &err)
                     }
+                    Err(err) => return Err(err.into()),
+                    Ok(_) => {}
                 }
-                // Drain before the turn; a wake arriving during the turn remains counted.
-                if waker_ready {
-                    waker.drain();
-                }
+            }
+            // Drain before the turn; a wake arriving during the turn remains counted.
+            if waker_ready {
+                waker.drain();
             }
             // The guard drops here; an unread guard yields no events next iteration.
         }
@@ -539,7 +535,7 @@ fn shed_nodes(high_water: &mut usize, nodes: usize) -> bool {
 /// columns are comparable. `malloc` is left default: `MemoryProfile` reads `mallinfo2` itself,
 /// after this returns, so the arena totals include whatever this walk allocated rather than
 /// missing it.
-fn census(app: &App) -> (memory_profile::Census, memory_profile::Surfaces) {
+fn census(app: &App) -> (memory_profile::Census, Vec<(String, usize)>) {
     let image = app.image_cache.census();
     let (shape_entries, shape_bytes) = app.shaping.census();
     let (surfaces, nodes, properties) = app.client.scene().census();
@@ -564,7 +560,7 @@ fn census(app: &App) -> (memory_profile::Census, memory_profile::Surfaces) {
         layer_bytes: layer_bytes as u64,
         malloc: shared::Malloc::default(),
     };
-    (census, memory_profile::Surfaces(app.client.scene().census_by_surface()))
+    (census, app.client.scene().census_by_surface())
 }
 
 unsafe extern "C" {

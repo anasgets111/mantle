@@ -1,12 +1,6 @@
 //! Reports where the Renderer's heap sits under `mantle --profile`. `smaps` already
 //! says how much a generation holds (`supervisor/src/memory.rs`, ADR-0043); it cannot say which
-//! subsystem holds it. A 16h session measured 120.8 MB RSS against 84.8 MB fresh, 48 MB of it in
-//! glibc's `[heap]` against `image`'s 16 MB `TEXTURE_BUDGET`, with no drift while idle.
-//! That shape needs per-subsystem counters read at the same instant, which is what this prints.
-//!
-//! `mallinfo2`'s in-use/free split is the load-bearing pair: growing `in_use` is a live leak,
-//! while a growing `free` under a flat `in_use` is glibc holding freed chunks that a `malloc_trim`
-//! could hand back. Nothing else here distinguishes those two, and they have opposite fixes.
+//! subsystem holds it.
 //!
 //! Off reads no counters, since `MemoryProfile` is an `Option` and the report interval gates the
 //! collecting closure.
@@ -52,11 +46,6 @@ pub struct Census {
     pub malloc: Malloc,
 }
 
-/// The biggest retained trees by node count, largest first. Separate from [`Census`] because it
-/// owns `String`s and so cannot be `Copy` alongside the counters the report diffs.
-#[derive(Clone, Default, PartialEq, Eq, Debug)]
-pub struct Surfaces(pub Vec<(String, usize)>);
-
 /// Accumulates nothing: each report is one instant's reading beside the previous one, because
 /// every counter here is a level rather than a rate.
 pub struct MemoryProfile {
@@ -80,7 +69,7 @@ impl MemoryProfile {
 
     /// Reports when the window is up, reading `collect` only then. The turn loop calls this every
     /// turn, so the closure keeps a whole-scene walk off the idle path.
-    pub fn maybe_report(&mut self, collect: impl FnOnce() -> (Census, Surfaces)) {
+    pub fn maybe_report(&mut self, collect: impl FnOnce() -> (Census, Vec<(String, usize)>)) {
         if self.window_started.elapsed() < self.interval {
             return;
         }
@@ -138,8 +127,8 @@ fn render(uptime: Duration, now: &Census, previous: Option<&Census>, first: Opti
 
 /// The heaviest trees on their own line, so a growing total can be attributed without re-running.
 /// Five, because past the heaviest few a surface is usually a handful of nodes.
-fn render_surfaces(uptime: Duration, surfaces: &Surfaces) -> String {
-    let listed: Vec<String> = surfaces.0.iter().take(5).map(|(name, nodes)| format!("{name}={nodes}")).collect();
+fn render_surfaces(uptime: Duration, surfaces: &[(String, usize)]) -> String {
+    let listed: Vec<String> = surfaces.iter().take(5).map(|(name, nodes)| format!("{name}={nodes}")).collect();
     format!("memory t={:.0}s: top surfaces {}", uptime.as_secs_f64(), listed.join(" "))
 }
 

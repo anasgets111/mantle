@@ -38,9 +38,8 @@ struct OutputFacts {
     model: String,
     description: Option<String>,
 }
-/// Floor under [`texture_budget`], and what that budget was before it was derived: enough for one
-/// config's closed picker plus a 1920x1200 wallpaper (ADR-0123). It keeps a small display, or one
-/// whose size no output has reported yet, from getting a tighter budget than the constant did.
+/// Floor under [`texture_budget`] for a small display, or one whose size no output has reported yet
+/// (ADR-0123).
 const MIN_TEXTURE_BUDGET: usize = 16 << 20;
 
 /// The `ImageCache` idle-texture budget for this machine's displays (ADR-0182): one screenful of
@@ -49,11 +48,7 @@ const MIN_TEXTURE_BUDGET: usize = 16 << 20;
 /// Idle is the operative word: `trim` charges only textures no mapped surface shows, and a
 /// `Fit::Cover` wallpaper is cropped to one screenful, so an output's ceiling is two screenfuls.
 ///
-/// A constant cannot be right for an engine other people's shells run on. 16 MB was measured
-/// against one 1920x1200 laptop and one config's 54-file picker, and a single 4K wallpaper is 33 MB
-/// on its own, so that machine would sit permanently over budget while this one has room to
-/// spare. Every texture this cache holds is sized by the box it is drawn into, but a tile's, at most
-/// 16 MiB, so display geometry is the one thing in reach that scales with the working set.
+/// Every texture is sized by the box it is drawn into, except a tile's, at most 16 MiB.
 ///
 /// One screenful per output is the largest single image a shell draws, times the number of places
 /// it can draw one, which is what a config changing every wallpaper at once asks for. Physical
