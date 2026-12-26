@@ -869,4 +869,32 @@ mod tests {
         step(&mut app, vec![Move { x: 450.0, y: 160.0 }, Release(Left)]);
         assert_eq!(app.lua_log(), ["start 30,30", "move 100,40", "move 350,60", "end 350,60"]);
     }
+
+    /// A mouse unplugged mid-drag sends no release and, on some compositors, no leave.
+    #[test]
+    fn a_pointer_that_goes_away_ends_its_drag_and_hover() {
+        let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(
+            r#"
+            log = {}
+            return panel { id = "rig", layer = "overlay", output = "TEST", width = 600, height = 300,
+                child = rect { width = 60, height = 60, hover = hover("box"),
+                    on_hover = function(over) log[#log + 1] = "hover " .. tostring(over) end,
+                    on_drag = function(_, _, phase) log[#log + 1] = phase end } }
+            "#,
+        );
+        mock.send_seat_pointer(&app, true);
+        queue.roundtrip(&mut app).unwrap();
+        assert!(app.pointer.is_some());
+        let index = app.surfaces.iter().position(|surface| surface.surface_id == "rig@TEST").unwrap();
+        app.set_surface_size(index, (600, 300));
+        app.map_on_configure(index);
+        use shared::{InputButton::Left, InputStep::*};
+        let steps = vec![Move { x: 30.0, y: 30.0 }, Press(Left)];
+        app.inject_input(&shared::Inject { surface: "rig".into(), steps }).unwrap();
+        assert_eq!(app.lua_log(), ["hover true", "start"]);
+        mock.send_seat_pointer(&app, false);
+        queue.roundtrip(&mut app).unwrap();
+        assert!(app.pointer.is_none());
+        assert_eq!(app.lua_log(), ["hover true", "start", "end", "hover false"]);
+    }
 }

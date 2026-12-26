@@ -103,7 +103,12 @@ impl SeatHandler for App {
     ) {
         match capability {
             Capability::Pointer if self.pointer_seat().as_ref() == Some(&seat) => {
-                // No pointer means no release; clear the press like `leave` (ADR-0050 decision 2).
+                // No pointer means no release, and maybe no `leave`: end its drag, press and hovers here
+                // (ADR-0050 decision 2).
+                let under = self.pointer_at.as_ref().map(|(id, _)| id);
+                if let Some(index) = under.and_then(|id| self.surfaces.iter().position(|s| s.surface_id == *id)) {
+                    self.pointer_left_destroyed_surface(index);
+                }
                 self.forget_pointer();
                 let finger = self.finger_presses();
                 // A held drag has no other end: `fire_on_drag(.., "move")` asks for no button, so

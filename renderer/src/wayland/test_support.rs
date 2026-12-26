@@ -68,6 +68,12 @@ impl MockWayland {
         self.send(seat, 0, &(if on { 2u32 } else { 0 }).to_ne_bytes());
     }
 
+    /// The seat's `wl_seat.capabilities`: a pointer, or nothing.
+    pub(in crate::wayland) fn send_seat_pointer(&self, app: &App, on: bool) {
+        let seat = app.seat_state.seats().next().unwrap().id().protocol_id();
+        self.send(seat, 0, &u32::from(on).to_ne_bytes());
+    }
+
     /// `wl_registry` drops the seat and offers another, as unplugging a dock's input does.
     pub(in crate::wayland) fn replace_seat(&self) {
         self.send(2, 1, &8u32.to_ne_bytes());
