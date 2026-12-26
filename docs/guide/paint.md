@@ -665,7 +665,16 @@ panel {
     exclusive_zone = true,
     background = "#1E1E2E99",
     compositor_blur = true,
-    child = row { width = "fill", padding = { left = 12, right = 12 }, children = { clock } },
+    child = row {
+        width = "fill",
+        padding = { left = 12, right = 12 },
+        children = {
+            text {
+                content = mantle.clock:map(function(clock) return os.date("%H:%M", clock.time) end, ""),
+                foreground = "#CDD6F4",
+            },
+        },
+    },
 }
 ```
 
