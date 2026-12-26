@@ -99,13 +99,11 @@ fn positioner_constraint(adjustment: ConstraintAdjustment) -> xdg_positioner::Co
 /// `get_popup`, which consumes it.
 ///
 /// Logical pixels round to `i32` (`x=996.6` becomes 997) because the anchor came from `on_click`
-/// (ADR-0050 decision 3). The size `ceil`s instead: an anchor rect names a point and a size names
-/// room, and a card measuring 252.48 given 252 loses the half pixel to the surface's own edge,
-/// which is the clipping content sizing exists to end. Both clamp to 1, since `set_size` raises
-/// `invalid_input` on a zero.
+/// (ADR-0050 decision 3). The size `ceil`s instead, as `popup_requested_size` does, and
+/// [`Placement::is_measured`] keeps it above zero. Anchor extents clamp to 1, since they can round to 0.
 fn configure_positioner(positioner: &XdgPositioner, placement: &Placement) {
     let round = |n: f32| n.round() as i32;
-    positioner.set_size((placement.size.0.ceil() as i32).max(1), (placement.size.1.ceil() as i32).max(1));
+    positioner.set_size(placement.size.0.ceil() as i32, placement.size.1.ceil() as i32);
     positioner.set_anchor_rect(
         round(placement.anchor_rect.x),
         round(placement.anchor_rect.y),
@@ -200,9 +198,8 @@ impl App {
     /// rooted and causes `invalid_popup_parent`. Request grabs before mapping or get
     /// `invalid_grab`.
     /// SCTK's `Dispatch2<XdgSurface, _>` acks `xdg_surface.configure` before
-    /// [`PopupHandler::configure`] (`shell/xdg/popup.rs`), so nothing here acks. The grab is the
-    /// one request not wrapped by SCTK: `Popup::xdg_popup()` is the raw-object escape hatch for
-    /// `wp-text-input-v3` established by ADR-0009, and is used here only for grab.
+    /// [`PopupHandler::configure`] (`shell/xdg/popup.rs`), so nothing here acks. SCTK does not wrap
+    /// `grab`, so it goes through `Popup::xdg_popup()`.
     /// An unarmed `grab = true` is refused, producing normal immediate `popup_done` rather than an
     /// undismissable popup (ADR-0049 amendment, ADR-0051 decision 3).
     fn show_popup(&mut self, qh: &QueueHandle<App>, index: usize) {
@@ -360,7 +357,6 @@ impl App {
             *parent_slot = Some(parent_id);
             *requested_slot = requested;
             *refusal_logged = None;
-            // What this popup's positioner now holds. Every later pass compares against it.
             *positioned = Some(placement);
         }
         self.surfaces[index].scale = scale;
@@ -420,9 +416,7 @@ impl App {
     /// configure path already takes whatever size arrives and resizes the EGL window to it. It is
     /// sent anyway rather than left at zero so a compositor's own logs can pair request to answer.
     ///
-    /// `positioned` moves forward on the request, not on the answer: it records what this popup's
-    /// positioner was told, and a second identical request would be no more true for waiting. The
-    /// configure that follows is what actually resizes anything.
+    /// `positioned` moves on the request, not on the configure that answers it.
     fn reposition_popup(&mut self, index: usize, placement: Placement) {
         let surface_id = self.surfaces[index].surface_id.clone();
         // Read the version out before anything wants `&mut self`; a `Popup` borrow of the role

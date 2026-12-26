@@ -115,7 +115,7 @@ fn toplevel_state(configure: &WindowConfigure) -> ToplevelState {
 }
 /// A [`SizeHint`] in protocol units; `None` remains unset, sent as protocol zero.
 fn size_hint_pair(hint: Option<SizeHint>) -> Option<(u32, u32)> {
-    hint.map(|hint| (hint.width.max(0.0) as u32, hint.height.max(0.0) as u32))
+    hint.map(|hint| (hint.width as u32, hint.height as u32))
 }
 
 /// The press serial `window`'s frame request may carry, or why it may not: compositors check the
@@ -286,7 +286,6 @@ impl App {
         let TrackedRole::Window { spec, .. } = &self.surfaces[index].role else {
             return;
         };
-        let spec = spec.clone();
 
         let surface = self.compositor_state.create_surface(qh);
         let scale = self.surface_scale(&surface, qh);
@@ -382,18 +381,7 @@ impl WindowHandler for App {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn settings_window() -> WindowSpec {
-        WindowSpec {
-            id: "settings".to_string(),
-            title: "Mantle settings".to_string(),
-            app_id: "mantle.settings".to_string(),
-            min_size: None,
-            max_size: None,
-            decorations: Default::default(),
-            geometry_inset: Default::default(),
-        }
-    }
+    use crate::wayland::surface::tests::window;
 
     fn nz(n: u32) -> Option<std::num::NonZeroU32> {
         std::num::NonZeroU32::new(n)
@@ -405,14 +393,14 @@ mod tests {
         let hinted = WindowSpec {
             min_size: Some(SizeHint { width: 320.0, height: 240.0 }),
             max_size: Some(SizeHint { width: 1280.0, height: 800.0 }),
-            ..settings_window()
+            ..window("settings")
         };
         let min_only = WindowSpec { max_size: None, ..hinted.clone() };
         for (configure, spec, expected, case) in [
             ((nz(1920), nz(1168)), &hinted, (1920, 1168), "a configured axis is taken as given"),
             ((None, None), &min_only, (320, 240), "unconfigured takes the min size"),
             ((nz(800), None), &min_only, (800, 240), "one axis each way"),
-            ((None, None), &settings_window(), (640, 480), "no min size falls back to the constant"),
+            ((None, None), &window("settings"), (640, 480), "no min size falls back to the constant"),
         ] {
             assert_eq!(toplevel_size_for(configure, spec), expected, "{case}");
         }
@@ -420,10 +408,9 @@ mod tests {
 
     #[test]
     fn every_window_field_is_pushed_on_its_own_and_only_when_it_moved() {
-        // All four, unlike a panel's diff: `xdg-shell.xml` allows `set_app_id`/`set_title` after
-        // mapping, and both size hints are ordinary double-buffered requests, so a changed `title`
-        // is an in-place update, not a recreate.
-        let applied = settings_window();
+        // Unlike a panel's diff: `xdg-shell.xml` allows `set_app_id`/`set_title` after mapping, so a
+        // changed `title` is an in-place update, not a recreate.
+        let applied = window("settings");
 
         let mut renamed = applied.clone();
         renamed.title = "Settings".to_string();
@@ -466,10 +453,10 @@ mod tests {
 
         // The reason the size hint is `Option<Option<_>>`: dropping a `max_size` from a config has to
         // send the protocol's zero (unset) rather than leave the old maximum standing.
-        let mut limited = settings_window();
+        let mut limited = window("settings");
         limited.max_size = Some(SizeHint { width: 1280.0, height: 800.0 });
         assert_eq!(
-            window_update(&limited, &settings_window()),
+            window_update(&limited, &window("settings")),
             WindowUpdate { max_size: Some(None), ..WindowUpdate::default() }
         );
         assert_eq!(size_hint_pair(None), None, "which `Window::set_max_size` sends as the protocol's zero");
