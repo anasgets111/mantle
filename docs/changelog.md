@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+Fixes undo in text fields, stuck drags after a mouse is unplugged, and settings, windows and prompts that went wrong after a slow answer or a crash. Breaking for configs that pass `session_process` a list with a hole in it, or `configure` a misspelled key: both now raise an error naming the mistake.
+
 ### Breaking
 
 - **`session_process`'s `start`** raises on a hole or a named key in `args`, as `process.run` does. It used to drop every argument after a `nil` and start the program anyway ([session_process](guide/processes.md#session_process)). **Edit:** build `args` without `nil`.
@@ -15,14 +17,15 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 ### Fixed
 
 - **Undo in a `textfield`** takes back a whole run of typing. Each press of Shift used to start a new undo step, so Ctrl+Z after `Hello World` only removed `World` ([keys](guide/input.md#text-fields)).
-- **`mantle check`** no longer fails a config that paints with `mantle.appearance`'s `accent`: its sample data held a word there, not a colour ([check](guide/cli.md#what-check-covers)).
-- **Update sizes (`mantle.updates`, Debian and Ubuntu)** are right for a package installed for two architectures, such as `libc6` and `libc6:i386`. Both used to show the same size ([updates](capabilities/updates.md)).
-- **`mantle check`** reports every error it finds when an `on_change` handler raises on its sample data. It used to report only the handler's error and hide layout errors found before it.
 - **Unplugging a mouse** while it drags or hovers ends the drag (`on_drag` gets its `"end"`) and the hover, even when the compositor sends no leave first. It also stops selecting text in a `textfield`.
-- **`mantle.mpris:playlists_get`** keeps the page it asked for when the player reports a playlist change at the same moment. The previous page could replace it.
 - **Screen settings** saved after a crash or a full disk cut the previous save short are restored on the next start. They used to be lost.
+- **Update sizes (`mantle.updates`, Debian and Ubuntu)** are right for a package installed for two architectures, such as `libc6` and `libc6:i386`. Both used to show the same size ([updates](capabilities/updates.md)).
+- **`mantle.mpris:playlists_get`** keeps the page it asked for when the player reports a playlist change at the same moment. The previous page could replace it.
 - **`mantle.windows`** stays empty for the run when its connection takes over 5 seconds, as the log says. Windows used to appear later with actions that did nothing.
 - **Polkit prompts (`mantle.polkit`)** ask you to try again when a second factor takes too long, as the lock screen does. They used to say PAM could not start.
+- **`shadow`** is blurred again on the next repaint after a moment when the GPU could not blur it. It used to keep hard edges until something in the node changed ([shadows](guide/paint.md#shadows)).
+- **`mantle.applications`** notices an app installed into a folder created while the shell was starting. The app used to stay missing until something else changed ([applications](capabilities/applications.md)).
+- **`mantle check`** accepts a config that paints with `mantle.appearance`'s `accent`, whose sample value was a word instead of a colour. When an `on_change` handler raises on the sample data, it also reports the errors it found before that ([check](guide/cli.md#what-check-covers)).
 
 ## 0.18.3 - 2026-12-25
 
