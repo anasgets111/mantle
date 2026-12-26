@@ -48,9 +48,6 @@ pub fn find_device_openers(proc_root: &Path, devices: &[PathBuf]) -> Vec<u32> {
 
 /// Whether `pid` has one of `devices` open: one pid's fds, not a `/proc` walk.
 pub fn holds_device(proc_root: &Path, pid: u32, devices: &[PathBuf]) -> bool {
-    if devices.is_empty() {
-        return false;
-    }
     let Ok(fd_entries) = std::fs::read_dir(proc_root.join(pid.to_string()).join("fd")) else { return false };
     fd_entries
         .flatten()
@@ -71,21 +68,12 @@ mod tests {
 
     #[test]
     fn enumerate_video_devices_lists_videon_directories_and_ignores_the_rest() {
-        // (label, entries, expected)
-        let cases: [(&str, &[&str], &[&str]); 2] = [
-            ("every videoN directory as a dev path", &["video0", "video1"], &["video0", "video1"]),
-            // vbi0 is a real video4linux sibling class, not a capture device.
-            ("non-video entries", &["video0", "vbi0"], &["video0"]),
-        ];
-        for (label, entries, expected) in cases {
-            let root = tempfile::tempdir().unwrap();
-            for entry in entries {
-                std::fs::create_dir(root.path().join(entry)).unwrap();
-            }
-            let expected: Vec<PathBuf> = expected.iter().map(|name| root.path().join(name)).collect();
-            assert_eq!(enumerate_video_devices(root.path()), expected, "{label}");
-        }
         let root = tempfile::tempdir().unwrap();
+        // vbi0 is a real video4linux sibling class, not a capture device.
+        for entry in ["video1", "video0", "vbi0"] {
+            std::fs::create_dir(root.path().join(entry)).unwrap();
+        }
+        assert_eq!(enumerate_video_devices(root.path()), ["video0", "video1"].map(|name| root.path().join(name)));
         assert!(enumerate_video_devices(&root.path().join("does-not-exist")).is_empty(), "nonexistent root");
     }
 }

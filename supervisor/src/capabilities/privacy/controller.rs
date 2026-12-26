@@ -86,8 +86,7 @@ impl PrivacyController {
 /// the `/proc` scan, once per burst of ready events.
 ///
 /// The camera watch is optional, not the loop. Without a webcam, or after `Inotify`/stream failure,
-/// `camera_users` stays empty while microphone and screencast continue. Before ADR-0137 those
-/// failures ended the task, which was correct when camera was the only answer.
+/// `camera_users` stays empty while microphone and screencast continue (ADR-0137).
 async fn run_privacy_task(
     proc_root: PathBuf,
     dev_root: PathBuf,
@@ -138,7 +137,6 @@ async fn run_privacy_task(
                 }
             }
             changed = sources.changed(), if mixer_alive => {
-                // Name camera users and rebuild the other lists from the same pid set.
                 if changed.is_err() {
                     // The mixer thread is gone (it logs why); the PipeWire lists freeze, the camera
                     // watch stays.
@@ -286,7 +284,6 @@ async fn next_device_event(watch: &mut Option<VideoWatch>) -> DeviceEvent {
                 }
             }
             Some(events) => {
-                // An empty batch has no error to report; keep waiting.
                 if let Some(err) = events.into_iter().find_map(Result::err) {
                     return DeviceEvent::Failed(err);
                 }
