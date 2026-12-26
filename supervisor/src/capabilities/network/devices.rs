@@ -452,7 +452,12 @@ pub(super) mod tests {
         }
     }
 
-    pub(crate) struct FakeDevice(u32, String, pub(crate) AtomicUsize, Arc<AtomicUsize>);
+    pub(crate) struct FakeDevice(
+        pub(crate) u32,
+        pub(crate) String,
+        pub(crate) AtomicUsize,
+        pub(crate) Arc<AtomicUsize>,
+    );
 
     #[zbus::interface(name = "org.freedesktop.NetworkManager.Device")]
     impl FakeDevice {

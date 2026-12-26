@@ -446,7 +446,8 @@ impl NetworkController {
 
 #[cfg(test)]
 mod tests {
-    use super::super::devices::tests::started;
+    use super::super::devices::tests::{FakeDevice, started};
+    use super::super::proxies::DEVICE_TYPE_ETHERNET;
     use super::*;
     use crate::capabilities::test_support::{PrivateBus, p2p_pair_serving, poll_until, private_bus, within};
 
@@ -459,26 +460,12 @@ mod tests {
         }
     }
 
-    struct FakeWired(u32);
-
-    #[zbus::interface(name = "org.freedesktop.NetworkManager.Device")]
-    impl FakeWired {
-        #[zbus(property)]
-        fn device_type(&self) -> u32 {
-            super::super::proxies::DEVICE_TYPE_ETHERNET
-        }
-
-        #[zbus(property)]
-        fn state(&self) -> u32 {
-            self.0
-        }
-    }
-
     /// A NetworkManager with one wired device at `path`, in `state`.
     async fn serve_nm(bus: &PrivateBus, path: &str, state: u32) -> zbus::Connection {
         let path = OwnedObjectPath::try_from(path).unwrap();
         let builder = bus.builder().serve_at("/org/freedesktop/NetworkManager", FakeNm(path.clone())).unwrap();
-        let builder = builder.serve_at(path, FakeWired(state)).unwrap();
+        let wired = FakeDevice(DEVICE_TYPE_ETHERNET, "eth0".into(), (state as usize).into(), Arc::default());
+        let builder = builder.serve_at(path, wired).unwrap();
         builder.name("org.freedesktop.NetworkManager").unwrap().build().await.unwrap()
     }
 
@@ -737,7 +724,7 @@ mod tests {
 
     #[tokio::test]
     async fn wifi_device_publishes_activating_state_and_updates_on_state_change() {
-        use super::super::devices::tests::{FakeDevice, serve_devices};
+        use super::super::devices::tests::serve_devices;
         use super::super::proxies::DEVICE_TYPE_WIFI;
 
         let bus = private_bus().await;
