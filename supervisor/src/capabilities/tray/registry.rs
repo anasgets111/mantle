@@ -63,10 +63,7 @@ pub(super) type ItemKey = (OwnedUniqueName, OwnedObjectPath);
 pub(super) type ItemRegistry = Arc<Mutex<Registry>>;
 
 fn cleanup_item_icons(item: &TrayItem) {
-    for path in [&item.icon_path, &item.attention_icon_path, &item.overlay_icon_path].into_iter().flatten() {
-        shm_icons::remove_png(SPOOL_SUBDIR, path);
-    }
-    reap_menu_icons(&item.id, item.menu.as_deref().unwrap_or_default(), &[]);
+    cleanup_replaced_icons(item, &TrayItem::default());
 }
 
 fn cleanup_replaced_icons(old: &TrayItem, kept: &TrayItem) {

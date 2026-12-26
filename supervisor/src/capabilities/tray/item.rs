@@ -212,8 +212,6 @@ fn resolve_variant(
 ) -> ((Option<String>, Option<String>), Option<u64>) {
     let pixmaps: Vec<IconPixmap> =
         pixmaps_raw.into_iter().map(|(width, height, bytes)| IconPixmap { width, height, bytes }).collect();
-    // Capped here rather than at the three call sites, so no `{X}IconName` can reach a `TrayItem`
-    // uncapped by being passed in from a fourth one later.
     match resolve_icon_source(&capped(&icon_name_prop), &pixmaps, theme_path) {
         IconSource::ThemePathFile(path) => ((None, Some(path)), None),
         IconSource::Name(name) => ((Some(name), None), None),

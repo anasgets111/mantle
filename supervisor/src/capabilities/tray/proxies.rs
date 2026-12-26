@@ -9,17 +9,13 @@ use zbus::zvariant::{OwnedObjectPath, Value};
 
 #[zbus::proxy(interface = "org.kde.StatusNotifierItem")]
 pub(super) trait StatusNotifierItem {
-    #[zbus(name = "Activate")]
     fn activate(&self, x: i32, y: i32) -> zbus::Result<()>;
     /// Context-menu activation at screen coordinates `x`, `y`.
-    #[zbus(name = "ContextMenu")]
     fn context_menu(&self, x: i32, y: i32) -> zbus::Result<()>;
     /// Middle-click, a separate spec method exported by Telegram, Chromium, and Qt tray.
-    #[zbus(name = "SecondaryActivate")]
     fn secondary_activate(&self, x: i32, y: i32) -> zbus::Result<()>;
     /// Scroll over the icon. `orientation` is `"vertical"` or `"horizontal"`; `delta` carries sign
     /// and magnitude.
-    #[zbus(name = "Scroll")]
     fn scroll(&self, delta: i32, orientation: &str) -> zbus::Result<()>;
 
     // Properties go through `capabilities::get_property` and `get_all`: generated getters decode an
@@ -40,7 +36,6 @@ pub(super) trait DBusMenu {
     #[zbus(name = "Event", no_reply)]
     fn event(&self, id: i32, event_id: &str, data: &Value<'_>, timestamp: u32) -> zbus::Result<()>;
 
-    #[zbus(name = "AboutToShow")]
     fn about_to_show(&self, id: i32) -> zbus::Result<bool>;
 
     #[zbus(signal, name = "LayoutUpdated")]
@@ -59,12 +54,11 @@ pub(super) trait DBusMenu {
     default_path = "/StatusNotifierWatcher"
 )]
 pub(super) trait StatusNotifierWatcherClient {
-    #[zbus(name = "RegisterStatusNotifierHost")]
     fn register_status_notifier_host(&self, service: &str) -> zbus::Result<()>;
 }
 
-/// Binds to `destination`, not the item's unique name: Chromium answers only its registered
-/// well-known name (ADR-0072).
+/// Binds to `destination`, not the item's unique name: the bus routes the registered name to the
+/// connection exporting the object (ADR-0168).
 /// Uncached: an item announces changes with SNI's own `NewX` signals, never `PropertiesChanged`,
 /// the only thing zbus's cache invalidates on.
 pub(super) async fn bind_item(

@@ -17,16 +17,9 @@ enum RegistrationTarget {
     WellKnownName { well_known_name: String, object_path: Option<String> },
 }
 
-/// The spec describes `service` as either a bus name or an object path, but Chromium sends **both,
-/// concatenated**: Slack registers
-/// `"org.freedesktop.StatusNotifierItem-677302-1/StatusNotifierItem/1"`. Read whole, that is not a
-/// valid bus name, so the registration was rejected and Slack had no tray icon at all while every
-/// other item worked.
-///
-/// Split at the first `/`: what precedes it is the
-/// connection, what follows is the object path, and a `service` with no `/` keeps
-/// [`DEFAULT_ITEM_OBJECT_PATH`]. A leading `/` is still the whole string as a path, because there is
-/// no name in front of it to take.
+/// `service` is a bus name, an object path (leading `/`), or, from Chromium, both concatenated: Slack
+/// registers `"org.freedesktop.StatusNotifierItem-677302-1/StatusNotifierItem/1"`. Split at the first
+/// `/`; without a path the item is at [`DEFAULT_ITEM_OBJECT_PATH`].
 fn classify_service_arg(service: &str) -> RegistrationTarget {
     if service.starts_with('/') {
         return RegistrationTarget::ObjectPathFromSender { object_path: service.to_string() };
@@ -71,9 +64,10 @@ pub(super) enum RegistrationError {
     UniqueNameMismatch { claimed: String, sender: String },
 }
 
-/// Resolved registration identity and message address. They differ because Chromium answers only
-/// one name (ADR-0072): `unique_name` is the identity reported by `NameOwnerChanged`; it keys the
-/// registry, cleanup, and spool filename. `destination` addresses every `Get` and `GetLayout`.
+/// Resolved registration identity and message address. They differ because the bus routes the
+/// registered name to the connection exporting the object (ADR-0168): `unique_name` is the identity
+/// reported by `NameOwnerChanged`; it keys the registry, cleanup, and spool filename. `destination`
+/// addresses every `Get` and `GetLayout`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ResolvedRegistration {
     pub(super) unique_name: OwnedUniqueName,
@@ -131,8 +125,8 @@ pub(super) async fn resolve_registration(
 }
 
 /// Builds the well-known branch's answer separately from `GetNameOwner`, keeping Slack's case
-/// testable without a bus. `destination` stays well-known because Chromium answers that name;
-/// `owner` becomes `unique_name` for identity and cleanup (ADR-0072).
+/// testable without a bus. `destination` stays well-known so the bus picks the connection
+/// exporting the object (ADR-0168); `owner` becomes `unique_name` for identity and cleanup (ADR-0072).
 fn well_known_registration(
     well_known: WellKnownName<'_>,
     owner: OwnedUniqueName,
@@ -159,13 +153,13 @@ pub(super) fn item_id(unique_name: &str, object_path: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capabilities::test_support::p2p_pair;
 
     #[test]
     fn classify_service_arg_splits_a_name_from_an_optional_path() {
         let path = |p: &str| p.to_string();
         // A leading slash is a bare object path: nothing precedes it to take as a name.
-        // Chromium's case is verbatim from the log: Slack registered it and the whole string was read as a
-        // bus name, so the registration was rejected and Slack had no tray icon.
+        // The concatenated form is verbatim from Slack.
         for (arg, expected) in [
             (
                 "/org/example/StatusNotifierItem",
@@ -194,10 +188,6 @@ mod tests {
             assert_eq!(classify_service_arg(arg), expected, "{arg}");
         }
     }
-
-    // ---- fabricated unique names must be rejected ----
-
-    use crate::capabilities::test_support::p2p_pair;
 
     #[test]
     fn a_well_known_registration_is_addressed_by_the_name_it_registered_not_its_owner() {

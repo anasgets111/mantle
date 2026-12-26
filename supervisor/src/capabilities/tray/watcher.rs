@@ -23,8 +23,7 @@ impl StatusNotifierWatcher {
     ) -> zbus::fdo::Result<()> {
         let sender = header.sender().map(|s| s.to_string());
         // Log as well as return: the registering icon usually shows nothing, so a refused
-        // registration is otherwise invisible to the shell. A Vesktop registration vanished this
-        // way for a whole debugging session.
+        // registration is otherwise invisible to the shell.
         let resolved = resolve_registration(&self.connection, &service, sender.as_deref()).await.map_err(|err| {
             warn!("RegisterStatusNotifierItem({service:?}) could not be resolved: {err}");
             zbus::fdo::Error::Failed(format!("RegisterStatusNotifierItem({service:?}) could not be resolved: {err}"))
@@ -117,8 +116,6 @@ pub(super) mod tests {
     use super::*;
     use crate::capabilities::test_support::{p2p_pair, p2p_pair_serving, poll_until};
 
-    // ---- fabricated unique names must be rejected ----
-
     /// Builds a real method call with `sender` in its `SENDER` header, so `header.sender()` matches
     /// a real call and the test exercises the interface method.
     fn register_call_message(sender: &str) -> zbus::Message {
@@ -197,14 +194,8 @@ pub(super) mod tests {
         }
     }
 
-    /// A test that really calls the peer, so its stubs go in through
-    /// `p2p_pair_serving` rather than `object_server().at(..)`; see `test_support::p2p_pair` for
-    /// why that ordering is the difference between a reply and a dropped call.
-    ///
-    /// It calls at all because `bind_item` builds the item proxy with `CacheProperties::No`, making
-    /// `register_item`'s ADR-0168 `Status` probe a live `Properties.Get`. It passed against a cached
-    /// proxy, which is the tell: the probe was served from the cache and this test never exercised
-    /// the refusal it exists to pin.
+    /// `register_item` makes live `Status` and liveness calls, so the stubs go in through
+    /// `p2p_pair_serving`.
     #[tokio::test]
     async fn register_status_notifier_item_accepts_a_unique_name_matching_the_real_sender() {
         let (connection, _peer) = p2p_pair_serving(|peer| {

@@ -22,8 +22,8 @@ const DEFAULT_ITEM_OBJECT_PATH: &str = "/StatusNotifierItem";
 /// Maximum accepted ARGB pixmap dimension (ADR-0031).
 const MAX_PIXMAP_DIMENSION: i32 = 128;
 
-/// Cap on every string an item supplies: `Title`, `Id`, `Status`, both `ToolTip` halves, the three
-/// `IconName`s, and each DBusMenu node's `label`, `type`, `icon-name` and `toggle-type`.
+/// Cap on every string an item supplies: `Title`, `Id`, both `ToolTip` halves, the three
+/// `IconName`s, and each DBusMenu node's `label` and `icon-name`.
 ///
 /// SNI and DBusMenu bound none of these, and a tray item is any application on the session bus, so
 /// without a cap one `GetLayout` reply or `Title` change sizes an allocation in a Supervisor that
@@ -46,11 +46,9 @@ const MAX_MENU_NODES: usize = 1024;
 /// ponytail: at most 32 tray items and 4096 menu nodes across all items together, so the
 /// worst-case `mantle.tray` snapshot stays under [`shared::framing::MAX_FRAME_LEN`] (16,777,216 B,
 /// 16 MiB) even when every string hits `MAX_TRAY_TEXT_BYTES` (6x JSON-escaped) and
-/// `MAX_THEME_PATH_BYTES`:
+/// `MAX_THEME_PATH_BYTES` (`the_largest_tray_snapshot_fits_in_one_frame`):
 /// - One `TrayItem` without menu: ~88,670 B (88,725 B for a single-item frame; 32 items ~2.71 MiB).
 /// - One `MenuItem`: ~3,224 B (4096 nodes ~12.59 MiB).
-/// - Total worst case: 16,041,628 B (~15.30 MiB) < 16,777,216 B
-///   (`the_largest_tray_snapshot_fits_in_one_frame`).
 ///
 /// One item can hold up to `MAX_MENU_NODES` (`1024`, ~3.15 MiB), so giving every item a full
 /// unshared menu would cap the tray at 4 items. Sharing `MAX_TOTAL_MENU_NODES` across the whole

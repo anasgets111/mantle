@@ -80,9 +80,8 @@ impl TrayController {
             });
         }
 
-        let task = (connection, registry.clone(), events.clone());
+        let controller = Self { registry: registry.clone(), events: events.clone() };
         crate::task::spawn(async move {
-            let (connection, registry, events) = task;
             match StatusNotifierWatcherClientProxy::new(&connection).await {
                 Ok(watcher_client) => {
                     let our_unique_name = connection.unique_name().map(|name| name.to_string()).unwrap_or_default();
@@ -104,7 +103,7 @@ impl TrayController {
             }
         });
 
-        Self { registry, events }
+        controller
     }
 
     /// Empty registry, no forwarders, and nothing exported. Used when the tray session-bus
@@ -322,9 +321,7 @@ pub(super) async fn adopt_existing_items(
                     RegisterOutcome::Failed(err) => refusals.push(err),
                 }
             }
-            if !refusals.is_empty() {
-                debug!(2; "failed to adopt {name}: {}", refusals.join("; "));
-            }
+            debug!(2; "failed to adopt {name}: {}", refusals.join("; "));
         });
     }
     while adoptions.join_next().await.is_some() {}
@@ -336,12 +333,7 @@ mod tests {
     use super::*;
     use crate::capabilities::test_support::p2p_pair_serving;
 
-    /// Adoption has no registration argument to read, so it guessed the spec default and stopped
-    /// there, which is no path at all for a Chromium application, and cost Slack its icon on
-    /// every restart of the shell (ADR-0171).
-    ///
-    /// Stubs go through `p2p_pair_serving` (see `watcher::tests::register_status_notifier_item_accepts_a_unique_name_matching_the_real_sender`):
-    /// adoption calls the peer and waits for the verdict. A throwaway `ListNames` to spend the first call hid the dropped-call race.
+    /// Chromium exports only at `/StatusNotifierItem/1` (ADR-0171).
     #[tokio::test]
     async fn adoption_finds_an_item_that_exports_only_the_chromium_path() {
         let (connection, _peer) = p2p_pair_serving(|peer| {
