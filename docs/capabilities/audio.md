@@ -228,7 +228,7 @@ return rect {
         if sink == nil or sink.volume == nil then
             return
         end
-        mantle.audio:set_volume(sink.id, math.max(0, math.min(100, sink.volume + steps * 5)))
+        mantle.audio:set_volume(sink.id, math.min(100, sink.volume + steps * 5))
     end,
     on_click = function(_, which)
         local sink = default_sink(mantle.audio:get())
@@ -304,8 +304,6 @@ mantle.audio:set_virtual_devices({
     { kind = "null_sink", name = "stream_mix", description = "Stream mix" },
     { kind = "echo_cancel", name = "mic_aec", description = "Microphone (echo cancelled)" },
 })
-
-return text { content = "Virtual devices declared" }
 ```
 
 Source: [`supervisor/src/capabilities/audio/`](../../supervisor/src/capabilities/audio/)

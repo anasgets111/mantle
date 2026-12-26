@@ -133,7 +133,7 @@ list {
         local output = workspaces.outputs[1]
         return output and output.workspaces or {}
     end),
-    key = function(workspace) return tostring(workspace.id) end,
+    key = function(workspace) return workspace.id end,
     each = function(workspace)
         local active = mantle.workspaces:map(function(workspaces)
             local output = workspaces.outputs[1]

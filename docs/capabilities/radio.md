@@ -56,7 +56,7 @@ One radio class and the rfkill block state of its devices.
 
 ### `RadioKind`
 
-A radio class, named as the kernel's rfkill type; discriminants are the kernel type ids.
+A radio class, named as the kernel's rfkill type.
 
 One of `"wlan"`, `"bluetooth"`, `"uwb"`, `"wimax"`, `"wwan"`, `"gps"`, `"fm"`, `"nfc"`.
 

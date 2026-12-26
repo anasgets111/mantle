@@ -7,15 +7,11 @@ Portal appearance settings: colour scheme, accent colour, contrast and reduced m
 Follow the system's dark mode and accent colour instead of hardcoding them:
 
 ```lua
-local scheme = mantle.appearance:map(function(appearance)
-    return appearance.color_scheme or "default"
-end, "default")
-
 return rect {
     padding = 8,
-    background = scheme:map(function(name)
-        return name == "light" and "#EFF1F5" or "#1E1E2E"
-    end),
+    background = mantle.appearance:map(function(appearance)
+        return appearance.color_scheme == "light" and "#EFF1F5" or "#1E1E2E"
+    end, "#1E1E2E"),
     border_width = 2,
     border_color = mantle.appearance:map(function(appearance)
         return appearance.accent or "#89B4FA"

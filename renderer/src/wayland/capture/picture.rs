@@ -327,7 +327,7 @@ mod tests {
             self.w.app.capture_cache.get(self.node).expect("a picture").0
         }
 
-        /// The picture as a paint samples it, one RGBA pixel each.
+        /// The picture as its texture stores it, before any swizzle, four bytes each.
         fn picture(&mut self) -> ((usize, usize), Vec<[u8; 4]>) {
             let image = self.image();
             let canvas = self.painter.canvas_mut();
@@ -399,8 +399,18 @@ mod tests {
         p.paint();
         let (size, pixels) = p.picture();
         assert_eq!(size, (32, 32));
-        let halves = |row: &[[u8; 4]]| row[..16] == [[0, 0, 255, 255]; 16] && row[16..] == [[255, 0, 0, 255]; 16];
+        // Kept as the buffer's BGRX; the texture's swizzle puts it in order when it is drawn.
+        let halves = |row: &[[u8; 4]]| row[..16] == [[255, 0, 0, 0]; 16] && row[16..] == [[0, 0, 255, 0]; 16];
         assert!(pixels.chunks(32).all(halves), "{pixels:?}");
+        let image = p.image();
+        let texture = p.painter.canvas_mut().get_native_texture(image).unwrap();
+        // SAFETY: the test's context is current.
+        let swizzle = unsafe {
+            p.gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            [glow::TEXTURE_SWIZZLE_R, glow::TEXTURE_SWIZZLE_G, glow::TEXTURE_SWIZZLE_B, glow::TEXTURE_SWIZZLE_A]
+                .map(|channel| p.gl.get_tex_parameter_i32(glow::TEXTURE_2D, channel) as u32)
+        };
+        assert_eq!(swizzle, [glow::BLUE, glow::GREEN, glow::RED, glow::ONE]);
         assert_eq!(p.frames(), 2);
     }
 

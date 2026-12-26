@@ -4,7 +4,6 @@ resolver = "3"
 
 # One version for the three crates, which ship together. It tracks the Lua API, the only public
 # interface: minor for a field added or changed, patch for everything else. `just tag-release` sets it.
-# disagrees.
 [workspace.package]
 version = "0.18.3"
 edition = "2024"

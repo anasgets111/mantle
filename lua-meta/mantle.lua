@@ -572,7 +572,7 @@
 ---@field soft_blocked boolean Software block, which `set_blocked` changes: any device of this kind is blocked.
 
 ---@alias RadioKind "wlan"|"bluetooth"|"uwb"|"wimax"|"wwan"|"gps"|"fm"|"nfc"
----A radio class, named as the kernel's rfkill type; discriminants are the kernel type ids.
+---A radio class, named as the kernel's rfkill type.
 
 ---@alias ScrollOrientation "vertical"|"horizontal"
 ---The `tray:scroll` axis, sent to the item as spelled.
@@ -743,8 +743,7 @@
 ---| "activated" # Connected.
 ---| "deactivating" # Disconnecting.
 ---| "failed" # Activation failed.
----`wifi_devices[].state`: NetworkManager's `Device.State`. Connecting states are `"prepare"`,
----`"config"`, `"need_auth"`, `"ip_config"`, `"ip_check"` and `"secondaries"`.
+---`wifi_devices[].state`: NetworkManager's `Device.State`.
 
 ---@class WindowEntry
 ---One toplevel window. `nil` optional fields are ones the backend does not report.
@@ -842,7 +841,7 @@
 ---@field net_tx_bytes_sec integer Upload rate across active non-loopback interfaces in bytes per second; 0 until two samples form a delta.
 ---@field ram_percent integer Physical memory in use (`MemTotal - MemAvailable`), `0` to `100`, rounded down.
 ---@field swap_percent integer Swap in use, `0` to `100`, rounded down; also `0` without swap.
----@field temp_cores integer[] CPU temperatures in whole Celsius: per core (`coretemp`) or per CCD (`k10temp`), else one package or `acpitz` reading; empty without a sensor. An unreadable sensor is skipped. `temp_source` says which.
+---@field temp_cores integer[] CPU temperatures in whole Celsius, one per unit `temp_source` names; empty without a sensor. An unreadable sensor is skipped.
 ---@field temp_gpu? integer `amdgpu`, `nouveau`, `nvidia`, `i915` or `xe` hwmon temperature in whole Celsius, or `nil` without a readable one.
 ---@field temp_source? TempSource What each `temp_cores` entry measures; `nil` exactly when `temp_cores` is empty.
 

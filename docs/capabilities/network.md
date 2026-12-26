@@ -144,8 +144,7 @@ activated here, while the flat `connected` means a default route; `ssid` never u
 
 ### `WifiDeviceState`
 
-`wifi_devices[].state`: NetworkManager's `Device.State`. Connecting states are `"prepare"`,
-`"config"`, `"need_auth"`, `"ip_config"`, `"ip_check"` and `"secondaries"`.
+`wifi_devices[].state`: NetworkManager's `Device.State`.
 
 | Value | Description |
 | --- | --- |
@@ -320,13 +319,11 @@ return row {
 Which profile counts as the preferred one is the shell's call; `vpns` carries what it needs:
 
 ```lua
-local vpns = mantle.network:map(function(network) return network.vpns or {} end, {})
-
 return column {
     spacing = 4,
-    children = vpns:map(function(list)
+    children = mantle.network:map(function(network)
         local rows = {}
-        for _, vpn in ipairs(list) do
+        for _, vpn in ipairs(network.vpns) do
             rows[#rows + 1] = row {
                 on_click = function()
                     if vpn.active or vpn.activating then
@@ -339,7 +336,7 @@ return column {
             }
         end
         return rows
-    end),
+    end, {}),
 }
 ```
 

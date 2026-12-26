@@ -369,7 +369,7 @@ mod tests {
     }
 
     /// `hydrate` replays snapshots before the lock, so both land in one drain: the lock must judge
-    /// the tree the snapshots make, not the one resolved before them (finding 7).
+    /// the tree the snapshots make, not the one resolved before them.
     #[test]
     fn a_lock_judges_the_tree_the_snapshots_drained_before_it_make() {
         let (mut app, _dir, _queue, mock) = App::test_app_with_wire(

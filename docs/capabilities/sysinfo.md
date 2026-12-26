@@ -30,7 +30,7 @@ Pushes only on a change.
 | `net_tx_bytes_sec` | `integer` | Upload rate across active non-loopback interfaces in bytes per second; 0 until two samples form a delta. |
 | `ram_percent` | `integer` | Physical memory in use (`MemTotal - MemAvailable`), `0` to `100`, rounded down. |
 | `swap_percent` | `integer` | Swap in use, `0` to `100`, rounded down; also `0` without swap. |
-| `temp_cores` | `integer[]` | CPU temperatures in whole Celsius: per core (`coretemp`) or per CCD (`k10temp`), else one package or `acpitz` reading; empty without a sensor. An unreadable sensor is skipped. `temp_source` says which. |
+| `temp_cores` | `integer[]` | CPU temperatures in whole Celsius, one per unit `temp_source` names; empty without a sensor. An unreadable sensor is skipped. |
 | `temp_gpu?` | `integer` | `amdgpu`, `nouveau`, `nvidia`, `i915` or `xe` hwmon temperature in whole Celsius, or `nil` without a readable one. |
 | `temp_source?` | `TempSource` | What each `temp_cores` entry measures; `nil` exactly when `temp_cores` is empty. |
 
