@@ -62,11 +62,6 @@ use resolve::{reject_signal_in_structural_field, resolve_signal};
 pub(crate) use resolve::{resolve_declared, settle_property_signals, tables_plain};
 pub(crate) use spec::{Children, Root};
 pub use spec::{SecureSubmitTarget, SurfaceSpec, lock_spec};
-#[cfg(test)]
-pub(crate) use style::{BackdropKeys, GradientStop, ShaderKeys, ShadowLayer};
-// `wayland::tests`' and `instance::tests`' fixtures name it `node::LockSpec`; nothing else does.
-#[cfg(test)]
-pub use spec::LockSpec;
 pub use style::{
     Affine, Blend, BorderColor, BorderPaint, ClipShape, Effect, EffectShader, Fill, Gradient, GradientShape,
     IDENTITY_AFFINE, Mask, MaskSource, Ring, Shadow, Tone, Transform, apply_affine, compose_affine, invert_affine,
@@ -76,6 +71,8 @@ pub(crate) use style::{
     Axes, Background, ColorOrEdges, CornerShape, Cursor, Direction, EffectKeys, Effects, NumberOrCorners,
     NumberOrEdges, Scale, ShadowMode, Shadows, is_layer_list, layer_fill,
 };
+#[cfg(test)]
+pub(crate) use style::{BackdropKeys, GradientStop, ShaderKeys, ShadowLayer};
 pub use surface::{Anchor, Exclusive, KeyboardInteractivity, LayerKind, PanelSpec, SurfaceTopology, panel_spec};
 #[cfg(test)]
 pub(crate) use toplevel::Adjustment;

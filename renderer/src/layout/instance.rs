@@ -121,10 +121,10 @@ pub fn expand_instances(specs: &[SurfaceSpec], outputs: &[OutputGeometry]) -> Ve
                     ..instance(popup.id.clone(), &popup.id, "", LogicalSize { width, height })
                 })
             }
-            SurfaceSpec::Lock(lock) => {
+            SurfaceSpec::Lock(declared) => {
                 for output in outputs {
-                    let id = format!("{}@{}", lock.id, output.name);
-                    instances.push(instance(id, &lock.id, &output.name, output.size));
+                    let id = format!("{declared}@{}", output.name);
+                    instances.push(instance(id, declared, &output.name, output.size));
                 }
             }
         }
@@ -310,7 +310,7 @@ pub(crate) mod tests {
     }
 
     fn lock(id: &str) -> SurfaceSpec {
-        SurfaceSpec::Lock(crate::layout::node::LockSpec { id: id.to_string() })
+        SurfaceSpec::Lock(id.to_string())
     }
 
     #[test]

@@ -1438,7 +1438,7 @@ mod tests {
         let mut stage = shader::ShaderStage::default();
         let (images, captures) = (&mut ImageCache::new(), &mut CaptureCache::default());
         let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
-        let (drawn, split) = (Vec::new(), PaintSplit::default());
+        let (drawn, split) = (Vec::new(), RepaintSplit::default());
         let mut walk = Walk { images, captures, scale: 1.0, scratch: Vec::new(), drawn, shaders, split, surface: "t" };
         let size = (250, 250);
         // A 64px red square striped blue every 8px, in the middle of a transparent target, past

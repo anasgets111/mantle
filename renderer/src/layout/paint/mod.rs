@@ -16,7 +16,7 @@ pub(crate) use build::build;
 pub use build::{FieldFocus, build_with_control};
 #[cfg(test)]
 pub(crate) use canvas::tests::{init_headless_egl, test_gl, test_painter, text_painter};
-pub use canvas::{DrawnImage, Shaders, execute, flush};
+pub use canvas::{DrawnImage, RepaintSplit, Shaders, execute, flush};
 
 pub(crate) fn compose_preedit(
     text: &str,

@@ -12,7 +12,7 @@ mod paint;
 mod picture;
 mod resolved;
 
-pub use paint::RepaintSplit;
+pub use crate::layout::paint::RepaintSplit;
 pub(super) use picture::DragPicture;
 
 /// A surface bound to shared EGL after its first configure. Field order is load-bearing:

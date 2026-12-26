@@ -6,28 +6,22 @@ use crate::lua::nodes::{DeserializeError, VirtualNode, deserialize_lua_table};
 
 use super::*;
 
-/// A `lock` is a box kind (`paint_style`'s `boxed`) and accepts the common and box properties;
-/// [`lock_spec`] refuses only `visible`, `width`, and `height` (ADR-0052 decision 2). `child` is
-/// walked into the retained tree, so the spec carries no layout field. It stays a struct rather
-/// than `SurfaceSpec::Lock(String)`, giving [`lock_spec`] a place to attach those refusals. There
-/// is no `LockTopology`: the protocol exposes only `ack_configure`, with size supplied by configure,
-/// so only declaration existence is fingerprinted.
-#[derive(Debug, Clone, PartialEq)]
-pub struct LockSpec {
-    pub id: String,
-}
-
+/// A `lock`'s `id`, all its spec holds: `child` is walked into the retained tree, and the protocol
+/// exposes only `ack_configure`, with size supplied by configure. A `lock` is a box kind
+/// (`paint_style`'s `boxed`) and accepts the common and box properties but `visible`, `width` and
+/// `height` (ADR-0052 decision 2).
+///
 /// Refuses unsupported properties before reading `id`. Ignoring `visible` could tear down a
 /// compositor-owned lock at `locked`/`unlock_and_destroy`, causing ADR-0042's solid-color fallback;
 /// the error reaches `rescue`'s `error_log` (ADR-0046) while unlocked. `width` and `height` are
 /// inert because configure owns geometry and lock surfaces cover every output (ADR-0052 decision
 /// 2), but silent no-ops are still errors. A `Signal` under a refused key is refused too.
-pub fn lock_spec(properties: &PropMap) -> Result<LockSpec, LayoutError> {
+pub fn lock_spec(properties: &PropMap) -> Result<String, LayoutError> {
     use fields::lock;
     lock::visible.read(properties)?;
     lock::width.read(properties)?;
     lock::height.read(properties)?;
-    Ok(LockSpec { id: fields::surface::id.read(properties)? })
+    fields::surface::id.read(properties)
 }
 
 /// One declared top-level surface, parsed by its role (ADR-0040 decision 1). Declaration order
@@ -37,7 +31,7 @@ pub enum SurfaceSpec {
     Panel(PanelSpec),
     Window(WindowSpec),
     Popup(PopupSpec),
-    Lock(LockSpec),
+    Lock(String),
 }
 
 impl SurfaceSpec {
@@ -57,7 +51,7 @@ impl SurfaceSpec {
             SurfaceSpec::Panel(spec) => &spec.topology.id,
             SurfaceSpec::Window(spec) => &spec.id,
             SurfaceSpec::Popup(spec) => &spec.id,
-            SurfaceSpec::Lock(spec) => &spec.id,
+            SurfaceSpec::Lock(id) => id,
         }
     }
 

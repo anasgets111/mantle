@@ -8,32 +8,6 @@ use shared::{debug, warn};
 
 use super::*;
 
-/// Timing breakdown of what [`App::paint_surface`] spent across phases.
-#[derive(Clone, Copy, Default, Debug)]
-pub struct RepaintSplit {
-    pub build: Duration,
-    pub gl: Duration,
-    pub text: Duration,
-    pub icons: Duration,
-    pub boxes: Duration,
-    pub paths: Duration,
-    pub flush: Duration,
-    pub swap: Duration,
-}
-
-impl std::ops::AddAssign for RepaintSplit {
-    fn add_assign(&mut self, rhs: Self) {
-        self.build += rhs.build;
-        self.gl += rhs.gl;
-        self.text += rhs.text;
-        self.icons += rhs.icons;
-        self.boxes += rhs.boxes;
-        self.paths += rhs.paths;
-        self.flush += rhs.flush;
-        self.swap += rhs.swap;
-    }
-}
-
 /// The pixels a back buffer `age` frames old lacks (ADR-0258): `frame`, this paint's damage, and
 /// the `age - 1` frames before it. `None` repaints the whole surface.
 fn repaint_bounds(
@@ -483,11 +457,7 @@ impl App {
                 &regions,
                 shaders,
             );
-            self.repaint_split.text += split.text;
-            self.repaint_split.icons += split.icons;
-            self.repaint_split.boxes += split.boxes;
-            self.repaint_split.paths += split.paths;
-            self.repaint_split.flush += split.flush;
+            self.repaint_split += split;
             // After the draws that answered it, before the swap: the tree this reads is the one
             // the next build walks, so a `retain` cover ends and a `transition` starts on the
             // frame paint proved the texture exists (ADR-0183).

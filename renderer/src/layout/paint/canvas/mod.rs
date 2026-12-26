@@ -30,14 +30,31 @@ use super::{DisplayList, Draw, DrawCmd};
 use effects::{draw_backdrop, draw_layer, paint_inset_shadow, paint_shadow, paint_shape_inset};
 use shape::{box_path, paint_box, rebuilt_each_flush};
 
-/// Timing breakdown of what [`execute`] drew.
+/// Timing breakdown of what `App::paint_surface` spent across phases. [`execute`] fills only the draws
+/// and the flush.
 #[derive(Clone, Copy, Default, Debug)]
-pub struct PaintSplit {
+pub struct RepaintSplit {
+    pub build: Duration,
+    pub gl: Duration,
     pub text: Duration,
     pub icons: Duration,
     pub boxes: Duration,
     pub paths: Duration,
     pub flush: Duration,
+    pub swap: Duration,
+}
+
+impl std::ops::AddAssign for RepaintSplit {
+    fn add_assign(&mut self, rhs: Self) {
+        self.build += rhs.build;
+        self.gl += rhs.gl;
+        self.text += rhs.text;
+        self.icons += rhs.icons;
+        self.boxes += rhs.boxes;
+        self.paths += rhs.paths;
+        self.flush += rhs.flush;
+        self.swap += rhs.swap;
+    }
 }
 
 /// Test helper that paints a tree through [`build`] and [`execute`] at the caller's scale.
@@ -84,7 +101,7 @@ struct Walk<'a, 'g> {
     scratch: Vec<(ImageId, (usize, usize))>,
     drawn: Vec<DrawnImage>,
     shaders: Option<Shaders<'g>>,
-    split: PaintSplit,
+    split: RepaintSplit,
     /// Whose kept layers this walk reads and sweeps (ADR-0258).
     surface: &'a str,
 }
@@ -118,13 +135,13 @@ pub fn execute(
     target_size: (f32, f32),
     regions: &[PhysicalRect],
     shaders: Option<Shaders<'_>>,
-) -> (Vec<DrawnImage>, PaintSplit) {
+) -> (Vec<DrawnImage>, RepaintSplit) {
     // Before recording draws, after the previous flush: evicted textures cannot be queued draws.
     images.release_evicted(painter.canvas_mut());
     // Upload before any draw names the texture.
     images.upload_landed(painter.canvas_mut());
     captures.upload_landed(painter.canvas_mut());
-    let (scratch, drawn, split) = (Vec::new(), Vec::new(), PaintSplit::default());
+    let (scratch, drawn, split) = (Vec::new(), Vec::new(), RepaintSplit::default());
     let mut walk = Walk { images, captures, scale, scratch, drawn, shaders, split, surface };
     // Retire stale layers on `surface` before painting so tweening layers reuse their textures on
     // the same frame instead of doubling the pool (#198).
