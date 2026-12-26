@@ -153,7 +153,7 @@ async fn run(fd: Arc<AsyncFd<File>>, state: Arc<Mutex<RadioState>>, events: Unbo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capabilities::test_support::within;
+    use crate::capabilities::test_support::{dispatcher, within};
 
     fn event(idx: u32, ty: u8, op: u8, soft: bool, hard: bool) -> Vec<u8> {
         let mut raw = idx.to_ne_bytes().to_vec();
@@ -204,9 +204,7 @@ mod tests {
             let fd = Arc::new(unsafe { AsyncFd::register(File::from(write)) }.unwrap());
             let controller = RadioController { state: Arc::default(), device: Some((fd, writable)) };
             for (action, arguments) in actions {
-                let envelope =
-                    crate::capabilities::test_support::envelope(shared::Capability::Radio, action, arguments.clone());
-                super::super::dispatch(&controller, &envelope);
+                dispatcher(shared::Capability::Radio, super::super::dispatch, &controller)(action, arguments.clone());
             }
             drop(controller);
             let mut written = Vec::new();
