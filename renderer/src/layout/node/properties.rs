@@ -400,7 +400,7 @@ props! {
         border_dash: Bound<Dash> = range(0.0, 8192.0).absent(Lua("{}"));
         /// Px into `border_dash` where the outline starts, as `path`'s `stroke_dash_offset`. Tweens.
         border_dash_offset: Bound<Num> = range(-8192.0, 8192.0).absent(Number(0.0));
-        /// A stroke of `width` px and `color` around the box, `offset` px outside its edge (default `0`, inside when negative) with the gap left clear: Material's focus ring, CSS `outline` with `outline-offset`. Follows `radius`, `corner_smoothing` and `outline`. Paints over the children and takes no layout space; a clipping ancestor cuts it. `width = 0` draws nothing.
+        /// A stroke of `width` px and `color` around the box, `offset` px outside its edge (default `0`, inside when negative) with the gap left clear: Material's focus ring, CSS `outline` with `outline-offset`. Follows `radius`, `corner_smoothing` and `shape`. Paints over the children and takes no layout space; a clipping ancestor cuts it. `width = 0` draws nothing.
         ///
         /// Book: A stroke of `width` px and `color` around the box, `offset` px outside its edge; see [Ring](#ring)
         ring: Bound<Ring>;
