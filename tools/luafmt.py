@@ -34,6 +34,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 
 # A reply must arrive within this. The server is local and answers a formatting request in
@@ -126,16 +127,26 @@ class Server:
         request_id = self.next_id
         self.next_id += 1
         self._send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
-        deadline = time.time() + REPLY_TIMEOUT
-        while time.time() < deadline:
-            message = self._read()
-            if message is None:
-                raise SystemExit("lua-language-server closed the connection mid-request")
-            if message.get("id") == request_id:
-                if "error" in message:
-                    raise SystemExit(f"lua-language-server refused {method}: {message['error']}")
-                return message.get("result")
-        raise SystemExit(f"lua-language-server did not answer {method} within {REPLY_TIMEOUT:.0f}s")
+        timed_out = threading.Event()
+
+        def give_up():
+            timed_out.set()
+            self.proc.kill()
+
+        # `_read` blocks, so only the server's end wakes it.
+        timer = threading.Timer(REPLY_TIMEOUT, give_up)
+        timer.start()
+        try:
+            while (message := self._read()) is not None:
+                if message.get("id") == request_id:
+                    if "error" in message:
+                        raise SystemExit(f"lua-language-server refused {method}: {message['error']}")
+                    return message.get("result")
+        finally:
+            timer.cancel()
+        if timed_out.is_set():
+            raise SystemExit(f"lua-language-server did not answer {method} within {REPLY_TIMEOUT:.0f}s")
+        raise SystemExit("lua-language-server closed the connection mid-request")
 
     def _one_pass(self, path, source, version):
         """One formatting round trip. `null` edits mean the server had nothing to change."""
