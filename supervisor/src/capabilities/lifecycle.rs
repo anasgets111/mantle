@@ -194,6 +194,13 @@ impl Capabilities {
         }
     }
 
+    /// Tells senders their open notifications are gone. Bounded: a stuck bus must not hold exit.
+    pub async fn close_notifications(&self) {
+        if let Some(notifications) = &self.notifications {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(1), notifications.close_all()).await;
+        }
+    }
+
     /// `outputs_file`, or its default.
     pub async fn open_outputs(&mut self, path: PathBuf) {
         self.start(Capability::Outputs).await;
@@ -803,6 +810,34 @@ mod tests {
             (&false.into(), &serde_json::Value::Null),
             "killed, not finished: {spin}"
         );
+    }
+
+    /// A sender hears that its notification is gone before the Supervisor goes.
+    #[tokio::test]
+    async fn close_notifications_tells_every_sender() {
+        use futures_util::StreamExt;
+        let (mut shell, bus) = shell().await;
+        let (senders, sound_tx) =
+            (shell.capabilities.senders.notifications.clone(), shell.capabilities.sound_tx.clone());
+        let controller = NotificationsController::new(bus.connection().await, senders, sound_tx).await;
+        shell.capabilities.notifications = Some(controller);
+        let client = bus.connection().await;
+        let (name, path) = (notifications::NOTIFICATIONS_BUS_NAME, notifications::NOTIFICATIONS_OBJECT_PATH);
+        let proxy = zbus::Proxy::new(&client, name, path, name).await.unwrap();
+        let mut closed = proxy.receive_signal("NotificationClosed").await.unwrap();
+        let hints = HashMap::<String, zbus::zvariant::Value<'_>>::new();
+        let mut sent = Vec::new();
+        for _ in 0..2 {
+            let message = ("app", 0u32, "", "summary", "", Vec::<String>::new(), &hints, 0i32);
+            sent.push((proxy.call::<_, _, u32>("Notify", &message).await.unwrap(), 4u32));
+        }
+
+        shell.capabilities.close_notifications().await;
+        let mut heard = Vec::new();
+        for _ in &sent {
+            heard.push(within(closed.next()).await.unwrap().body().deserialize::<(u32, u32)>().unwrap());
+        }
+        assert_eq!(heard, sent);
     }
 
     const MAC: &str = "AA:AA:AA:AA:AA:AA";

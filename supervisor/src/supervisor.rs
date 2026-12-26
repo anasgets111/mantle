@@ -465,6 +465,7 @@ impl Supervisor {
     pub(crate) async fn reap(&mut self) -> i32 {
         // First: a session ending may not leave time for the graces below.
         self.capabilities.flush_storage().await;
+        self.capabilities.close_notifications().await;
         if !self.renderer_departed
             && let Err(err) =
                 process::reap_process_group(&mut self.authoritative.child, process::DEFAULT_REAP_GRACE).await

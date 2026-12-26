@@ -88,7 +88,8 @@ pub(super) fn find_expiring_entry(queue: &VecDeque<Notification>, id: u32, incar
 /// What an expiry did to the queue (ADR-0100).
 #[derive(Debug, PartialEq)]
 pub(super) enum Expiry {
-    /// The entry stays, now marked `expired`: out of the popup, still in the history.
+    /// The entry stays, now marked `expired`: out of the popup, still in the history and still open
+    /// for its sender (ADR-0437).
     Retired,
     /// The entry is gone, because the sender marked it `transient` -- a popup and nothing more.
     /// Carries the spooled image path, if any, so the caller can delete the file.
@@ -96,9 +97,9 @@ pub(super) enum Expiry {
 }
 
 /// Expiry decision for [`super::controller::NotificationsController::expire`] (ADR-0100): an ordinary entry retires
-/// into history and only `dismiss` removes it, so history shows what happened; a `transient` entry
+/// into history until something else removes it, so history shows what happened; a `transient` entry
 /// is removed.
-/// `None` covers stale/missing or already-expired entries, preventing duplicate close signals.
+/// `None` covers stale/missing or already-expired entries: nothing changed, so nothing is sent.
 pub(super) fn expire_entry(queue: &mut VecDeque<Notification>, id: u32, incarnation: u64) -> Option<Expiry> {
     let index = find_expiring_entry(queue, id, incarnation)?;
     if queue[index].expired {

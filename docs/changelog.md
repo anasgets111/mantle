@@ -7,6 +7,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+### Fixed
+
+- **Notification history (`mantle.notifications`)** keeps actions and replies working after a popup times out, as long as the app is still running. The app is now told a notification closed only when it leaves the history or the shell stops, so `notify-send --wait` or `-A` without `-t` also waits until then ([details](capabilities/notifications.md#backend)).
+
 ## 0.19.0 - 2026-12-26
 
 Fixes undo in text fields, stuck drags after a mouse is unplugged, and settings, windows and prompts that went wrong after a slow answer or a crash. Breaking for configs that pass `session_process` a list with a hole in it, or `configure` a misspelled key: both now raise an error naming the mistake.

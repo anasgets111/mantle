@@ -72,7 +72,7 @@ impl NotificationsQueueState {
 }
 
 /// `NotificationClosed.reason`: the freedesktop Notifications spec's values plus ADR-0033's
-/// reserved `4` for FIFO eviction.
+/// reserved `4` for an entry the server drops: FIFO eviction, or the shell stopping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 enum CloseReason {
@@ -193,9 +193,9 @@ impl NotificationsController {
 
     /// Fires after a scheduled duration. `id` plus `incarnation` identifies the `Notify` content;
     /// [`expire_entry`] silently rejects stale replacement timers. Ordinary expiry retires the
-    /// entry for history (ADR-0100), emits `NotificationClosed(..., reason=1)`, and leaves
-    /// `dismiss` to remove it. The sender gets the same close signal as before, no reliable
-    /// `ActionInvoked`, and should not update the entry in place; `transient` entries are removed.
+    /// entry for history (ADR-0100) and sends no signal: clients forget a closed id, so its actions,
+    /// reply and updates work only while it stays open (ADR-0437). A `transient` entry is removed and
+    /// closed with reason 1.
     async fn expire(&self, id: u32, incarnation: u64) {
         let outcome = {
             let mut state = self.state.lock().expect("mutex poisoned");
@@ -206,11 +206,22 @@ impl NotificationsController {
             expire_entry(&mut state.queue, id, incarnation)
         };
         let Some(outcome) = outcome else { return };
-        if let Expiry::Removed { image_path: Some(path) } = outcome {
-            schedule_icon_deletion(path);
+        if let Expiry::Removed { image_path } = outcome {
+            if let Some(path) = image_path {
+                schedule_icon_deletion(path);
+            }
+            self.emit_notification_closed(id, CloseReason::Expired).await;
         }
-        self.emit_notification_closed(id, CloseReason::Expired).await;
         let _ = self.events.send(());
+    }
+
+    /// Closes everything still queued as the shell stops. Clients do not notice the server leaving, and
+    /// the next run hands out the same ids again (ADR-0437).
+    pub async fn close_all(&self) {
+        let open = std::mem::take(&mut self.state.lock().expect("mutex poisoned").queue);
+        for notification in open {
+            self.emit_notification_closed(notification.id, CloseReason::Evicted).await;
+        }
     }
 
     /// `notifications:dismiss(id)` removes the entry, lets its expiry task no-op on
@@ -577,9 +588,10 @@ impl NotificationsController {
     }
 
     /// `reason` is [`CloseReason`] as its raw wire `u32` (the signal's D-Bus signature is fixed by
-    /// the base spec): 1 = expired, 2 = dismissed or replied to, 3 = `CloseNotification` or
-    /// an invoked action, 4 = FIFO eviction, a base-spec "undefined/reserved" value repurposed for
-    /// Mantle's hard 1000-cap (ADR-0033).
+    /// the base spec): 1 = a `transient` entry expired, 2 = dismissed or replied to, 3 =
+    /// `CloseNotification` or an invoked action, 4 = dropped by the 1000-entry cap (ADR-0033) or the
+    /// shell stopping, a base-spec "undefined/reserved" value. An entry kept as history is still open
+    /// and sends none (ADR-0437).
     #[zbus(signal, name = "NotificationClosed")]
     async fn notification_closed(
         signal_emitter: &zbus::object_server::SignalEmitter<'_>,
@@ -748,6 +760,10 @@ mod tests {
         assert!(controller.snapshot().feed[0].expired);
         assert!(controller.state.lock().unwrap().timers.is_empty());
         assert!(pushed.try_recv().is_ok());
+
+        assert_eq!(notify(first).await, first, "a retired id is still the sender's to update");
+        assert!(!controller.snapshot().feed[0].expired);
+        assert!(controller.state.lock().unwrap().timers.contains_key(&first), "the update gets its own countdown");
     }
 
     /// Each arm reaches its controller method: the inline ones change state at once, the spawned
@@ -842,6 +858,33 @@ mod tests {
         controller.reply(replyable, "hi".into()).await;
         let signal = within(replied.next()).await.unwrap();
         assert_eq!(signal.body().deserialize::<(u32, String)>().unwrap(), (replyable, "hi".into()));
+        let signal = within(closed.next()).await.unwrap();
+        assert_eq!(signal.body().deserialize::<(u32, u32)>().unwrap(), (replyable, 2));
+
+        // Signals keep their order, so an early or second close would be read in place of the next one.
+        let retired = notify_as(&controller, "app", 0, vec!["open".into(), "Open".into()], 600_000).await;
+        controller.expire(retired, controller.snapshot().feed[0].incarnation).await;
+        assert!(controller.snapshot().feed[0].expired);
+        controller.invoke_action(retired, "open".into()).await;
+        let signal = within(invoked.next()).await.unwrap();
+        assert_eq!(signal.body().deserialize::<(u32, String)>().unwrap(), (retired, "open".into()));
+        let signal = within(closed.next()).await.unwrap();
+        assert_eq!(signal.body().deserialize::<(u32, u32)>().unwrap(), (retired, 3), "expiry closed a kept entry");
+
+        let hints = Dict(Hints { transient: Some(true), ..Hints::default() });
+        let transient = controller
+            .notify("app".into(), 0, String::new(), "popup".into(), String::new(), vec![], hints, 600_000)
+            .await;
+        controller.expire(transient, controller.snapshot().feed[0].incarnation).await;
+        assert!(controller.snapshot().feed.is_empty());
+        let signal = within(closed.next()).await.unwrap();
+        assert_eq!(signal.body().deserialize::<(u32, u32)>().unwrap(), (transient, 1));
+
+        let open = notify_as(&controller, "app", 0, vec![], 0).await;
+        controller.close_all().await;
+        assert!(controller.snapshot().feed.is_empty());
+        let signal = within(closed.next()).await.unwrap();
+        assert_eq!(signal.body().deserialize::<(u32, u32)>().unwrap(), (open, 4));
     }
 
     /// Paused tokio time makes this exact and instant.

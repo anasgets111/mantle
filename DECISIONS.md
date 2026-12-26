@@ -2004,6 +2004,8 @@ behavior was left for discussion.
 
 Popup config filters expired entries; history appearance and X-button retirement remain config work.
 
+Amendment, ADR-0437: point 2 is reversed. Expiry closes only a transient entry.
+
 ## 0101. `desktop_entry` and `reply_placeholder` are carried from their hints
 
 1. Carry desktop_entry for grouping/application lookup, capped at 128 bytes; reject slashes.
@@ -9897,3 +9899,21 @@ the user, in `mantle-update.service`, and a rule passes the root steps it starts
 
 Rejected: raising polkit's `ExpirationSeconds`, which is global and still a timer; a root helper of our
 own passing commands to pacman, which is more privileged code for the same power.
+
+## 0437. A notification stays open for its sender while the history holds it
+
+`NotificationClosed` at expiry broke every history action. Electron, Chromium and the GTK portal drop
+their record on that signal, so a later `ActionInvoked` reaches nobody; an Electron 44 app on a private
+bus with a stand-in daemon confirmed it. The spec also invalidates a closed id, and `persistence`
+promises to keep a notification until the user or the sender removes it.
+
+1. Expiry sends nothing for a kept entry. Whatever removes it sends the close. A transient entry still
+   closes with reason 1.
+2. A stopping shell closes what it holds, with reason 4. libnotify does not notice the server leaving,
+   and ids restart at 1, so an app could answer a click on another app's notification. A crash still
+   skips this.
+
+Cost: `notify-send --wait` or `-A` without `-t` runs until the entry is removed.
+
+Rejected: removing the actions at expiry, as KDE does, which makes the history read-only. GNOME and
+SwayNC keep the notification open, as here.
