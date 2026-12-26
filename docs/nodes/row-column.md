@@ -47,7 +47,7 @@ return row {
 | `scroll` | `Bound` | None | A `scroll(name)` signal; makes the node a scrolling viewport along its main axis ([scroll](../guide/input.md#scroll)) |
 | `homogeneous` | `boolean\|Bound` | `false` | `true` gives every visible child one equal main-axis slot, as GTK's `homogeneous`; see [equal slots](row-column.md#equal-slots) |
 | `wrap` | `boolean\|Bound` | `false` | `true` flows children onto new lines when the next does not fit the main axis, CSS `flex-wrap`; see [wrapping](row-column.md#wrapping). Refused with `scroll` |
-| `line_spacing` | `number\|Bound` | `0` | Px between lines under `wrap`, `0` by default; negative values overlap them. Ignored without `wrap` |
+| `line_spacing` | `number\|Bound` | `0` | Px between lines under `wrap`; negative values overlap them. Ignored without `wrap` |
 <!-- End of the generated table. -->
 
 How the container packs its children:

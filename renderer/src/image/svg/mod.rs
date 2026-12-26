@@ -130,9 +130,8 @@ pub(super) fn rasterize_svg(
     Ok((pixmap.take(), width, height, font_resolver.asked.load(Ordering::Relaxed), natural))
 }
 
-/// `data`, inflated if it has the gzip magic, or `None` past `cap`. Inflated here rather than by
-/// `usvg::decompress_svgz`, whose `read_to_end` has no ceiling: deflate reaches 1032:1. A second
-/// gzip layer is refused, since `Tree::from_data` would hand it to that same `read_to_end`.
+/// `data`, inflated if it has the gzip magic, or `None` past `cap`. Inflated here because usvg's own
+/// `svgz` feature, left off, has no ceiling: deflate reaches 1032:1. A second gzip layer is refused.
 fn plaintext(data: Vec<u8>, cap: u64) -> std::io::Result<Option<Vec<u8>>> {
     const GZIP: [u8; 2] = [0x1f, 0x8b];
     match data.starts_with(&GZIP) {
@@ -505,7 +504,7 @@ pub(super) mod tests {
     #[test]
     fn an_svgz_that_inflates_or_an_svg_that_is_oversized_is_refused_before_it_is_allocated_or_parsed() {
         // Deflate reaches 1032:1, so the read cap alone bounds only the file on disk: this one is
-        // a few kilobytes and asks for 8MB+1. `usvg::decompress_svgz` would hand over all of it.
+        // a few kilobytes and asks for 8MB+1.
         let dir = tempfile::tempdir().unwrap();
         let bomb = dir.path().join("bomb.svgz");
         std::fs::write(&bomb, gzip(&vec![b' '; MAX_SVG_BYTES as usize + 1])).unwrap();
