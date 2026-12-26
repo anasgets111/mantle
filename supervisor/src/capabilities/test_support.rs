@@ -174,6 +174,18 @@ pub(crate) async fn within<T>(future: impl std::future::Future<Output = T>) -> T
     tokio::time::timeout(std::time::Duration::from_secs(5), future).await.expect("nothing arrived within five seconds")
 }
 
+/// Waits until no process holds [`take_lock`](crate::instance::take_lock)'s lock on `path`, for up to
+/// five seconds. Closing the owner's file is not enough here: a child another test thread is starting
+/// has a copy of every fd until its exec, and the lock lives as long as any copy.
+pub(crate) fn until_unlocked(path: &std::path::Path) {
+    let file = std::fs::File::open(path).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while crate::instance::is_locked(&file).unwrap() {
+        assert!(std::time::Instant::now() < deadline, "{} is still locked after five seconds", path.display());
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
 /// Polls `check` every 10 ms until it yields a value, bounded by [`within`].
 pub(crate) async fn poll_until<T>(mut check: impl FnMut() -> Option<T>) -> T {
     within(async {

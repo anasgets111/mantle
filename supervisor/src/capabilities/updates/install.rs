@@ -208,7 +208,7 @@ fn push_log_line(log: &mut Vec<String>, mut line: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::capabilities::test_support::{poll_until, within};
+    use crate::capabilities::test_support::{poll_until, until_unlocked, within};
     use crate::capabilities::updates::controller::tests::StubBackend;
     use crate::process;
 
@@ -434,6 +434,7 @@ exit {exit_code}"
         within(first.wait()).await.unwrap();
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "first\nlast\n", "the first install's log is whole");
 
+        until_unlocked(&log);
         let (mut next, _output, _) = spawn_logged(&sh("echo next".into()), &log).unwrap();
         within(next.wait()).await.unwrap();
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "next\n", "a finished install's log is replaced");

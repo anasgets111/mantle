@@ -126,7 +126,7 @@ mod tests {
     use std::process::Command;
 
     use super::*;
-    use crate::capabilities::test_support::fake_program;
+    use crate::capabilities::test_support::{fake_program, until_unlocked};
 
     #[test]
     fn a_check_runs_each_program_with_its_arguments_and_reads_their_answers() {
@@ -202,14 +202,12 @@ mod tests {
         std::fs::write(&gate, "").unwrap();
         assert_eq!(b.unwrap_err(), "another shell is checking for updates");
 
-        let after = (0..1000).find_map(|_| {
-            let found = check(&checkupdates_b).ok();
-            found.is_none().then(|| std::thread::sleep(std::time::Duration::from_millis(10)));
-            found
-        });
-        assert!(after.is_some(), "a check once the sync ends takes the lock");
+        let lock = sync_root.path().join("check.lock");
+        until_unlocked(&lock);
+        assert!(check(&checkupdates_b).is_ok(), "a check once the sync ends takes the lock");
 
         let failing = fake("checkupdates-c", "echo '==> ERROR: Cannot fetch updates' >&2; exit 1");
+        until_unlocked(&lock);
         let error = check(&failing).unwrap_err();
         assert!(error.ends_with("checkupdates-c failed: Cannot fetch updates"), "{error}");
     }

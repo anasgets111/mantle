@@ -107,6 +107,7 @@ impl Journal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capabilities::test_support::until_unlocked;
 
     fn ledger(scale: f64) -> Ledger {
         let back = Change { scale: Some(scale), ..Change::default() };
@@ -128,18 +129,22 @@ mod tests {
         assert!(second.write(ledger(2.0)).is_err());
 
         drop(live);
+        until_unlocked(&path);
         let (next, seen) = Journal::recover(path.clone());
         assert_eq!(seen, ledger(1.0));
         drop(next);
 
         // Torn inside a character, as a screen's name can be.
         OpenOptions::new().append(true).open(&path).unwrap().write_all(b"{\"undo\":\"\xc3").unwrap();
+        until_unlocked(&path);
         let (mut next, seen) = Journal::recover(path.clone());
         assert_eq!(seen, ledger(1.0));
         next.write(ledger(3.0)).unwrap();
         drop(next);
+        until_unlocked(&path);
         assert_eq!(Journal::recover(path.clone()).1, ledger(3.0), "a write after a tear is its own line");
         std::fs::write(&path, "{").unwrap();
+        until_unlocked(&path);
         let (_, seen) = Journal::recover(path.clone());
         assert!(seen == Ledger::default() && !path.exists(), "a broken one is dropped");
         assert_eq!(name("/run/user/1/sway-ipc.1.42.sock"), "outputs-sway-ipc.1.42.sock");
