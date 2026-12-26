@@ -164,12 +164,7 @@ where
     }
 
     // 3. Try each DRM card; card0 may be an integrated GPU on hybrid systems.
-    if let Some(mut gpu) = find_amd_sysfs(drm_root) {
-        gpu.temp = gpu.temp.or(fallback_temp);
-        return Some(gpu);
-    }
-
-    None
+    find_amd_sysfs(drm_root).map(|gpu| GpuTelemetry { temp: fallback_temp, ..gpu })
 }
 
 #[cfg(test)]
@@ -251,6 +246,7 @@ mod tests {
     #[test]
     fn amd_sysfs_finds_card_after_integrated_gpu() {
         let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("card0/device")).unwrap();
         write_amd_card(dir.path());
         let gpu = find_amd_sysfs(dir.path()).unwrap();
         assert_eq!(gpu.util_percent, Some(42));

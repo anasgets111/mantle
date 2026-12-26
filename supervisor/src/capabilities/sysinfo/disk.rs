@@ -82,7 +82,7 @@ pub fn parse_lsblk(json_text: &str) -> Option<Vec<DiskDevice>> {
             continue;
         }
 
-        let percent = if disk_total > 0 { ((disk_used as u128 * 100) / disk_total as u128).min(100) as u8 } else { 0 };
+        let percent = ((disk_used as u128 * 100) / disk_total as u128).min(100) as u8;
 
         disks.push(DiskDevice {
             name: name.to_string(),

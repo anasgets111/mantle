@@ -1,18 +1,16 @@
 //! Network throughput telemetry from `/proc/net/dev`.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 /// Transfer counters by interface, so hotplugged links cannot add lifetime traffic to one tick.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NetSample {
-    pub interfaces: std::collections::HashMap<String, (u64, u64)>,
-}
+pub type NetSample = HashMap<String, (u64, u64)>;
 
 /// Parses `/proc/net/dev` counters for each non-loopback interface.
 pub fn parse_net_dev(content: &str) -> NetSample {
     // ponytail: bridge, tunnel and physical counters can count the same packet. Keep all
     // non-loopback interfaces until the API can identify the caller's preferred link.
-    let mut interfaces = std::collections::HashMap::new();
+    let mut interfaces = HashMap::new();
 
     for line in content.lines() {
         let Some((iface, stats)) = line.split_once(':') else {
@@ -30,7 +28,7 @@ pub fn parse_net_dev(content: &str) -> NetSample {
         interfaces.insert(iface.to_string(), (rx, tx));
     }
 
-    NetSample { interfaces }
+    interfaces
 }
 
 /// Calculates per-second transfer rates from two timestamped samples.
@@ -38,8 +36,8 @@ pub fn delta_rate(prev: &NetSample, current: &NetSample, elapsed_secs: f64) -> (
     if elapsed_secs <= 0.0 {
         return (0, 0);
     }
-    let (rx, tx) = current.interfaces.iter().fold((0_u64, 0_u64), |(rx, tx), (name, &(new_rx, new_tx))| {
-        let Some(&(old_rx, old_tx)) = prev.interfaces.get(name) else { return (rx, tx) };
+    let (rx, tx) = current.iter().fold((0_u64, 0_u64), |(rx, tx), (name, &(new_rx, new_tx))| {
+        let Some(&(old_rx, old_tx)) = prev.get(name) else { return (rx, tx) };
         (rx.saturating_add(new_rx.saturating_sub(old_rx)), tx.saturating_add(new_tx.saturating_sub(old_tx)))
     });
     let rx = (rx as f64 / elapsed_secs).round() as u64;
@@ -87,8 +85,8 @@ mod tests {
                 (50, 20),
             ),
         ];
-        let sample = |counters: Counters| NetSample {
-            interfaces: counters.iter().map(|(name, bytes)| (name.to_string(), *bytes)).collect(),
+        let sample = |counters: Counters| -> NetSample {
+            counters.iter().map(|(name, bytes)| (name.to_string(), *bytes)).collect()
         };
         for (label, prev, current, elapsed, expected) in cases {
             assert_eq!(delta_rate(&sample(prev), &sample(current), elapsed), expected, "{label}");

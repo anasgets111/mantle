@@ -79,16 +79,16 @@ fn read_celsius(input: &Path) -> Option<i64> {
     std::fs::read_to_string(input).ok()?.trim().parse::<i64>().ok().map(round_milli_c)
 }
 
-/// Controller-construction preference for `temp_cores` (ADR-0035).
+/// Chip preference for `temp_cores` (ADR-0035).
 const CPU_TEMP_PREFERENCE: &[&str] = &["k10temp", "coretemp"];
 /// Generic ACPI thermal-zone fallback when neither `k10temp` nor `coretemp` exists; every machine
 /// has this, and its one sensor becomes a one-element array.
 const GENERIC_TEMP_FALLBACK: &str = "acpitz";
-/// Controller-construction preference for `temp_gpu` (ADR-0035, ADR-0282).
+/// Chip preference for `temp_gpu` (ADR-0035, ADR-0282).
 const GPU_TEMP_PREFERENCE: &[&str] = &["amdgpu", "nouveau", "nvidia", "i915", "xe"];
 
 /// `temp_cores` inputs and their source: a CPU chip's per-core sensors, else its primary one, else
-/// `acpitz`'s (ADR-0035); no source without an input. Resolved at startup and again by
+/// `acpitz`'s (ADR-0035); no source without an input. Resolved on the first tick and again by
 /// [`sample_temp_cores`] after a failed read.
 pub fn resolve_temp_cores_inputs(hwmon_root: &Path) -> (Option<TempSource>, Vec<PathBuf>) {
     if let Some(chip_dir) = resolve_chip(hwmon_root, CPU_TEMP_PREFERENCE) {
@@ -131,20 +131,15 @@ pub fn sample_temp_gpu(input: &mut Option<PathBuf>, hwmon_root: &Path) -> Option
     if let Some(temp) = input.as_deref().and_then(read_celsius) {
         return Some(temp);
     }
-    *input = resolve_gpu_input(hwmon_root);
+    *input = resolve_chip(hwmon_root, GPU_TEMP_PREFERENCE).and_then(|chip_dir| primary_input(&chip_dir));
     input.as_deref().and_then(read_celsius)
-}
-
-/// `temp_gpu`'s input (ADR-0035); [`sample_temp_gpu`] resolves it again after a failed read.
-pub fn resolve_gpu_input(hwmon_root: &Path) -> Option<PathBuf> {
-    resolve_chip(hwmon_root, GPU_TEMP_PREFERENCE).and_then(|chip_dir| primary_input(&chip_dir))
 }
 
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
 
-    /// Test-only resolve-and-read convenience; production resolves once and reads per tick.
+    /// Test-only resolve-and-read convenience.
     fn resolve_and_read_temp_cores(hwmon_root: &Path) -> (Option<TempSource>, Vec<i64>) {
         sample_temp_cores(&mut (None, Vec::new()), hwmon_root)
     }

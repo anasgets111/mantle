@@ -160,7 +160,7 @@ async fn run_cpu_task(
         Ok(sample) => {
             if let Some(prev) = previous.take() {
                 let percent = super::cpu::delta_percent(&prev, &sample);
-                update(&state, &signal_tx, |state| replace_if_sampled(&mut state.cpu_percent, Some(percent)));
+                update(&state, &signal_tx, |state| replace(&mut state.cpu_percent, percent));
             }
             *previous = Some(sample);
         }
@@ -181,8 +181,7 @@ async fn run_ram_task(
         Ok(info) => {
             let (ram_percent, swap_percent) = super::ram::compute_percentages(&info);
             update(&state, &signal_tx, |state| {
-                replace_if_sampled(&mut state.ram_percent, Some(ram_percent))
-                    | replace_if_sampled(&mut state.swap_percent, Some(swap_percent))
+                replace(&mut state.ram_percent, ram_percent) | replace(&mut state.swap_percent, swap_percent)
             });
         }
         Err(err) => debug!("failed to read /proc/meminfo: {err}"),
@@ -203,9 +202,9 @@ async fn run_temp_task(
         let (temp_source, temp_cores) = super::temp::sample_temp_cores(&mut core_inputs, &hwmon_root);
         let temp_gpu = super::temp::sample_temp_gpu(&mut gpu_input, &hwmon_root);
         update(&state, &signal_tx, |state| {
-            replace_if_sampled(&mut state.temp_cores, Some(temp_cores))
-                | replace_if_sampled(&mut state.temp_source, Some(temp_source))
-                | replace_if_sampled(&mut state.temp_gpu, Some(temp_gpu))
+            replace(&mut state.temp_cores, temp_cores)
+                | replace(&mut state.temp_source, temp_source)
+                | replace(&mut state.temp_gpu, temp_gpu)
         });
     })
     .await
@@ -266,8 +265,7 @@ async fn run_net_task(
                     let elapsed = (now - prev_time).as_secs_f64();
                     let (rx, tx) = super::net::delta_rate(&prev_sample, &sample, elapsed);
                     update(&state, &signal_tx, |state| {
-                        replace_if_sampled(&mut state.net_rx_bytes_sec, Some(rx))
-                            | replace_if_sampled(&mut state.net_tx_bytes_sec, Some(tx))
+                        replace(&mut state.net_rx_bytes_sec, rx) | replace(&mut state.net_tx_bytes_sec, tx)
                     });
                 }
                 *previous = Some((sample, now));

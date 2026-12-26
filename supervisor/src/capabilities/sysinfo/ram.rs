@@ -19,7 +19,6 @@ pub fn parse_meminfo(text: &str) -> Option<MemInfo> {
     let mut swap_total = None;
     let mut swap_free = None;
     for line in text.lines() {
-        // Skip blank or colon-less lines; `str::lines()` yields an empty line for blanks.
         let Some((key, rest)) = line.split_once(':') else { continue };
         let Some(value) = rest.split_whitespace().next().and_then(|v| v.parse::<u64>().ok()) else { continue };
         match key {

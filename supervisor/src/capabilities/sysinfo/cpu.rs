@@ -1,7 +1,6 @@
 //! `cpu_percent` comes from `/proc/stat`'s aggregate `cpu` line (ADR-0035).
 
-/// Aggregate `/proc/stat` sample for `busy = total - (idle+iowait)` (ADR-0035); later samples
-/// produce the percentage.
+/// Aggregate `/proc/stat` sample.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CpuSample {
     /// `user+nice+system+idle+iowait+irq+softirq+steal`. `guest` and `guest_nice` are left out: the
@@ -27,8 +26,7 @@ pub fn parse_stat_line(line: &str) -> Option<CpuSample> {
     Some(CpuSample { total, idle_total })
 }
 
-/// Busy delta percentage (ADR-0035): `busy = total - (idle+iowait)`, `percent = 100 *
-/// busy_delta / total_delta`. Returns `0` when `total_delta == 0`.
+/// Percent of `total - (idle+iowait)` between two samples; `0` when `total` did not move.
 pub fn delta_percent(prev: &CpuSample, current: &CpuSample) -> u8 {
     let total_delta = current.total.saturating_sub(prev.total);
     if total_delta == 0 {

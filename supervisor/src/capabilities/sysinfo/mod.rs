@@ -21,8 +21,7 @@ pub use controller::SysinfoController;
 use shared::action::SysinfoAction;
 use shared::{debug, warn};
 
-/// `configure` is synchronous: it rewrites shared config under its lock and nudges watch channels
-/// (ADR-0037, ADR-0035).
+/// `configure` is synchronous: it only sends on watch channels (ADR-0037, ADR-0035).
 pub fn dispatch(controller: &SysinfoController, envelope: &shared::CommandEnvelope) {
     let Some(action) = crate::parse_action::<SysinfoAction>(&envelope.params) else { return };
     match action {
