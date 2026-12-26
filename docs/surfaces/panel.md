@@ -251,7 +251,7 @@ changes. No `left`/`right` anchor, so the width is measured and the protocol cen
 <!-- shot-alt: A volume card: a speaker icon, a blue level meter at 70% and the percentage. -->
 ```lua,shot
 local level = state("osd_level", 0.5)
-local percent = level:map(function(value) return string.format("%d%%", math.floor(value * 100)) end)
+local percent = level:map(function(value) return string.format("%d%%", math.floor(value * 100 + 0.5)) end)
 
 local osd = panel {
     id = "osd",
