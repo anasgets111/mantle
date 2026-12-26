@@ -44,7 +44,7 @@ fn collect(node: &ResolvedNode, elided: &mut HashSet<CellId>, settled: &mut Hash
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::scene::tests::{full, instance_at, surface_from};
+    use crate::layout::scene::tests::{apply_on_two_outputs, full, instance_at, surface_from};
     use crate::text::shaping::ShapingHandle;
 
     #[test]
@@ -61,34 +61,30 @@ mod tests {
                     height = output == "RIGHT" and height or 10, elide = "end", elided = cut }
             end }"#,
         );
-        let mut left = instance_at(&surface, full());
-        left.instance_id = "bar@LEFT".into();
-        left.output = "LEFT".into();
-        let mut right = left.clone();
-        right.instance_id = "bar@RIGHT".into();
-        right.output = "RIGHT".into();
+        let mut right = instance_at(&surface, full());
+        (right.instance_id, right.output) = ("bar@RIGHT".into(), "RIGHT".into());
         let shaping = ShapingHandle::spawn();
         let mut scene = Scene::new();
         let cut = || lua.load("return cut:get()").eval::<bool>().unwrap();
-        scene.apply(std::slice::from_ref(&surface), &[left.clone(), right.clone()], &shaping, &lua).unwrap();
+        apply_on_two_outputs(&mut scene, &surface, &shaping, &lua).unwrap();
         assert!(cut(), "the wide output cannot overwrite the narrow output's result");
         assert!(lua.load("return alias:get()").eval::<bool>().unwrap(), "the name shares a cell");
-        scene.apply(std::slice::from_ref(&surface), &[right.clone()], &shaping, &lua).unwrap();
+        scene.apply(std::slice::from_ref(&surface), &[right], &shaping, &lua).unwrap();
         assert!(cut(), "a narrowed pass keeps the other output's measurement");
         lua.load("narrow:set(500); height:set(-1)").exec().unwrap();
-        let err = scene.apply(std::slice::from_ref(&surface), &[left.clone(), right.clone()], &shaping, &lua);
+        let err = apply_on_two_outputs(&mut scene, &surface, &shaping, &lua);
         assert!(err.unwrap_err().to_string().contains("height"));
         assert!(cut(), "LEFT's successful fit rolled back with RIGHT");
         lua.load("height:set(10)").exec().unwrap();
-        scene.apply(std::slice::from_ref(&surface), &[left.clone(), right.clone()], &shaping, &lua).unwrap();
+        apply_on_two_outputs(&mut scene, &surface, &shaping, &lua).unwrap();
         assert!(!cut(), "the successful retry commits the new measurement");
         lua.load("narrow:set(40); shown:set(false)").exec().unwrap();
-        scene.apply(std::slice::from_ref(&surface), &[left.clone(), right.clone()], &shaping, &lua).unwrap();
+        apply_on_two_outputs(&mut scene, &surface, &shaping, &lua).unwrap();
         assert!(!cut(), "hidden bindings do not leave a stale result");
         lua.load("shown:set(true)").exec().unwrap();
-        scene.apply(std::slice::from_ref(&surface), &[left.clone(), right], &shaping, &lua).unwrap();
+        apply_on_two_outputs(&mut scene, &surface, &shaping, &lua).unwrap();
         assert!(cut());
-        scene.forget(&left.instance_id, &lua);
+        scene.forget("bar@LEFT", &lua);
         assert!(!cut(), "only the wide binding remains");
     }
 }

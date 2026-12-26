@@ -133,13 +133,12 @@ pub(super) fn finish(
             bits.extend(windowed.then_some(bit));
             built.push(child);
         }
-        let mut children: Vec<ResolvedNode> = built;
         if let Some(memo) = list_memo.as_deref_mut()
             && let Some(axis) = main_axis_of(kind, &properties)?
         {
             let cross = if axis == MainAxis::Vertical { size.width } else { size.height };
             let lengths =
-                children.iter().zip(bits).map(|(child, bit)| (child.in_flow().then(|| child.extent_on(axis)), bit));
+                built.iter().zip(bits).map(|(child, bit)| (child.in_flow().then(|| child.extent_on(axis)), bit));
             memo.measured(lengths, (viewport(&style, size, axis).0, cross, style.spacing), fonts);
         }
 
@@ -147,8 +146,8 @@ pub(super) fn finish(
         let scrolled = match main_axis_of(kind, &properties)? {
             Some(axis) if properties.contains_key("scroll") => {
                 let memo = list_memo.as_deref();
-                ease_request(kind, &properties, &style, size, axis, &children, &mut tweens, now, memo)?;
-                scroll_children(&properties, &style, size, axis, &mut children, 0.0, memo)
+                ease_request(kind, &properties, &style, size, axis, &built, &mut tweens, now, memo)?;
+                scroll_children(&properties, &style, size, axis, &mut built, 0.0, memo)
             }
             None if kind == "textfield" => kept_scroll,
             _ => 0.0,
@@ -162,8 +161,8 @@ pub(super) fn finish(
         // is why a leaving child keeps the offset it was dropped at rather than travelling with the
         // list.
         // ponytail: a scroll mid-exit drifts the leaver; upgrade: subtract its stored drop offset.
-        children.extend(leaving);
-        (children, scrolled)
+        built.extend(leaving);
+        (built, scrolled)
     } else {
         (frozen, 0.0)
     };

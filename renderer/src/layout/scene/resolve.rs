@@ -16,7 +16,6 @@ use crate::lua::signal::{self, CellId, ComputedFrame};
 ///
 /// Exact for signals and blind to anything else a getter reads: `os.time()`, an upvalue, a file.
 /// That is the contract `docs/guide/signals.md` states.
-#[derive(Clone)]
 pub struct ResolveMemo {
     /// Kept to keep its values alive: tables, functions and signals compare by address, so a
     /// collected one cannot hand its address to a new one.

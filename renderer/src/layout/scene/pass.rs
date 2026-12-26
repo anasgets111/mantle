@@ -158,9 +158,7 @@ fn forced_root_size(
 /// the config wrote the nodes.
 ///
 /// Everything that can run Lua or fail happens here, depth-first in declaration order, guaranteeing
-/// every getter that runs fires exactly once, in source order. The hand-written pass had to work to keep
-/// that, recursing into `Fill` children after their siblings and splitting resolution out of the
-/// recursion; here there are no rounds, so declaration and recursion order are the same one.
+/// every getter that runs fires exactly once, in source order.
 ///
 /// `resolved` arrives already resolved and parsed, done by the parent:
 /// `taffy_style` needs a child's `margin` and size modes to build the node, so the parse happens
@@ -238,8 +236,7 @@ pub(super) fn prepare(
     // ids, properties and last geometry, and none of their signals is read, no `list` item
     // function called, no text measured, until the node is visible again. `taffy_style` already
     // gave the node `Display::None`, so nothing below it could have reached the layout anyway,
-    // and `paint`, `hit` and `region` stop at a hidden node. A closed picker of fifty tiles is not
-    // rebuilt on every capability push.
+    // and `paint`, `hit` and `region` stop at a hidden node.
     let mut node = PreparedNode {
         id,
         kind,
@@ -296,10 +293,7 @@ pub(super) fn prepare(
         let here =
             |err: LayoutError| err.in_node(child_kind, (!node.properties.contains_key("child")).then_some(index), site);
 
-        // Before this child's own getters run, not after: resolving its property map calls back
-        // into Lua, and a child the walk is about to refuse must not execute anything on the way
-        // to being refused. `depth + 1` is the level this child would occupy. `prepare` does not
-        // check again, so every caller checks before it resolves (see `ensure_node_admissible`).
+        // Before this child's getters run; `prepare` does not check again.
         ensure_node_admissible(child_kind, depth + 1)?;
 
         if let Some(old) = &matched_candidates[index]
@@ -337,9 +331,6 @@ pub(super) fn prepare(
         let seen = |memo: &node::ListMemo| id().and_then(|id| memo.at(&id)).is_some_and(|at| !memo.added[at]);
         let reentry = reentry || reusable.is_none() && node.list_memo.as_deref().is_some_and(seen);
 
-        // This child's one resolve and one parse for this pass, both here rather than inside the
-        // recursive call, because the style the call is handed is built from them and a second
-        // read of an impure `margin` could answer differently.
         // A list item's reads are its own (ADR-0273).
         let item = node.list_memo.is_some().then(|| ComputedFrame::enter(lua));
         let dropped_before = DroppedValues::count(lua);
@@ -642,9 +633,10 @@ pub(super) const fn keep_allowed() -> bool {
 pub(super) mod tests {
     use super::*;
     use crate::layout::node::scene_lua;
-    use crate::layout::scene::tests::{applied, apply_at, apply_on_two_outputs, full, surface_from};
+    use crate::layout::scene::tests::{
+        applied, apply_at, apply_on_two_outputs, full, instance_at, surface_from, surface_in,
+    };
     use crate::layout::scene::*;
-    use crate::lua::nodes::deserialize_lua_table;
     use crate::text::fonts::covering_file;
     use crate::text::shaping::tests::land;
     use std::sync::mpsc::Sender;
@@ -747,19 +739,6 @@ pub(super) mod tests {
         assert_eq!(lua.globals().get::<usize>("built").unwrap(), 2, "the keyed items were kept");
     }
 
-    /// The `content` of each item of the list at `column[1]`, a leaver included.
-    fn list_contents(scene: &Scene) -> Vec<String> {
-        let list = &scene.surface("bar@TEST").unwrap().children[0].children[1];
-        assert_eq!(list.kind, "list");
-        list.children
-            .iter()
-            .map(|item| match item.properties.get("content") {
-                Some(Value::String(s)) => s.to_string_lossy(),
-                other => format!("{other:?}"),
-            })
-            .collect()
-    }
-
     /// 200 keyed 20 px rows, 2 px apart, in a 100 px scrolling list beside a `clock` rect, counting
     /// `each` calls in `calls`; `list` and `row` add properties, `make(id)` builds another surface.
     /// Each row fades in and out and takes its width from a named state.
@@ -837,8 +816,7 @@ pub(super) mod tests {
         assert!(list.children.iter().all(|child| !child.leaving));
 
         // A reload's new `each` voids the carried lengths but keeps their mean.
-        let table: mlua::Table = lua.load(windowed_source("", "")).eval().unwrap();
-        let reloaded = deserialize_lua_table(&table).unwrap();
+        let reloaded = surface_in(&lua, &windowed_source("", ""));
         let before = lua.globals().get::<i64>("calls").unwrap();
         apply_at(&mut scene, std::slice::from_ref(&reloaded), full(), &ShapingHandle::spawn(), &lua).unwrap();
         let (list, ids) = window_on(&scene, "bar@TEST");
@@ -1065,20 +1043,17 @@ pub(super) mod tests {
         let lua = scene_lua();
         let dirty = crate::lua::signal::DirtyFlag::new();
         crate::lua::signal::register(&lua, dirty.clone()).unwrap();
-        let table: mlua::Table = lua
-            .load(
-                r#"clock = state("clock", "0")
-                items = state("items", { "a" })
-                return panel { id = "bar", child = column { children = {
-                    text { content = clock },
-                    list { items = items:map(function(all) return all end), each = function(name)
-                        return text { content = name }
-                    end },
-                } } }"#,
-            )
-            .eval()
-            .unwrap();
-        let surface = deserialize_lua_table(&table).unwrap();
+        let surface = surface_in(
+            &lua,
+            r#"clock = state("clock", "0")
+            items = state("items", { "a" })
+            return panel { id = "bar", child = column { children = {
+                text { content = clock },
+                list { items = items:map(function(all) return all end), each = function(name)
+                    return text { content = name }
+                end },
+            } } }"#,
+        );
         apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
         lua.load(r#"clock:set("1")"#).exec().unwrap();
         assert_eq!(dirty.take_scope(&lua), crate::lua::signal::DirtyScope::Instances(vec!["bar@TEST".into()]));
@@ -1095,18 +1070,18 @@ pub(super) mod tests {
         let (lua, surface) = clock_beside_a_list("return text { content = name }");
         apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
 
-        let table: mlua::Table = lua
-            .load(
-                r#"return panel { id = "bar", child = column { children = {
-                    text { content = clock },
-                    list { items = items, each = function(name) return text { content = name .. "2" } end },
-                } } }"#,
-            )
-            .eval()
-            .unwrap();
-        let reloaded = deserialize_lua_table(&table).unwrap();
+        let reloaded = surface_in(
+            &lua,
+            r#"return panel { id = "bar", child = column { children = {
+                text { content = clock },
+                list { items = items, each = function(name) return text { content = name .. "2" } end },
+            } } }"#,
+        );
         apply_at(&mut scene, &[reloaded], full(), &shaping, &lua).unwrap();
-        assert_eq!(list_contents(&scene), ["a2", "b2", "c2"]);
+        let list = &scene.surface("bar@TEST").unwrap().children[0].children[1];
+        let contents: Vec<_> =
+            list.children.iter().map(|item| item.properties["content"].to_string().unwrap()).collect();
+        assert_eq!(contents, ["a2", "b2", "c2"]);
     }
 
     /// Leavers and running tweens live on the retained items a skipped build keeps, and move on as
@@ -1257,14 +1232,12 @@ pub(super) mod tests {
         assert_eq!(field.current_initial_text(&lua), "a\u{FFFD}", "bytes that are not UTF-8 are replaced, not dropped");
         lua.load(r#"seed:set("b")"#).exec().unwrap();
         scene.take_seeds();
-        let table: mlua::Table = lua
-            .load(
-                r#"return panel { id = "bar", child = row { children = {
-                    textfield { id = "new", initial_text = seed, on_change = function() end } } } }"#,
-            )
-            .eval()
-            .unwrap();
-        apply_at(&mut scene, &[deserialize_lua_table(&table).unwrap()], full(), &shaping, &lua).unwrap();
+        let surface = surface_in(
+            &lua,
+            r#"return panel { id = "bar", child = row { children = {
+                textfield { id = "new", initial_text = seed, on_change = function() end } } } }"#,
+        );
+        apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap();
         assert_eq!(scene.take_seeds().into_iter().map(|(_, text)| text).collect::<Vec<_>>(), ["b"]);
     }
 
@@ -1291,6 +1264,7 @@ pub(super) mod tests {
                 rect { id = "gone", children = { rect {} } },
             } } }"#,
         );
+        let instances = [instance_at(&original, full())];
         apply_at(&mut scene, &[original], full(), &shaping, &lua).unwrap();
 
         // Only the retained properties own these tables. No VirtualNode, resolved snapshot,
@@ -1305,17 +1279,7 @@ pub(super) mod tests {
             std::rc::Rc::make_mut(node).insert("lifetime_probe", Value::Table(value));
         }
         let next_id_before = scene.next_id;
-        let instances = [SurfaceInstance {
-            instance_id: "bar@TEST".to_string(),
-            declared_id: "bar".to_string(),
-            output: "TEST".to_string(),
-            available: full(),
-            measured_axes: (false, false),
-        }];
-        let parse = |source: &str| {
-            let table: mlua::Table = lua.load(source).eval().unwrap();
-            deserialize_lua_table(&table).unwrap()
-        };
+        let parse = |source| surface_in(&lua, source);
 
         // Matching drops the old subtree before the second fresh child fails its parse.
         let invalid = parse(
@@ -1502,19 +1466,14 @@ pub(super) mod tests {
             apply_at(scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
             let root = scene.surface("bar@TEST").unwrap();
             let solver = &scene.solver_trees["bar@TEST"];
-            let live = |node: &ResolvedNode| -> usize {
-                fn count(node: &ResolvedNode) -> usize {
-                    usize::from(node.taffy.is_some()) + node.children.iter().map(count).sum::<usize>()
-                }
-                count(node)
-            };
-            assert_eq!(solver.total_node_count(), live(root), "a dropped node leaves the solver tree");
             fn ids(node: &ResolvedNode, out: &mut Vec<Option<taffy::NodeId>>) {
                 out.push(node.taffy);
                 node.children.iter().for_each(|child| ids(child, out));
             }
             let mut taffy = Vec::new();
             ids(root, &mut taffy);
+            let live = taffy.iter().flatten().count();
+            assert_eq!(solver.total_node_count(), live, "a dropped node leaves the solver tree");
             let column = &root.children[0];
             let rects: Vec<LogicalRect> = column.children.iter().map(|tile| tile.rect).collect();
             (SOLVES.get(), taffy, rects, column.children[0].children[1].rect.width)

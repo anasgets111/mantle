@@ -428,8 +428,6 @@ mod tests {
         find(scene.surface("bar@TEST").unwrap()).expect("expected a text node")
     }
 
-    // ---- styled runs following a wrap or an elide (ADR-0104) ----
-
     fn styled(lua_src: &str) -> (String, Vec<StyleRun>) {
         let (scene, _lua, _shaping, _surface) = applied(lua_src);
         drawn_text_and_runs(&scene)
@@ -459,10 +457,7 @@ mod tests {
 
     const LONG: &str = "a window title far too long for the box it was given";
 
-    /// The height half of the same round trip, and the behaviour change wrapping brought with it:
-    /// a fixed-width `text` that does not ask to wrap now *measures* the one line it paints.
-    /// Before, it measured every line the shaper would have broken the string onto and painted
-    /// one clipped run into a box several times too tall.
+    /// The first text's drawn content and its box height.
     fn text_box(lua_src: &str) -> (String, f32) {
         let (scene, _lua, _shaping, _surface) = applied(lua_src);
         let node = &scene.surface("bar@TEST").unwrap().children[0];

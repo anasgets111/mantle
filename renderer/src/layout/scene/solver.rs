@@ -4,7 +4,7 @@ use crate::layout::field_rows;
 use crate::layout::node::{self, Align, LayoutError, PaintStyle, PropMap, SizeMode};
 use crate::text::shaping::{self, ShapingHandle};
 use taffy::TraversePartialTree;
-use taffy::prelude::{length, line, span, zero};
+use taffy::prelude::{auto, length, line, span, zero};
 
 /// A solver tree, one per surface instance, kept across passes and ticks so a node that did not
 /// change keeps taffy's layout cache (ADR-0294). Geometry stays fractional until `geometry`
@@ -132,12 +132,9 @@ fn wraps(properties: &PropMap) -> Result<bool, LayoutError> {
     node::fields::flow_layout::wrap.read(properties)
 }
 
-/// A `homogeneous` container's tracks: `1fr` each (at least `slot` when content-sized), or fixed `slot` cells when wrapped.
-fn set_slot(out: &mut taffy::Style, axis: MainAxis, slot: f32, content: bool, wrap: bool) {
+/// A `homogeneous` container's tracks: `1fr` each (at least `slot`), or fixed `slot` cells when wrapped.
+fn set_slot(out: &mut taffy::Style, axis: MainAxis, slot: f32, wrap: bool) {
     use taffy::style_helpers::{fr, minmax, repeat};
-    let track = || {
-        if content { minmax(length(slot), fr(1.0)) } else { minmax(length(0.0), fr(1.0)) }
-    };
     let fixed = || minmax(length(slot), length(slot));
     let cells = || vec![repeat(taffy::RepetitionCount::AutoFill, vec![fixed()])];
     // Items fill along the main axis first: columns for a row, rows for a column.
@@ -147,7 +144,7 @@ fn set_slot(out: &mut taffy::Style, axis: MainAxis, slot: f32, content: bool, wr
         (MainAxis::Horizontal, false) => (taffy::GridAutoFlow::Column, (Vec::new(), Vec::new())),
         (MainAxis::Vertical, false) => (taffy::GridAutoFlow::Row, (Vec::new(), Vec::new())),
     };
-    let auto = if wrap { fixed() } else { track() };
+    let auto = if wrap { fixed() } else { minmax(length(slot), fr(1.0)) };
     (out.grid_auto_columns, out.grid_auto_rows) = match axis {
         MainAxis::Horizontal => (vec![auto], Vec::new()),
         MainAxis::Vertical => (Vec::new(), vec![auto]),
@@ -194,10 +191,8 @@ pub(super) fn taffy_style(
         // children and then capped, and the children keep the height they were given, which is
         // what leaves `finish`'s `extent_along` a remainder for the scroll offset to be clamped to.
         max_size: taffy::Size {
-            width: style.max_width.map_or_else(taffy::LengthPercentageAuto::auto, taffy::LengthPercentageAuto::length),
-            height: style
-                .max_height
-                .map_or_else(taffy::LengthPercentageAuto::auto, taffy::LengthPercentageAuto::length),
+            width: style.max_width.map_or_else(auto, length),
+            height: style.max_height.map_or_else(auto, length),
         },
         ..taffy::Style::DEFAULT
     };
@@ -249,7 +244,7 @@ pub(super) fn taffy_style(
             (out.justify_content, out.align_content) = (main, cross);
             if style.homogeneous {
                 out.display = taffy::Display::Grid;
-                set_slot(&mut out, axis, 0.0, content_sized(style, axis), wrap);
+                set_slot(&mut out, axis, 0.0, wrap);
                 // A grid's `justify_*` is always horizontal.
                 if axis == MainAxis::Vertical {
                     (out.justify_content, out.align_content) = (cross, main);
@@ -282,20 +277,13 @@ pub(super) fn taffy_style(
     let align_h = if fills_h { taffy::AlignItems::STRETCH } else { item_align(style.align_h) };
     let align_v = if fills_v { taffy::AlignItems::STRETCH } else { item_align(style.align_v) };
 
-    // Flow and homogeneous parents govern the main axis; stacking items state both axes.
-    let (governed_h, governed_v) = match parent_axis {
-        Some(MainAxis::Horizontal) => (None, Some(align_v)),
-        Some(MainAxis::Vertical) => (Some(align_h), None),
-        None => (Some(align_h), Some(align_v)),
-    };
-
     // Taffy's `align-self: stretch` applies only to an `auto` cross size, so `height = 5` would
-    // normally win. Stretch takes precedence here
-    // (`row_child_stretch_alignment_fills_the_cross_axis`); blank the size to make taffy do that.
-    if governed_h == Some(taffy::AlignItems::STRETCH) {
+    // normally win. Stretch takes precedence here; blank the size to make taffy do that. Flow and
+    // homogeneous parents govern the main axis; stacking items state both axes.
+    if parent_axis != Some(MainAxis::Horizontal) && align_h == taffy::AlignItems::STRETCH {
         out.size.width = taffy::Dimension::auto();
     }
-    if governed_v == Some(taffy::AlignItems::STRETCH) {
+    if parent_axis != Some(MainAxis::Vertical) && align_v == taffy::AlignItems::STRETCH {
         out.size.height = taffy::Dimension::auto();
     }
 
@@ -500,16 +488,13 @@ pub(super) fn measure_for(
     properties: &PropMap,
     style: &LayoutStyle,
 ) -> Result<Option<Measure>, LayoutError> {
-    let kind = flow_kind(kind, properties)?;
     if let Some(axis) = main_axis_of(kind, properties)?
         && style.homogeneous
     {
         return Ok(Some(Measure::Slots { axis, content: content_sized(style, axis), wrap: wraps(properties)? }));
     }
     Ok(match kind {
-        // `node::paint_style` gives every `text` a `PaintStyle::Text` and `flow_kind` cannot route
-        // another kind here, so the arm is total, the same shape as `children::children_of`'s
-        // `unreachable!` arm.
+        // `node::paint_style` gives every `text` a `PaintStyle::Text`.
         "text" => {
             let Some(PaintStyle::Text { content, runs, face, wrap, elide, max_lines, .. }) = paint else {
                 unreachable!("paint_style produces PaintStyle::Text for text nodes");
@@ -729,30 +714,26 @@ fn fit_slots(
         // A spanning child shares its margin box across `span` tracks plus `span - 1` gaps.
         slot = slot.max((extent + margin - (span - 1.0) * gap) / span);
     }
-    write_slot(tree, node, (axis, content, wrap), slot)
+    write_slot(tree, node, (axis, wrap), slot)
 }
 
 /// Its own frame, for the `taffy::Style` it clones, as [`hold_leavers`].
 fn write_slot(
     tree: &mut taffy::TaffyTree<Measure>,
     node: taffy::NodeId,
-    (axis, content, wrap): (MainAxis, bool, bool),
+    (axis, wrap): (MainAxis, bool),
     slot: f32,
 ) -> Result<(), LayoutError> {
     let mut style = tree.style(node).map_err(taffy_failed)?.clone();
-    set_slot(&mut style, axis, slot, content, wrap);
+    set_slot(&mut style, axis, slot, wrap);
     if *tree.style(node).map_err(taffy_failed)? != style {
         tree.set_style(node, style).map_err(taffy_failed)?;
     }
     Ok(())
 }
 
-/// Runs taffy's own layout passes over the tree: sizes up, positions down, and the constraints
-/// resolved between them. Given a prepared tree and the room its root has, fills in every node's
-/// geometry.
+/// Lays the prepared tree out in `available`, filling in every node's geometry.
 ///
-/// The measure callback is the one place this crate is still asked a geometry question, only for
-/// what [`Measure`] lists, chiefly a `text`'s shaped extent.
 /// taffy asks each `text` about ten times a pass at one `max_width`, always so for a bar's
 /// non-wrapping labels, so `Measure::Text` answers a repeat from its last `(max_width, size)`.
 /// `ShapingHandle`'s memo answers one only after hashing a `ShapeRequest` that owns a copy of the
@@ -765,15 +746,13 @@ pub(super) fn solve(
     available: LogicalSize,
     (shaping, drafts): (&ShapingHandle, &FieldDrafts),
 ) -> Result<(), LayoutError> {
-    #[cfg(test)]
-    if tree.dirty(root).map_err(taffy_failed)? {
-        tests::SOLVES.set(tests::SOLVES.get() + 1);
-    }
     let space = taffy::Size {
         width: taffy::AvailableSpace::Definite(available.width),
         height: taffy::AvailableSpace::Definite(available.height),
     };
     if tree.dirty(root).map_err(taffy_failed)? {
+        #[cfg(test)]
+        tests::SOLVES.set(tests::SOLVES.get() + 1);
         fit_slots(tree, root, (shaping, drafts))?;
     }
     compute_layout(tree, root, space, (shaping, drafts))
@@ -781,11 +760,6 @@ pub(super) fn solve(
 
 /// The kind whose layout `kind` actually uses. Every kind is itself except `list`, which borrows a
 /// `row`'s or a `column`'s arm depending on its `direction`.
-///
-/// A `list` is a repeater, not a third layout: it reconciles children by key, then stacks them,
-/// and "stacks them" is a `column` or a `row` and nothing else. Routing to the existing arms keeps
-/// a horizontal list identical to a hand-built `row`, rather than a second implementation that
-/// agrees with it until it does not.
 fn flow_kind<'a>(kind: &'a str, properties: &PropMap) -> Result<&'a str, LayoutError> {
     if kind == "list" { Ok(node::fields::list::direction.read(properties)?.kind()) } else { Ok(kind) }
 }
@@ -793,7 +767,7 @@ fn flow_kind<'a>(kind: &'a str, properties: &PropMap) -> Result<&'a str, LayoutE
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::layout::scene::tests::{applied, apply_at, full, surface_from};
+    use crate::layout::scene::tests::{applied, apply_at, flow_of, full, surface_from};
     use crate::layout::scene::*;
 
     thread_local! {
@@ -871,10 +845,9 @@ pub(super) mod tests {
         }
     }
 
-    /// The stack track was `minmax(0, 1fr)`; for one track `minmax(0, auto)` must size a definite
-    /// parent's children the same, whatever the content.
+    /// A stack parent of a definite size sizes its children against it, whatever the content.
     #[test]
-    fn a_definite_stack_parent_sizes_its_children_as_it_did_with_a_fr_track() {
+    fn a_definite_stack_parent_sizes_its_children() {
         let cases = [
             ("rect { width = 50, height = 20 }", (50.0, 20.0)),
             ("rect { width = 50, height = 20, align_h = 'stretch', align_v = 'stretch' }", (200.0, 100.0)),
@@ -909,11 +882,7 @@ pub(super) mod tests {
         assert_eq!(row.rect.height, 50.0, "the row measures itself from the fixed sibling");
         let stretched = &row.children[1];
         assert_eq!(stretched.rect.height, 50.0, "and the stretched sibling takes that whole height");
-        assert_eq!(
-            stretched.children[0].rect.y,
-            (50.0 - 6.0) / 2.0,
-            "centered against the stretched height, which the old stacking model did not do"
-        );
+        assert_eq!(stretched.children[0].rect.y, (50.0 - 6.0) / 2.0, "centered against the stretched height");
     }
 
     #[test]
@@ -985,9 +954,7 @@ pub(super) mod tests {
         assert_eq!(row.children[0].rect.width, 500.0, "the fill child takes 600 less its sibling's 100");
         assert_eq!(row.children[1].rect.x, 500.0, "and its sibling lands inside the row, not past its edge");
 
-        // A share is a footprint, and the positioning advances by a footprint including
-        // margin. Forcing the share as the child's *size* instead would push every later sibling out
-        // by exactly the margin.
+        // Margin on the fill child.
         let row = flow(
             r#"panel { id = "bar", child = row { width = 600, height = 40, children = {
                 rect { width = "fill", height = 10, margin = 25 },
@@ -997,9 +964,7 @@ pub(super) mod tests {
         assert_eq!(row.children[0].rect.width, 450.0, "500 of footprint less 25 of margin on each side");
         assert_eq!(row.children[1].rect.x, 500.0, "so the sibling still starts one footprint in");
 
-        // The mirror: the margin on the *sibling* rather than on the `Fill` child. The positioning
-        // advances its cursor by a footprint that includes margin, so a remainder that counts only the
-        // sibling's box hands the `Fill` child exactly that margin too much and pushes it off the end.
+        // Margin on its sibling.
         let row = flow(
             r#"panel { id = "bar", child = row { width = 600, height = 40, children = {
                 rect { width = 100, height = 10, margin = 20 },
@@ -1031,10 +996,6 @@ pub(super) mod tests {
         );
         assert_eq!(column.children[0].rect.height, 500.0, "a column fills its main axis the same way");
         assert_eq!(column.children[1].rect.y, 500.0);
-    }
-
-    fn flow_of(scene: &Scene) -> &ResolvedNode {
-        &scene.surface("bar@TEST").unwrap().children[0]
     }
 
     /// A segmented control: labels of different widths share the widest one's slot, its margins
@@ -1355,8 +1316,7 @@ pub(super) mod tests {
         assert_eq!(column.children[0].rect.x, 10.0);
         assert_eq!(column.children[0].rect.y, 8.0);
 
-        // The surface root resolves through the same `unwrap_or`, and a popup sized to its contents
-        // is the case this actually bites.
+        // A content-sized surface root grows by its padding too.
         let (scene, _lua, _shaping, _surface) = applied(
             r#"panel { id = "bar", padding = { top = 6, right = 6, bottom = 6, left = 6 },
                 child = rect { width = 20, height = 20 } }"#,

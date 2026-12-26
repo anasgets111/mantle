@@ -64,13 +64,10 @@ pub struct LogicalSize {
 /// depth-generating `children` signals; the two limits are sized together because each node can
 /// nest signal evaluation.
 ///
-/// Measured end to end on a 2 MiB debug thread with a 31-deep `computed` chain on every level; the
-/// compound worst case reaches the abort boundary and counts all frames, including Lua and refusal
-/// error-formatting frames. A 64-level tree without signals uses 590 KiB, about 8,960 B/level;
-/// 1,040 KiB with signals, the extra 450 KiB paid once as the chain unwinds. The 64-level case is a
-/// 1.97x margin, versus 1,400 KiB/1.44x for the old hand-written solver (ADR-0077). Production uses
-/// an 8 MiB main thread; real configs are 10-15 levels deep. Signal nesting remains 32 for
-/// dependency chains.
+/// Measured end to end on a 2 MiB debug thread with a 31-deep `computed` chain on every level, Lua
+/// and refusal error-formatting frames included: 64 levels use 590 KiB without signals and 1,040 KiB
+/// with them, a 1.97x margin (ADR-0077). Production uses an 8 MiB main thread; real configs are
+/// 10-15 levels deep. Signal nesting remains 32 for dependency chains.
 const MAX_TREE_DEPTH: u32 = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -316,8 +313,7 @@ impl Scene {
         };
     }
 
-    /// [`Self::apply_admitting`] minus the snapshot and rollback, so the three failure exits are
-    /// one `?` each rather than three copies of the restore.
+    /// Applies every instance, restoring each one that fails; on an error `apply_admitting` restores the rest.
     #[allow(clippy::too_many_arguments)]
     fn apply_visiting(
         &mut self,
@@ -389,8 +385,7 @@ impl Scene {
         Ok(outcome)
     }
 
-    /// One instance's worth of `apply_visiting`'s loop body, so it exits through one `?` and
-    /// `apply_admitting` rolls back once.
+    /// Applies one instance; on an error `apply_visiting` restores its prior tree.
     #[allow(clippy::too_many_arguments)]
     fn apply_one_instance(
         &mut self,
@@ -587,10 +582,8 @@ impl Scene {
     }
 }
 
-/// Checks kind and depth before any `resolve_declared` call. Resolution runs Lua (ADR-0044), so
-/// checking afterward once ran a self-generating `children` getter 64 times against the 64-level
-/// cap, and ran every getter on unsupported kinds before refusing them. Children are checked at
-/// `depth + 1`.
+/// Checks kind and depth before `resolve_declared`, which runs Lua (ADR-0044). Children are checked
+/// at `depth + 1`.
 fn ensure_node_admissible(kind: &str, depth: u32) -> Result<(), LayoutError> {
     // `KINDS` admits all four root roles as containers with one `child` tree, including a lock
     // tree before the compositor has handed out a surface (ADR-0040 decision 1, ADR-0052 decision 2).
@@ -665,9 +658,13 @@ pub(super) mod tests {
     /// anything resolved from it) is used.
     pub(super) fn surface_from(lua_src: &str) -> (mlua::Lua, VirtualNode) {
         let lua = scene_lua();
-        let table: mlua::Table = lua.load(lua_src).set_name("@shell.lua").eval().unwrap();
-        let node = deserialize_lua_table(&table).unwrap();
+        let node = surface_in(&lua, lua_src);
         (lua, node)
+    }
+
+    /// [`surface_from`] in an existing `lua`.
+    pub(super) fn surface_in(lua: &Lua, src: &str) -> VirtualNode {
+        deserialize_lua_table(&lua.load(src).set_name("@shell.lua").eval().unwrap()).unwrap()
     }
 
     /// A scene applied from `lua_src` at [`full`], with the `Lua`, shaping handle and surface kept
@@ -692,10 +689,7 @@ pub(super) mod tests {
 
     /// The single-output shorthand every fixture below uses: one instance per declared surface,
     /// against one output named `"TEST"`, so a fixture declaring `id = "bar"` reads back as
-    /// `scene.surface("bar@TEST")`. Deliberately not `layout::instance::expand_instances` -- that
-    /// function takes `SurfaceSpec`s, whose `panel` arm requires a `layer`, and these fixtures
-    /// test layout rather than topology; `expand_instances` has its own direct tests in
-    /// `layout::instance`.
+    /// `scene.surface("bar@TEST")`. Not `expand_instances`, whose panel specs require a `layer`.
     pub(super) fn apply_at(
         scene: &mut Scene,
         surfaces: &[VirtualNode],
@@ -714,18 +708,21 @@ pub(super) mod tests {
         shaping: &ShapingHandle,
         lua: &Lua,
     ) -> Result<(), LayoutError> {
-        let declared_id = node::fields::surface::id.read(&surface.properties).expect("the fixture declares an `id`");
+        let instance = instance_at(surface, full());
         let instances: Vec<SurfaceInstance> = ["LEFT", "RIGHT"]
             .into_iter()
             .map(|output| SurfaceInstance {
-                instance_id: format!("{declared_id}@{output}"),
-                declared_id: declared_id.clone(),
+                instance_id: format!("{}@{output}", instance.declared_id),
                 output: output.to_string(),
-                available: full(),
-                measured_axes: (false, false),
+                ..instance.clone()
             })
             .collect();
         scene.apply(std::slice::from_ref(surface), &instances, shaping, lua)
+    }
+
+    /// The surface `bar`'s first child.
+    pub(super) fn flow_of(scene: &Scene) -> &ResolvedNode {
+        &scene.surface("bar@TEST").unwrap().children[0]
     }
 
     pub(super) fn instance_at(surface: &VirtualNode, available: LogicalSize) -> SurfaceInstance {
@@ -786,20 +783,12 @@ pub(super) mod tests {
     /// that asked to retain: everything else keeps drawing what a pass resolved.
     #[test]
     fn a_landed_decode_moves_a_retaining_image_onto_the_source_it_named() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let lua = scene_lua();
-        let table: mlua::Table = lua
-            .load(
-                r#"return panel { id = "bar", child = rect { children = {
-                    image { id = "held", source = "/tmp/new.png", async = true, retain = true },
-                    image { id = "plain", source = "/tmp/new.png", async = true },
-                } } }"#,
-            )
-            .eval()
-            .unwrap();
-        let surface = deserialize_lua_table(&table).unwrap();
-        apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap();
+        let (mut scene, _lua, _shaping, _surface) = applied(
+            r#"return panel { id = "bar", child = rect { children = {
+                image { id = "held", source = "/tmp/new.png", async = true, retain = true },
+                image { id = "plain", source = "/tmp/new.png", async = true },
+            } } }"#,
+        );
 
         let image = |scene: &Scene, index: usize| {
             scene.surface("bar@TEST").unwrap().children[0].children[index].displayed_source.clone()
@@ -843,7 +832,8 @@ pub(super) mod tests {
                 .eval()
                 .unwrap();
             let surface = deserialize_lua_table(&table).unwrap();
-            apply_at(scene, &[surface], full(), &shaping, &lua).unwrap();
+            apply_at(scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
+            surface
         };
         let node = |scene: &Scene| scene.surface("bar@TEST").unwrap().children[0].clone();
         let drew = |scene: &Scene, source: &str| {
@@ -887,20 +877,14 @@ pub(super) mod tests {
 
         // A third source arriving mid-run leaves both endpoints alone, so b stays on screen and
         // keeps its cache pin (ADR-0183).
-        apply(&mut scene, "/tmp/c.png");
+        let surface = apply(&mut scene, "/tmp/c.png");
         let running = node(&scene).dissolve.expect("still crossing a to b");
         assert_eq!((running.from.as_str(), running.to.as_str()), ("/tmp/a.png", "/tmp/b.png"));
 
         // The tick has to reach it. This node has no `animate` block, so the walk's tween gate
         // skips it entirely, and a dissolve advanced behind that gate never moves -- which is what
         // the first live run of this showed: one frame at progress zero and then a stuck picture.
-        let instances = [SurfaceInstance {
-            instance_id: "bar@TEST".to_string(),
-            declared_id: "bar".to_string(),
-            output: "TEST".to_string(),
-            available: full(),
-            measured_axes: (false, false),
-        }];
+        let instances = [instance_at(&surface, full())];
         let ticked = scene.tick(&instances, &shaping, &lua, started + std::time::Duration::from_millis(100));
         assert_eq!(ticked, ["bar@TEST"], "the surface it advanced is what the frame is owed to");
         let progress = node(&scene).dissolve.expect("a quarter through, still crossing").progress;
@@ -1261,7 +1245,7 @@ pub(super) mod tests {
 
     /// A bad `secure_submit` fails its surface instead of leaving a plain field; the second reads
     /// `action` from a nested signal that answers nil. `hittable` has no parser to drop a bad value
-    /// for its default; it once panicked here instead.
+    /// for its default.
     #[test]
     fn a_bad_secure_submit_or_non_boolean_hittable_fails_its_surface() {
         for (child, error) in [
@@ -1283,7 +1267,7 @@ pub(super) mod tests {
             let report = scene.apply_locked(&surfaces, &instances, &shaping, &lua, false, false).unwrap().unwrap();
             assert!(report.to_string().contains(error), "{report}");
             assert!(scene.surface("bar@TEST").is_none() && scene.surface("dock@TEST").is_some());
-            // A reload and `mantle check` refuse it the same way, where `hittable` once passed.
+            // A reload and `mantle check` refuse it the same way.
             let strict = scene.apply_locked(&surfaces, &instances, &shaping, &lua, false, true).unwrap_err();
             assert_eq!(strict.to_string(), report.to_string());
         }
@@ -1443,8 +1427,7 @@ pub(super) mod tests {
     /// What one 30 Hz write to a `shader`'s 256 `params` costs on a 130-node surface with 100
     /// computeds elsewhere, a spectrum on a busy bar:
     /// `cargo test -p renderer --release shader_params_pass_cost -- --ignored --nocapture`. On this
-    /// machine pinned to one core, p50 0.112 ms; 0.160 ms before shared property maps, the shared
-    /// `written` memo, the read-set diff and the early `Plain` bail.
+    /// machine pinned to one core, p50 0.112 ms.
     #[test]
     #[ignore]
     fn shader_params_pass_cost() {
@@ -1492,7 +1475,7 @@ pub(super) mod tests {
 
     /// What one wheel event costs on a scrolled 500-row list:
     /// `cargo test -p renderer --release scroll_cost -- --ignored --nocapture`. Ignored like
-    /// [`list_pass_cost`]. On this machine, p50 0.06 ms in place; the pass it replaces took 2.4 ms.
+    /// [`list_pass_cost`]. On this machine, p50 0.06 ms in place.
     #[test]
     #[ignore]
     fn scroll_cost() {
@@ -1531,9 +1514,7 @@ pub(super) mod tests {
     /// `MANTLE_PROFILE=1 cargo test -p renderer --release bar_pass_cost -- --ignored --nocapture`.
     /// Ignored like [`list_pass_cost`]. 50 hover chips of `rect > row > (rect, text)` and a clock
     /// text written each pass, 203 nodes. On this machine, `props` (the resolve span less the list
-    /// span) was 0.545 ms a pass reading every `children` table each pass, 0.325 ms keeping what
-    /// each table read (`children::ChildTable`), 0.240 ms also keeping every node the clock write did
-    /// not reach (ADR-0270), 0.16 ms also keeping those nodes' parsed style and paint.
+    /// span) is 0.16 ms a pass.
     #[test]
     #[ignore]
     fn bar_pass_cost() {
@@ -1577,8 +1558,7 @@ pub(super) mod tests {
 
     /// What a bound `shift` written each pass costs on 100 `path`s of 250 literal commands, through
     /// the production `apply_locked`: `cargo test -p renderer --release path_shift_pass_cost -- --ignored
-    /// --nocapture`. Ignored like [`list_pass_cost`]. On this machine pinned to one core, p50 0.36 to 0.75 ms;
-    /// 84 ms walking every command table for signals and parsing them again each pass (#157).
+    /// --nocapture`. Ignored like [`list_pass_cost`]. On this machine pinned to one core, p50 0.36 to 0.75 ms.
     #[test]
     #[ignore]
     fn path_shift_pass_cost() {
@@ -1617,31 +1597,23 @@ pub(super) mod tests {
     #[test]
     #[ignore]
     fn read_seam_cost() {
-        let shaping = ShapingHandle::spawn();
-        let lua = scene_lua();
-        let table: mlua::Table = lua
-            .load(
-                r##"
-                local kids = {}
-                for i = 1, 40 do
-                  kids[i] = row {
-                    spacing = 2,
-                    background = "#204080FF",
-                    children = {
-                      rect { width = 8, height = 8, background = "#FFFFFFFF" },
-                      text { content = "item " .. i, font_size = 12 },
-                      rect { width = 8, height = 8, background = "#00FF00FF" },
-                    },
-                  }
-                end
-                return panel { id = "bar", child = row { spacing = 4, children = kids } }
-                "##,
-            )
-            .eval()
-            .unwrap();
-        let surface = deserialize_lua_table(&table).unwrap();
-        let mut scene = Scene::new();
-        apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap();
+        let (scene, _lua, _shaping, _surface) = applied(
+            r##"
+            local kids = {}
+            for i = 1, 40 do
+              kids[i] = row {
+                spacing = 2,
+                background = "#204080FF",
+                children = {
+                  rect { width = 8, height = 8, background = "#FFFFFFFF" },
+                  text { content = "item " .. i, font_size = 12 },
+                  rect { width = 8, height = 8, background = "#00FF00FF" },
+                },
+              }
+            end
+            return panel { id = "bar", child = row { spacing = 4, children = kids } }
+            "##,
+        );
 
         let (_, nodes, properties) = scene.census();
         let point = crate::geometry::LogicalPoint { x: 120.0, y: 5.0 };

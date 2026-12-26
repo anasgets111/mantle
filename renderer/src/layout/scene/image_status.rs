@@ -129,7 +129,7 @@ pub(super) fn each_bound(node: &ResolvedNode, hidden: bool, visit: &mut dyn FnMu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::scene::tests::{apply_at, full, surface_from};
+    use crate::layout::scene::tests::{apply_at, apply_on_two_outputs, full, surface_from};
     use crate::text::shaping::ShapingHandle;
 
     fn status(lua: &Lua) -> String {
@@ -207,14 +207,8 @@ mod tests {
                 return column { children = kids }
             end }"#,
         );
-        let mut left = crate::layout::scene::tests::instance_at(&surface, full());
-        (left.instance_id, left.output) = ("bar@LEFT".into(), "LEFT".into());
-        let mut right = left.clone();
-        (right.instance_id, right.output) = ("bar@RIGHT".into(), "RIGHT".into());
         let (shaping, mut scene) = (ShapingHandle::spawn(), Scene::new());
-        let pass = |scene: &mut Scene| {
-            scene.apply(std::slice::from_ref(&surface), &[left.clone(), right.clone()], &shaping, &lua)
-        };
+        let pass = |scene: &mut Scene| apply_on_two_outputs(scene, &surface, &shaping, &lua);
         pass(&mut scene).expect("copies on outputs with different siblings");
         assert_eq!(status(&lua), "loading");
         let paint = |scene: &mut Scene, instance: &str, size| {

@@ -385,8 +385,8 @@ pub(super) fn extent_along(children: &[ResolvedNode], axis: MainAxis, spacing: f
 
 /// Honours a pending `:reveal`, `:scroll_to` or `:scroll_by` on this container's scroll signal
 /// (ADR-0112) by writing the offset it asks for quietly, ahead of [`scroll_offset`], which then
-/// clamps it like any wheel ask. Children are still at their unscrolled positions here, which is
-/// what makes `rect` minus the leading padding the child's place in the content.
+/// clamps it like any wheel ask. `content.0` is the leading padding less the offset the children
+/// already carry, so `rect` minus it is the child's place in the content.
 fn place_request(
     properties: &PropMap,
     children: &[ResolvedNode],
@@ -568,18 +568,21 @@ mod tests {
     }
 
     /// ADR-0069. Scrolling moves children within a viewport the clip already cuts them to.
-    fn scrolled(lua_src: &str, offset: f32) -> (mlua::Lua, Vec<f32>, f32) {
+    /// `before` runs once the offset is set, ahead of the pass.
+    fn scrolled(lua_src: &str, offset: f32, before: &str) -> (Vec<f32>, f32) {
         let (lua, surface) = surface_from(lua_src);
         let signal: mlua::AnyUserData = lua.load(r#"return scroll("s")"#).eval().unwrap();
         let signal = crate::lua::signal::from_userdata(&signal).unwrap();
         signal.scroll_handle().unwrap().set_changed(mlua::Value::Number(f64::from(offset)));
+        lua.load(before).exec().unwrap();
 
         let mut scene = Scene::new();
         let shaping = ShapingHandle::spawn();
         apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap();
         let container = &scene.surface("bar@TEST").unwrap().children[0];
         let ys = container.children.iter().map(|c| c.rect.y).collect();
-        (lua, ys, signal.scroll_offset().unwrap())
+        assert!(signal.take_scroll().is_none(), "the pass consumed any ask");
+        (ys, signal.scroll_offset().unwrap())
     }
 
     const SCROLLED_COLUMN: &str = r#"panel { id = "bar", child = column { width = 100, height = 100, scroll = scroll("s"), children = {
@@ -587,19 +590,7 @@ mod tests {
     } } }"#;
 
     fn revealed(index: usize, offset: f32) -> (Vec<f32>, f32) {
-        let (lua, surface) = surface_from(SCROLLED_COLUMN);
-        let signal: mlua::AnyUserData = lua.load(r#"return scroll("s")"#).eval().unwrap();
-        let signal = crate::lua::signal::from_userdata(&signal).unwrap();
-        signal.scroll_handle().unwrap().set_changed(mlua::Value::Number(f64::from(offset)));
-        lua.load(format!(r#"scroll("s"):reveal({index})"#)).exec().unwrap();
-
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        apply_at(&mut scene, &[surface], full(), &shaping, &lua).unwrap();
-        let container = &scene.surface("bar@TEST").unwrap().children[0];
-        let ys = container.children.iter().map(|c| c.rect.y).collect();
-        assert!(signal.take_scroll().is_none(), "the pass consumed the ask");
-        (ys, signal.scroll_offset().unwrap())
+        scrolled(SCROLLED_COLUMN, offset, &format!(r#"scroll("s"):reveal({index})"#))
     }
 
     /// ADR-0112: `signal:reveal(index)` moves the least distance that shows the child, and only
@@ -631,8 +622,7 @@ mod tests {
             (5_000.0, [-200.0, -100.0, 0.0], 200.0),
             (-50.0, [0.0, 100.0, 200.0], 0.0),
         ] {
-            let (_lua, got_ys, got_used) = scrolled(SCROLLED_COLUMN, asked);
-            assert_eq!((got_ys, got_used), (ys.to_vec(), used), "offset {asked}");
+            assert_eq!(scrolled(SCROLLED_COLUMN, asked, ""), (ys.to_vec(), used), "offset {asked}");
         }
     }
 
@@ -643,7 +633,7 @@ mod tests {
         let capped = r#"panel { id = "bar", child = column { width = 100, max_height = 150, scroll = scroll("s"), children = {
             rect { width = 10, height = 100 }, rect { width = 10, height = 100 }, rect { width = 10, height = 100 },
         } } }"#;
-        let (_, ys, used) = scrolled(capped, 5_000.0);
+        let (ys, used) = scrolled(capped, 5_000.0, "");
         assert_eq!(used, 150.0, "300 of children in a box capped at 150 leaves 150 to scroll");
         assert_eq!(ys, vec![-150.0, -50.0, 50.0]);
 

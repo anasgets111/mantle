@@ -4,11 +4,12 @@ use super::*;
 
 /// Where one resolve pass spends itself, split the three ways [`Scene::apply_one_instance`]
 /// divides into: saving the retained tree for rollback, running Lua and updating the solver tree,
-/// then solving and measuring. `ms resolve` is one number for all three plus the tween tick, which
-/// says the phase is expensive without saying which part is.
+/// then solving and measuring. `list` is the part of `resolve` spent building lists. `ms resolve` is
+/// one number for all three plus the tween tick, which says the phase is expensive without saying
+/// which part is.
 ///
-/// Sums to less than `ms resolve`: a tick-only turn resolves nothing, and the per-pass work
-/// outside `apply_one_instance` (the budget, `start_secure_submit_capabilities`) is in neither.
+/// Without `list`, sums to less than `ms resolve`: a tick-only turn resolves nothing, and the per-pass
+/// work outside `apply_one_instance` (the budget, `start_secure_submit_capabilities`) is in neither.
 /// Never past it: the turn loop drops what `apply_instances` and `handle_apply_pending` accumulate
 /// from dispatch, which `ms resolve` does not cover either.
 #[derive(Clone, Copy, Default)]
@@ -31,7 +32,7 @@ pub(super) fn open_span() -> Option<Instant> {
     timing_on().then(Instant::now)
 }
 
-/// Closes `at` into `total` and reopens, so three spans cost three clock reads, not six.
+/// Closes `at` into `total` and reopens, so three spans cost four clock reads, not six.
 pub(super) fn close(at: &mut Option<Instant>, total: &mut Duration) {
     if let Some(started) = *at {
         let now = Instant::now();

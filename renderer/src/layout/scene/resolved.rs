@@ -156,7 +156,7 @@ pub(crate) type SubtreeMemo = (u64, std::rc::Rc<[crate::lua::signal::CellId]>, b
 /// The one node type: what a pass produces, what [`Scene`] retains for the next reconcile, and
 /// what every reader borrows. Geometry, parsed paint, and the resolved property map retained for
 /// `hover`, callbacks, and surface specs (`wayland::surface::apply_resolved_state` re-derives
-/// those at configure cadence). Used by `Scene::surface` and `region::overlay_input_regions`.
+/// those at configure cadence).
 ///
 /// `Clone` exists for `Scene::apply`'s rollback snapshot. Readers take `&` from `Scene::surface`;
 /// nothing outside this module builds one.
@@ -403,16 +403,11 @@ impl ResolvedNode {
             }
             Some(PaintStyle::Path(path)) => {
                 (path.fill.is_some() || path.stroke.is_some() && path.stroke_width > 0.0)
-                    && path.commands.segments.iter().any(|segment| {
-                        matches!(
-                            segment.op,
-                            node::PathOp::L
-                                | node::PathOp::Q
-                                | node::PathOp::C
-                                | node::PathOp::A
-                                | node::PathOp::Corner
-                        )
-                    })
+                    && path
+                        .commands
+                        .segments
+                        .iter()
+                        .any(|segment| !matches!(segment.op, node::PathOp::M | node::PathOp::Z))
             }
             // Its alpha is the GPU's to know; a config gives it a pointer handler for a hit area (ADR-0253).
             Some(PaintStyle::Shader { .. }) | None => false,

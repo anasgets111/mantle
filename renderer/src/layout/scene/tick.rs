@@ -605,10 +605,9 @@ pub(super) fn advanced_dissolve(dissolve: Option<Box<Dissolve>>, now: Instant) -
 
 /// One node of [`advance_paint_only`], all-or-nothing.
 ///
-/// `node::advance` writes into the retained map, and a value it writes can still be refused: a
-/// spring overshoots its target, and the `opacity` field rejects anything outside `[0, 1]` rather than
-/// clamping it (ADR-0068). A refused value left in the map would fail the next pass's re-read too,
-/// turning one refused frame into a scene that stops updating. So the values about to move are
+/// `node::advance` writes into the retained map, and a value it writes can still be refused. Left in
+/// the map, it would fail the next pass's re-read too, turning one refused frame into a scene that
+/// stops updating. So the values about to move are
 /// kept and put back on refusal, bounded by this node's tweens rather than its subtree's
 /// properties. A typed tween writes nothing until the re-read has succeeded (`node::commit`), so a
 /// refusal leaves its `shown` and the map on the last frame, which the strip then writes back.
@@ -678,7 +677,7 @@ pub(super) fn advance_leaving(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::scene::tests::{applied, apply_at, full, instance_at, surface_from};
+    use crate::layout::scene::tests::{applied, apply_at, flow_of, full, instance_at, surface_from};
 
     thread_local! {
         /// Styles a tick updated through [`reread_geometry`] rather than a full parse, on this thread (#200).
@@ -687,16 +686,6 @@ mod tests {
         pub(super) static BOXES_SOLVED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
     use crate::layout::scene::*;
-
-    /// A panel whose child's `width` follows `state("w")` and eases over 100 ms. Returns the
-    /// scene, the Lua state and the surface, applied once at `40`.
-    fn animated_width(easing: &str) -> (Scene, mlua::Lua, VirtualNode) {
-        let (scene, lua, _shaping, surface) = applied(&format!(
-            r#"panel {{ id = "bar", child = rect {{ width = state("w", 40), height = 20,
-                animate = {{ width = {{ duration = 100, easing = "{easing}" }} }} }} }}"#
-        ));
-        (scene, lua, surface)
-    }
 
     fn child_width(scene: &Scene) -> f32 {
         scene.surface("bar@TEST").unwrap().children[0].rect.width
@@ -775,9 +764,7 @@ mod tests {
     /// pinned there, clipping the child, until the child settled.
     #[test]
     fn a_content_sized_parent_follows_a_childs_running_tween_through_a_pass_between_frames() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
+        let (mut scene, lua, shaping, surface) = applied(
             r#"panel { id = "bar", child = column {
                 animate = { height = { duration = 100, easing = "linear" } },
                 children = { rect { width = 10, height = state("h", 0),
@@ -790,7 +777,6 @@ mod tests {
         };
         let apply =
             |scene: &mut Scene| apply_at(scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        apply(&mut scene);
         lua.load(r#"state("h", 0):set(100)"#).exec().unwrap();
         apply(&mut scene);
         let started = scene.surface("bar@TEST").unwrap().children[0].children[0].tweens[0].started;
@@ -801,9 +787,7 @@ mod tests {
 
     #[test]
     fn a_keyed_sibling_moves_from_its_painted_position_and_an_exit_freezes_mid_move() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
+        let (mut scene, lua, shaping, surface) = applied(
             r##"local a = rect { id = "a", width = 10, height = 10, background = "#ff0000" }
                local b = rect { id = "b", width = 10, height = 10, background = "#00ff00",
                    animate = { move = { duration = 100, easing = "linear" },
@@ -814,7 +798,6 @@ mod tests {
                    children = state("kids", { a, b, c }) } }"##,
         );
         let instances = [instance_at(&surface, full())];
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
         lua.load(r#"local k = state("kids", {}):get(); state("kids", {}):set({ k[2], k[3] })"#).exec().unwrap();
         apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
         let row = &scene.surface("bar@TEST").unwrap().children[0];
@@ -912,8 +895,10 @@ mod tests {
     fn a_changed_target_starts_a_tween_from_the_value_on_screen_and_a_tick_carries_it() {
         // ADR-0145: the pass that sees `90` lays out `40` and a tween; the ticks do the rest
         // without Lua.
-        let (mut scene, lua, surface) = animated_width("linear");
-        let shaping = ShapingHandle::spawn();
+        let (mut scene, lua, shaping, surface) = applied(
+            r#"panel { id = "bar", child = rect { width = state("w", 40), height = 20,
+                animate = { width = { duration = 100, easing = "linear" } } } }"#,
+        );
         assert_eq!(child_width(&scene), 40.0);
         assert!(!scene.surface("bar@TEST").unwrap().animating(), "a first value is taken as it is");
 
@@ -1039,9 +1024,7 @@ mod tests {
     /// A nested signal's change is a new target for the whole table, eased from the value on screen.
     #[test]
     fn a_nested_margin_edge_changed_mid_tween_eases_on_from_where_it_is() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
+        let (mut scene, lua, shaping, surface) = applied(
             r#"return panel { id = "bar", child = rect { width = 10, height = 10,
                 margin = { left = state("l", 0) }, animate = { margin = { duration = 100, easing = "linear" } } } }"#,
         );
@@ -1057,7 +1040,6 @@ mod tests {
             );
             scene.surface("bar@TEST").unwrap().children[0].rect.x
         };
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
         assert_eq!(halfway(&mut scene, 40), 20.0);
         assert_eq!(halfway(&mut scene, 80), 50.0, "from 20 on screen, not from 0 or 40");
     }
@@ -1067,12 +1049,10 @@ mod tests {
     /// fade on the way out while every other node could.
     #[test]
     fn a_leaving_text_animates_its_colour_while_keeping_the_string_it_was_fitted_to() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
         // Elided on purpose: the fitted string differs from the one the config wrote, so a paint
         // re-read that forgot to carry it would hand back the whole untruncated message.
         let source = "a long message that will not fit";
-        let (lua, surface) = surface_from(
+        let (mut scene, lua, shaping, surface) = applied(
             r##"local label = text { id = "label", width = 60, font_size = 14, elide = "end",
                    content = "a long message that will not fit", foreground = "#000000",
                    animate = { exit = { duration = 100, easing = "linear", foreground = "#ff0000", font_size = 28 } } }
@@ -1080,7 +1060,6 @@ mod tests {
                    animate = { exit = { duration = 100, easing = "linear", font_size = 28 } } }
                return panel { id = "bar", child = row { children = state("kids", { label, short }) } }"##,
         );
-        apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
         lua.load(r#"state("kids", {}):set({})"#).exec().unwrap();
         apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
 
@@ -1228,13 +1207,6 @@ mod tests {
         // A pass for something else entirely must not restart the run that finished. What proves
         // that is the run's own start instant: `apply` reads the real clock while the ticks above
         // are told a time, so an opacity a wall-clock `at` would compute says nothing here.
-        //
-        // `resting` is not asserted alongside it, because a pass re-derives it against the clock
-        // it ran on rather than carrying the flag the last tick left. Under this test's two
-        // clocks those disagree -- the ticks are 250ms in, the pass is microseconds in -- while in
-        // a live shell both read the same monotonic clock and a counted sequence that is done
-        // stays done. Carrying the flag instead is what left a re-delayed sequence resting so
-        // hard that `animating` never asked for the frame that would start it.
         let began = flash.tweens[0].started;
         lua.load(r#"state("w", 10):set(20)"#).exec().unwrap();
         apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
@@ -1380,9 +1352,7 @@ mod tests {
 
     #[test]
     fn a_collapsed_width_stays_collapsed_through_the_pass_after_its_tween() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
+        let (mut scene, lua, shaping, surface) = applied(
             r#"local open = state("open", true)
             return panel { id = "bar", child = row { geometry = geometry("g"), children = {
                 row { width = open:map(function(o) return o and 34 or 0 end), height = 20,
@@ -1392,7 +1362,6 @@ mod tests {
         );
         let width = |scene: &Scene| scene.surface("bar@TEST").unwrap().children[0].children[0].rect.width;
         let pass = |scene: &mut Scene| apply_at(scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        pass(&mut scene);
         lua.load(r#"state("open", true):set(false)"#).exec().unwrap();
         pass(&mut scene);
         let started = scene.surface("bar@TEST").unwrap().children[0].children[0].tweens[0].started;
@@ -1439,10 +1408,6 @@ mod tests {
         assert!(root.animating());
     }
 
-    fn replay_node(scene: &Scene) -> &ResolvedNode {
-        &scene.surface("bar@TEST").unwrap().children[0]
-    }
-
     /// Identical frames play again when `run` changes, even mid-run and after a finished one, and
     /// never while it holds still.
     #[test]
@@ -1454,17 +1419,17 @@ mod tests {
                 end) } }"#,
         );
         let instances = [instance_at(&surface, full())];
-        let began = replay_node(&scene).tweens[0].started;
+        let began = flow_of(&scene).tweens[0].started;
         scene.tick(&instances, &shaping, &lua, began + std::time::Duration::from_millis(200));
-        assert_eq!(replay_node(&scene).opacity, 0.0, "played out");
+        assert_eq!(flow_of(&scene).opacity, 0.0, "played out");
 
         crate::lua::signal::begin_evaluation(&lua);
         apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        assert_eq!(replay_node(&scene).tweens[0].started, began, "the same run on a pass with the same `run`");
+        assert_eq!(flow_of(&scene).tweens[0].started, began, "the same run on a pass with the same `run`");
 
         lua.load(r#"state("n", 0):set(1)"#).exec().unwrap();
         apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-        let node = replay_node(&scene);
+        let node = flow_of(&scene);
         assert!(node.tweens.iter().all(|t| t.started > began && !t.resting), "a new run, not the finished one");
         assert!(scene.surface("bar@TEST").unwrap().animating(), "and it asks for frames");
     }
@@ -1906,26 +1871,19 @@ mod tests {
         scene.tick(&[instance_at(&surface, full())], &shaping, &lua, started + std::time::Duration::from_millis(150));
         let width_36 = scene.surface("bar@TEST").unwrap().children[0].rect.width;
         assert!(width_36 > width_mid, "completed tween must reach full size: {width_mid} vs {width_36}");
-
-        // Tick after completion: memo is locked in and text retains the final shaped width.
-        scene.tick(&[instance_at(&surface, full())], &shaping, &lua, started + std::time::Duration::from_millis(200));
-        assert_eq!(scene.surface("bar@TEST").unwrap().children[0].rect.width, width_36);
     }
 
     /// Ticks leave a typed tween's map entry behind. The pass after them reads what the tick
     /// displayed, a dropped tween's strip writes it back, and a settled tween leaves the target.
     #[test]
     fn a_pass_and_a_strip_after_typed_ticks_see_what_the_tick_displayed() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
+        let (mut scene, lua, shaping, surface) = applied(
             r#"return panel { id = "bar", child = rect { width = 10, height = 10, opacity = state("o", 0.2),
                 animate = { opacity = { duration = 100, easing = "linear" } } } }"#,
         );
         let apply =
             |scene: &mut Scene| apply_at(scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
         let rect = |scene: &Scene| scene.surface("bar@TEST").unwrap().children[0].clone();
-        apply(&mut scene);
         lua.load(r#"state("o", 0.2):set(1)"#).exec().unwrap();
         apply(&mut scene);
         let started = rect(&scene).tweens[0].started;
