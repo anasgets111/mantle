@@ -223,7 +223,7 @@ pub fn register(lua: &Lua, registry: ProcessRegistry) -> mlua::Result<()> {
 }
 
 /// `args` read by every key: mlua's `Vec` stops at the first `nil` and would drop the rest unseen.
-fn arg_list(lua: &Lua, name: &str, args: Option<As<Table, Vec<String>>>) -> mlua::Result<Vec<String>> {
+pub(super) fn arg_list(lua: &Lua, name: &str, args: Option<As<Table, Vec<String>>>) -> mlua::Result<Vec<String>> {
     let Some(args) = args else { return Ok(Vec::new()) };
     let entries =
         super::marshal::list_entries(&args.0).map_err(|why| mlua::Error::runtime(format!("{name}: args: {why}")))?;

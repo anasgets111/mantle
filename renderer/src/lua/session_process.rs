@@ -108,7 +108,7 @@ local SessionProcessHandle = {}
 ---Starts the program unless it is already running, with stdio inherited. The outcome arrives as
 ---state: `running`, or `start_error`.
 ---@param cmd string Looked up on `PATH`; no shell, so no globbing, pipes or quoting.
----@param args? string[] Already split: `"a b"` is one argument.
+---@param args? string[] Already split: `"a b"` is one argument. A hole or a named key raises.
 function SessionProcessHandle:start(cmd, args) end
 
 ---Sends `signal` to the program itself, not its group. A no-op when it is not running.
@@ -132,8 +132,9 @@ fn build_handle(lua: &Lua, name: &str, processes: mlua::AnyUserData) -> mlua::Re
     let program = name.to_string();
     handle.set(
         "start",
-        lua.create_function(move |_, (_handle, cmd, args): (Table, String, Option<Vec<String>>)| {
-            owner.call_method::<()>("start", (program.clone(), cmd, args.unwrap_or_default()))
+        lua.create_function(move |lua, (_handle, cmd, args): (Table, String, Option<As<Table, Vec<String>>>)| {
+            let args = super::process::arg_list(lua, "session_process:start", args)?;
+            owner.call_method::<()>("start", (program.clone(), cmd, args))
         })?,
     )?;
 
@@ -249,5 +250,8 @@ mod tests {
         );
         assert_eq!(actions[1], ("signal".to_string(), vec![serde_json::json!("recorder"), serde_json::json!("USR2")]));
         assert_eq!(actions[2], ("stop".to_string(), vec![serde_json::json!("recorder")]));
+
+        let hole = client.loader().lua().load(r#"rec:start("ffmpeg", { "-i", nil, "out.mkv" })"#).exec().unwrap_err();
+        assert!(hole.to_string().contains("start: args[2] is nil"), "{hole}");
     }
 }

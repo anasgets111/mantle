@@ -7,6 +7,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+### Breaking
+
+- **`session_process`'s `start`** raises on a hole or a named key in `args`, as `process.run` does. It used to drop every argument after a `nil` and start the program anyway ([session_process](guide/processes.md#session_process)). **Edit:** build `args` without `nil`.
+
 ### Fixed
 
 - **Undo in a `textfield`** takes back a whole run of typing. Each press of Shift used to start a new undo step, so Ctrl+Z after `Hello World` only removed `World` ([keys](guide/input.md#text-fields)).

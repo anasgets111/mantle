@@ -218,7 +218,7 @@ local SessionProcessHandle = {}
 ---Starts the program unless it is already running, with stdio inherited. The outcome arrives as
 ---state: `running`, or `start_error`.
 ---@param cmd string Looked up on `PATH`; no shell, so no globbing, pipes or quoting.
----@param args? string[] Already split: `"a b"` is one argument.
+---@param args? string[] Already split: `"a b"` is one argument. A hole or a named key raises.
 function SessionProcessHandle:start(cmd, args) end
 
 ---Sends `signal` to the program itself, not its group. A no-op when it is not running.

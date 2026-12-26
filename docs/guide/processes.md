@@ -184,7 +184,7 @@ Handle methods (call with `:`):
 
 | Method | Effect |
 | :--- | :--- |
-| `start(cmd, args?)` | Spawns in a new process group, no shell, stdio inherited so output lands in `mantle log`. A no-op while running. Clears the last run's fields |
+| `start(cmd, args?)` | `cmd` and `args` as [`process.run`](#processrun). Spawns in a new process group, no shell, stdio inherited so output lands in `mantle log`. A no-op while running. Clears the last run's fields |
 | `signal(name)` | Sends one signal to the process only, not its group. A no-op when not running |
 | `stop()` | Sends `stop_signal` to the group, then `SIGKILL` to the group after 5 s. A no-op when not running |
 
