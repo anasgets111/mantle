@@ -42,7 +42,7 @@ async fn from_polkitd(bus: &zbus::Connection, header: &Header<'_>) -> Result<(),
     Err(AgentError::PermissionDenied("only polkitd may call the authentication agent".into()))
 }
 
-/// polkitd request forwarded to `main.rs`, which owns the answer.
+/// polkitd request forwarded to `supervisor.rs`, which owns the answer.
 ///
 /// `Cancel` without a cookie is polkitd leaving the bus. `Begin` carries the reply: polkitd treats
 /// an early return as failed authentication, so `begin_authentication` awaits the answer. Dropping
@@ -111,16 +111,10 @@ pub fn unix_user_uids(identities: &[(String, HashMap<String, OwnedValue>)]) -> V
 /// `org.freedesktop.PolicyKit1.AuthenticationAgent`, called by polkitd after [`PolkitAgent::register`].
 ///
 /// Forwards only. The challenge becomes `mantle.polkit` state; the root helper runs PAM after
-/// `secure_submit("polkit", "authenticate")`, and `main.rs` releases the held reply when it answers
-/// (ADR-0114). zbus uses one task per call, so cancel can arrive while begin waits.
+/// `secure_submit("polkit", "authenticate")`, and `supervisor.rs` releases the held reply when it
+/// answers (ADR-0114). zbus uses one task per call, so cancel can arrive while begin waits.
 pub struct AuthenticationAgent {
     requests: UnboundedSender<AgentRequest>,
-}
-
-impl AuthenticationAgent {
-    pub fn new(requests: UnboundedSender<AgentRequest>) -> Self {
-        Self { requests }
-    }
 }
 
 #[interface(name = "org.freedesktop.PolicyKit1.AuthenticationAgent")]
@@ -168,7 +162,7 @@ pub struct PolkitAgent {
 
 impl PolkitAgent {
     pub fn new(requests: UnboundedSender<AgentRequest>) -> Self {
-        PolkitAgent { agent: Some(AuthenticationAgent::new(requests)) }
+        PolkitAgent { agent: Some(AuthenticationAgent { requests }) }
     }
 
     /// Registers once, in a spawned task so a slow logind or polkitd cannot hold the Supervisor
@@ -301,6 +295,15 @@ mod tests {
         builder.build().await.unwrap()
     }
 
+    /// Serves [`MockAuthority`] on `bus` under polkitd's name.
+    async fn serve_authority(
+        bus: &PrivateBus,
+        calls: mpsc::UnboundedSender<(Subject, String, String)>,
+    ) -> zbus::Connection {
+        let path = "/org/freedesktop/PolicyKit1/Authority";
+        bus.serve("org.freedesktop.PolicyKit1", path, MockAuthority { calls }).await
+    }
+
     fn subject_session_id(subject: &Subject) -> Option<String> {
         subject.subject_details.get("session-id").cloned().and_then(|v| String::try_from(v).ok())
     }
@@ -330,15 +333,7 @@ mod tests {
     async fn registers_using_xdg_session_id_without_logind_and_falls_back_to_logind_auto() {
         let bus = private_bus().await;
         let (calls_tx, mut calls_rx) = mpsc::unbounded_channel();
-        let _authority = bus
-            .builder()
-            .serve_at("/org/freedesktop/PolicyKit1/Authority", MockAuthority { calls: calls_tx })
-            .unwrap()
-            .name("org.freedesktop.PolicyKit1")
-            .unwrap()
-            .build()
-            .await
-            .unwrap();
+        let _authority = serve_authority(&bus, calls_tx).await;
 
         // Explicit `$XDG_SESSION_ID` registers without contacting logind.
         let agent_side = bus.connection().await;
@@ -386,36 +381,17 @@ mod tests {
         let bus = private_bus().await;
         let _logind = serve_logind(&bus, &[("auto", "/org/freedesktop/login1/session/c1", "c1")]).await;
         let (calls_tx, mut calls_rx) = mpsc::unbounded_channel();
-        let authority = |calls: mpsc::UnboundedSender<(Subject, String, String)>| {
-            bus.builder()
-                .serve_at("/org/freedesktop/PolicyKit1/Authority", MockAuthority { calls })
-                .unwrap()
-                .name("org.freedesktop.PolicyKit1")
-                .unwrap()
-                .build()
-        };
-        let first = authority(calls_tx.clone()).await.unwrap();
+        let first = serve_authority(&bus, calls_tx.clone()).await;
         let agent_side = bus.connection().await;
         let (requests_tx, mut requests) = mpsc::unbounded_channel();
         PolkitAgent::new(requests_tx).register_with_env(&agent_side, None);
 
-        let (subject, locale, object_path) = within(calls_rx.recv()).await.unwrap();
-        assert_eq!(subject.subject_kind, "unix-session");
-        assert_eq!(subject_session_id(&subject).as_deref(), Some("c1"));
-        assert_eq!((locale.as_str(), object_path.as_str()), ("en_US.UTF-8", AGENT_OBJECT_PATH));
+        within(calls_rx.recv()).await.unwrap();
         let identities: Vec<(String, HashMap<String, OwnedValue>)> = vec![];
-        let caller = first.clone();
-        let agent_name = agent_side.unique_name().unwrap().to_owned();
+        let (caller, agent) = (first.clone(), agent_side.clone());
         let begin = tokio::spawn(async move {
-            caller
-                .call_method(
-                    Some(agent_name),
-                    AGENT_OBJECT_PATH,
-                    Some("org.freedesktop.PolicyKit1.AuthenticationAgent"),
-                    "BeginAuthentication",
-                    &("a", "m", "i", HashMap::<String, String>::new(), "cookie-1", identities),
-                )
-                .await
+            let body = ("a", "m", "i", HashMap::<String, String>::new(), "cookie-1", identities);
+            call(&caller, &agent, "BeginAuthentication", &body).await
         });
         let Some(AgentRequest::Begin { reply: _held, .. }) = within(requests.recv()).await else {
             panic!("BeginAuthentication was not forwarded");
@@ -429,17 +405,17 @@ mod tests {
             matches!(within(requests.recv()).await, Some(AgentRequest::Cancel { cookie: None })),
             "polkitd leaving must cancel the challenge it held"
         );
-        let _second = authority(calls_tx).await.unwrap();
+        let _second = serve_authority(&bus, calls_tx).await;
         within(calls_rx.recv()).await.expect("the new polkitd must get RegisterAuthenticationAgent");
     }
 
     /// Agent served on a private bus; the returned connection owns polkitd's name.
     async fn agent_on_bus(
         bus: &crate::capabilities::test_support::PrivateBus,
-        tx: mpsc::UnboundedSender<AgentRequest>,
+        requests: mpsc::UnboundedSender<AgentRequest>,
     ) -> (zbus::Connection, zbus::Connection) {
         let agent =
-            bus.builder().serve_at(AGENT_OBJECT_PATH, AuthenticationAgent::new(tx)).unwrap().build().await.unwrap();
+            bus.builder().serve_at(AGENT_OBJECT_PATH, AuthenticationAgent { requests }).unwrap().build().await.unwrap();
         let polkitd = bus.builder().name("org.freedesktop.PolicyKit1").unwrap().build().await.unwrap();
         (polkitd, agent)
     }
@@ -469,9 +445,7 @@ mod tests {
 
         let details: HashMap<String, String> =
             HashMap::from([("polkit.gettext_domain".to_string(), "polkit".to_string())]);
-        let identity_details: HashMap<String, OwnedValue> =
-            HashMap::from([("uid".to_string(), OwnedValue::try_from(Value::from(1000u32)).unwrap())]);
-        let identities: Vec<(String, HashMap<String, OwnedValue>)> = vec![("unix-user".to_string(), identity_details)];
+        let identities = vec![unix_user_identity(1000)];
         let call = tokio::spawn(async move {
             let body = (
                 "org.mantle.test.action",

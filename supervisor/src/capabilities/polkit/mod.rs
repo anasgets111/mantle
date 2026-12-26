@@ -1,8 +1,8 @@
 //! `mantle.polkit`: polkitd's pending challenge and the dialog's one action (ADR-0114).
 //!
-//! [`agent`] owns D-Bus; this owns the config state and held reply. Like `lock`, `main.rs`
+//! [`agent`] owns D-Bus; this owns the config state and held reply. Like `lock`, `supervisor.rs`
 //! builds and pushes it because the bus callback, `secure_submit` frame, and PAM answer all land
-//! in that loop.
+//! there.
 
 pub mod agent;
 
@@ -228,11 +228,7 @@ mod tests {
     #[test]
     fn selecting_an_identity_restarts_for_it_and_drops_the_old_helper() {
         let mut c = PolkitController::default();
-        let _answer = {
-            let (reply, answer) = oneshot::channel();
-            c.begin(offering("a", &[1000, 2000]), reply, 1000);
-            answer
-        };
+        c.begin(offering("a", &[1000, 2000]), oneshot::channel().0, 1000);
         let select = |uid: u32| envelope(shared::Capability::Polkit, "select_identity", vec![uid.into()]);
         assert!(!dispatch(&mut c, &select(1000)), "already the identity");
         assert!(!c.select_identity(4000), "not offered");
