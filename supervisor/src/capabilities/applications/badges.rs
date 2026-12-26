@@ -246,33 +246,19 @@ pub(super) async fn subscribe(
 ) -> Option<Subscription> {
     let mut stream = zbus::MessageStream::from(&bus);
     let mut registry = BadgeRegistry::default();
-    let dbus = match drain_until(&mut stream, &mut registry, state, events, zbus::fdo::DBusProxy::new(&bus)).await {
-        Ok(proxy) => proxy,
-        Err(err) => {
-            error!("failed to bind {DBUS_NAME}; launcher badges disabled for this run: {err}");
-            return None;
-        }
+    // The step under way and what its failure disables, in the log's words.
+    let mut step = format!("bind {DBUS_NAME}; launcher badges");
+    let rules = async {
+        let dbus = zbus::fdo::DBusProxy::new(&bus).await?;
+        step = "subscribe to NameOwnerChanged; launcher badges".into();
+        dbus.add_match_rule(departure_rule()?).await?;
+        step = format!("subscribe to {INTERFACE}.{MEMBER}; badges");
+        dbus.add_match_rule(update_rule()?).await?;
+        // Boxed as it is: `zbus::Error` and `fdo::Error` print one failure differently.
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
     };
-    let dep_rule = match departure_rule() {
-        Ok(rule) => rule,
-        Err(err) => {
-            error!("failed to build NameOwnerChanged match rule; badges disabled for this run: {err}");
-            return None;
-        }
-    };
-    if let Err(err) = drain_until(&mut stream, &mut registry, state, events, dbus.add_match_rule(dep_rule)).await {
-        error!("failed to subscribe to NameOwnerChanged; launcher badges disabled for this run: {err}");
-        return None;
-    }
-    let upd_rule = match update_rule() {
-        Ok(rule) => rule,
-        Err(err) => {
-            error!("failed to build LauncherEntry match rule; badges disabled for this run: {err}");
-            return None;
-        }
-    };
-    if let Err(err) = drain_until(&mut stream, &mut registry, state, events, dbus.add_match_rule(upd_rule)).await {
-        error!("failed to subscribe to {INTERFACE}.{MEMBER}; badges disabled for this run: {err}");
+    if let Err(err) = drain_until(&mut stream, &mut registry, state, events, rules).await {
+        error!("failed to {step} disabled for this run: {err}");
         return None;
     }
     let request = bus.request_name_with_flags(BUS_NAME, BitFlags::<RequestNameFlags>::empty());
