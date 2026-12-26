@@ -759,7 +759,7 @@ mod tests {
     use super::*;
     use crate::wayland::test_support::MockWayland;
 
-    /// The node every [`Wire`] captures.
+    /// The node a [`Wire`] captures unless its config declares one.
     pub(super) const ID: NodeId = NodeId::test(7);
 
     pub(super) const XRGB: u32 = wl_shm::Format::Xrgb8888 as u32;
@@ -771,6 +771,7 @@ mod tests {
         queue: EventQueue<App>,
         pub(super) mock: MockWayland,
         pub(super) dmabuf: zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
+        pub(super) node: NodeId,
         _dir: tempfile::TempDir,
     }
 
@@ -802,7 +803,7 @@ mod tests {
             app.captures.backend.ext = Some(registry.bind(91, 1, &qh, ()));
             app.captures.backend.outputs = Some(registry.bind(92, 1, &qh, ()));
             app.captures.backend.wlr = Some(registry.bind(93, 3, &qh, ()));
-            Wire { app, queue, mock, dmabuf, _dir }
+            Wire { app, queue, mock, dmabuf, node: ID, _dir }
         }
 
         /// Requests made while dispatching follow the first roundtrip's `sync`; the second is the
@@ -834,11 +835,11 @@ mod tests {
         }
 
         pub(super) fn source(&self) -> &CaptureSource {
-            &self.app.captures.sources[&ID]
+            &self.app.captures.sources[&self.node]
         }
 
         pub(super) fn source_mut(&mut self) -> &mut CaptureSource {
-            self.app.captures.sources.get_mut(&ID).unwrap()
+            self.app.captures.sources.get_mut(&self.node).unwrap()
         }
 
         pub(super) fn ext(&self) -> &ExtProto {
@@ -968,77 +969,35 @@ mod tests {
         }
     }
 
-    #[derive(Default)]
-    struct Probe;
-    delegate_noop!(Probe: ignore wayland_client::protocol::wl_registry::WlRegistry);
-    delegate_noop!(Probe: ignore wl_output::WlOutput);
-    delegate_noop!(Probe: zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1);
-    delegate_noop!(Probe: ignore zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1);
-    delegate_noop!(Probe: ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1);
-    delegate_noop!(Probe: ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1);
-    delegate_noop!(Probe: ext_image_capture_source_v1::ExtImageCaptureSourceV1);
-    delegate_noop!(Probe: ignore ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1);
-    delegate_noop!(Probe: ignore ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1);
-
     /// A frame left alive after its source is replaced would deliver `Failed` to the new source
-    /// under the same `NodeId`. Reads the requests off the wire as `(object id, opcode)`.
+    /// under the same `NodeId`.
     #[test]
     fn tearing_down_a_proto_destroys_its_outstanding_frames_before_the_session() {
-        use std::io::Read;
-        use wayland_client::Proxy;
-        let (client, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
-        let conn = Connection::from_socket(client).unwrap();
-        let qh = conn.new_event_queue::<Probe>().handle();
-        let registry = conn.display().get_registry(&qh, ());
-        let output: wl_output::WlOutput = registry.bind(1, 1, &qh, ());
-        let wlr: zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1 = registry.bind(2, 1, &qh, ());
-        let ext: ext_image_copy_capture_manager_v1::ExtImageCopyCaptureManagerV1 = registry.bind(3, 1, &qh, ());
-        let sources: ext_output_image_capture_source_manager_v1::ExtOutputImageCaptureSourceManagerV1 =
-            registry.bind(4, 1, &qh, ());
-        let session = ext.create_session(
-            &sources.create_source(&output, &qh, ()),
-            ext_image_copy_capture_manager_v1::Options::empty(),
-            &qh,
-            (),
-        );
-        let ext_frame = session.create_frame(&qh, ());
-        let wlr_frame = wlr.capture_output(0, &output, &qh, ());
-        let (ext_frame_id, session_id, wlr_frame_id) =
-            (ext_frame.id().protocol_id(), session.id().protocol_id(), wlr_frame.id().protocol_id());
-        conn.flush().unwrap();
-        let mut sink = vec![0; 1 << 16];
-        server.set_nonblocking(true).unwrap();
-        let _ = server.read(&mut sink);
+        let mut w = Wire::new(Protocol::Ext, None);
+        offer(&mut w, 8, 8);
+        let (output, qh) = (w.app.output_state.outputs().next().unwrap(), w.app.queue_handle.clone());
+        let wlr_frame = w.app.captures.backend.wlr.as_ref().unwrap().capture_output(0, &output, &qh, ID);
+        let ids = [frame(&w), session(&w), id(Some(&wlr_frame))];
+        let (session, ext_frame) = (w.ext().session.clone().unwrap(), w.ext().frame.clone().unwrap());
 
-        let node = capture_node(NodeId::test(3), CaptureTarget::Window("0xa11ce".into()), None);
-        let mut source = CaptureSource::new(&node, Protocol::Ext);
-        source.proto = Some(Proto::Ext(ExtProto {
-            session: Some(session.clone()),
-            frame: Some(ext_frame.clone()),
-            ..Default::default()
-        }));
+        let source = w.source_mut();
         assert!(source.owns(&session));
         assert!(source.owns(&ext_frame));
-        source.proto = Some(Proto::Wlr(WlrProto { frame: Some(wlr_frame.clone()), ..Default::default() }));
+        let ext = source.proto.replace(Proto::Wlr(WlrProto { frame: Some(wlr_frame.clone()), ..Default::default() }));
         assert!(!source.owns(&session), "old-session negotiation/stopped events are ignored");
         assert!(!source.owns(&ext_frame), "old-frame ready/failed events are ignored");
         assert!(source.owns(&wlr_frame));
-        source.proto = None;
+        let wlr = source.proto.take();
         assert!(!source.owns(&wlr_frame), "closed sources ignore late callbacks");
-        let ext_proto = ExtProto { session: Some(session), frame: Some(ext_frame), ..Default::default() };
-        destroy_proto(Some(Proto::Ext(ext_proto)));
-        destroy_proto(Some(Proto::Wlr(WlrProto { frame: Some(wlr_frame), ..Default::default() })));
-        conn.flush().unwrap();
-        let read = server.read(&mut sink).unwrap();
-        let mut sent = Vec::new();
-        let mut at = 0;
-        while at + 8 <= read {
-            let word = |i: usize| u32::from_ne_bytes(sink[i..i + 4].try_into().unwrap());
-            sent.push((word(at), word(at + 4) & 0xffff));
-            at += (word(at + 4) >> 16) as usize;
-        }
+        w.settle();
+        let before = w.mock.requests.lock().unwrap().len();
+        destroy_proto(ext);
+        destroy_proto(wlr);
+        w.settle();
+        let log = w.mock.requests.lock().unwrap();
+        let sent = log[before..].iter().map(|&(object, op, _)| (object, op)).filter(|(object, _)| ids.contains(object));
         // ext frame `destroy` is opcode 0, session `destroy` 1, wlr frame `destroy` 1.
-        assert_eq!(sent, vec![(ext_frame_id, 0), (session_id, 1), (wlr_frame_id, 1)]);
+        assert_eq!(sent.collect::<Vec<_>>(), [(ids[0], 0), (ids[1], 1), (ids[2], 1)]);
     }
 
     /// Window contents never reach a lock screen: asking for the lock ends every window capture and

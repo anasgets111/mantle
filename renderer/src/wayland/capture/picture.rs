@@ -212,7 +212,7 @@ mod tests {
     use glow::HasContext;
     use wayland_client::protocol::wl_shm;
 
-    use super::super::tests::{Wire, XRGB, id};
+    use super::super::tests::{Wire, XRGB, frame, id};
     use super::super::*;
     use crate::layout::paint::{Draw, DrawCmd, test_gl, test_painter};
 
@@ -222,7 +222,6 @@ mod tests {
         gl: glow::Context,
         stage: crate::layout::paint::shader::ShaderStage,
         painter: crate::wayland::TextPainter,
-        node: NodeId,
         _egl: khronos_egl::Instance<khronos_egl::Static>,
     }
 
@@ -236,23 +235,12 @@ mod tests {
             w.app.painted_for_test(0);
             w.app.sync_captures();
             w.settle();
-            let node = *w.app.captures.sources.keys().next().unwrap();
-            Preview { gl: test_gl(&_egl), stage: Default::default(), w, painter, node, _egl }
-        }
-
-        fn ext(&self) -> &ExtProto {
-            match &self.w.app.captures.sources[&self.node].proto {
-                Some(Proto::Ext(ext)) => ext,
-                _ => panic!("not an ext source"),
-            }
-        }
-
-        fn frame(&self) -> u32 {
-            id(self.ext().frame.as_ref())
+            w.node = *w.app.captures.sources.keys().next().unwrap();
+            Preview { gl: test_gl(&_egl), stage: Default::default(), w, painter, _egl }
         }
 
         fn offer(&mut self, size: u32, format: u32) {
-            let session = id(self.ext().session.as_ref());
+            let session = id(self.w.ext().session.as_ref());
             self.w.send(session, 0, &[size, size]);
             self.w.send(session, 1, &[format]);
             self.w.send(session, 4, &[]);
@@ -260,10 +248,8 @@ mod tests {
 
         /// Writes `pixel(x, y)` (B, G, R, X) over the whole buffer, then `ready` with `damage`.
         fn land(&mut self, damage: Option<[u32; 4]>, pixel: impl Fn(u32, u32) -> [u8; 4]) {
-            let frame = self.frame();
-            let Some(Proto::Ext(ext)) = &mut self.w.app.captures.sources.get_mut(&self.node).unwrap().proto else {
-                unreachable!()
-            };
+            let frame = frame(&self.w);
+            let Some(Proto::Ext(ext)) = &mut self.w.source_mut().proto else { unreachable!() };
             let buffer = ext.buffer.as_mut().unwrap();
             let width = buffer.width;
             for (i, out) in buffer.canvas_for_test().as_chunks_mut::<4>().0.iter_mut().enumerate() {
@@ -324,7 +310,7 @@ mod tests {
         }
 
         fn image(&self) -> ImageId {
-            self.w.app.capture_cache.get(self.node).expect("a picture").0
+            self.w.app.capture_cache.get(self.w.node).expect("a picture").0
         }
 
         /// The picture as its texture stores it, before any swizzle, four bytes each.
@@ -349,7 +335,7 @@ mod tests {
         }
 
         fn frames(&self) -> usize {
-            self.w.requests(id(self.ext().session.as_ref())).len()
+            self.w.requests(id(self.w.ext().session.as_ref())).len()
         }
     }
 
@@ -379,7 +365,11 @@ mod tests {
         let (size, pixels) = p.picture();
         assert_eq!(size, (8, 8));
         assert!(pixels.iter().all(grey), "{pixels:?}");
-        assert_eq!(p.w.app.capture_cache.get(p.node).map(|(_, w, h)| (w, h)), Some((64, 64)), "`fit` sees the source");
+        assert_eq!(
+            p.w.app.capture_cache.get(p.w.node).map(|(_, w, h)| (w, h)),
+            Some((64, 64)),
+            "`fit` sees the source"
+        );
         assert_eq!(p.frames(), 2, "read, so the next frame may use the buffer");
 
         // Red (BGRX) in the top row's sources; green elsewhere, which no damage names.
@@ -422,12 +412,12 @@ mod tests {
         p.offer(64, XRGB);
         p.land(None, stripes);
         p.paint();
-        let (out, session) = (p.frame(), id(p.ext().session.as_ref()));
+        let (out, session) = (frame(&p.w), id(p.w.ext().session.as_ref()));
         p.resize(16.0);
         p.paint();
         assert_eq!(p.picture().0, (8, 8), "the compositor may be writing the only full-size buffer");
         assert!(!p.w.requests(out).contains(&(0, 0)), "not at once: a changing source is about to answer");
-        let source = p.w.app.captures.sources.get_mut(&p.node).unwrap();
+        let source = p.w.app.captures.sources.get_mut(&p.w.node).unwrap();
         source.last_request = source.last_request.map(|last| last - RESIZE_AFTER);
         let due = p.w.app.captures.next_request_deadline().expect("the loop wakes for it");
         assert!(due <= Instant::now());
@@ -435,7 +425,7 @@ mod tests {
         p.w.settle();
         assert_eq!((p.w.requests(out).last(), p.frames()), (Some(&(0, 0)), 2), "its frame goes, and no other is asked");
         p.paint();
-        assert_eq!((id(p.ext().session.as_ref()), p.frames()), (session, 3), "read, and lent out again");
+        assert_eq!((id(p.w.ext().session.as_ref()), p.frames()), (session, 3), "read, and lent out again");
         let (size, pixels) = p.picture();
         assert_eq!(size, (16, 16));
         assert!(pixels.iter().all(grey), "{pixels:?}");
@@ -443,11 +433,11 @@ mod tests {
         p.resize(32.0);
         p.paint();
         assert!(p.w.app.captures.next_request_deadline().is_some());
-        let session = id(p.ext().session.as_ref());
+        let session = id(p.w.ext().session.as_ref());
         p.land(Some([0, 0, 4, 4]), stripes);
         p.paint();
         let (size, pixels) = p.picture();
-        assert_eq!((size, id(p.ext().session.as_ref())), ((32, 32), session));
+        assert_eq!((size, id(p.w.ext().session.as_ref())), ((32, 32), session));
         assert!(pixels.iter().all(grey), "a small change at a new size is read whole: {pixels:?}");
         assert_eq!(p.w.app.captures.next_request_deadline(), None, "idle again");
     }
@@ -458,7 +448,7 @@ mod tests {
     fn a_still_is_read_again_at_each_size_it_is_shown_at() {
         let mut p = Preview::new(8, "false");
         p.w.app.sync_captures();
-        assert!(!p.w.app.captures.sources[&p.node].deferred, "a repaint asks for no second frame");
+        assert!(!p.w.app.captures.sources[&p.w.node].deferred, "a repaint asks for no second frame");
         p.offer(64, XRGB);
         p.land(None, stripes);
         for size in [8, 10, 24, 6] {
@@ -479,7 +469,7 @@ mod tests {
         for (window, format, alpha) in [(true, argb, 128), (true, XRGB, 255), (false, argb, 255)] {
             let mut p = Preview::new(8, "true");
             if window {
-                p.w.app.captures.sources.get_mut(&p.node).unwrap().target = CaptureTarget::Window("1:a".into());
+                p.w.app.captures.sources.get_mut(&p.w.node).unwrap().target = CaptureTarget::Window("1:a".into());
             }
             p.offer(64, format);
             p.land(None, |_, _| [0, 0, 64, 128]);
@@ -498,7 +488,7 @@ mod tests {
         assert_eq!(p.frames(), 1, "the new size waits for the landed frame's paint");
         p.paint();
         assert!(p.picture().1.iter().all(grey));
-        assert_eq!((p.frames(), p.ext().buffer.as_ref().unwrap().width), (2, 32));
+        assert_eq!((p.frames(), p.w.ext().buffer.as_ref().unwrap().width), (2, 32));
         p.resize(16.0);
         p.paint();
         assert_eq!(p.picture().0, (8, 8), "stretched meanwhile, never garbage");
@@ -513,8 +503,8 @@ mod tests {
     fn packed_rgb_is_read_and_no_readable_format_pauses_the_source() {
         let mut p = Preview::new(8, "true");
         p.offer(32, wl_shm::Format::Bgr888 as u32);
-        let node = p.node;
-        let frame = p.frame();
+        let node = p.w.node;
+        let frame = frame(&p.w);
         let Some(Proto::Ext(ext)) = &mut p.w.app.captures.sources.get_mut(&node).unwrap().proto else { unreachable!() };
         let canvas = ext.buffer.as_mut().unwrap().canvas_for_test();
         assert_eq!(canvas.len(), 32 * 32 * 3);
@@ -526,7 +516,7 @@ mod tests {
 
         let mut p = Preview::new(8, "true");
         p.offer(32, wl_shm::Format::Rgb565 as u32);
-        let source = &p.w.app.captures.sources[&p.node];
+        let source = &p.w.app.captures.sources[&p.w.node];
         assert!(source.failed && !source.in_flight);
     }
 
@@ -539,7 +529,7 @@ mod tests {
         p.paint();
         let image = p.image();
         p.w.app.drop_role_object(0);
-        assert!(p.w.app.captures.sources.is_empty() && p.w.app.capture_cache.get(p.node).is_none());
+        assert!(p.w.app.captures.sources.is_empty() && p.w.app.capture_cache.get(p.w.node).is_none());
         p.w.app.capture_cache.upload_landed(p.painter.canvas_mut());
         assert!(p.painter.canvas_mut().image_size(image).is_err(), "the texture is deleted");
     }
