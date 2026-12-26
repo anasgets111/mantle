@@ -18,7 +18,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 - **`mantle check`** no longer fails a config that paints with `mantle.appearance`'s `accent`: its sample data held a word there, not a colour ([check](guide/cli.md#what-check-covers)).
 - **Update sizes (`mantle.updates`, Debian and Ubuntu)** are right for a package installed for two architectures, such as `libc6` and `libc6:i386`. Both used to show the same size ([updates](capabilities/updates.md)).
 - **`mantle check`** reports every error it finds when an `on_change` handler raises on its sample data. It used to report only the handler's error and hide layout errors found before it.
-- **Unplugging a mouse** while it drags or hovers ends the drag (`on_drag` gets its `"end"`) and the hover, even when the compositor sends no leave first.
+- **Unplugging a mouse** while it drags or hovers ends the drag (`on_drag` gets its `"end"`) and the hover, even when the compositor sends no leave first. It also stops selecting text in a `textfield`.
 - **`mantle.mpris:playlists_get`** keeps the page it asked for when the player reports a playlist change at the same moment. The previous page could replace it.
 - **Screen settings** saved after a crash or a full disk cut the previous save short are restored on the next start. They used to be lost.
 - **`mantle.windows`** stays empty for the run when its connection takes over 5 seconds, as the log says. Windows used to appear later with actions that did nothing.
