@@ -32,7 +32,7 @@ use std::time::Duration;
 
 pub(crate) use action::parse_action;
 use capabilities::Capabilities;
-use capabilities::greeter::GREETD_SOCK;
+use capabilities::greeter::{GREETD_SOCK, trust};
 use capabilities::lock::{self, LockController};
 use capabilities::polkit::agent::PolkitAgent;
 use generation::{Renderer, renderer_binary_path};
@@ -128,6 +128,15 @@ fn main() -> Result<(), Box<dyn Error>> {
             std::process::exit(2);
         }
     };
+
+    // `check` too, so a config can be tried as the greeter user before a reboot depends on it.
+    if matches!(args.command, cli::Command::Run | cli::Command::Check) && std::env::var_os(GREETD_SOCK).is_some() {
+        let dir = args.config_dir.clone().map_or_else(shared::config_dir, Ok)?;
+        if let Err(why) = trust::refuse_editable(&dir) {
+            eprintln!("mantle: not starting as a greeter: {why}");
+            std::process::exit(1);
+        }
+    }
 
     // Resolved once, so retargeting a symlink moves nothing under a running shell (ADR-0222).
     let config_dir = || {

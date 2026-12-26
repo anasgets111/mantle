@@ -79,9 +79,10 @@ Call each as `mantle.greeter:<action>(arguments...)`; `?` marks an argument you 
 | Contract | Behavior |
 | :--- | :--- |
 | Connection | `$GREETD_SOCK`, which greetd sets for its greeter alone. Without it `available` is `false` and every action is ignored |
+| Config ownership | With `$GREETD_SOCK` set, `mantle` and `mantle check` refuse a config someone but root can edit, and name the path. The config directory, everything in it, every directory above, and wherever a symlink among them leads must belong to root and be writable by nobody else, through a group, mode or ACL. A directory above may let a group write if it is sticky, as `/nix/store` is. Root is refused as the greeter user |
 | Conversation | Starts at the first submit or `begin`. An answer typed before its prompt goes to the next masked prompt. After a failure the next submit starts another for the same user. greetd must reply within 30 s, except to an info line, where a module may wait for a finger |
 | Empty answer | Enter in an empty field before any prompt acts as `begin`, which logs in an account that has no password. It answers a visible prompt, and does nothing at a hidden one, where it would count as a failed password |
-| Sessions | `wayland-sessions` and `xsessions` under `$XDG_DATA_DIRS`, else `/usr/local/share` and `/usr/share`, read at start and on each reload. The greeter's own `~/.local/share` is never read |
+| Sessions | `wayland-sessions` and `xsessions` under `$XDG_DATA_DIRS`, else `/usr/local/share` and `/usr/share`, read at start and on each reload. Directories and files follow the rule for the config; one that breaks it is skipped and logged. The greeter's own `~/.local/share` is never read |
 | Start | Sets `XDG_SESSION_TYPE`, `XDG_SESSION_DESKTOP` and, from `DesktopNames`, `XDG_CURRENT_DESKTOP`. X11 sessions run through `startx` (xorg-xinit) and are listed only where it is installed |
 | Exit | Mantle exits with status 0 once greetd accepts. greetd starts the session when the compositor around Mantle exits too, and kills it after 5 s |
 

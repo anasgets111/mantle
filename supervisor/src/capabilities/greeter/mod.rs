@@ -2,6 +2,7 @@
 //! config's state. `supervisor.rs` holds it beside `lock` and `polkit`, whose PAM [`Dialogue`] it shares.
 
 mod sessions;
+pub mod trust;
 
 use std::path::PathBuf;
 
@@ -60,7 +61,7 @@ impl GreeterController {
         let dirs = shared::xdg_data_dirs(None, data_dirs.as_deref());
         let path = std::env::var_os("PATH").unwrap_or_default();
         let locale = crate::capabilities::applications::entry::current_locale();
-        self.offer(sessions::scan(&dirs, locale.as_deref(), &path, &|_| Ok(())));
+        self.offer(sessions::scan(&dirs, locale.as_deref(), &path, &trust::refuse_editable_session));
         if self.greetd.is_none() {
             self.greetd = socket.map(Greetd::new);
             self.state.available = self.greetd.is_some();
