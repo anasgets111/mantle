@@ -381,7 +381,7 @@ impl WindowHandler for App {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wayland::surface::tests::window;
+    use crate::layout::instance::tests::window;
 
     fn nz(n: u32) -> Option<std::num::NonZeroU32> {
         std::num::NonZeroU32::new(n)

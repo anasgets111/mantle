@@ -207,10 +207,11 @@ pub fn reconcile_instances(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::layout::node::{
-        Anchor, KeyboardInteractivity, LayerKind, PanelSpec, SizeMode, SurfaceTopology, WindowSpec,
+        Anchor, ConstraintAdjustment, KeyboardInteractivity, LayerKind, PanelSpec, PopupAnchor, PopupOffset, PopupSpec,
+        SizeMode, SurfaceTopology, WindowSpec,
     };
 
     fn spec(id: &str, output: &str) -> SurfaceSpec {
@@ -230,16 +231,16 @@ mod tests {
         })
     }
 
-    fn window(id: &str) -> SurfaceSpec {
-        SurfaceSpec::Window(WindowSpec {
+    pub(crate) fn window(id: &str) -> WindowSpec {
+        WindowSpec {
             id: id.to_string(),
-            title: "Settings".to_string(),
+            title: String::new(),
             app_id: format!("mantle-{id}"),
             min_size: None,
             max_size: None,
             decorations: Default::default(),
             geometry_inset: Default::default(),
-        })
+        }
     }
 
     fn output(name: &str, width: f32, height: f32) -> OutputGeometry {
@@ -281,7 +282,7 @@ mod tests {
     #[test]
     fn a_window_is_one_instance_addressed_by_its_bare_id_however_many_monitors_are_connected() {
         let outputs = [output("eDP-1", 1920.0, 1080.0), output("DP-1", 3840.0, 2160.0)];
-        let instances = expand_instances(&[window("settings")], &outputs);
+        let instances = expand_instances(&[SurfaceSpec::Window(window("settings"))], &outputs);
 
         assert_eq!(instances.len(), 1);
         assert_eq!(
@@ -293,19 +294,19 @@ mod tests {
         assert_eq!(instances[0].available, LogicalSize { width: 1920.0, height: 1080.0 });
     }
 
-    fn popup(id: &str, parent: &str) -> SurfaceSpec {
-        SurfaceSpec::Popup(crate::layout::node::PopupSpec {
-            id: id.to_string(),
-            parent: parent.to_string(),
-            anchor_rect: crate::geometry::LogicalRect { x: 0.0, y: 0.0, width: 86.0, height: 24.0 },
-            width: crate::layout::node::SizeMode::Pixels(200.0),
-            height: crate::layout::node::SizeMode::Pixels(120.0),
-            anchor: crate::layout::node::PopupAnchor::BottomLeft,
-            gravity: crate::layout::node::PopupAnchor::BottomRight,
-            constraint_adjustment: crate::layout::node::ConstraintAdjustment::default(),
-            offset: crate::layout::node::PopupOffset::default(),
+    pub(crate) fn popup() -> PopupSpec {
+        PopupSpec {
+            id: "menu".to_string(),
+            parent: "bar".to_string(),
+            anchor_rect: crate::geometry::LogicalRect { x: 997.0, y: 4.0, width: 86.0, height: 24.0 },
+            width: SizeMode::Pixels(200.0),
+            height: SizeMode::Pixels(120.0),
+            anchor: PopupAnchor::BottomLeft,
+            gravity: PopupAnchor::BottomRight,
+            constraint_adjustment: ConstraintAdjustment::default(),
+            offset: PopupOffset { x: 0.0, y: 4.0 },
             grab: true,
-        })
+        }
     }
 
     fn lock(id: &str) -> SurfaceSpec {
@@ -330,7 +331,7 @@ mod tests {
     #[test]
     fn a_popup_gets_one_instance_on_its_bare_id_however_many_monitors_are_connected() {
         let instances = expand_instances(
-            &[popup("menu", "bar")],
+            &[SurfaceSpec::Popup(popup())],
             &[output("eDP-1", 1920.0, 1080.0), output("DP-1", 3840.0, 2160.0)],
         );
 

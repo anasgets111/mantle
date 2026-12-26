@@ -690,13 +690,14 @@ impl App {
 }
 
 #[cfg(test)]
-pub(in crate::wayland) mod tests {
+mod tests {
     use super::*;
+    use crate::layout::instance::tests::{popup, window};
 
     #[test]
     fn an_omitted_popup_axis_takes_the_measured_box_a_declared_one_ignores_it_and_nothing_measured_stays_zero() {
         let measured = LogicalRect { x: 0.0, y: 0.0, width: 252.48, height: 36.0 };
-        let mut spec = popup_spec_fixture();
+        let mut spec = popup();
         assert_eq!(popup_requested_size(&spec, measured), (200.0, 120.0), "declared numbers win outright");
 
         spec.width = node::SizeMode::Content;
@@ -711,33 +712,6 @@ pub(in crate::wayland) mod tests {
 
         let nothing = LogicalRect::default();
         assert_eq!(popup_requested_size(&spec, nothing), (0.0, 0.0));
-    }
-
-    fn popup_spec_fixture() -> PopupSpec {
-        PopupSpec {
-            id: "menu".to_string(),
-            parent: "bar".to_string(),
-            anchor_rect: LogicalRect { x: 997.0, y: 4.0, width: 86.0, height: 24.0 },
-            width: SizeMode::Pixels(200.0),
-            height: SizeMode::Pixels(120.0),
-            anchor: PopupAnchor::BottomLeft,
-            gravity: PopupAnchor::BottomRight,
-            constraint_adjustment: ConstraintAdjustment::default(),
-            offset: node::PopupOffset { x: 0.0, y: 4.0 },
-            grab: true,
-        }
-    }
-
-    pub(in crate::wayland) fn window(id: &str) -> WindowSpec {
-        WindowSpec {
-            id: id.to_string(),
-            title: String::new(),
-            app_id: format!("mantle-{id}"),
-            min_size: None,
-            max_size: None,
-            decorations: Default::default(),
-            geometry_inset: Default::default(),
-        }
     }
 
     fn hidden_window() -> TrackedSurface {
