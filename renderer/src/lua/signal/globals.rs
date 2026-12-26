@@ -131,7 +131,7 @@ pub fn any_hover_registered(lua: &Lua) -> bool {
 /// Whether config called `focused(name)` or `focus_visible(name)`, so configs without one skip the
 /// focus-within walk.
 pub fn any_focused_registered(lua: &Lua) -> bool {
-    let focus = ..=SlotKind::DropHover as usize;
+    let focus = ..=SlotKind::Visible as usize;
     lua.app_data_ref::<SlotRegistry>().is_some_and(|registry| registry.0[focus].iter().any(|slots| !slots.is_empty()))
 }
 
@@ -174,7 +174,7 @@ struct HoverRegistry(HashMap<String, (Signal, Signal)>);
 #[derive(Default)]
 struct SlotRegistry([HashMap<String, Signal>; 7], usize);
 
-/// The first four are the focus kinds [`any_focused_registered`] asks about.
+/// The first two are the focus kinds [`any_focused_registered`] asks about.
 #[derive(Clone, Copy)]
 enum SlotKind {
     Focused,
