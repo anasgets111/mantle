@@ -12,6 +12,7 @@
 //! max and cube-root the channels, rather than using scalar `volume` or raw `channelVolumes`,
 //! because stereo channels may differ.
 
+use pipewire::spa::param::audio::{AudioFormat, AudioInfoRaw, MAX_CHANNELS};
 use pipewire::spa::pod::serialize::PodSerializer;
 use pipewire::spa::pod::{Object, Property, Value, ValueArray};
 use pipewire::spa::sys as spa_sys;
@@ -255,6 +256,25 @@ pub(super) fn props_object_with_id(id: u32, channel_volumes: Option<Vec<f32>>, m
 pub fn serialize_pod(object: &Value) -> Option<Vec<u8>> {
     let (cursor, _) = PodSerializer::serialize(std::io::Cursor::new(Vec::new()), object).ok()?;
     Some(cursor.into_inner())
+}
+
+/// The `EnumFormat` pod a stream connects with: raw `format` samples, mono or front left and right.
+pub fn audio_format_pod(format: AudioFormat, rate: u32, channels: u32) -> Option<Vec<u8>> {
+    let mut info = AudioInfoRaw::new();
+    info.set_format(format);
+    info.set_rate(rate);
+    info.set_channels(channels);
+    let mut position = [0; MAX_CHANNELS];
+    let front = [spa_sys::SPA_AUDIO_CHANNEL_FL, spa_sys::SPA_AUDIO_CHANNEL_FR];
+    for (slot, channel) in position.iter_mut().zip(front).take(channels as usize) {
+        *slot = channel;
+    }
+    info.set_position(position);
+    serialize_pod(&Value::Object(Object {
+        type_: spa_sys::SPA_TYPE_OBJECT_Format,
+        id: spa_sys::SPA_PARAM_EnumFormat,
+        properties: info.into(),
+    }))
 }
 
 #[cfg(test)]

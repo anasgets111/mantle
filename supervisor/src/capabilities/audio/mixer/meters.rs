@@ -7,14 +7,14 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use pipewire as pw;
-use pw::spa::param::audio::{AudioFormat, AudioInfoRaw};
-use pw::spa::pod::{Object, Pod, Value};
+use pw::spa::param::audio::AudioFormat;
+use pw::spa::pod::Pod;
 use shared::state::audio_levels::{AudioLevel, AudioLevelsState};
 use shared::{debug, warn};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::state::{DefaultDevice, MixerState};
-use crate::capabilities::audio::master::serialize_pod;
+use crate::capabilities::audio::master::audio_format_pod;
 use crate::capabilities::scale::percent_from_fraction;
 
 /// The shortest gap between two pushes: 30 a second.
@@ -159,19 +159,7 @@ fn open(
             levels_for_process.borrow_mut().record(id, peak(bytes), Instant::now());
         })
         .register()?;
-    let mut format = AudioInfoRaw::new();
-    format.set_format(AudioFormat::F32LE);
-    format.set_channels(2);
-    let mut position = [0; pw::spa::param::audio::MAX_CHANNELS];
-    position[..2].copy_from_slice(&[pw::spa::sys::SPA_AUDIO_CHANNEL_FL, pw::spa::sys::SPA_AUDIO_CHANNEL_FR]);
-    format.set_position(position);
-    format.set_rate(RATE);
-    let object = Value::Object(Object {
-        type_: pw::spa::utils::SpaTypes::ObjectParamFormat.as_raw(),
-        id: pw::spa::param::ParamType::EnumFormat.as_raw(),
-        properties: format.into(),
-    });
-    let bytes = serialize_pod(&object).ok_or(pw::Error::CreationFailed)?;
+    let bytes = audio_format_pod(AudioFormat::F32LE, RATE, 2).ok_or(pw::Error::CreationFailed)?;
     let pod = Pod::from_bytes(&bytes).ok_or(pw::Error::CreationFailed)?;
     stream.connect(
         pw::spa::utils::Direction::Input,

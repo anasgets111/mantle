@@ -6,6 +6,7 @@ use pipewire as pw;
 use shared::debug;
 
 use super::icon::validate_trusted_path;
+use crate::capabilities::audio::master::audio_format_pod;
 
 /// One slot: a sound arriving mid-play waits, so a critical one is not lost; a burst plays at most two.
 pub type SoundSender = std::sync::mpsc::SyncSender<PathBuf>;
@@ -200,30 +201,9 @@ fn play_one(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
         .drained(|_, state| state.main_loop.quit())
         .register()?;
 
-    let mut audio_info = pw::spa::param::audio::AudioInfoRaw::new();
-    audio_info.set_format(pw::spa::param::audio::AudioFormat::S16LE);
-    audio_info.set_rate(decoded.sample_rate);
-    audio_info.set_channels(decoded.channels);
-    let mut position = [0; pw::spa::param::audio::MAX_CHANNELS];
-    for (i, slot) in position.iter_mut().take(decoded.channels as usize).enumerate() {
-        *slot = match i {
-            0 => pw::spa::sys::SPA_AUDIO_CHANNEL_FL,
-            1 => pw::spa::sys::SPA_AUDIO_CHANNEL_FR,
-            _ => pw::spa::sys::SPA_AUDIO_CHANNEL_UNKNOWN,
-        };
-    }
-    audio_info.set_position(position);
-
-    let values = pw::spa::pod::serialize::PodSerializer::serialize(
-        std::io::Cursor::new(Vec::new()),
-        &pw::spa::pod::Value::Object(pw::spa::pod::Object {
-            type_: pw::spa::sys::SPA_TYPE_OBJECT_Format,
-            id: pw::spa::sys::SPA_PARAM_EnumFormat,
-            properties: audio_info.into(),
-        }),
-    )?
-    .0
-    .into_inner();
+    let format = pw::spa::param::audio::AudioFormat::S16LE;
+    let values = audio_format_pod(format, decoded.sample_rate, decoded.channels)
+        .ok_or("failed to build the audio format pod")?;
     let mut params = [pw::spa::pod::Pod::from_bytes(&values).ok_or("failed to build the audio format pod")?];
 
     stream.connect(
