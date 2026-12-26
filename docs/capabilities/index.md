@@ -173,7 +173,7 @@ Five members come from the Renderer, not a backend, so they are never `nil` and 
 
 | Task | Answer |
 | :--- | :--- |
-| Show a value that may not have arrived yet | Guard `nil` in the map: [battery label](battery.md#how-do-i) |
+| Show a value that may not have arrived yet | Pass `before` to `:map`, shown until the first push: [battery label](battery.md#how-do-i) |
 | Change volume or brightness with the wheel | `on_wheel` plus `:get()` and an action, as in the example above; [brightness](brightness.md) |
 | Show an OSD when volume changes | `:on_change` writing state: [Volume OSD](../cookbook/volume-osd.md) |
 | Show a clock | `os.date` over `mantle.clock.time`: [clock](clock.md) |
@@ -189,7 +189,7 @@ Five members come from the Renderer, not a backend, so they are never `nil` and 
 
 | Trap | Fix |
 | :--- | :--- |
-| `attempt to index a nil value` in a `:map` at startup | Guard the whole payload before its fields |
+| `attempt to index a nil value` in a `:map` at startup | The source is a derived signal still holding `nil`; `:map` on a capability never passes it. Give that signal a `before`, or guard it |
 | An optional field is `nil` | A JSON `null` arrives as an absent key. Fields marked `?` need their own guard (a sink's `volume` before its first report) |
 | `local ok = mantle.audio:set_volume(...)` is always `nil` | Bind the state the action changes; read `mantle log` for refused commands |
 | An action raises `bad argument #N: expected ...` or `expects N arguments, got M` | Wrong argument type or count, often a float where an `integer` goes (`keyboard:switch_layout(1.0)`) |
