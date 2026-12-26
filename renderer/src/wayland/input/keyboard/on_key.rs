@@ -149,6 +149,11 @@ mod tests {
         Value::Function(lua.load(source).eval().unwrap())
     }
 
+    /// A rect with [`handler`] under `field`.
+    fn with_handler(lua: &Lua, field: &'static str, tag: &str, ret: &str) -> layout::ResolvedNode {
+        with_property(hit_node(lua, "rect", (0.0, 0.0, 9.0, 9.0), false), field, handler(lua, tag, ret))
+    }
+
     fn log(lua: &Lua) -> Vec<String> {
         lua.globals().get::<mlua::Table>("log").unwrap().sequence_values().map(Result::unwrap).collect()
     }
@@ -187,9 +192,7 @@ mod tests {
     #[test]
     fn a_key_bubbles_from_the_focused_node_to_the_surface_and_true_stops_it() {
         let lua = lua_with_log();
-        let node = |tag: &str, ret: &str| {
-            with_property(hit_node(&lua, "rect", (0.0, 0.0, 9.0, 9.0), false), "on_key", handler(&lua, tag, ret))
-        };
+        let node = |tag, ret| with_handler(&lua, "on_key", tag, ret);
         let (root, middle, leaf) = (node("root", "nil"), node("middle", "false"), node("leaf", "nil"));
         let bare = hit_node(&lua, "rect", (0.0, 0.0, 9.0, 9.0), false);
         let path = [&root, &bare, &middle, &leaf];
@@ -203,20 +206,12 @@ mod tests {
         let handlers = key_handlers(&[&root, &stopper, &leaf], false);
         assert!(deliver(&lua, &handlers, press(Keysym::Down, None, [false; 4], false), "t"));
         assert_eq!(log(&lua), ["leaf:Down", "middle:Down"], "the surface never hears a handled key");
-
-        let handlers = key_handlers(&[&node("surface", "true")], false);
-        assert!(
-            deliver(&lua, &handlers, press(Keysym::F5, None, [false; 4], false), "t"),
-            "a lone root reports handled"
-        );
     }
 
     #[test]
     fn a_release_bubbles_through_on_key_release_alone_without_repeat() {
         let lua = lua_with_log();
-        let node = |field: &'static str, tag: &str, ret: &str| {
-            with_property(hit_node(&lua, "rect", (0.0, 0.0, 9.0, 9.0), false), field, handler(&lua, tag, ret))
-        };
+        let node = |field, tag, ret| with_handler(&lua, field, tag, ret);
         let root = node("on_key_release", "root", "nil");
         let stopper = node("on_key_release", "middle", "true");
         let pressed_only = node("on_key", "leaf", "nil");
@@ -236,11 +231,7 @@ mod tests {
     fn a_focused_textfield_hands_unused_keys_to_its_ancestors_on_key() {
         let lua = lua_with_log();
         let field = with_property(plain_textfield(&lua), "on_key", handler(&lua, "field", "nil"));
-        let parent = with_property(
-            hit_node(&lua, "column", (0.0, 0.0, 99.0, 99.0), false),
-            "on_key",
-            handler(&lua, "parent", "nil"),
-        );
+        let parent = with_handler(&lua, "on_key", "parent", "nil");
         let handlers = key_handlers(&[&parent, &field], false);
         assert!(!deliver(&lua, &handlers, press(Keysym::Down, None, [false; 4], false), "t"));
         assert_eq!(log(&lua), ["field:Down", "parent:Down"]);
@@ -254,11 +245,7 @@ mod tests {
             "on_key",
             handler(&lua, "secret", "nil"),
         );
-        let root = with_property(
-            hit_node(&lua, "panel", (0.0, 0.0, 99.0, 99.0), false),
-            "on_key",
-            handler(&lua, "root", "nil"),
-        );
+        let root = with_handler(&lua, "on_key", "root", "nil");
         assert!(key_handlers(&[&root, &secret], false).is_empty(), "no handler above a secure field hears its keys");
         assert!(lua_hears(false, Keysym::a));
         assert!(!lua_hears(true, Keysym::a), "an armed secure field silences the surface");

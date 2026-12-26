@@ -29,24 +29,23 @@ fn focus_holder(
     field.filter(|field| takes_keys && (!need_selection || field.selection.0 != field.selection.1)).and_then(name_of)
 }
 
-/// Plain fields passing `matches`, in document order; hidden subtrees and disabled fields only when `all`.
+/// Plain fields passing `matches`, in document order, hidden and disabled ones too.
 fn plain_fields<'a>(
     tree: &'a layout::ResolvedNode,
-    all: bool,
     matches: impl Fn(&layout::ResolvedNode) -> bool + 'a,
-) -> impl Iterator<Item = FieldTarget> + 'a {
+) -> impl Iterator<Item = layout::scene::NodeId> + 'a {
     let mut stack = vec![tree];
     std::iter::from_fn(move || {
         while let Some(node) = stack.pop() {
-            if (!node.visible && !all) || node.leaving {
+            if node.leaving {
                 continue;
             }
             stack.extend(node.content_children().rev());
             if node.kind == "textfield"
                 && matches(node)
-                && let Some(target @ FieldTarget::Plain { .. }) = field_target(&[node], all)
+                && let Some(FieldTarget::Plain { id, .. }) = field_target(&[node], true)
             {
-                return Some(target);
+                return Some(id);
             }
         }
         None
@@ -245,12 +244,7 @@ impl App {
                 .client
                 .scene()
                 .surfaces()
-                .flat_map(|(surface_id, tree)| {
-                    plain_fields(tree, true, named).filter_map(move |target| match target {
-                        FieldTarget::Plain { id, .. } => Some((surface_id.to_string(), id)),
-                        FieldTarget::Masked { .. } => None,
-                    })
-                })
+                .flat_map(|(surface_id, tree)| plain_fields(tree, named).map(move |id| (surface_id.to_string(), id)))
                 .collect();
             for (surface_id, id) in hits {
                 if crate::lua::focus::refuses(&text, self.field_multiline(&surface_id, id).is_some()) {
@@ -419,12 +413,9 @@ impl App {
         }
     }
 
-    /// [`App::prune_secure_focus`]'s counterpart. The same two clauses -- the surface is still
-    /// alive, and it is still one the keyboard can reach -- because a plain field goes stale for
-    /// exactly the reasons a masked one does. What it does not share is the urgency: dropping a
-    /// half-typed reply loses a sentence, not a secret, so there is no once-a-turn sweep matching
-    /// [`App::drop_secure_focus_if_its_surface_is_gone`]; the check before each keystroke is
-    /// enough, and a `leave` clears it anyway.
+    /// [`App::prune_secure_focus`]'s counterpart: drops a focused field or parked draft whose node or
+    /// surface is gone, or a focused field whose node turned masked. Losing the keyboard is no reason:
+    /// the draft stays and takes no keys until it is back (ADR-0108, [`App::text_field_takes_keys`]).
     pub(in crate::wayland::input) fn prune_text_field_focus(&mut self) {
         let scene = self.client.scene();
         let mut parked = std::mem::take(&mut self.focus.parked_drafts);
@@ -439,11 +430,6 @@ impl App {
         forget_gone_drafts(&mut parked, alive);
         self.focus.parked_drafts = parked;
         self.focus.cancelled_field.take_if(|_| cancelled_gone);
-        // Liveness of the surface and of the node, not of the keyboard (ADR-0108): a field whose
-        // surface lost the keyboard keeps its draft and simply takes no keys until it is back
-        // ([`App::text_field_takes_keys`]). [`App::drop_unusable_text_field_focus`] already drops
-        // a focused field removed from a live surface; this also clears parked drafts whose node or
-        // surface is gone, or a focused field whose surface went unlive or whose node turned masked.
         let plain = |field: &mut FocusedTextField| refresh_callbacks(field, scene.surface(&field.surface_id));
         if focused_alive != Some(false) && self.focus.text_field.as_mut().is_none_or(plain) {
             return;
@@ -452,9 +438,9 @@ impl App {
         self.focus_text_field(None);
     }
 
-    /// Whether a key arriving now belongs to `field`: a press chose it, and its surface is one the
-    /// keyboard is on (ADR-0108). The same question decides the caret, so what is drawn as live is
-    /// what a key would land in.
+    /// Whether a key arriving now belongs to `field`: it was focused, by a press or otherwise, and its
+    /// surface is one the keyboard is on (ADR-0108). The same question decides the caret, so what is
+    /// drawn as live is what a key would land in.
     pub(in crate::wayland::input) fn text_field_takes_keys(&self, field: &FocusedTextField) -> bool {
         plain_field_takes_keys(
             field.typing,
@@ -546,7 +532,7 @@ impl App {
     }
 
     fn finish_plain_edit(&mut self, edit: PlainEdit, local: bool) {
-        if edit == PlainEdit::NONE {
+        if edit == PlainEdit::default() {
             return;
         }
         if local && (edit.changed || edit.moved) {
@@ -660,6 +646,15 @@ mod tests {
         assert!(field.callbacks.on_change.is_none(), "and hears no keys through it meanwhile");
     }
 
+    /// A callback that appends `name(text)` to the global `log`.
+    fn recorder(lua: &Lua, name: &str) -> Function {
+        lua.load(format!("return function(text) log[#log + 1] = '{name}(' .. text .. ')' end")).eval().unwrap()
+    }
+
+    fn log(lua: &Lua) -> Vec<String> {
+        lua.load("return log").eval().unwrap()
+    }
+
     /// ADR-0189. A submit clears the buffer and reports that clearing through `on_change("")`. If
     /// that lands before `on_submit`, a config reading its own query at submit time sees an empty
     /// one -- which launched the first entry of an unfiltered list instead of the row on screen.
@@ -667,30 +662,16 @@ mod tests {
     fn a_submit_reaches_on_submit_before_the_on_change_that_reports_the_clearing() {
         let lua = mlua::Lua::new();
         lua.load("log = {}").exec().unwrap();
-        let record = |name: &'static str| {
-            let lua_ref = &lua;
-            lua_ref
-                .create_function(move |lua, text: mlua::Value| {
-                    let seen = match text {
-                        mlua::Value::String(s) => s.to_str()?.to_owned(),
-                        _ => String::new(),
-                    };
-                    let log: mlua::Table = lua.globals().get("log")?;
-                    log.push(format!("{name}({seen})"))?;
-                    Ok(())
-                })
-                .unwrap()
+        let callbacks = PlainCallbacks {
+            on_change: Some(recorder(&lua, "change")),
+            on_submit: Some(recorder(&lua, "submit")),
+            on_cancel: None,
         };
-        let callbacks =
-            PlainCallbacks { on_change: Some(record("change")), on_submit: Some(record("submit")), on_cancel: None };
-        let edit = PlainEdit { changed: true, submitted: true, ..PlainEdit::NONE };
+        let edit = PlainEdit { changed: true, submitted: true, ..PlainEdit::default() };
         deliver_plain_edit(&lua, "launcher@eDP-1", edit, "calc".to_string(), callbacks);
-
-        let order: Vec<String> =
-            lua.globals().get::<mlua::Table>("log").unwrap().sequence_values().collect::<mlua::Result<_>>().unwrap();
         assert_eq!(
-            order,
-            vec!["submit(calc)".to_string(), "change()".to_string()],
+            log(&lua),
+            ["submit(calc)", "change()"],
             "submit must carry the text, and the empty change must follow it"
         );
     }
@@ -700,15 +681,8 @@ mod tests {
     fn a_plain_keystroke_reports_the_text_through_on_change_alone() {
         let lua = mlua::Lua::new();
         lua.load("log = {}").exec().unwrap();
-        let on_change = lua
-            .create_function(|lua, text: String| {
-                let log: mlua::Table = lua.globals().get("log")?;
-                log.push(format!("change({text})"))?;
-                Ok(())
-            })
-            .unwrap();
         let mut field = draft(1, "");
-        field.callbacks.on_change = Some(on_change);
+        field.callbacks.on_change = Some(recorder(&lua, "change"));
         // Ignore is the Shift press before a capital: it must not split the run.
         for action in
             [KeyAction::Append("a"), KeyAction::Ignore, KeyAction::Append("B"), KeyAction::Undo, KeyAction::Redo]
@@ -719,10 +693,7 @@ mod tests {
         assert_eq!(field.history.undo.len(), 1, "plain typing is one undo step");
         assert!(field.edit(KeyAction::Submit, false, None, true).submitted);
         assert!(field.history.undo.is_empty() && field.history.redo.is_empty());
-
-        let order: Vec<String> =
-            lua.globals().get::<mlua::Table>("log").unwrap().sequence_values().collect::<mlua::Result<_>>().unwrap();
-        assert_eq!(order, ["change(a)", "change(aB)", "change()", "change(aB)"]);
+        assert_eq!(log(&lua), ["change(a)", "change(aB)", "change()", "change(aB)"]);
     }
 
     #[test]

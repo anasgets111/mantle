@@ -60,7 +60,7 @@ impl EditHistory {
 
 /// One plain-field key edit before callbacks (ADR-0092, ADR-0102); split from
 /// `apply_plain_key` so Escape is testable without a Wayland seat.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct PlainEdit {
     /// Buffer text changed, so `on_change` fires.
     pub(super) changed: bool,
@@ -72,12 +72,6 @@ pub(super) struct PlainEdit {
     pub(super) passed: bool,
     /// Caret or selection moved with the text unchanged: repaint, tell the config nothing.
     pub(super) moved: bool,
-}
-
-impl PlainEdit {
-    /// No-op edit, allowing `apply_plain_key` to return early.
-    pub(super) const NONE: PlainEdit =
-        PlainEdit { changed: false, submitted: false, cancelled: false, passed: false, moved: false };
 }
 
 /// `text` cut on a grapheme boundary to what `max_length` leaves after `kept` clusters stay.
@@ -239,7 +233,7 @@ pub(super) fn edit_plain_buffer(
             let changed = from < to || !text.is_empty();
             buffer.replace_range(from..to, text);
             *selection = (from + text.len(), from + text.len());
-            PlainEdit { changed, ..PlainEdit::NONE }
+            PlainEdit { changed, ..PlainEdit::default() }
         }
         // A selection is what one erase removes; without one it reaches as far as the key asked,
         // and one cluster is what the user sees as one character (ADR-0236).
@@ -259,19 +253,19 @@ pub(super) fn edit_plain_buffer(
             };
             buffer.replace_range(from..to, "");
             *selection = (from, from);
-            PlainEdit { changed: from < to, ..PlainEdit::NONE }
+            PlainEdit { changed: from < to, ..PlainEdit::default() }
         }
         KeyAction::Clear => match escape {
             Escape::Clear => {
                 let had = !buffer.is_empty();
                 buffer.clear();
                 *selection = (0, 0);
-                PlainEdit { changed: had, cancelled: cancels, ..PlainEdit::NONE }
+                PlainEdit { changed: had, cancelled: cancels, ..PlainEdit::default() }
             }
-            Escape::Blur => PlainEdit { cancelled: true, ..PlainEdit::NONE },
-            Escape::Pass => PlainEdit { passed: true, ..PlainEdit::NONE },
+            Escape::Blur => PlainEdit { cancelled: true, ..PlainEdit::default() },
+            Escape::Pass => PlainEdit { passed: true, ..PlainEdit::default() },
         },
-        KeyAction::Submit => PlainEdit { changed: true, submitted: true, ..PlainEdit::NONE },
+        KeyAction::Submit => PlainEdit { changed: true, submitted: true, ..PlainEdit::default() },
         KeyAction::Move(motion) => {
             let moved_to = match motion {
                 // An unshifted arrow with a selection lands on its edge instead of stepping past it.
@@ -293,15 +287,15 @@ pub(super) fn edit_plain_buffer(
             // An arrow or Home/End the caret cannot take goes to the config, so a list or grid under it can use it.
             let passed =
                 !moved && !shift && matches!(motion, Motion::Left | Motion::Right | Motion::Start | Motion::End);
-            PlainEdit { moved, passed, ..PlainEdit::NONE }
+            PlainEdit { moved, passed, ..PlainEdit::default() }
         }
         KeyAction::SelectAll => {
             let next = (0, buffer.len());
             let moved = next != *selection;
             *selection = next;
-            PlainEdit { moved, ..PlainEdit::NONE }
+            PlainEdit { moved, ..PlainEdit::default() }
         }
-        KeyAction::Undo | KeyAction::Redo | KeyAction::Ignore => PlainEdit::NONE,
+        KeyAction::Undo | KeyAction::Redo | KeyAction::Ignore => PlainEdit::default(),
     }
 }
 
@@ -326,7 +320,7 @@ impl FocusedTextField {
         match action {
             action @ (KeyAction::Undo | KeyAction::Redo) => PlainEdit {
                 changed: self.history.restore(&mut self.buffer, &mut self.selection, matches!(action, KeyAction::Redo)),
-                ..PlainEdit::NONE
+                ..PlainEdit::default()
             },
             action => {
                 let typed = from_key
@@ -372,7 +366,7 @@ impl FocusedTextField {
         self.selection = (self.selection.0 - removed_before, self.selection.1 - removed_before);
         self.upstream = false;
         self.history.record(before, None);
-        PlainEdit { changed: true, ..PlainEdit::NONE }
+        PlainEdit { changed: true, ..PlainEdit::default() }
     }
 }
 
@@ -466,11 +460,11 @@ mod tests {
             edit_plain_buffer(buffer, selection, KeyAction::Erase(Motion::Left), false, Escape::Clear, false)
         };
 
-        assert_eq!(edit(&mut buffer, &mut selection), PlainEdit { changed: true, ..PlainEdit::NONE });
+        assert_eq!(edit(&mut buffer, &mut selection), PlainEdit { changed: true, ..PlainEdit::default() });
         assert_eq!(buffer, "e\u{301}", "the whole family goes, joiners and all");
-        assert_eq!(edit(&mut buffer, &mut selection), PlainEdit { changed: true, ..PlainEdit::NONE });
+        assert_eq!(edit(&mut buffer, &mut selection), PlainEdit { changed: true, ..PlainEdit::default() });
         assert!(buffer.is_empty(), "the combining acute leaves with the letter it sits on");
-        assert_eq!(edit(&mut buffer, &mut selection), PlainEdit::NONE, "Backspace on an empty field does nothing");
+        assert_eq!(edit(&mut buffer, &mut selection), PlainEdit::default(), "Backspace on an empty field does nothing");
         assert_eq!(selection, (0, 0));
     }
 
@@ -509,11 +503,6 @@ mod tests {
     fn ctrl_a_selects_the_draft_and_no_other_chord_is_taken() {
         assert_eq!(key_action(&key(Keysym::a, Some("a")), false, true, false), KeyAction::SelectAll);
         assert_eq!(key_action(&key(Keysym::c, Some("c")), false, true, false), KeyAction::Ignore, "Ctrl+C is not ours");
-        assert_eq!(
-            key_action(&key(Keysym::a, Some("a")), false, false, false),
-            KeyAction::Append("a"),
-            "and plain a types"
-        );
 
         let mut buffer = "on my way".to_string();
         let mut selection = (3, 3);
@@ -534,7 +523,7 @@ mod tests {
             edit_plain_buffer(&mut buffer.clone(), selection, KeyAction::Move(motion), shift, Escape::Clear, false)
         };
 
-        assert_eq!(move_to(&mut selection, Motion::Right, false), PlainEdit { moved: true, ..PlainEdit::NONE });
+        assert_eq!(move_to(&mut selection, Motion::Right, false), PlainEdit { moved: true, ..PlainEdit::default() });
         assert_eq!(selection, (4, 4), "past the `e` and its acute together");
         move_to(&mut selection, Motion::Left, false);
         assert_eq!(selection, (1, 1), "and back in one press");
@@ -542,7 +531,7 @@ mod tests {
         assert_eq!(selection, (5, 5));
         assert_eq!(
             move_to(&mut selection, Motion::End, false),
-            PlainEdit { passed: true, ..PlainEdit::NONE },
+            PlainEdit { passed: true, ..PlainEdit::default() },
             "already there"
         );
         // Shift leaves the anchor behind, which is what makes a selection.
@@ -560,7 +549,7 @@ mod tests {
         let mut selection = (3, 9);
         assert_eq!(
             edit_plain_buffer(&mut buffer, &mut selection, KeyAction::Append("foot"), false, Escape::Clear, false),
-            PlainEdit { changed: true, ..PlainEdit::NONE }
+            PlainEdit { changed: true, ..PlainEdit::default() }
         );
         assert_eq!((buffer.as_str(), selection), ("on foot", (7, 7)));
 

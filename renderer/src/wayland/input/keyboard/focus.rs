@@ -30,8 +30,8 @@ pub(in crate::wayland) struct Focus {
     /// keyboard focus (ADR-0050 decision 4). `None` means no frame; writes go through
     /// [`App::focus_secure_submit`], which [`SecureSlot`] enforces.
     pub(in crate::wayland) secure: SecureSlot,
-    /// Focused plain `textfield` and its draft, the unmasked half (ADR-0092). Only a
-    /// press selects it; sole-field `enter` fallback cannot serve multiple reply boxes.
+    /// Focused plain `textfield` and its draft, the unmasked half (ADR-0092). Focused by a press or
+    /// otherwise; sole-field `enter` fallback cannot serve multiple reply boxes.
     ///
     /// Mutually exclusive with `secure`; the innermost textfield is one kind.
     pub(in crate::wayland) text_field: Option<FocusedTextField>,
@@ -272,7 +272,7 @@ fn retained_typing_control(
 ) -> Option<FocusedControl> {
     let field = field.filter(|field| field.typing && live && scope.contains(&field.surface_id))?;
     let (node, _) = find(root?, field.id)?;
-    matches!(focused_field(&[node]), Some(FieldTarget::Plain { id, .. }) if id == field.id).then(|| FocusedControl {
+    matches!(focused_field(&[node]), Some(FieldTarget::Plain { .. })).then(|| FocusedControl {
         surface_id: field.surface_id.clone(),
         id: field.id,
         kind: ControlKind::Plain,
@@ -319,9 +319,7 @@ pub(super) fn should_arm_autofocus(
 impl App {
     /// Give the keyboard to `autofocus` (ADR-0112).
     pub(super) fn arm_autofocus(&mut self, scope: &[String]) {
-        let trees = self.scoped_trees(scope);
-        let control = autofocus_in_scope(&trees);
-        drop(trees);
+        let control = autofocus_in_scope(&self.scoped_trees(scope));
         // ADR-0102 decision 2: a field Escape cancelled stays left until the panel next gets the keys
         // (#146). Another candidate in its scope, or none (it hid), ends the hold, so a reshown field arms.
         let candidate = control.as_ref().map(|control| (control.surface_id.clone(), control.id));
@@ -639,7 +637,7 @@ impl App {
                         list.iter().position(|control| {
                             control.focus.surface_id == field.surface_id
                                 && control.focus.id == field.id
-                                && control.masked.as_ref().is_some_and(|target| field.matches_target(target))
+                                && control.masked.as_ref().is_some_and(|target| field.target.matches_declared(target))
                         })
                     })
                 });
@@ -688,9 +686,7 @@ mod tests {
     use crate::wayland::input::tests::hit_node;
 
     fn autofocus_textfield(lua: &Lua) -> layout::ResolvedNode {
-        let mut node = plain_textfield(lua);
-        std::rc::Rc::make_mut(&mut node.properties).insert("autofocus", Value::Boolean(true));
-        node
+        with_property(plain_textfield(lua), "autofocus", Value::Boolean(true))
     }
 
     /// ADR-0112: the control the keyboard is handed to unasked. With two the first in document order
@@ -715,8 +711,8 @@ mod tests {
         // Hidden, masked, callback-less, disabled, zero-size, or unnamed: never candidates, whatever they say.
         let mut hidden = autofocus_textfield(&lua);
         hidden.visible = false;
-        let mut masked = textfield(&lua, Some(secure_submit_table(&lua, "lock", "authenticate")));
-        std::rc::Rc::make_mut(&mut masked.properties).insert("autofocus", on());
+        let masked = textfield(&lua, Some(secure_submit_table(&lua, "lock", "authenticate")));
+        let masked = with_property(masked, "autofocus", on());
         let key = || Value::Function(lua.create_function(|_, ()| Ok(())).unwrap());
         let name = || Value::String(lua.create_string("Field").unwrap());
         let masked = with_property(with_property(masked, "on_key", key()), "accessible_name", name());
@@ -726,32 +722,20 @@ mod tests {
         let disabled = with_property(with_property(disabled, "on_key", key()), "accessible_name", name());
         let mut flat = with_property(button(&lua), "autofocus", on());
         flat.rect.width = 0.0;
-        let unnamed = with_property(
-            crate::wayland::input::tests::hit_node(&lua, "rect", (0.0, 0.0, 9.0, 9.0), false),
-            "autofocus",
-            on(),
-        );
+        let unnamed = with_property(hit_node(&lua, "rect", (0.0, 0.0, 9.0, 9.0), false), "autofocus", on());
         let none = tree_with(&lua, vec![hidden, masked, mute, disabled, flat, unnamed, plain_textfield(&lua)]);
         assert!(autofocus_in_scope(&[("launcher@eDP-1", &none)]).is_none());
-    }
-
-    fn named_button(lua: &Lua, name: &str) -> layout::ResolvedNode {
-        let mut node = hit_node(lua, "rect", (0.0, 0.0, 30.0, 20.0), true);
-        std::rc::Rc::make_mut(&mut node.properties)
-            .insert("accessible_name", Value::String(lua.create_string(name).unwrap()));
-        node
     }
 
     #[test]
     fn escape_goes_to_the_innermost_popup_declaring_on_escape_else_the_surface() {
         let lua = Lua::new();
         let with = |declares: bool| {
-            let mut node = hit_node(&lua, "panel", (0.0, 0.0, 10.0, 10.0), false);
-            if declares {
-                let f = lua.create_function(|_, ()| Ok(())).unwrap();
-                std::rc::Rc::make_mut(&mut node.properties).insert("on_escape", Value::Function(f));
+            let node = hit_node(&lua, "panel", (0.0, 0.0, 10.0, 10.0), false);
+            if !declares {
+                return node;
             }
-            node
+            with_property(node, "on_escape", Value::Function(lua.create_function(|_, ()| Ok(())).unwrap()))
         };
         let (bar, inner, outer, tip) = (with(true), with(true), with(true), with(false));
         fn id<'a>(trees: &[(&'a str, &layout::ResolvedNode)]) -> Option<&'a str> {
@@ -788,28 +772,16 @@ mod tests {
     #[test]
     fn document_order_skips_hidden_leaving_unnamed_disabled_and_zero_sized_controls() {
         let lua = Lua::new();
-        let button = |name: Option<&str>| {
-            let mut node = hit_node(&lua, "rect", (0.0, 0.0, 30.0, 20.0), true);
-            if let Some(name) = name {
-                std::rc::Rc::make_mut(&mut node.properties)
-                    .insert("accessible_name", Value::String(lua.create_string(name).unwrap()));
-            }
-            node
-        };
-        let a = button(Some("A"));
-        let mut hidden = button(Some("hidden"));
+        let a = button(&lua);
+        let mut hidden = button(&lua);
         hidden.visible = false;
-        let mut leaving = button(Some("leaving"));
+        let mut leaving = button(&lua);
         leaving.leaving = true;
-        let unnamed = button(None);
-        let disabled = crate::wayland::input::keyboard::tests::with_property(
-            plain_textfield(&lua),
-            "disabled",
-            mlua::Value::Boolean(true),
-        );
-        let mut zero = button(Some("zero"));
+        let unnamed = hit_node(&lua, "rect", (0.0, 0.0, 30.0, 20.0), true);
+        let disabled = with_property(plain_textfield(&lua), "disabled", Value::Boolean(true));
+        let mut zero = button(&lua);
         zero.rect.width = 0.0;
-        let b = button(Some("B"));
+        let b = button(&lua);
         let ids = [a.id, b.id];
         let mut root = hit_node(&lua, "column", (0.0, 0.0, 200.0, 40.0), false);
         root.children = vec![a, hidden, leaving, unnamed, disabled, zero, b];
@@ -821,7 +793,7 @@ mod tests {
     #[test]
     fn tab_focuses_a_lone_button_keeps_it_on_the_sole_one_and_cycles_across_fields_and_buttons() {
         let lua = Lua::new();
-        let button = named_button(&lua, "Open");
+        let button = button(&lua);
         let mut list = Vec::new();
         controls("panel@TEST", &button, &mut list);
         let mut focused = None;
@@ -919,39 +891,20 @@ mod tests {
 
     #[test]
     fn enter_and_space_activate_once_per_press() {
-        let lua = Lua::new();
-        let seen = std::rc::Rc::new(std::cell::Cell::new(0));
-        let sink = seen.clone();
-        let on_click = lua
-            .create_function(move |_, (_rect, button): (mlua::Table, String)| {
-                assert_eq!(button, "left");
-                sink.set(sink.get() + 1);
-                Ok(())
-            })
-            .unwrap();
         let focused = FocusedControl {
             surface_id: "popup@TEST".into(),
             id: layout::scene::NodeId::test(7),
             kind: ControlKind::Button,
         };
-        let rect = LogicalRect { x: 0.0, y: 0.0, width: 30.0, height: 20.0 };
-        let mut armed = None;
+        let (mut armed, mut activations) = (None, 0);
         for key in [Keysym::Return, Keysym::KP_Enter, Keysym::space] {
             assert!(dispatch_activation(&focused, key, false, Some(41), |serial| {
                 armed = serial;
-                super::super::super::pointer::call_on_click(
-                    &lua,
-                    &on_click,
-                    rect,
-                    "left",
-                    crate::geometry::LogicalPoint { x: 15.0, y: 10.0 },
-                    [false; 4],
-                )
-                .unwrap();
+                activations += 1;
             }));
             assert!(dispatch_activation(&focused, key, true, Some(41), |_| panic!("repeat activated")));
         }
-        assert_eq!(seen.get(), 3);
+        assert_eq!(activations, 3);
         assert_eq!(
             armed,
             Some(super::super::super::pointer::ArmedSerial { serial: 41, instance_id: "popup@TEST".into() })
@@ -965,7 +918,7 @@ mod tests {
         let lua = Lua::new();
         let secure = textfield(&lua, Some(secure_submit_table(&lua, "lock", "authenticate")));
         let second = textfield(&lua, Some(secure_submit_table(&lua, "lock", "authenticate")));
-        let button = named_button(&lua, "Unlock");
+        let button = button(&lua);
         let field = FocusedField {
             surface_id: "lock@TEST".into(),
             id: secure.id,

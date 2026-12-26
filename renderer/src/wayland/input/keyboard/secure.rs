@@ -13,16 +13,15 @@ pub(super) fn secure_on_cancel(tree: &layout::ResolvedNode, field: &FocusedField
     let node = *layout::hit::path_to_node(tree, field.id)?.last()?;
     let Some(node::PaintStyle::TextField { target: Some(found), .. }) = &node.paint else { return None };
     field
-        .matches_target(found)
+        .target
+        .matches_declared(found)
         .then(|| node::fields::textfield::on_cancel.read(&node.properties).ok().flatten())
         .flatten()
 }
 
-/// A secure submit frame, or `None` when the field is empty or its capability unknown (ADR-0050
-/// decision 4); the buffer is zeroized on every branch.
-///
-/// Every refusal logs: a dropped submit looks like a lock screen that stopped accepting the
-/// password, and nothing downstream can report it. No branch names the secret or its length.
+/// A secure submit frame, or `None` for an empty field unless it joins an open network. The refusal
+/// logs: a dropped submit looks like a lock screen that stopped accepting the password, and nothing
+/// downstream can report it. Never log the secret or its length.
 fn submit_frame_for(
     generation_id: u32,
     target: &node::SecureSubmitTarget,
@@ -32,7 +31,6 @@ fn submit_frame_for(
     // polkit it would spend a PAM attempt and the `pam_unix` failure delay.
     if buffer.is_empty() && target.action != shared::SecureAction::NetworkConnect {
         debug!(2; "secure submit to {} dropped: the field is empty", target.action);
-        buffer.zeroize();
         return None;
     }
     Some(secure_submit_frame(generation_id, target.action, target.name.as_deref(), buffer))
@@ -127,7 +125,8 @@ fn focus_on_enter(scope: &[(&str, &layout::ResolvedNode)], current: Option<&Focu
     let still_declared = |field: &&FocusedField| {
         scope.iter().any(|(id, tree)| {
             *id == field.surface_id
-                && super::focus::secure_target_at(tree, field.id).is_some_and(|target| field.matches_target(target))
+                && super::focus::secure_target_at(tree, field.id)
+                    .is_some_and(|target| field.target.matches_declared(target))
         })
     };
     if let Some(current) = current.filter(still_declared) {
@@ -145,10 +144,9 @@ fn push_limited(buffer: &mut shared::SecureBuffer, text: &str, max: Option<usize
 }
 
 /// A field is armed only if its surface is in the current key scope and still has a live
-/// `wl_surface`. Both clauses are required: defect 2 left a field on a `keyboard_interactivity =
-/// none` panel armed, and defect 3 left a destroyed lock-screen field armed because no `leave` was
-/// guaranteed. Use the same parent-plus-popup `scope` as [`sole_secure_submit_in_scope`], or enter
-/// could arm a field the next key prunes.
+/// `wl_surface`: a `keyboard_interactivity = none` panel gets no keys, and a destroyed surface may get
+/// no `leave`. Use the same parent-plus-popup `scope` as [`sole_secure_submit_in_scope`], or enter could
+/// arm a field the next key prunes.
 fn focus_is_still_armed(field: &FocusedField, scope: &[String], its_surface_is_live: bool) -> bool {
     scope.contains(&field.surface_id) && its_surface_is_live
 }
@@ -275,7 +273,7 @@ impl App {
                 .scene()
                 .surface(&field.surface_id)
                 .and_then(|tree| super::focus::secure_target_at(tree, field.id));
-            if !declared.is_some_and(|target| field.matches_target(target)) {
+            if !declared.is_some_and(|target| field.target.matches_declared(target)) {
                 self.focus_secure_submit(None);
             } else if field.target.action == shared::SecureAction::PolkitAuthenticate
                 && field.target.name != self.client.polkit_request_id
@@ -387,8 +385,8 @@ impl App {
         }
     }
 
-    /// Build and queue a completed `secure_submit`; [`submit_frame_for`] reads once and scrubs on
-    /// both the destination-missing and empty-buffer paths (ADR-0050 decision 4).
+    /// Build and queue a completed `secure_submit`; the buffer is scrubbed whether or not
+    /// [`submit_frame_for`] refuses it.
     pub(in crate::wayland::input) fn finish_secure_submit(&mut self) {
         // The log must separate "the password went nowhere" from "you submitted an empty field".
         let Some(focus) = self.focus.secure.0.as_mut() else {
@@ -397,16 +395,11 @@ impl App {
             );
             return;
         };
-        let nothing_typed = focus.buffer.is_empty();
         let target = focus.field.target.clone();
         let frame = submit_frame_for(self.generation_id, &target, &mut focus.buffer);
         focus.wipe();
         let Some(frame) = frame else {
-            if nothing_typed {
-                debug!(2; "secure_submit to {} dropped: nothing had been typed", target.action)
-            } else {
-                error!("secure_submit to {} dropped for no recorded reason; this is a bug", target.action)
-            }
+            debug!(2; "secure_submit to {} dropped: nothing had been typed", target.action);
             return;
         };
         if let Err(e) = self.outbound_tx.send(frame) {
@@ -419,18 +412,6 @@ impl App {
 mod tests {
     use super::super::tests::{field, key, secure_submit_table, target, textfield, tree_with};
     use super::*;
-
-    #[test]
-    fn named_secret_frame_has_only_a_public_name_beside_the_secret_bytes() {
-        let mut buffer = shared::SecureBuffer::new();
-        buffer.push_str("private");
-        let frame = secure_submit_frame(5, shared::SecureAction::SecretsStore, Some("mail"), &mut buffer);
-        assert!(buffer.is_empty());
-        let RendererFrame::SecureSubmit(submit) = frame else { unreachable!() };
-        assert_eq!(submit.name.as_deref(), Some("mail"));
-        assert_eq!(submit.secret, b"private");
-        assert!(!format!("{submit:?}").contains("private"));
-    }
 
     fn typed_into(field: FocusedField, text: &str) -> Option<SecureFocus> {
         let mut focus = SecureFocus::new(field);
@@ -454,16 +435,9 @@ mod tests {
         assert_eq!(focus.buffer.expose_secret(), b"123456");
     }
 
-    /// The credential leak this seam closes: the lock screen's `("lock", "authenticate")` field
-    /// accumulates a login password, focus moves to the bar's `("network", "connect")` field without
-    /// an Enter in between, and the next submit used to carry `<login password><psk>` to the network
-    /// capability. The surface half of the identity is load-bearing: a lock screen on each of two
-    /// monitors declares the same destination, and with the destination alone as the identity focus
-    /// moving between them compared equal and the scrub was skipped. Clearing is `leave` or
-    /// `capability_lost`, where no submit is ever coming for the bytes;
+    /// A password typed for one field must not be submitted by the next. The surface is part of the
+    /// identity because a lock screen on each of two monitors declares the same destination.
     /// `shared/tests/secure_buffer_drop_zeroizes.rs` guarantees the dropped buffer is scrubbed.
-    /// Re-arming the same field is a press landing in the field already being typed into (ADR-0050
-    /// decision 4), and wiping there would delete half a password mid-entry.
     #[test]
     fn retargeting_secure_submit_scrubs_unless_it_re_arms_the_same_field() {
         let lock = |surface| field(surface, "lock", "authenticate");

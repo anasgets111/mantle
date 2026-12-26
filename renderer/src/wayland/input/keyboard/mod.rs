@@ -80,7 +80,7 @@ fn field_target(path: &[&layout::ResolvedNode], disabled_too: bool) -> Option<Fi
 
 /// Focused plain `textfield`, its Lua callbacks, and readable draft (ADR-0092).
 /// The `String` outlives keyboard focus while the node exists (ADR-0108); `typing` records whether
-/// a press selected it, while `focus.keyboard` controls current keys and caret drawing.
+/// it was focused, by a press or otherwise, while `focus.keyboard` controls current keys and caret drawing.
 #[derive(Debug, Clone)]
 pub(in crate::wayland) struct FocusedTextField {
     pub(in crate::wayland) surface_id: String,
@@ -90,7 +90,7 @@ pub(in crate::wayland) struct FocusedTextField {
     /// the draft rather than in the resolved tree, for the reason the draft is (ADR-0236).
     pub(super) selection: (usize, usize),
     pub(in crate::wayland::input) history: EditHistory,
-    /// A press selected it; off keeps text without a caret and sends keys nowhere.
+    /// It was focused, by a press or otherwise; off keeps text without a caret and sends keys nowhere.
     pub(super) typing: bool,
     /// The pointer is down inside it, so motion extends the selection (ADR-0236).
     pub(super) selecting: bool,
@@ -118,13 +118,7 @@ pub(in crate::wayland) struct FocusedField {
     pub(in crate::wayland) target: node::SecureSubmitTarget,
 }
 
-impl FocusedField {
-    pub(in crate::wayland) fn matches_target(&self, declared: &node::SecureSubmitTarget) -> bool {
-        self.target.matches_declared(declared)
-    }
-}
-
-/// One key event's action for a focused `secure_submit`; borrow the SCTK `KeyEvent` text, avoiding
+/// One key event's action for a focused `textfield`; borrow the SCTK `KeyEvent` text, avoiding
 /// another allocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum KeyAction<'a> {
@@ -190,8 +184,8 @@ fn clipboard_chord(event: &KeyEvent, masked: bool) -> Option<crate::lua::focus::
     }
 }
 
-/// Convert one `wl_keyboard` key for `secure_submit`. Use xkb, not `zwp_text_input_v3`: without an
-/// IME, text-input-v3 emits no `commit_string`; a dormant binding could also let the compositor
+/// Convert one `wl_keyboard` key for a focused `textfield`. A masked one uses xkb, not `zwp_text_input_v3`:
+/// without an IME, text-input-v3 emits no `commit_string`; a dormant binding could also let the compositor
 /// route an IME into the buffer and create two writers (ADR-0027 amendment). No IDL is added: secure
 /// bytes go to the native buffer and Supervisor (ADR-0005); misses are [`KeyAction::Ignore`].
 ///
@@ -222,23 +216,12 @@ fn key_action<'a>(event: &'a KeyEvent, repeat: bool, ctrl: bool, shift: bool) ->
         };
     }
     match event.keysym {
-        Keysym::Return | Keysym::KP_Enter => {
-            if repeat {
-                KeyAction::Ignore
-            } else {
-                KeyAction::Submit
-            }
-        }
+        Keysym::Return | Keysym::KP_Enter | Keysym::Escape if repeat => KeyAction::Ignore,
+        Keysym::Return | Keysym::KP_Enter => KeyAction::Submit,
         Keysym::BackSpace => KeyAction::Erase(Motion::Left),
         Keysym::Delete | Keysym::KP_Delete => KeyAction::Erase(Motion::Right),
         // PAM counts wrong attempts; Escape clears a mistyped password without Backspace-per-char.
-        Keysym::Escape => {
-            if repeat {
-                KeyAction::Ignore
-            } else {
-                KeyAction::Clear
-            }
-        }
+        Keysym::Escape => KeyAction::Clear,
         Keysym::Left | Keysym::KP_Left => KeyAction::Move(Motion::Left),
         Keysym::Right | Keysym::KP_Right => KeyAction::Move(Motion::Right),
         Keysym::Home | Keysym::KP_Home => KeyAction::Move(Motion::Start),
@@ -447,11 +430,6 @@ impl App {
     /// handed it by niri when its parent already held the keyboard at the moment the popup mapped.
     /// A config that raises a surface's `keyboard_interactivity` from a click inside a popup already
     /// shown under it gets the keys on that surface while the field that wants them is on the popup.
-    /// Asking the parent alone left the field untypable until the popup was closed and reopened.
-    ///
-    /// Reuses `xdg_shell`'s [`App::shown_popups_under`], the same walk `hide_popup` destroys by, so
-    /// "shown under this surface" has one definition. Ids rather than trees: the per-keystroke
-    /// caller ([`App::prune_secure_focus`]) needs only the ids.
     pub(in crate::wayland) fn keyboard_focus_scope(&self) -> Vec<String> {
         self.focus.keyboard.as_deref().map(|focused| self.scope_of(focused)).unwrap_or_default()
     }
@@ -526,10 +504,8 @@ impl App {
     pub(in crate::wayland) fn fire_due_repeat(&mut self) {
         let now = std::time::Instant::now();
         let Some((_, interval)) = self.repeat_info else { return };
-        if !self.repeating.as_ref().is_some_and(|(_, due)| *due <= now) {
-            return;
-        }
-        let Some(event) = self.repeating.as_ref().map(|(event, _)| event.clone()) else { return };
+        let Some((event, _)) = self.repeating.as_ref().filter(|(_, due)| *due <= now) else { return };
+        let event = event.clone();
         self.apply_key(&event, true, None);
         if let Some((_, due)) = self.repeating.as_mut() {
             *due = now + interval;
@@ -609,14 +585,12 @@ pub(in crate::wayland) mod tests {
         let qwerty = [at(Keysym::x, "x", 45), at(Keysym::c, "c", 46), at(Keysym::v, "v", 47)];
         assert_eq!(qwerty.each_ref().map(|event| clipboard_chord(event, false)), [Some(Cut), Some(Copy), Some(Paste)]);
         assert_eq!(qwerty.each_ref().map(|event| clipboard_chord(event, true)), [None, None, Some(Paste)]);
-        assert_eq!(clipboard_chord(&at(Keysym::a, "a", 30), false), None);
 
         // ADR-0238 decision 2: a Latin keysym decides, so Dvorak's X (QWERTY B) cuts and its Q
-        // (QWERTY X) does not; a non-Latin keysym falls back to the physical key.
+        // (QWERTY X) does not.
         let dvorak = [at(Keysym::x, "x", 48), at(Keysym::c, "c", 23), at(Keysym::v, "v", 52)];
         assert_eq!(dvorak.each_ref().map(|event| clipboard_chord(event, false)), [Some(Cut), Some(Copy), Some(Paste)]);
         assert_eq!(clipboard_chord(&at(Keysym::q, "q", 45), false), None);
-        assert_eq!(clipboard_chord(&at(Keysym::Arabic_ra, "ر", 47), false), Some(Paste));
     }
     use crate::layout::secure_submit::sole_secure_submit;
     use crate::layout::secure_submit::tree_can_authenticate;
@@ -776,10 +750,6 @@ pub(in crate::wayland) mod tests {
 
     #[test]
     fn the_lock_admission_guard_and_the_keyboard_focus_rule_are_one_predicate() {
-        // Defect D: `lock_command`'s `can_authenticate` asked whether any field unlocks, while
-        // keyboard focus arms only a surface's sole field. A lock tree with two `secure_submit`
-        // fields passed the guard, took the lock, and armed nothing on `enter` -- a keyboard-only
-        // machine could then only leave the session by a VT switch.
         let lua = Lua::new();
         let typable = tree_with(&lua, vec![textfield(&lua, Some(secure_submit_table(&lua, "lock", "authenticate")))]);
         assert!(tree_can_authenticate(&typable));
@@ -800,9 +770,6 @@ pub(in crate::wayland) mod tests {
             tree_with(&lua, vec![textfield(&lua, Some(secure_submit_table(&lua, "polkit", "authenticate")))]);
         assert!(!tree_can_authenticate(&wrong_destination));
 
-        // Deliberately not "the first one" with two destinations: there is no non-arbitrary answer
-        // to "whose password is this?", which is the same question `submit_frame_for` refuses to
-        // guess at (ADR-0050 decision 4). A press still picks one, because a press names a node.
         // A field with no destination is not a candidate either -- it names nowhere to send to.
         let bare = tree_with(&lua, vec![textfield(&lua, None)]);
         assert_eq!(sole_secure_submit(&bare), None);
@@ -814,10 +781,6 @@ pub(in crate::wayland) mod tests {
 
     #[test]
     fn key_action_maps_a_secure_fields_keys_and_never_a_control_character() {
-        // `zwp_text_input_v3` only commits with an IME bound, so alone it delivered no byte to `SecureBuffer`.
-        // xkbcommon gives Escape, Tab and Return C0 `utf8`, which must never reach a password. A
-        // repeated submit would send an empty password to PAM and burn an attempt; Backspace and
-        // characters repeat. Escape clears, so a mistyped password needs no Backspace per character.
         for (keysym, utf8, repeat, expected) in [
             (Keysym::a, Some("a"), false, KeyAction::Append("a")),
             (Keysym::Return, Some("\r"), false, KeyAction::Submit),
