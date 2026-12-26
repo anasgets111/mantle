@@ -74,7 +74,7 @@ with the same name returns the same signal, from any module and across reloads.
 ```lua
 local open = state("details_open", false)
 
-column { children = {
+return column { children = {
   rect {
     on_click = function() open:set(not open:get()) end,
     children = { text { content = "Details" } },
@@ -145,7 +145,7 @@ local battery_color = mantle.battery:map(function(battery)
   return battery.percent <= 20 and "#f38ba8" or "#a6e3a1"
 end, "#6c7086")
 
-text { content = "●", foreground = battery_color }
+return text { content = "●", foreground = battery_color }
 ```
 
 Use `computed` to combine two sources, here a capability and a state that a click toggles:
@@ -157,7 +157,7 @@ local clock = computed({ mantle.clock, show_seconds }, function(system, seconds)
   return os.date(seconds and "%H:%M:%S" or "%H:%M", system.time)
 end, "")
 
-rect {
+return rect {
   on_click = function() show_seconds:set(not show_seconds:get()) end,
   children = { text { content = clock } },
 }
@@ -188,6 +188,8 @@ local menu = popup {
     children = { text { content = "Settings" } },
   },
 }
+
+return { menu }
 ```
 
 ### pulse: mark a change
@@ -199,7 +201,7 @@ animation, which a config cannot restart any other way ([animation](animation.md
 local count = state("count", 0)
 local flash = pulse(count, 300) -- true for 300 ms after each change
 
-rect {
+return rect {
   padding = 6,
   background = flash:map(function(on) return on and "#f9e2af" or "#313244" end),
   animate = { background = 300 },
@@ -225,7 +227,7 @@ such as a write to a state it reads, catches it up once.
 ```lua
 local track = geometry("track")
 
-column { width = 200, children = {
+return column { width = 200, children = {
   rect { geometry = track, width = "fill", height = 4, background = "#45475a" },
   text { content = track:map(function(rect) return string.format("%d px wide", math.floor(rect.width)) end) },
 } }
@@ -462,7 +464,7 @@ local status = computed({ mantle.network, mantle.audio }, function(network, audi
   return net .. " / " .. sound
 end, "...")
 
-text { content = status }
+return text { content = status }
 ```
 
 ### Debounce a search
@@ -484,7 +486,7 @@ local results = settled:map(function(needle)
   return found
 end)
 
-column { width = 240, spacing = 4, children = {
+return column { width = 240, spacing = 4, children = {
   textfield { width = "fill", height = 28, placeholder = "Search", on_change = function(text) query:set(text) end },
   column { spacing = 2, children = results },
 } }

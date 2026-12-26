@@ -177,6 +177,8 @@ local submenu = popup {
     background = "#1e1e2e", padding = 8,
     child = column { spacing = 4, children = { text { content = "Suspend" }, text { content = "Reboot" } } },
 }
+
+return { submenu }
 ```
 
 `power_row` goes inside the `menu` popup. `on_click`'s rect is in the menu's own coordinates, which
@@ -203,6 +205,8 @@ local tooltip = popup {
     background = "#1e1e2e", radius = 6, padding = 6,
     child = text { content = "Thursday, 24 September" },
 }
+
+return { tooltip }
 ```
 
 `clock` goes inside the `bar` panel.
@@ -227,6 +231,8 @@ local details = popup {
     visible = state("battery_open", false),
     child = text { content = "2 h 10 min left" },
 }
+
+return { details }
 ```
 
 ## Gotchas

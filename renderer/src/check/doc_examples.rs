@@ -73,17 +73,31 @@ fn blocks(markdown: &str) -> Vec<(usize, String, String, String)> {
     blocks
 }
 
+/// How [`shell`] refuses a block whose nodes nothing lays out.
+const UNRETURNED: &str = "returns nothing, so the test lays out nothing; `return` it";
+
 /// `block` as a `shell.lua`. One that returns a single non-surface node is mounted in a panel,
 /// padded so a shadow shows, so a widget example needs no surface around it. `load` tries the
-/// block as an expression first, as the loader's own `eval` does.
+/// block as an expression first, as the loader's own `eval` does. A block that builds a node or
+/// surface and returns nothing is refused, since nothing in it would be laid out.
 fn shell(block: &str) -> String {
+    let kinds: String = crate::lua::nodes::node_kinds()
+        .chain(["panel", "window", "popup", "lock"])
+        .map(|kind| format!("{kind:?}, "))
+        .collect();
     let level = (0..).map(|count| "=".repeat(count)).find(|level| !block.contains(&format!("]{level}]"))).unwrap();
     format!(
         r#"local block = [{level}[
 {block}]{level}]
 local chunk = load("return " .. block, "=block") or assert(load(block, "=block"))
-local root = chunk()
 local surfaces = {{ panel = true, window = true, popup = true, lock = true }}
+local built
+for _, kind in ipairs {{ {kinds} }} do
+local make = _G[kind]
+_G[kind] = function(props) built = kind; return make(props) end -- a tail call, so `make` sees the block's line
+end
+local root = chunk()
+if root == nil and built then error("builds a `" .. built .. "` but {UNRETURNED}", 0) end
 if type(root) == "table" and root.kind and not surfaces[root.kind] then
 return panel {{ id = "doc", layer = "top", child = column {{ padding = 24, children = {{ root }} }} }}
 end
@@ -611,7 +625,9 @@ fn every_lua_block_in_the_docs_evaluates_and_lays_out() {
                             };
                             match (outcome, info == "lua,must-fail") {
                                 (Ok(()), true) => failures.push(format!("{at}: a `lua,must-fail` block passed")),
-                                (Err(err), false) => failures.push(format!("{at}: {err}")),
+                                (Err(err), must_fail) if !must_fail || err.contains(UNRETURNED) => {
+                                    failures.push(format!("{at}: {err}"))
+                                }
                                 _ => {}
                             }
                         }
@@ -651,6 +667,15 @@ fn lay_out(block: &str, shaping: &ShapingHandle) -> Result<(), String> {
     super::lay_out_passes(&output, &specs, &namespace, &loader, shaping, OUTPUT)
         .map(|_| ())
         .map_err(|failures| failures.join("\n"))
+}
+
+#[test]
+fn a_block_that_returns_nothing_it_built_is_refused() {
+    let shaping = ShapingHandle::spawn();
+    let refused = |block| lay_out(block, &shaping).is_err_and(|err| err.contains(UNRETURNED));
+    assert!(refused("local dot = rect { width = 1, height = 1 }"));
+    assert!(!refused("return rect { width = 1, height = 1 }"));
+    assert!(!refused("state('open', false)"), "a snippet with nothing to lay out needs no return");
 }
 
 /// Passes when `shot` is within [`TOLERANCE`] of `image`. Otherwise writes it to `image`

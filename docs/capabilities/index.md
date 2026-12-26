@@ -13,7 +13,7 @@ local function default_sink(audio)
     end
 end
 
-text {
+return text {
     on_click = function()
         local sink = default_sink(mantle.audio:get())
         if sink then

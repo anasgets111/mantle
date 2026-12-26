@@ -9,7 +9,7 @@ Live file listings of watched folders.
 local folder = (os.getenv("HOME") or "") .. "/Pictures/Wallpapers"
 mantle.folders:watch(folder, { "jpg", "png" })
 
-list {
+return list {
     items = mantle.folders:map(function(folders)
         local listing = folders.watched[folder]
         return listing and listing.entries or {}

@@ -66,7 +66,7 @@ A stacking parent places each child on its own, so `align_h` and `align_v` of `"
 Here a card sits in the middle of a full-screen dimmed layer.
 
 ```lua
-local dialog = rect {
+return rect {
     width = "fill",
     height = "fill",
     background = "#00000080",

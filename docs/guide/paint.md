@@ -1039,7 +1039,7 @@ clear. A faint light border separates glass from glass.
 
 ```lua
 local lifted = hover("card_hover")
-column {
+return column {
     hover = lifted,
     padding = 16,
     radius = 12,
@@ -1061,7 +1061,7 @@ around the card when its parent clips: a scroll viewport or the surface cuts the
 
 ```lua
 local hovered = hover("save_hover")
-rect {
+return rect {
     hover = hovered,
     padding = { left = 16, right = 16, top = 6, bottom = 6 },
     radius = 999,

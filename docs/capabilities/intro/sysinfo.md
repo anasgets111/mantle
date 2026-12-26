@@ -1,7 +1,7 @@
 ```lua
 mantle.sysinfo:configure({ cpu_interval = 2, ram_interval = 5 })
 
-text {
+return text {
     content = mantle.sysinfo:map(function(sysinfo)
         return string.format("CPU %d%%  RAM %d%%", sysinfo.cpu_percent, sysinfo.ram_percent)
     end, ""),
@@ -37,7 +37,7 @@ layout pass.
 ```lua
 mantle.sysinfo:configure({ disk_interval = 30, gpu_interval = 2, net_interval = 1 })
 
-text {
+return text {
     content = mantle.sysinfo:map(function(sysinfo)
         local gpu_str = sysinfo.gpu and sysinfo.gpu.util_percent and
             string.format("GPU %d%%", sysinfo.gpu.util_percent) or "GPU --"

@@ -61,7 +61,7 @@ local function default_sink(audio)
     end
 end
 
-rect {
+return rect {
     on_wheel = function(_, steps)
         local sink = default_sink(mantle.audio:get())
         if sink == nil or sink.volume == nil then

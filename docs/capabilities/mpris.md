@@ -9,7 +9,7 @@ local player = mantle.mpris:map(function(mpris)
     return mpris.players[1]
 end)
 
-rect {
+return rect {
     on_click = function()
         local current = player:get()
         if current then

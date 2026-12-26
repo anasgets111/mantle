@@ -5,7 +5,7 @@ local scheme = mantle.appearance:map(function(appearance)
     return appearance.color_scheme or "default"
 end, "default")
 
-rect {
+return rect {
     padding = 8,
     background = scheme:map(function(name)
         return name == "light" and "#EFF1F5" or "#1E1E2E"

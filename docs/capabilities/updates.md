@@ -7,7 +7,7 @@ Pending package upgrades (pacman, dnf or apt; optionally AUR), install progress 
 ```lua
 mantle.updates:configure({ interval = 3600 })
 
-rect {
+return rect {
     on_click = function() mantle.updates:check() end,
     children = {
         text {

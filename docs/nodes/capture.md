@@ -12,7 +12,7 @@ local first_output = mantle.screens:map(function(screens)
     return screens[1] and screens[1].name or ""
 end)
 
-local preview = rect {
+return rect {
     width = 320,
     height = 180,
     radius = 8,

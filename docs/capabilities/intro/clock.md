@@ -1,7 +1,7 @@
 ```lua
 mantle.clock:configure({ interval = 60 }) -- the text below shows no seconds
 
-text {
+return text {
     content = mantle.clock:map(function(clock)
         return os.date("%a %H:%M", clock.time)
     end, ""),

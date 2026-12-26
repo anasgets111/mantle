@@ -21,7 +21,7 @@ use properties::{KINDS, accepted_properties, kind_bit, kind_of, row_in};
 use properties::{accepted, refused};
 
 /// The node kinds, one global constructor each.
-fn node_kinds() -> impl Iterator<Item = &'static str> {
+pub(crate) fn node_kinds() -> impl Iterator<Item = &'static str> {
     KINDS.iter().copied()
 }
 

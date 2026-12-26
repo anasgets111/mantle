@@ -124,7 +124,7 @@ Bound the size on the scrolling axis, then bind a [`scroll`](../guide/input.md#s
 local names = {}
 for i = 1, 40 do names[i] = "Item " .. i end
 
-local items = list {
+return list {
     width = 240,
     max_height = 200, -- grows with its items up to 200 px, then scrolls
     spacing = 2,

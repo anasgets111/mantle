@@ -85,7 +85,7 @@ other type, such as an `int` or a `sampler2D`, refuses the whole shader.
 `images` binds raster files for the shader to sample: a normal or displacement map, a noise texture, a gradient LUT.
 
 ```lua
-local glass = shader {
+return shader {
     width = 200,
     height = 120,
     source = mantle.config_dir .. "/shaders/lens.frag",

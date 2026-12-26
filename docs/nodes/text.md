@@ -121,7 +121,7 @@ a font's own axes upper case (`FILL`, `GRAD`).
 
 ```lua
 local starred = state("starred", false)
-local star = text {
+return text {
     font = "Material Symbols Rounded",
     font_size = 24,
     content = "\u{e838}",
