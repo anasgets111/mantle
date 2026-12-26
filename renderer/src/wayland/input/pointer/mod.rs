@@ -30,7 +30,7 @@ pub(in crate::wayland::input) use drag_out::DragResult;
 pub(in crate::wayland) use drag_out::{ArmedDragOut, DragOut};
 pub(in crate::wayland) use drop::{DragOver, PendingDrop};
 pub(in crate::wayland) use press::{ArmedClick, ArmedSerial, Click, ClickedNode, LastClick};
-use press::{double_click, press_chooses_focus, release_completes_click, release_ends_press};
+use press::{double_click, press_chooses_focus, release_completes_click};
 use target::{PressTarget, drag_local, wheel_target};
 
 /// Left press on a node with `on_drag`, held until release (ADR-0116 decision 1). Every Motion
@@ -58,7 +58,6 @@ fn pointer_button_name(code: u32) -> Option<&'static str> {
     .map(Keyword::name)
 }
 
-/// Pointer input to `on_click` (ADR-0050); dispatch is delegated by `delegate_dispatch2!(App)`.
 impl PointerHandler for App {
     fn pointer_frame(
         &mut self,
@@ -140,7 +139,7 @@ impl App {
                 // The press still reaches its target, as the compositor's own outside click does,
                 // unless it lands in a dismissed popup's anchor on its parent: that is the opener,
                 // and a click there toggling the popup would reopen it at once.
-                let point = crate::geometry::LogicalPoint { x: position.0 as f32, y: position.1 as f32 };
+                let point = crate::geometry::LogicalPoint::from_position(position);
                 let dismissed = self.dismiss_grabs_outside(index, format_args!("a press on {instance_id}"));
                 if dismissed.iter().any(|(parent, anchor)| *parent == instance_id && anchor.contains(point)) {
                     self.armed = None;
@@ -279,10 +278,9 @@ impl App {
                     hit.as_ref().map(|clickable| (clickable.rect, clickable.link.as_deref())),
                     button,
                 );
-                // Clear before callback re-entry; only the matching button ends the slot.
-                if release_ends_press(self.armed.as_ref(), button) {
-                    self.armed = None;
-                }
+                // Clear before callback re-entry; only the matching button ends the slot: left, right,
+                // left keeps the right press.
+                self.armed.take_if(|armed| armed.button == button);
                 if let Some(clickable) = hit.filter(|_| fires) {
                     match (clickable.link, clickable.handler) {
                         // Links take `href`, not the paragraph rect; a link has no `submits_secure`.
@@ -435,14 +433,11 @@ impl App {
         if self.cursor_shown == Some(shape) {
             return;
         }
-        match pointer.set_cursor(&self.conn, shape) {
-            Ok(()) => self.cursor_shown = Some(shape),
-            // Remember failure as shown; a missing themed cursor is reported once, not per pixel.
-            Err(err) => {
-                warn!("could not set the cursor to {}: {err}", shape.name());
-                self.cursor_shown = Some(shape);
-            }
+        if let Err(err) = pointer.set_cursor(&self.conn, shape) {
+            warn!("could not set the cursor to {}: {err}", shape.name());
         }
+        // Remember failure as shown; a missing themed cursor is reported once, not per pixel.
+        self.cursor_shown = Some(shape);
     }
 
     /// Re-run hover writes after layout moves rows under a stationary pointer, without `on_hover`
@@ -497,18 +492,8 @@ impl App {
         }
     }
 
-    /// The pointer half of `App::drop_role_object`'s scrub, for the one leave the compositor never
-    /// sends.
-    ///
-    /// Every teardown destroys its role object from this side (ADR-0088), so no `wl_pointer`
-    /// leave follows and the `Leave` arm below never runs: `pointer_at` keeps naming a surface
-    /// that is gone, every hover signal inside it stays true, and `on_hover(false)` is never
-    /// called. Closing the notification history with the pointer over its list left
-    /// `hold_expiry(300)` standing, pausing every countdown until ADR-0094's deadline released it
-    /// on its own, and the panel reopened pre-tinted.
-    ///
-    /// Same work as `Leave`, because the surface is equally gone: end a held drag at its last
-    /// position, drop the armed click, and write every hover off with `on_hover` firing.
+    /// Does the `Leave` arm's work when no `wl_pointer` leave comes: a teardown destroys its surface from
+    /// this side (ADR-0088), and an unplugged pointer may send none.
     pub(in crate::wayland) fn pointer_left_destroyed_surface(&mut self, index: usize) {
         let surface_id = self.surfaces[index].surface_id.clone();
         if let Some(&(_, position)) = self.pointer_at.as_ref().filter(|(at, _)| *at == surface_id) {

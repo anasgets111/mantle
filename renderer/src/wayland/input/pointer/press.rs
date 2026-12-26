@@ -31,13 +31,6 @@ pub(in crate::wayland) struct ArmedSerial {
     pub(in crate::wayland) instance_id: String,
 }
 
-/// Whether this release ends the armed press. Completion also needs surface, rect, and link; ending
-/// needs only the button, so drag-off releases end it. A different release must not clear it: left,
-/// right, left must retain the right press.
-pub(super) fn release_ends_press(armed: Option<&ArmedClick>, button: u32) -> bool {
-    armed.is_some_and(|armed| armed.button == button)
-}
-
 /// Whether a release completes `armed` (ADR-0050 decision 2). It must hit a clickable node with the
 /// same instance, rect, link, and button; matching coordinates on a re-resolved plain rect is not
 /// the original click. `released_on` comes from `target::click_target`, not raw position.

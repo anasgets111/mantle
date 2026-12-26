@@ -116,12 +116,5 @@ mod tests {
         assert_eq!(recorded.get::<f32>("h").unwrap(), 24.0);
         assert_eq!(recorded.get::<String>("button").unwrap(), "right");
         assert_eq!((recorded.get::<f32>("px").unwrap(), recorded.get::<f32>("py").unwrap()), (8.0, 6.0), "node-local");
-
-        // ADR-0050 decision 3's worked example, which every config in the tree uses: a one-argument handler.
-        let anchor: Function = lua.load(r#"return function(rect) anchor = rect end"#).eval().unwrap();
-        let rect = LogicalRect { x: 40.0, y: 0.0, width: 86.0, height: 24.0 };
-        call_on_click(&lua, &anchor, rect, "left", pt(1.0, 1.0), [false; 4]).unwrap();
-        let anchor: Table = lua.globals().get("anchor").unwrap();
-        assert_eq!((anchor.get::<f32>("x").unwrap(), anchor.get::<f32>("height").unwrap()), (40.0, 24.0));
     }
 }

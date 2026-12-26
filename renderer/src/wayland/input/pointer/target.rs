@@ -126,7 +126,6 @@ pub(super) fn wheel_target(
 /// The `on_press`, `on_double_click` or `on_drag` node under the pointer, with its rect and the
 /// node-local pointer. For a drag, `id` is re-found each event so the pointer is mapped through
 /// the node's current transform; `rect` and `matrix` hold the last box and path transform found.
-#[derive(Clone)]
 pub(super) struct PressTarget {
     pub(super) rect: LogicalRect,
     pub(super) handler: Function,
@@ -136,7 +135,6 @@ pub(super) struct PressTarget {
 }
 
 /// Press/release target: handler, click-identity rect (see [`ArmedClick`]), and link `href`.
-#[derive(Clone)]
 pub(super) struct Clickable {
     pub(super) rect: LogicalRect,
     pub(super) handler: Option<Function>,
@@ -169,7 +167,7 @@ pub(super) fn clickable(
     link.or_else(|| click_target(path, point, 0))
 }
 
-/// Both targets from decision 1's single [`layout::hit::hit_path`] traversal. Two walks could
+/// Every target from decision 1's single [`layout::hit::hit_path`] traversal. Two walks could
 /// re-resolve between them and give one event two answers.
 #[derive(Default)]
 pub(super) struct PointerHit {
@@ -199,9 +197,7 @@ fn focusable_hit(path: &[&layout::ResolvedNode]) -> Option<layout::scene::NodeId
 }
 
 impl App {
-    /// One hit-test answers click, field, and drag (ADR-0050 decisions 1/4). Coordinates are
-    /// logical surface-local while `paint_surface` remains scale `1.0`; a future HiDPI change must
-    /// move this conversion with `paint_surface` and `apply_input_region`. Handlers and targets are
+    /// One hit-test answers click, field, and drag (ADR-0050 decisions 1/4). Handlers and targets are
     /// cloned out of the lent tree; the tree itself is not.
     pub(super) fn hit_under(&self, index: usize, position: (f64, f64)) -> PointerHit {
         let Some(tree) = self.client.scene().surface(&self.surfaces[index].surface_id) else {
@@ -270,12 +266,11 @@ mod tests {
     #[test]
     fn the_innermost_on_drag_or_on_wheel_node_takes_it_and_a_bare_node_is_transparent() {
         let lua = Lua::new();
-        let handler = || Value::Function(lua.create_function(|_, ()| Ok(())).unwrap());
         let mut thumb = hit_node(&lua, "icon", (5.0, 2.0, 20.0, 20.0), true);
-        std::rc::Rc::make_mut(&mut thumb.properties).insert("on_wheel", handler());
+        std::rc::Rc::make_mut(&mut thumb.properties).insert("on_wheel", handler(&lua));
         let mut track = hit_node(&lua, "row", (10.0, 4.0, 40.0, 24.0), false);
-        std::rc::Rc::make_mut(&mut track.properties).insert("on_drag", handler());
-        std::rc::Rc::make_mut(&mut track.properties).insert("on_wheel", handler());
+        std::rc::Rc::make_mut(&mut track.properties).insert("on_drag", handler(&lua));
+        std::rc::Rc::make_mut(&mut track.properties).insert("on_wheel", handler(&lua));
         track.children.push(thumb);
         let mut root = hit_node(&lua, "panel", (0.0, 0.0, 100.0, 32.0), false);
         root.children.push(track);

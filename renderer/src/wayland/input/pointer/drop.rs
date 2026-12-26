@@ -7,6 +7,7 @@ use smithay_client_toolkit::data_device_manager::data_offer::DragOffer;
 use wayland_client::protocol::wl_data_device_manager::DndAction;
 use wayland_client::protocol::wl_surface::WlSurface;
 
+use super::super::clipboard::{FALLBACK_MIME, MIME};
 use super::target::{PressTarget, press_target};
 use super::*;
 use crate::layout::node::fields::common;
@@ -14,7 +15,7 @@ use crate::wayland::surface::TrackedRole;
 
 pub(super) const URI_LIST: &str = "text/uri-list";
 /// What a drop can carry, best first: a file manager's or browser's URIs, then text.
-const MIMES: [&str; 3] = [URI_LIST, "text/plain;charset=utf-8", "text/plain"];
+const MIMES: [&str; 3] = [URI_LIST, MIME, FALLBACK_MIME];
 /// ponytail: a drop over 256 URIs (or paste's 64 KiB) is refused whole; raise both together.
 pub(super) const MAX_URIS: usize = 256;
 
@@ -231,7 +232,7 @@ mod tests {
     use wayland_client::Proxy;
 
     use super::*;
-    use crate::wayland::test_support::Wire;
+    use crate::wayland::test_support::{Wire, push_wire_str};
 
     fn strings(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -297,8 +298,8 @@ mod tests {
         fn send(&mut self, object: u32, opcode: u16, args: &[u32]) {
             self.mock.send(object, opcode, &args.iter().flat_map(|arg| arg.to_ne_bytes()).collect::<Vec<_>>());
             // The second flushes what the handlers sent during the first, so the request log holds it.
-            self.queue.roundtrip(&mut self.app).unwrap();
-            self.queue.roundtrip(&mut self.app).unwrap();
+            self.roundtrip();
+            self.roundtrip();
         }
 
         /// A drag entering the bar at `x` as Hyprland sends it: every source action, then `action(move)`
@@ -307,9 +308,8 @@ mod tests {
             let device = self.device();
             self.mock.send(device, 0, &offer.to_ne_bytes()); // wl_data_device.data_offer
             for mime in mimes {
-                let mut arg = ((mime.len() + 1) as u32).to_ne_bytes().to_vec();
-                arg.extend(mime.as_bytes());
-                arg.resize(arg.len() + 1 + (4 - (arg.len() + 1) % 4) % 4, 0);
+                let mut arg = Vec::new();
+                push_wire_str(&mut arg, mime);
                 self.mock.send(offer, 0, &arg); // wl_data_offer.offer
             }
             self.mock.send(offer, 1, &7u32.to_ne_bytes()); // wl_data_offer.source_actions
@@ -337,14 +337,14 @@ mod tests {
             tx.send(read.map(<[u8]>::to_vec)).unwrap();
             self.app.transfer.pending_drop.as_mut().unwrap().result = result;
             self.app.finish_drop();
-            self.queue.roundtrip(&mut self.app).unwrap();
+            self.roundtrip();
         }
 
         fn layout(&mut self, mode: &str) {
             self.app.client.lua().load(format!("mode:set({mode:?})")).exec().unwrap();
             assert!(self.app.client.re_resolve_if_dirty());
             self.app.refresh_hover_after_layout();
-            self.queue.roundtrip(&mut self.app).unwrap();
+            self.roundtrip();
         }
 
         fn hovered(&self) -> (bool, bool) {
@@ -421,7 +421,7 @@ mod tests {
         let offer = 0xff00_0001;
         wire.enter(offer, &[URI_LIST], 50.0);
         wire.app.drop_data_device();
-        wire.queue.roundtrip(&mut wire.app).unwrap();
+        wire.roundtrip();
         assert!(wire.app.transfer.device.is_none());
         assert_eq!(wire.requests(offer, DESTROY).len(), 1, "the undropped offer goes with the device");
         assert_eq!(wire.hovered(), (false, false));

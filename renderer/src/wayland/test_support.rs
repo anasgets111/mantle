@@ -134,6 +134,13 @@ impl Wire {
         self.app.transfer.device.as_ref().unwrap().inner().id().protocol_id()
     }
 
+    /// The config's log since the last call, joined.
+    pub(in crate::wayland) fn log(&self) -> String {
+        let log = self.app.lua_log().join(", ");
+        self.app.client.lua().load("log = {}").exec().unwrap();
+        log
+    }
+
     /// The first argument of every such request so far.
     pub(in crate::wayland) fn requests(&self, object: u32, opcode: u16) -> Vec<u32> {
         let log = self.mock.requests.lock().unwrap();
@@ -141,7 +148,7 @@ impl Wire {
     }
 }
 
-fn push_wire_str(buf: &mut Vec<u8>, s: &str) {
+pub(in crate::wayland) fn push_wire_str(buf: &mut Vec<u8>, s: &str) {
     buf.extend_from_slice(&((s.len() + 1) as u32).to_ne_bytes());
     buf.extend_from_slice(s.as_bytes());
     buf.resize(buf.len() + 1 + (4 - (buf.len() + 1) % 4) % 4, 0);
@@ -280,14 +287,8 @@ impl App {
         if mock.is_some() {
             event_queue.roundtrip(&mut app).unwrap();
         }
-        let outputs = vec![OutputGeometry {
-            name: "TEST".to_string(),
-            size: layout::LogicalSize { width: 1920.0, height: 1080.0 },
-        }];
-        let specs = app.client.run_startup_evaluation().unwrap();
-        let instances = expand_instances(&specs, &outputs);
-        app.client.set_instances(instances.clone());
-        assert!(app.client.apply_instances());
+        assert!(crate::client::tests::run_startup(&mut app.client));
+        let (specs, instances) = (app.client.applied_surface_specs(), app.client.instances().to_vec());
         app.create_surfaces(&qh, &specs, &instances);
         app.startup_complete = true;
         (app, dir, event_queue, mock)

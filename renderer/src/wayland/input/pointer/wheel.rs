@@ -155,7 +155,6 @@ impl App {
                 && wheel.as_ref().is_none_or(|(wheel_depth, ..)| depth > wheel_depth)
         });
         let field = field.map(|depth| path[depth].id);
-        drop(path);
         let across_taken = across.is_some();
         if let Some((_, rect, on_wheel_x)) = across {
             self.fire_on_wheel(
@@ -217,8 +216,7 @@ impl App {
 mod tests {
     use super::*;
 
-    /// ADR-0069 decision 6. The rest of `scroll_at` needs a compositor to deliver a notch;
-    /// this is the half that does not.
+    /// ADR-0069 decision 6.
     #[test]
     fn a_touchpads_pixels_are_used_as_sent_and_a_wheels_steps_are_converted_without_narrowing() {
         assert_eq!(wheel_delta(17.5, 0), 17.5, "a touchpad reports a distance and it is taken");
@@ -288,8 +286,7 @@ mod tests {
         wire.app.client.re_resolve_if_dirty();
         let mut wheel = |at, across, up| {
             wire.app.scroll_at(0, at, across, 0, up, 0);
-            let log = wire.app.lua_log().join(", ");
-            wire.app.client.lua().load("log = {}").exec().unwrap();
+            let log = wire.log();
             (log, wire.app.client.lua().load("return x:get()").eval::<f32>().unwrap())
         };
         assert_eq!(wheel((30.0, 20.0), -39.0, 0.0), ("card 1.0".into(), 0.0), "positive toward the start");

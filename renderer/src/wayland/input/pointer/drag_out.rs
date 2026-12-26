@@ -506,13 +506,6 @@ mod tests {
             self.roundtrip();
         }
 
-        /// The config's log since the last call, joined.
-        fn log(&self) -> String {
-            let log = self.app.lua_log().join(", ");
-            self.app.client.lua().load("log = {}").exec().unwrap();
-            log
-        }
-
         fn lua(&mut self, code: &str) {
             self.app.client.lua().load(code).exec().unwrap();
             self.app.client.re_resolve_if_dirty();

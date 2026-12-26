@@ -319,7 +319,7 @@ mod tests {
             let mouse = *self.wire.requests(self.seat, 0).last().expect("wl_seat.get_pointer");
             self.event(mouse, 0, &[1, self.surface(0), 50 * 256, 20 * 256]);
             self.event(mouse, 5, &[]);
-            self.log();
+            self.wire.log();
             mouse
         }
 
@@ -357,13 +357,7 @@ mod tests {
         /// Finger `id` drags the button to 70, 20.
         fn drags(&mut self, id: u32) {
             self.finger(id, &[(1000, 50, 20), (1016, 70, 20)]);
-            self.log();
-        }
-
-        fn log(&self) -> String {
-            let log = self.wire.app.lua_log().join(", ");
-            self.lua::<()>("log = {}");
-            log
+            self.wire.log();
         }
 
         fn lua<T: mlua::FromLuaMulti>(&self, code: &str) -> T {
@@ -383,17 +377,17 @@ mod tests {
     fn over_a_scroll_a_tap_clicks_without_hover_and_a_finger_across_the_axis_drags() {
         let mut t = Touch::new(SHELL);
         t.finger(0, &[(1000, 50, 20), (1010, 52, 27)]);
-        assert_eq!(t.log(), "", "it may yet scroll");
+        assert_eq!(t.wire.log(), "", "it may yet scroll");
         t.up(1050, 0);
-        assert_eq!(t.log(), "press left, button start 50 20 still, button end 52 27 fast, click left");
+        assert_eq!(t.wire.log(), "press left, button start 50 20 still, button end 52 27 fast, click left");
         t.finger(0, &[(1100, 50, 70), (1116, 58, 70), (1132, 80, 40)]);
-        assert_eq!(t.log(), "slider start 50 20 still, slider move 58 20 fast, slider move 80 -10 fast");
+        assert_eq!(t.wire.log(), "slider start 50 20 still, slider move 58 20 fast, slider move 80 -10 fast");
         assert!(t.offset() == 0.0 && t.wire.app.pointer_at.is_none());
         t.up(1140, 0);
-        t.log();
+        t.wire.log();
         t.finger(0, &[(1200, 50, 20), (1216, 58, 20), (1232, 50, 20)]);
         t.up(1240, 0);
-        assert!(t.log().ends_with("button end 50 20 still"), "back where it pressed, it still dragged");
+        assert!(t.wire.log().ends_with("button end 50 20 still"), "back where it pressed, it still dragged");
     }
 
     /// Two moves in all: the first is past the slop already.
@@ -421,7 +415,7 @@ mod tests {
         assert!(!t.coasting(), "a finger that rested leaves it still");
         t.finger(0, &[(2000, 50, 20), (2016, 50, 40)]);
         assert_eq!(t.offset(), 13.0, "back again");
-        assert_eq!(t.log(), "", "nothing was pressed");
+        assert_eq!(t.wire.log(), "", "nothing was pressed");
     }
 
     /// The lift may come in the batch of the last moves, before a pass shows where they scrolled to.
@@ -459,19 +453,23 @@ mod tests {
         let due = t.wire.app.next_finger_deadline().unwrap();
         assert!(!t.wire.app.wake_finger(before));
         assert!(t.wire.app.wake_finger(due));
-        assert_eq!(t.log(), "press left, button start 50 20 still");
+        assert_eq!(t.wire.log(), "press left, button start 50 20 still");
         assert_eq!(t.wire.app.next_finger_deadline(), None);
         t.up(1500, 0);
-        assert_eq!(t.log(), "button end 50 20 still, press right, click right");
+        assert_eq!(t.wire.log(), "button end 50 20 still, press right, click right");
         t.finger(0, &[(2000, 50, 20)]);
         t.up(2499, 0);
-        assert!(t.log().ends_with("click left"), "1 ms short");
+        assert!(t.wire.log().ends_with("click left"), "1 ms short");
         t.finger(0, &[(3000, 50, 20)]);
         t.wire.app.wake_finger(t.wire.app.next_finger_deadline().unwrap());
-        t.log();
+        t.wire.log();
         t.send(2, &[3600, 0, 50 * 256, 60 * 256]);
         t.up(4300, 0);
-        assert_eq!(t.log(), "button move 50 60 still, button end 50 60 still", "a held finger drags along the scroll");
+        assert_eq!(
+            t.wire.log(),
+            "button move 50 60 still, button end 50 60 still",
+            "a held finger drags along the scroll"
+        );
         assert_eq!(t.offset(), 0.0);
     }
 
@@ -481,7 +479,7 @@ mod tests {
         t.drags(0);
         t.send(4, &[]);
         t.up(1050, 0);
-        assert_eq!(t.log(), "button end 70 20 still");
+        assert_eq!(t.wire.log(), "button end 70 20 still");
         t.finger(0, &[(2000, 50, 80), (2016, 50, 60), (2032, 50, 40)]);
         t.send(4, &[]);
         assert!(t.offset() == 32.0 && !t.coasting());
@@ -494,26 +492,26 @@ mod tests {
         t.drags(0);
         t.finger(0, &[(1020, 50, 20)]);
         t.up(1030, 0);
-        assert!(t.log().starts_with("button end 70 20 still, press left"), "the same finger comes down again");
+        assert!(t.wire.log().starts_with("button end 70 20 still, press left"), "the same finger comes down again");
         t.drags(1);
         t.finger(0, &[(2016, 50, 70), (2017, 80, 70)]);
         t.up(2018, 0);
-        assert_eq!(t.log(), "", "a second finger does nothing beside one that moved a second ago");
+        assert_eq!(t.wire.log(), "", "a second finger does nothing beside one that moved a second ago");
         t.finger(0, &[(9000, 50, 20)]);
         t.up(9010, 0);
-        assert_eq!(t.log(), "", "nor beside one that rests: the compositor would have said it is gone");
+        assert_eq!(t.wire.log(), "", "nor beside one that rests: the compositor would have said it is gone");
         t.wire.app.hyprland = true;
         t.finger(0, &[(2016, 50, 20)]);
-        assert_eq!(t.log(), "");
+        assert_eq!(t.wire.log(), "");
         t.up(2016, 0);
         t.finger(0, &[(2017, 50, 20)]);
-        assert_eq!(t.log(), "button end 70 20 still", "Hyprland would not");
+        assert_eq!(t.wire.log(), "button end 70 20 still", "Hyprland would not");
         t.send(4, &[]);
 
         let mouse = t.mouse();
         t.drags(0);
         t.click(mouse, true);
-        assert!(t.log().starts_with("button end 70 20 still, press left"));
+        assert!(t.wire.log().starts_with("button end 70 20 still, press left"));
     }
 
     /// The mouse parked on a panel moves, leaves and lets go of a button while a finger drags there.
@@ -526,16 +524,16 @@ mod tests {
         t.click(mouse, false);
         t.event(mouse, 1, &[5, t.surface(0)]);
         t.event(mouse, 5, &[]);
-        assert_eq!(t.log(), "hover", "the pointer left");
+        assert_eq!(t.wire.log(), "hover", "the pointer left");
         t.event(t.seat, 0, &[4]); // the mouse is unplugged
         t.up(1050, 0);
-        assert_eq!(t.log(), "button end 70 20 fast");
+        assert_eq!(t.wire.log(), "button end 70 20 fast");
         // The other way round, the finger ends what the mouse holds.
         let mouse = t.mouse();
         t.click(mouse, true);
-        t.log();
+        t.wire.log();
         t.finger(0, &[(2000, 50, 70)]);
-        assert_eq!(t.log(), "button end 50 20 still");
+        assert_eq!(t.wire.log(), "button end 50 20 still");
     }
 
     #[test]
@@ -550,7 +548,7 @@ mod tests {
                 t.wire.roundtrip();
                 assert!(t.wire.app.touch.is_none() && t.wire.requests(t.touch, 0).len() == 1);
             }
-            assert_eq!(t.log(), "button end 70 20 still", "hidden: {hidden}");
+            assert_eq!(t.wire.log(), "button end 70 20 still", "hidden: {hidden}");
             assert!(t.wire.app.finger.is_none() && t.wire.app.armed.is_none());
         }
     }
@@ -581,7 +579,7 @@ mod tests {
         t.wire.app.apply_resolved_surface_state();
         t.wire.app.input_serial = None;
         let menu = t.wire.app.surfaces.iter().position(|surface| surface.surface_id == "menu").unwrap();
-        assert_eq!(t.log(), "click left");
+        assert_eq!(t.wire.log(), "click left");
         (t, menu)
     }
 
@@ -591,14 +589,18 @@ mod tests {
         assert_eq!(t.wire.app.transfer.popup_grab_serial, Some(120), "grabbed by the lift");
         t.finger_on(menu, 0, &[(1000, 50, 20)]);
         t.up(1010, 0);
-        assert_eq!(t.log(), "inside");
+        assert_eq!(t.wire.log(), "inside");
         t.finger(0, &[(2000, 150, 50)]);
         t.up(2010, 0);
-        assert_eq!(t.log(), "dismissed, beside");
+        assert_eq!(t.wire.log(), "dismissed, beside");
         let (mut t, _) = opened();
         t.finger(0, &[(3000, 50, 50)]);
         t.up(3900, 0);
-        assert_eq!(t.log(), "dismissed", "held on the opener it closes the popup and does not right-click it open");
+        assert_eq!(
+            t.wire.log(),
+            "dismissed",
+            "held on the opener it closes the popup and does not right-click it open"
+        );
     }
 
     #[test]
@@ -613,7 +615,7 @@ mod tests {
             t.send(1, &[900, 900, 0]);
             let owed = t.wire.app.client.re_resolve_if_dirty();
             assert!(owed || !list.contains("60"), "the turn still paints what the lift resolved");
-            assert_eq!(t.log(), "click left", "its lift presses nothing else, which would close the popup");
+            assert_eq!(t.wire.log(), "click left", "its lift presses nothing else, which would close the popup");
             assert!(t.lua::<bool>("return open:get()"));
         }
     }
@@ -640,15 +642,11 @@ mod tests {
         assert_eq!((sent(4), sent(5)), (vec![t.seat], vec![t.seat]), "show_window_menu, move");
     }
 
-    /// One node that hears every press.
+    /// One node that hears a double click.
     const TILE: &str = r#"
         log = {}
-        local function put(...) log[#log + 1] = table.concat({ ... }, " ") end
-        return { panel { id = "bar", layer = "top", output = "TEST", width = 200, height = 100, child = rect {
-            width = 200, height = 100, on_double_click = function() put("double") end,
-            on_drag = function(_, p, phase, _, v) put(phase, p.x, v.x == 0 and "still" or "fast") end,
-            on_drag_out = function() return out and { text = "t" } end } },
-            lock { id = "lock", child = textfield { secure_submit = { capability = "lock", action = "authenticate" } } } }"#;
+        return panel { id = "bar", layer = "top", output = "TEST", width = 200, height = 100, child = rect {
+            width = 200, height = 100, on_double_click = function() log[#log + 1] = "double" end } }"#;
 
     #[test]
     fn two_taps_8_px_apart_double() {
@@ -657,12 +655,12 @@ mod tests {
             t.finger(0, &[(time, x, 20)]);
             t.up(time + 20, 0);
         }
-        assert!(t.log().ends_with("double"));
+        assert!(t.wire.log().ends_with("double"));
         for (time, y) in [(2000, 20), (2100, 29)] {
             t.finger(0, &[(time, 50, y)]);
             t.up(time + 20, 0);
         }
-        assert!(!t.log().contains("double"));
+        assert!(!t.wire.log().contains("double"));
     }
 
     #[test]
@@ -675,13 +673,13 @@ mod tests {
             let due = t.wire.app.next_finger_deadline().unwrap();
             if held {
                 t.wire.app.wake_finger(due);
-                t.log();
+                t.wire.log();
             }
             let qh = t.wire.app.queue_handle.clone();
             t.wire.app.set_session_lock(&qh, shared::SetSessionLock { locked: true, id: 1 });
             t.wire.app.wake_finger(due);
             t.up(1700, 0);
-            assert_eq!(t.log(), if held { "button end 50 20 still" } else { "" });
+            assert_eq!(t.wire.log(), if held { "button end 50 20 still" } else { "" });
         }
     }
 
@@ -690,29 +688,29 @@ mod tests {
         let (mut t, menu) = opened();
         let drag = |t: &mut Touch, menu, time| {
             t.finger_on(menu, 0, &[(time, 50, 20), (time + 10, 50, 28)]);
-            assert_eq!(t.log(), "", "8 px is no drag yet");
+            assert_eq!(t.wire.log(), "", "8 px is no drag yet");
             for y in [29, 35, 39] {
                 t.send(2, &[time + y, 0, 50 * 256, y * 256]);
                 t.frame();
             }
-            assert_eq!(t.log(), "out", "motion a compositor still sends is no refusal");
+            assert_eq!(t.wire.log(), "out", "motion a compositor still sends is no refusal");
         };
         drag(&mut t, menu, 1000);
         t.finger(1, &[(1045, 150, 50)]);
         t.up(1050, 1);
-        assert_eq!((t.log().as_str(), t.wire.app.drag_out_deadline()), ("", None), "another finger's");
+        assert_eq!((t.wire.log().as_str(), t.wire.app.drag_out_deadline()), ("", None), "another finger's");
         t.up(1060, 0);
         t.wire.app.expire_drag_out(Instant::now());
-        assert_eq!(t.log(), "", "Hyprland's receiver has yet to read the drop");
+        assert_eq!(t.wire.log(), "", "Hyprland's receiver has yet to read the drop");
         let source = *t.wire.requests(t.wire.device(), 0).last().unwrap();
         t.event(source, 3, &[]); // dnd_drop_performed
         t.event(source, 4, &[]); // dnd_finished
-        assert_eq!(t.log(), "dismissed, dropped");
+        assert_eq!(t.wire.log(), "dismissed, dropped");
         let (mut t, menu) = opened();
         drag(&mut t, menu, 2000);
         t.up(2060, 0);
         t.wire.app.expire_drag_out(t.wire.app.drag_out_deadline().expect("niri refused it in silence"));
-        assert!(t.log().ends_with("cancelled"));
+        assert!(t.wire.log().ends_with("cancelled"));
     }
 
     #[test]
@@ -741,7 +739,7 @@ mod tests {
         t.wire.app.focus.keyboard = Some("lock@TEST".into());
         t.finger_on(lock, 0, &[(1000, 50, 20)]);
         t.up(1600, 0);
-        assert_eq!(t.log(), "", "neither a tap nor a hold on the field reaches Lua");
+        assert_eq!(t.wire.log(), "", "neither a tap nor a hold on the field reaches Lua");
         assert!(t.wire.app.focus.secure.is_some(), "the tap armed the field");
         for text in ["p", "w"] {
             let key = KeyEvent { time: 0, raw_code: 0, keysym: Keysym::a, utf8: Some(text.into()) };
@@ -749,10 +747,10 @@ mod tests {
         }
         t.finger_on(lock, 0, &[(2000, 50, 70), (2010, 70, 70)]);
         t.up(2020, 0);
-        assert_eq!(t.log(), "", "nothing is dragged off a locked screen");
+        assert_eq!(t.wire.log(), "", "nothing is dragged off a locked screen");
         t.finger_on(lock, 0, &[(3000, 50, 70)]);
         t.up(3020, 0);
-        assert_eq!(t.log(), "click left");
+        assert_eq!(t.wire.log(), "click left");
         assert!(matches!(sent.try_recv(), Ok(RendererFrame::SecureSubmit(submit)) if submit.secret == b"pw"));
     }
 }
