@@ -94,16 +94,6 @@ pub(super) enum FullscreenMode {
     Fullscreen,
 }
 
-impl FullscreenMode {
-    fn is_fullscreen(self) -> bool {
-        self == FullscreenMode::Fullscreen
-    }
-
-    fn is_maximized(self) -> bool {
-        self == FullscreenMode::Maximized
-    }
-}
-
 pub(super) fn fullscreen_mode<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<FullscreenMode, D::Error> {
     Ok(match serde_json::Value::deserialize(deserializer)? {
         serde_json::Value::Bool(true) => FullscreenMode::Fullscreen,
@@ -163,7 +153,6 @@ pub(super) fn is_special(name: &str) -> bool {
     name == "special" || name.starts_with("special:")
 }
 
-/// Specials by name, the test the rest of the adaptor uses too.
 pub(super) fn special_list(
     workspaces: &[HyprlandWorkspace],
     monitors: &[HyprlandMonitor],
@@ -216,7 +205,7 @@ pub(super) fn to_focused_window(client: &HyprlandClient) -> FocusedWindow {
         title: client.title.clone(),
         app_id: client.class.clone(),
         floating: client.floating,
-        fullscreen: Some(client.fullscreen.is_fullscreen()),
+        fullscreen: Some(client.fullscreen == FullscreenMode::Fullscreen),
     }
 }
 
@@ -239,12 +228,12 @@ pub(super) fn window_rows(
             output: monitors.iter().find(|monitor| monitor.id == client.monitor).map(|monitor| monitor.name.clone()),
             focused: active_address.is_some_and(|address| address == client.address),
             floating: Some(client.floating),
-            fullscreen: Some(client.fullscreen.is_fullscreen()),
+            fullscreen: Some(client.fullscreen == FullscreenMode::Fullscreen),
             minimized: None,
             column: None,
             tile: None,
             pid: client_pid(client.pid),
-            maximized: Some(client.fullscreen.is_maximized()),
+            maximized: Some(client.fullscreen == FullscreenMode::Maximized),
             urgent: false,
         })
         .collect()
@@ -349,9 +338,7 @@ pub(super) fn mark_urgent(state: &mut State, urgent: &mut HashSet<String>) {
     }
 }
 
-/// Four parsed reads, plus the full window list folded from the same `clients`/`activewindow`.
-/// `None` logs the failed read and leaves the previous publish, so one dropped request costs a
-/// stale frame, not the run.
+/// Workspace rows, focused window, specials and windows.
 pub(super) type State = (Vec<WorkspaceRow>, Option<FocusedWindow>, Vec<SpecialWorkspace>, Vec<WindowEntry>);
 
 #[cfg(test)]
@@ -495,8 +482,6 @@ mod tests {
         assert!(!rows[3].is_active);
     }
 
-    /// Test-only: production reads `parse_active_client` once per state read and derives both
-    /// [`FocusedWindow`] and the `windows` address comparison from it (see `read_state`).
     fn focused_window(json: &str) -> Option<FocusedWindow> {
         parse_active_client(json).as_ref().map(to_focused_window)
     }

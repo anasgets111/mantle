@@ -311,8 +311,6 @@ fn mango_run(path: &Path, command: &str, capability: &str) {
 pub struct Mango;
 
 impl Compositor for Mango {
-    /// On an OS thread, so a stalled mango blocks the reader and not the caller. Also drives
-    /// `mantle.windows` and `keyboard`'s layout name from the same stream.
     fn spawn_reader(&self, mut sinks: Sinks) {
         let Some(path) = socket_var("MANGO_INSTANCE_SIGNATURE") else {
             return debug!(
@@ -463,19 +461,17 @@ mod tests {
         assert_eq!((windows[2].pid, player.pid, player.column), (Some(812), None, None));
     }
 
-    /// Stands in for mango: one connection per reply, which is dropped unanswered when `None`.
+    /// Stands in for mango: one connection per reply.
     /// Returns the listener so a test can see whether another request arrived.
-    fn serve(listener: UnixListener, replies: Vec<Option<Vec<u8>>>) -> std::thread::JoinHandle<UnixListener> {
+    fn serve(listener: UnixListener, replies: Vec<Vec<u8>>) -> std::thread::JoinHandle<UnixListener> {
         std::thread::spawn(move || {
             for reply in replies {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut command = String::new();
                 BufReader::new(stream.try_clone().unwrap()).read_line(&mut command).unwrap();
                 assert_eq!(command, "get all-clients\n");
-                if let Some(reply) = reply {
-                    stream.write_all(&reply).unwrap();
-                    stream.write_all(b"\n").unwrap();
-                }
+                stream.write_all(&reply).unwrap();
+                stream.write_all(b"\n").unwrap();
             }
             listener
         })
@@ -492,7 +488,7 @@ mod tests {
     /// Runs `follow` over `lines` against a fake mango answering `replies`. `listening` keeps the
     /// state receivers alive: dropped, `follow` stops at the first publish and leaves the state to
     /// inspect; kept, it runs to the end of `lines` and reports the loss.
-    fn run(lines: &[u8], buffer: usize, replies: Vec<Option<Vec<u8>>>, listening: bool) -> Run {
+    fn run(lines: &[u8], buffer: usize, replies: Vec<Vec<u8>>, listening: bool) -> Run {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("mango.sock");
         let server = serve(UnixListener::bind(&path).unwrap(), replies);
@@ -530,7 +526,7 @@ mod tests {
     fn junk_lines_are_skipped_without_a_clients_request_and_a_lost_stream_clears_everything() {
         let lines = format!("{0}\n{{\"error\":\"unknown command\"}}\n{0}\n", monitors_with_layout("Arabic (Egypt)"));
         // A one-byte buffer makes every line its own burst.
-        let ran = run(lines.as_bytes(), 1, vec![Some(clients_line()), Some(clients_line())], true);
+        let ran = run(lines.as_bytes(), 1, vec![clients_line(), clients_line()], true);
 
         assert_eq!(ran.end, End::Lost);
         assert!(!ran.extra_request);
@@ -541,7 +537,7 @@ mod tests {
     #[test]
     fn a_burst_of_snapshots_costs_one_clients_request_and_publishes_the_last() {
         let lines = ["First", "Second", "English (US)"].map(|name| monitors_with_layout(name) + "\n").concat();
-        let ran = run(lines.as_bytes(), 1 << 16, vec![Some(clients_line())], false);
+        let ran = run(lines.as_bytes(), 1 << 16, vec![clients_line()], false);
 
         assert_eq!(ran.end, End::Unwanted);
         assert!(!ran.extra_request);

@@ -314,9 +314,6 @@ impl LayoutSink {
 pub struct Niri;
 
 impl Compositor for Niri {
-    /// On an OS thread, connects, requests the event stream and runs [`keep_following`], so a stalled
-    /// niri blocks the reader and not the caller. Also drives `mantle.windows` and `keyboard`'s layout
-    /// from the same stream, rather than a second connection.
     fn spawn_reader(&self, mut sinks: Sinks) {
         std::thread::spawn(move || {
             keep_following("niri", RETRY_FIRST, niri_event_stream, |stream| follow(stream, &mut sinks));

@@ -306,7 +306,7 @@ fn output_command(head: &Head, change: Change) -> Option<String> {
 
 fn send(command: Option<String>, capability: &'static str) {
     if let Some(command) = command {
-        sway_command(command, capability);
+        sway_command_then(command, capability, |_| {});
     }
 }
 
@@ -354,12 +354,8 @@ fn sway_request(socket_path: &Path, kind: u32, payload: &str) -> std::io::Result
     Ok(String::from_utf8_lossy_owned(sway_read(&mut stream)?.1).into_bytes())
 }
 
-/// One `RUN_COMMAND` on the shared action thread; sway answers `[{"success":bool,"error":..}]`.
-fn sway_command(command: String, capability: &'static str) {
-    sway_command_then(command, capability, |_| {});
-}
-
-/// [`sway_command`], then `done` with whether sway took all of it.
+/// One `RUN_COMMAND` on the shared action thread, then `done` with whether sway took all of it; sway
+/// answers `[{"success":bool,"error":..}]`.
 fn sway_command_then(command: String, capability: &'static str, done: impl FnOnce(bool) + Send + 'static) {
     run_in_order(move || {
         let Some(path) = socket_var("SWAYSOCK") else {
@@ -423,7 +419,6 @@ fn parse_sway_inputs(json: &[u8]) -> Option<(String, u32, Vec<String>)> {
 pub struct Sway;
 
 impl Compositor for Sway {
-    /// Runs [`keep_following`] on an OS thread; also drives `mantle.windows` and `keyboard`'s layout.
     fn spawn_reader(&self, mut sinks: Sinks) {
         let Some(path) = socket_var("SWAYSOCK") else {
             return debug!("SWAYSOCK is unset or empty; workspace and window reporting disabled for this run");
@@ -478,9 +473,8 @@ impl Compositor for Sway {
         send(move_command(id, workspace_id), "windows");
     }
 
-    /// `input type:keyboard xkb_switch_layout <index>` over sway's IPC.
     fn switch_layout(&self, index: usize) {
-        sway_command(format!("input type:keyboard xkb_switch_layout {index}"), "keyboard");
+        send(Some(format!("input type:keyboard xkb_switch_layout {index}")), "keyboard");
     }
 }
 

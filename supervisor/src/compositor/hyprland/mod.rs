@@ -1,11 +1,6 @@
 //! Hyprland over its two instance-directory sockets (ADR-0118).
-//! Live against 0.56.2; the fixtures below still carry the shapes it was written to.
-//!
-//! 0.56 replaced the command socket's plain-text language with Lua: `dispatch <what>` is now
-//! sugar for `return hl.dispatch(<what>)`, so the pre-0.56 `dispatch workspace 2` reaches the
-//! parser as `hl.dispatch(workspace 2)` and dies on the space. Reads are untouched -- `j/` is
-//! still the legacy path -- so a stale write syntax leaves a strip that tracks the compositor
-//! perfectly and cannot drive it. Writes here target 0.56 and no earlier.
+//! Writes are Lua dispatchers, 0.56 and later only; `j/` reads work on older versions too, so a stale
+//! write syntax fails while state still tracks.
 //!
 //! Hyprland has no state event stream. `.socket2.sock` sends `event>>payload` lines; `.socket.sock`
 //! returns the `hyprctl -j` JSON. On a workspace/monitor/window event, re-read
@@ -111,18 +106,11 @@ fn hyprland_signature() -> Option<String> {
 }
 
 /// A socket in Hyprland's per-instance directory,
-/// `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/`. `"socket2.sock"` pushes
-/// newline-terminated `event>>payload` lines; `"socket.sock"` answers one plain-text command per
+/// `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/`. `".socket2.sock"` pushes
+/// newline-terminated `event>>payload` lines; `".socket.sock"` answers one plain-text command per
 /// connection (`j/workspaces` for JSON, `dispatch ...` for a write).
 fn hyprland_socket_path(signature: &str, name: &str) -> PathBuf {
     let runtime_dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".to_string());
-    hyprland_socket_path_in(&runtime_dir, signature, name)
-}
-
-/// The `join` half of [`hyprland_socket_path`], split from `$XDG_RUNTIME_DIR` lookup so tests avoid
-/// `set_var`. `setenv` rewrites process-wide `environ` and races every concurrent `getenv` in the
-/// test binary, even for unrelated variables.
-fn hyprland_socket_path_in(runtime_dir: &str, signature: &str, name: &str) -> PathBuf {
     PathBuf::from(runtime_dir).join("hypr").join(signature).join(name)
 }
 
@@ -265,7 +253,6 @@ fn follow<R: Read>(mut reader: BufReader<R>, command_path: &Path, sinks: &mut Si
     lost(sinks, None)
 }
 
-/// Hyprland over its two instance-directory sockets.
 pub struct Hyprland;
 
 impl Compositor for Hyprland {
@@ -352,7 +339,6 @@ impl Compositor for Hyprland {
         });
     }
 
-    /// `workspaces:toggle_special(name)`.
     fn toggle_special(&self, name: &str) {
         dispatch(toggle_special_command(name), Capability::Workspaces.as_str());
     }
@@ -375,7 +361,6 @@ mod tests {
 
     #[test]
     fn a_failed_read_is_tried_again() {
-        use std::io::Write;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("socket.sock");
         let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();

@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
-use super::{hyprland_command, lua_escape, read};
+use super::{hyprland_command, read};
 use crate::capabilities::outputs::{Change, Head, Mode};
 use crate::compositor::plain_connector;
 
@@ -105,7 +105,7 @@ impl Monitor {
         if !plain_connector(&self.name) {
             return None;
         }
-        let name = lua_escape(&self.name);
+        let name = &self.name;
         if change.enabled == Some(false) {
             return Some(format!(r#"hl.monitor({{ output = "{name}", disabled = true }})"#));
         }

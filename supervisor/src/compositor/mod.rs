@@ -86,7 +86,8 @@ pub struct Sinks {
 /// What a session's capabilities ask of its compositor. The defaults log a feature the compositor
 /// lacks; a write that cannot apply is dropped, never an error.
 pub trait Compositor: Sync {
-    /// Starts the one reader thread that feeds `workspaces`, `windows` and `keyboard`'s layout.
+    /// Starts the one reader thread that feeds `workspaces`, `windows` and `keyboard`'s layout, so a
+    /// stalled compositor blocks it and not the caller.
     fn spawn_reader(&self, sinks: Sinks);
     /// Whether [`ReloadBell`] rings.
     fn announces_reload(&self) -> bool {
@@ -168,9 +169,6 @@ fn toggle_needed(current: Option<bool>, want: bool) -> bool {
 }
 
 /// Env vars each compositor sets for every process in its session, in probe order.
-///
-/// A table, so precedence is explicit. Order breaks ties if two vars are set; that case is unlikely
-/// and harmless because real sessions run one compositor.
 ///
 /// Entries are vars set *because the compositor is running*. `$XDG_CURRENT_DESKTOP` is only a name
 /// written by the launcher and remains set if the compositor never starts. It is useful to report
@@ -323,17 +321,11 @@ fn keep_following<S>(
     }
 }
 
+/// `$XDG_CURRENT_DESKTOP`'s first entry: the list runs most to least specific, so `"niri:wlroots"` is niri.
 fn session_desktop() -> Option<String> {
     let value = std::env::var("XDG_CURRENT_DESKTOP").ok()?;
-    desktop_name(&value).map(str::to_string)
-}
-
-/// `$XDG_CURRENT_DESKTOP`'s first entry. The spec orders its colon-separated list most to least
-/// specific, so `"niri:wlroots"` names niri. Separate from [`session_desktop`] to test parsing
-/// without writing a process-global env var from a test thread.
-fn desktop_name(value: &str) -> Option<&str> {
     let first = value.split(':').next()?.trim();
-    (!first.is_empty()).then_some(first)
+    (!first.is_empty()).then(|| first.to_string())
 }
 
 #[cfg(test)]

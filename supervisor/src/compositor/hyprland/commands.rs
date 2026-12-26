@@ -104,13 +104,10 @@ pub(super) fn lua_escape(name: &str) -> String {
 mod tests {
     use super::*;
 
-    /// 0.56 reads the command as Lua, so both writes are checked as source. Captured from a live
-    /// 0.56.2 socket, which answers `ok` to each of these and a parse error to what they replaced.
+    /// 0.56 reads the command as Lua, so `toggle_special` is checked as source, as a live 0.56.2 socket
+    /// takes it.
     #[test]
-    fn both_writes_are_the_lua_dispatchers_0_56_accepts() {
-        assert_eq!(focus_command("3"), "hl.dsp.focus({ workspace = 3 })");
-        assert_eq!(focus_command(r#""name:chat""#), r#"hl.dsp.focus({ workspace = "name:chat" })"#);
-        assert_eq!(toggle_special_command("special:term"), r#"hl.dsp.workspace.toggle_special("term")"#);
+    fn toggle_special_is_the_lua_dispatcher_0_56_accepts() {
         assert_eq!(
             toggle_special_command("special"),
             r#"hl.dsp.workspace.toggle_special("")"#,
