@@ -99,7 +99,7 @@ return panel {
 [`toplevel(id)`](../surfaces/window.md#custom-title-bar): the compositor checks those requests
 against the press, and `on_click` fires on release, too late. An `on_drag` `"start"` works too.
 After the compositor takes the pointer it may send no release, so the engine ends the drag and the
-armed click; `on_drag` gets no `"end"` and `on_click` does not fire.
+armed click there: a running `on_drag` gets its `"end"` at once and `on_click` does not fire.
 
 **Drag.** A left press on an `on_drag` node calls `"start"` at once, so clicking a slider track
 also seeks. Every pointer motion on that surface then calls `"move"`, wherever the pointer is.
