@@ -150,11 +150,10 @@ pub fn allocate(
         )
         .ok()?;
 
+    // Every export that can fail comes before `create_params`, whose object only `create` gets destroyed.
+    let fds: Vec<_> = (0..bo.plane_count()).map(|plane| bo.fd_for_plane(plane as i32).ok()).collect::<Option<_>>()?;
     let params = dmabuf.create_params(qh, id);
-    let plane_count = bo.plane_count();
-    let mut fds = Vec::with_capacity(plane_count as usize);
-    for plane in 0..plane_count {
-        let fd = bo.fd_for_plane(plane as i32).ok()?;
+    for (plane, fd) in (0..).zip(&fds) {
         let modifier: u64 = bo.modifier().into();
         params.add(
             fd.as_fd(),
@@ -164,7 +163,6 @@ pub fn allocate(
             (modifier >> 32) as u32,
             (modifier & 0xFFFF_FFFF) as u32,
         );
-        fds.push(fd);
     }
     params.create(
         shape.width as i32,
