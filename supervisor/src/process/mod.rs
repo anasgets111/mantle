@@ -16,7 +16,7 @@ use tokio::process::{Child, Command};
 pub(crate) mod pipe;
 pub mod registry;
 
-/// Path this process re-execs to reach a worker branch of `main`: the PAM worker or the NVML query.
+/// Path this process re-execs to reach a worker branch of `main`: the PAM worker or the NVML query (ADR-0161).
 ///
 /// The magic link, not `current_exe()`, and the difference is a session that cannot be unlocked.
 /// `current_exe()` *reads* the link into a pathname, and the kernel appends " (deleted)" once the
@@ -51,7 +51,7 @@ pub(crate) fn gone_is_ok(result: Result<(), Errno>) -> Result<(), Errno> {
     }
 }
 
-/// The 100ms grace window between SIGTERM and SIGKILL. Parameterized so tests can reap faster.
+/// The 100ms grace window between SIGTERM and SIGKILL.
 pub const DEFAULT_REAP_GRACE: Duration = Duration::from_millis(100);
 
 /// Spawns `cmd` as a new group leader. Descendants without `setsid`/`setpgid` inherit the group,
@@ -348,16 +348,11 @@ mod tests {
 
     /// ADR-0188. The claim is that a launched program stops being ours, so the test asks the
     /// program itself: it writes its own parent's pid, and that must not be this process.
-    ///
-    /// `spawn_group_leader` fails this exactly, which is the bug -- a new process group is still a
-    /// direct child.
     #[tokio::test]
     async fn a_detached_program_is_reparented_away_from_this_process() {
         let dir = tempfile::tempdir().expect("tempdir");
         let out = dir.path().join("ppid");
-        // No sleep, deliberately: whether `$PPID` is read before or after `init` adopts it, the
-        // answer is a pid that is not this process -- the intermediate's, or the reaper's. Waiting
-        // for the handover would make the test's timing part of what it asserts, for nothing.
+        // No sleep: before or after the handover, `$PPID` is a pid that is not this process.
         // The rename lands the pid whole; `>` alone lets the poll below read an empty file.
         let script = format!("printf %s \"$PPID\" > {0}.part && mv {0}.part {0}", out.display());
         spawn_detached("sh", &sh_args(&script), &[], None).expect("spawn");
@@ -383,8 +378,6 @@ mod tests {
         crate::capabilities::test_support::poll_until(|| out.exists().then_some(())).await;
         assert_eq!(std::fs::read_to_string(&out).unwrap(), "set|unset");
     }
-
-    // ---- SELF_EXE (ADR-0161) ----
 
     /// The child half of [`a_process_whose_binary_was_unlinked_can_still_spawn_itself`]. Inert
     /// unless that test asks for it by name and sets the variable, so the ordinary suite skips it
@@ -412,10 +405,7 @@ mod tests {
         assert!(ran.status.success(), "and the re-exec must run");
     }
 
-    /// The bug end to end: unlink a running process's binary, then have it spawn itself the way
-    /// [`crate::pam`] does. Before [`SELF_EXE`] this was `current_exe()`, which hands
-    /// back a pathname with " (deleted)" on it, and the spawn failed with `ENOENT` while a locked
-    /// session waited on it.
+    /// Unlinks a running process's binary, then has it spawn itself through [`SELF_EXE`].
     ///
     /// Hard-links rather than copies: same inode, no 250MB of I/O, and unlinking the new name is
     /// what marks the child's `/proc/self/exe`.

@@ -217,8 +217,7 @@ impl<R: tokio::io::AsyncRead + Unpin> BoundedLines<R> {
 }
 
 /// Reads stdout/stderr concurrently by line, forwarding `SupervisorFrame::ProcessOutput` through
-/// `registry`. After both EOFs, reports `(generation_id, id)` on `process_done_tx`; it does not own
-/// the `Child`, so it cannot `wait()` for the exit code.
+/// `registry`. Returns once both pipes close; [`dispatch`] then reports the end.
 pub(crate) async fn stream_process_output(
     registry: &socket::GenerationRegistry,
     generation_id: u32,
@@ -255,8 +254,7 @@ pub(crate) async fn stream_process_output(
 const MAX_CAPTURE_BYTES: u64 = 1024 * 1024;
 
 /// `process.capture`'s reader: sends stdout as one `ProcessOutput` frame at EOF (none when empty) and
-/// drains stderr to nowhere. Either pipe left unread could block the child. Same done contract as
-/// [`stream_process_output`].
+/// drains stderr to nowhere. Either pipe left unread could block the child. Returns once both close.
 pub(crate) async fn capture_process_output(
     registry: &socket::GenerationRegistry,
     generation_id: u32,
@@ -400,8 +398,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_child_that_never_writes_a_newline_is_cut_at_the_cap_not_buffered_forever() {
-        // The failure this bounds: `Lines` would hold all of it in one `String`, inside Supervisor,
-        // where framing's frame limit never sees it.
         let flood = vec![b'x'; MAX_LINE_BYTES as usize * 3];
         let lines = lines_of(&flood).await;
         assert_eq!(lines.len(), 1, "one unterminated line, however long, is one line");
@@ -410,8 +406,6 @@ mod tests {
 
     #[tokio::test]
     async fn invalid_utf8_is_replaced_rather_than_ending_the_stream() {
-        // `tokio::io::Lines` returns `InvalidData` here, which stopped a child reporting anything
-        // further over one stray byte.
         let lines = lines_of(b"ok\n\xff\nafter\n").await;
         assert_eq!(lines.len(), 3);
         assert_eq!(lines[0], "ok");
