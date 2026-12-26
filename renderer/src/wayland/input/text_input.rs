@@ -67,10 +67,6 @@ impl TextInput {
             input.disable();
             self.commit(input);
         }
-        self.reset_disabled_state()
-    }
-
-    fn reset_disabled_state(&mut self) -> Option<String> {
         let old = self.enabled.take().map(|(surface, _)| surface);
         self.preedit = None;
         self.pending = Pending::default();
@@ -132,7 +128,7 @@ fn surrounding(text: &str, selection: (usize, usize)) -> Option<(String, i32, i3
         return None;
     }
     let budget = 4000 - (to - from);
-    let start = text.ceil_char_boundary(from.saturating_sub(budget / 2).max(to.saturating_sub(4000)));
+    let start = text.ceil_char_boundary(from.saturating_sub(budget / 2));
     let end = text.floor_char_boundary((start + 4000).min(text.len()));
     Some((text[start..end].to_string(), (selection.1 - start) as i32, (selection.0 - start) as i32))
 }
@@ -248,14 +244,7 @@ impl App {
         if self.text_input.serial_blocked {
             return;
         }
-        let Some(field) = self
-            .focus
-            .text_field
-            .as_ref()
-            .filter(|field| desired_id.as_ref() == Some(&(field.surface_id.clone(), field.id)))
-        else {
-            return;
-        };
+        let Some(field) = self.focus.text_field.as_ref().filter(|_| desired_id.is_some()) else { return };
         let (shown, caret) = if let Some(preedit) = self.text_input.composing(&field.surface_id, field.id) {
             let (shown, range, caret) =
                 layout::paint::compose_preedit(&field.buffer, field.selection, &preedit.text, preedit.cursor);
@@ -352,6 +341,10 @@ mod tests {
         ("panel@TEST".into(), layout::scene::NodeId::test(n))
     }
 
+    fn preedit(text: &str) -> zwp_text_input_v3::Event {
+        zwp_text_input_v3::Event::PreeditString { text: Some(text.into()), cursor_begin: 3, cursor_end: 3 }
+    }
+
     #[test]
     fn surrounding_text_keeps_selection_and_utf8_boundaries_within_the_protocol_limit() {
         let text = format!("{}é{}", "a".repeat(3000), "b".repeat(3000));
@@ -366,11 +359,7 @@ mod tests {
     fn done_batches_preedit_commit_and_delete_for_its_enabled_field() {
         let id = field(1);
         let mut input = TextInput { enabled: Some(id.clone()), commits: 4, enabled_at: 4, ..TextInput::default() };
-        input.stage(zwp_text_input_v3::Event::PreeditString {
-            text: Some("語".into()),
-            cursor_begin: 3,
-            cursor_end: 3,
-        });
+        input.stage(preedit("語"));
         input.stage(zwp_text_input_v3::Event::CommitString { text: Some("字".into()) });
         input.stage(zwp_text_input_v3::Event::DeleteSurroundingText { before_length: 1, after_length: 2 });
         assert!(input.owns_text());
@@ -385,22 +374,14 @@ mod tests {
     fn empty_done_clears_preedit_and_a_commit_does_not_latch_raw_key_ownership() {
         let id = field(1);
         let mut input = TextInput { enabled: Some(id.clone()), commits: 1, enabled_at: 1, ..TextInput::default() };
-        input.stage(zwp_text_input_v3::Event::PreeditString {
-            text: Some("文".into()),
-            cursor_begin: 3,
-            cursor_end: 3,
-        });
+        input.stage(preedit("文"));
         let preedit_only = input.finish(1, Some(&id)).unwrap();
         assert!(preedit_only.commit.is_none() && preedit_only.delete == (0, 0));
         assert_eq!(input.preedit.as_ref().map(|preedit| preedit.text.as_str()), Some("文"));
         let empty = input.finish(1, Some(&id)).unwrap();
         assert!(empty.preedit.is_none() && empty.commit.is_none() && empty.delete == (0, 0));
         assert!(input.preedit.is_none(), "done resets pending preedit to its empty initial state");
-        input.stage(zwp_text_input_v3::Event::PreeditString {
-            text: Some("文".into()),
-            cursor_begin: 3,
-            cursor_end: 3,
-        });
+        input.stage(preedit("文"));
         input.finish(1, Some(&id)).unwrap();
         assert_eq!(input.preedit.as_ref().map(|preedit| preedit.text.as_str()), Some("文"));
         input.stage(zwp_text_input_v3::Event::CommitString { text: Some("字".into()) });

@@ -54,7 +54,7 @@ impl SeatHandler for App {
                         self.pointer = Some(pointer);
                         self.sync_data_device();
                     }
-                    // Nonfatal: painting, reload, and keyboard input remain; only `on_click` stops.
+                    // Nonfatal: painting, reload, keyboard and touch remain; all mouse input stops.
                     Err(e) => {
                         error!("wl_seat::get_pointer failed; no on_click will ever fire: {e}")
                     }
@@ -231,8 +231,6 @@ mod tests {
             properties.insert("on_click", Value::Function(lua.create_function(|_, ()| Ok(())).unwrap()));
         }
         layout::ResolvedNode {
-            // Distinct per node: `focused_field` reads an identity off one of these, and a shared id
-            // would make every hand-built field the same field.
             id: layout::scene::NodeId::test(NEXT_TEST_NODE_ID.fetch_add(1, Ordering::Relaxed)),
             paint: node::paint_style(kind, &properties).unwrap(),
             properties: properties.into(),
