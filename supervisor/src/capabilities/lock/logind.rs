@@ -2,16 +2,15 @@
 //!
 //! `loginctl lock-session` calls `org.freedesktop.login1.Manager.LockSession`, making logind emit
 //! `Lock` on this session's object. Ignoring it breaks `systemd-lock-handler`,
-//! `xdg-desktop-portal`, `swayidle -l`, and keybinds using `loginctl lock-session`; `systemctl`
-//! manages units and has no `systemctl --user lock`.
+//! `xdg-desktop-portal`, `swayidle -l`, and keybinds using `loginctl lock-session`.
 //!
 //! The reverse direction is `Session.SetLockedHint`, reported by `loginctl show-session` as
 //! `LockedHint` and read by greeters/session scripts. Only the session owner may set it; this
 //! process is that owner.
 //!
 //! `Unlock` is logged and dropped. ADR-0042 permits only successful PAM authentication to lift a
-//! lock; wiring it to `LockController::unlock` would let any bus caller bypass PAM. The way back
-//! in remains the password prompt or a VT switch.
+//! lock; honouring it would let any bus caller bypass PAM. The way back in remains the password
+//! prompt or a VT switch.
 //!
 //! Both halves degrade to inert, logged once; a shell unable to reach logind still locks when its
 //! config asks.
@@ -69,7 +68,7 @@ impl SessionBridge {
 
 /// Forwards each `Lock` signal as one request. Logs and drops `Unlock` (see the module doc).
 async fn forward_lock_signals(session: Login1SessionProxy<'static>, lock_requests: UnboundedSender<()>) {
-    let (locks, unlocks) = match (session.receive_lock().await, session.receive_unlock().await) {
+    let (mut locks, mut unlocks) = match (session.receive_lock().await, session.receive_unlock().await) {
         (Ok(locks), Ok(unlocks)) => (locks, unlocks),
         (locks, unlocks) => {
             let err = locks.err().or(unlocks.err());
@@ -77,8 +76,6 @@ async fn forward_lock_signals(session: Login1SessionProxy<'static>, lock_request
             return;
         }
     };
-    let mut locks = locks.fuse();
-    let mut unlocks = unlocks.fuse();
     loop {
         tokio::select! {
             signal = locks.next() => {

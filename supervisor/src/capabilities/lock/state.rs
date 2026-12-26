@@ -121,10 +121,7 @@ mod tests {
             authenticating: true,
             attempts: 1,
             error: "authentication failed".to_string(),
-            prompt: None,
-            messages: Vec::new(),
-            fingerprint: None,
-            unlocking: false,
+            ..LockState::default()
         }
     }
 
@@ -142,9 +139,6 @@ mod tests {
         assert!(!state.unlocking, "the replacement's lock screen must take a password again");
     }
 
-    /// A worker that will not start is not a wrong password. Counting it spends an allowance the
-    /// user cannot avoid, and a config drawing a limit from `attempts` would shut them out for an
-    /// infrastructure failure.
     #[test]
     fn a_failure_to_start_authentication_does_not_count_as_an_attempt() {
         let mut state = LockState { active: true, ..LockState::default() };
@@ -192,19 +186,7 @@ mod tests {
     fn locked_marks_the_session_active_and_resets_the_attempt_counter() {
         let mut state = LockState { attempts: 3, error: "authentication failed".to_string(), ..LockState::default() };
         apply(&mut state, LockEvent::Reported(shared::LockOutcome::Locked));
-        assert_eq!(
-            state,
-            LockState {
-                active: true,
-                authenticating: false,
-                attempts: 0,
-                error: String::new(),
-                prompt: None,
-                messages: Vec::new(),
-                fingerprint: None,
-                unlocking: false
-            }
-        );
+        assert_eq!(state, LockState { active: true, ..LockState::default() });
     }
 
     /// ADR-0190. `unlocking` is the window a config animates its lock screen out in: open from the
@@ -222,8 +204,6 @@ mod tests {
         apply(&mut state, LockEvent::Reported(shared::LockOutcome::Unlocked));
         assert!(!state.unlocking, "the release shuts it");
 
-        // A relock during the animation: an idle timer can fire while the last unlock is still
-        // playing, and the new lock screen must not come up mid-exit.
         let mut state = locked_with_one_failure();
         apply(&mut state, LockEvent::Authenticated(shared::PamOutcome::Success));
         apply(&mut state, LockEvent::Reported(shared::LockOutcome::Locked));
@@ -253,20 +233,7 @@ mod tests {
         for outcome in [shared::LockOutcome::Unlocked, shared::LockOutcome::Finished] {
             let mut state = locked_with_one_failure();
             apply(&mut state, LockEvent::Reported(outcome.clone()));
-            assert_eq!(
-                state,
-                LockState {
-                    active: false,
-                    authenticating: false,
-                    attempts: 1,
-                    error: String::new(),
-                    prompt: None,
-                    messages: Vec::new(),
-                    fingerprint: None,
-                    unlocking: false
-                },
-                "{outcome:?}"
-            );
+            assert_eq!(state, LockState { attempts: 1, ..LockState::default() }, "{outcome:?}");
         }
     }
 }
