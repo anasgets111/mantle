@@ -99,14 +99,9 @@ fn max_samples(
 }
 
 /// Decodes and plays each request through a fresh one-shot PipeWire stream (ADR-0033: no
-/// cancellation handles or Lua/wire round trip). Blocks its caller; run it in a dedicated
-/// `std::thread::spawn` because this `pw::stream::Stream` loop is `!Send`, as `audio::mixer::run`
-/// established for the same `pipewire-rs` loop constraint. This is a different API surface:
-/// `pw::stream::Stream` writes audio, while `pw::registry` listens for nodes.
+/// cancellation handles or Lua/wire round trip). Blocks its caller; run it on its own thread.
 ///
-/// ponytail: real PipeWire I/O is live-test-only, like idle's raw Wayland dispatch (ADR-0032); this
-/// and [`play_one`] have no unit tests. [`decode_sound`] and [`super::queue::should_play_sound`] are
-/// the tested seams around it.
+/// ponytail: real PipeWire I/O is live-test-only, so this and [`play_one`] have no unit tests.
 pub fn run_sound_player(requests: std::sync::mpsc::Receiver<PathBuf>) {
     while let Ok(path) = requests.recv() {
         if let Err(err) = play_one(&path) {
@@ -167,8 +162,7 @@ fn play_one(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
                 // an out-of-bounds panic into the whole shell aborting. Quit rather than skip the
                 // turn, because `run_sound_player` plays one file at a time and a loop that never
                 // ends takes every later notification sound with it. Silent because this runs on
-                // the `RT_PROCESS` data thread, where `eprintln!` would both block on stderr and
-                // panic if the write failed -- the abort this branch exists to avoid.
+                // the `RT_PROCESS` data thread, where logging could block on stderr.
                 let Some(data) = datas.first_mut() else {
                     state.main_loop.quit();
                     return;

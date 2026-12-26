@@ -1,4 +1,4 @@
-//! Path-trust validator for `<img src>`, `image-path`, action-icon paths, and registered sound
+//! Path-trust validator for `<img src>`, `image-path`, and registered sound
 //! files; validates, encodes and spools the decoded image-data hints, and safely deletes spooled
 //! icons. [`super::hints`] is what decodes them off the wire.
 

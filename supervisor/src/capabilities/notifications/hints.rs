@@ -113,9 +113,6 @@ mod tests {
         )
     }
 
-    /// One hint with an off-spec signature must cost that hint and nothing else: a sender who
-    /// types `transient` wrong still gets its notification shown, as it did when every value was
-    /// a `Value` and a bad match simply returned `None`.
     #[test]
     fn every_hint_lands_in_its_own_field() {
         let hints: HashMap<&str, Value<'_>> = HashMap::from([

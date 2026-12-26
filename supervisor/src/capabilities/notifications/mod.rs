@@ -7,12 +7,6 @@
 //! Like `tray`, a controller owns writes, degrades to inert without the session bus, and
 //! delegates decisions to pure helpers. Queue/DND are global Supervisor state (ADR-0033), not
 //! per-generation; there is no `reset_registrations`.
-//!
-//! The parser replaces the base spec's blanket strip-to-plain-text sanitizer with a wider allowlist
-//! grammar: five constructs are allowlisted (`<b>`, `<i>`, `<u>`, `<a href>`, `<img src>`);
-//! everything else is rejected. Images, `image-path`, and action icons share
-//! [`icon::validate_trusted_path`]: an existing regular file under a canonicalized trusted root,
-//! otherwise no icon and no error.
 
 pub use shared::state::notifications::{Notification, NotificationAction, NotificationSpan, NotificationsState};
 
@@ -110,11 +104,33 @@ const NOTIFICATIONS_CAPABILITIES: [&str; 10] = [
 /// Shared by submodule tests.
 #[cfg(test)]
 mod test_support {
-    use super::NotificationSpan;
+    use super::{Notification, NotificationSpan, Urgency};
 
     /// Builds a text span from plain arguments.
     pub(super) fn text(text: &str, bold: bool, italic: bool, underline: bool, href: Option<&str>) -> NotificationSpan {
         NotificationSpan::Text { text: text.to_string(), bold, italic, underline, href: href.map(str::to_string) }
+    }
+
+    pub(super) fn sample_notification(id: u32, image_path: Option<&str>) -> Notification {
+        Notification {
+            id,
+            timestamp: 0,
+            app_name: "app".to_string(),
+            summary: "summary".to_string(),
+            body: vec![text("body", false, false, false, None)],
+            image_path: image_path.map(str::to_string),
+            app_icon: None,
+            urgency: Urgency::Normal,
+            expired: false,
+            transient: false,
+            desktop_entry: None,
+            has_reply: false,
+            reply_placeholder: None,
+            actions: Vec::new(),
+            has_default_action: false,
+            resident: false,
+            incarnation: 0,
+        }
     }
 }
 

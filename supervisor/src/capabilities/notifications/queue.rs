@@ -125,7 +125,7 @@ pub(super) fn feed_view(queue: &VecDeque<Notification>) -> Vec<Notification> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_support::text;
+    use super::super::test_support::sample_notification;
     use super::*;
 
     #[test]
@@ -171,28 +171,6 @@ mod tests {
         let mut next_id = u32::MAX;
         assert_eq!(resolve_notification_id(0, "app", &empty, &mut next_id), u32::MAX);
         assert_eq!(next_id, 1, "must wrap to 1, never 0 -- 0 is reserved to mean \"new\" on the wire");
-    }
-
-    fn sample_notification(id: u32, image_path: Option<&str>) -> Notification {
-        Notification {
-            id,
-            timestamp: 0,
-            app_name: "app".to_string(),
-            summary: "summary".to_string(),
-            body: vec![text("body", false, false, false, None)],
-            image_path: image_path.map(str::to_string),
-            app_icon: None,
-            urgency: Urgency::Normal,
-            expired: false,
-            transient: false,
-            desktop_entry: None,
-            has_reply: false,
-            reply_placeholder: None,
-            actions: Vec::new(),
-            has_default_action: false,
-            resident: false,
-            incarnation: 0,
-        }
     }
 
     #[test]

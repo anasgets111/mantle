@@ -588,9 +588,9 @@ impl NotificationsController {
     }
 
     /// `reason` is [`CloseReason`] as its raw wire `u32` (the signal's D-Bus signature is fixed by
-    /// the base spec): 1 = expired, 2 = dismissed via `dismiss()`, 3 = `CloseNotification`,
-    /// 4 = FIFO eviction, a base-spec "undefined/reserved" value repurposed for Mantle's hard
-    /// 1000-cap (ADR-0033).
+    /// the base spec): 1 = expired, 2 = dismissed or replied to, 3 = `CloseNotification` or
+    /// an invoked action, 4 = FIFO eviction, a base-spec "undefined/reserved" value repurposed for
+    /// Mantle's hard 1000-cap (ADR-0033).
     #[zbus(signal, name = "NotificationClosed")]
     async fn notification_closed(
         signal_emitter: &zbus::object_server::SignalEmitter<'_>,
@@ -822,16 +822,7 @@ mod tests {
             .connection = Some(server.clone());
         controller.connection = Some(server);
 
-        let proxy: zbus::Proxy<'_> = zbus::proxy::Builder::new(&client)
-            .destination(NOTIFICATIONS_BUS_NAME)
-            .unwrap()
-            .path(NOTIFICATIONS_OBJECT_PATH)
-            .unwrap()
-            .interface(NOTIFICATIONS_BUS_NAME)
-            .unwrap()
-            .build()
-            .await
-            .unwrap();
+        let proxy = notifications_proxy(&client, NOTIFICATIONS_BUS_NAME).await;
         let mut invoked = proxy.receive_signal("ActionInvoked").await.unwrap();
         let mut closed = proxy.receive_signal("NotificationClosed").await.unwrap();
         let mut replied = proxy.receive_signal("NotificationReplied").await.unwrap();

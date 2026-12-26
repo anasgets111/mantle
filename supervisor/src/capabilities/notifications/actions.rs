@@ -4,8 +4,7 @@
 use super::{MAX_ACTION_KEY_BYTES, MAX_ACTION_LABEL_BYTES, MAX_ACTIONS, Notification, NotificationAction};
 use crate::capabilities::truncate_utf8_bytes;
 
-/// Results of one pass over `Notify`'s flat action array, returned together rather than as three
-/// passes that each re-decide what a key means (ADR-0090).
+/// Results of one pass over `Notify`'s flat action array (ADR-0090).
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct ParsedActions {
     pub actions: Vec<NotificationAction>,
@@ -62,8 +61,8 @@ pub(super) fn declares_action(notification: &Notification, key: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_support::sample_notification;
     use super::*;
-    use crate::capabilities::notifications::Urgency;
 
     fn keys(actions: &[String], action_icons: bool) -> Vec<String> {
         parse_actions(actions, action_icons).actions.into_iter().map(|a| a.key).collect()
@@ -85,8 +84,6 @@ mod tests {
         assert_eq!(parsed.actions[0].label, "Archive");
     }
 
-    /// Under `action-icons`, carry a key as a theme name unless it contains `/`; `icon` also takes
-    /// paths, so the separator check blocks arbitrary file access.
     #[test]
     fn action_icons_carries_the_key_as_an_icon_name_but_never_as_a_path() {
         let parsed = parse_actions(&flat(&[("mail-archive", "")]), true);
@@ -109,32 +106,10 @@ mod tests {
         assert_eq!(parsed.actions[0].label.len(), MAX_ACTION_LABEL_BYTES);
     }
 
-    /// Guards `ActionInvoked` to sender-declared keys; `"default"` counts outside the button list.
     #[test]
     fn declares_action_covers_the_buttons_and_the_default_activation() {
-        let mut notification = Notification {
-            id: 1,
-            timestamp: 0,
-            app_name: "app".to_string(),
-            summary: "s".to_string(),
-            body: Vec::new(),
-            image_path: None,
-            app_icon: None,
-            urgency: Urgency::Normal,
-            expired: false,
-            transient: false,
-            desktop_entry: None,
-            has_reply: false,
-            reply_placeholder: None,
-            actions: vec![NotificationAction {
-                key: "archive".to_string(),
-                label: "Archive".to_string(),
-                icon_name: None,
-            }],
-            has_default_action: false,
-            resident: false,
-            incarnation: 0,
-        };
+        let mut notification = sample_notification(1, None);
+        notification.actions = parse_actions(&flat(&[("archive", "Archive")]), false).actions;
         assert!(declares_action(&notification, "archive"));
         assert!(!declares_action(&notification, "delete"));
         assert!(!declares_action(&notification, "default"));
