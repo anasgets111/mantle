@@ -59,10 +59,8 @@ pub(super) enum MapState {
 /// while shown (ADR-0049 decision 1, ADR-0088), hence the `Option`s.
 pub(super) enum TrackedRole {
     Panel {
-        /// `None` after `visible = false`; ADR-0038's null-buffer remap was retained originally,
-        /// but niri does not honor it. Wire trace: remap commit, configure, ack, and buffer attach
-        /// all follow the spec, yet the surface never returns. A notification's first display and
-        /// every later one were invisible; reopening a hidden bar stayed blank (ADR-0088).
+        /// `None` after `visible = false`: niri never shows a layer surface remapped after a null
+        /// buffer, so hiding destroys it (ADR-0088).
         layer: Option<LayerSurface>,
         /// Instance output, reused by [`App::show_panel`] (ADR-0038 decision 3). `None` for
         /// `output = "active"`, whose every show lets the compositor pick (ADR-0246).
@@ -122,21 +120,13 @@ pub(super) enum TrackedRole {
         /// `get_popup` consumes the whole positioner at creation.
         ///
         /// Zero on an axis means nothing has been measured yet, which is what a hidden popup's
-        /// frozen 0x0 tree reports (ADR-0124). [`App::show_popup`] declines to open on that rather
-        /// than substituting a stale number: the pass that reveals the popup is the pass that
-        /// measures it, so the size is there by the time it is needed, and if it somehow is not,
-        /// waiting one more pass is better than opening at the wrong size.
+        /// frozen 0x0 tree reports (ADR-0124). [`App::show_popup`] declines to open on that.
         requested: (f32, f32),
         /// What the *live* popup's positioner was given, or `None` while nothing is open. A pass
         /// whose [`Placement`] differs from this is one the open popup is the wrong size or in the
         /// wrong place for, and [`App::reposition_popup`] is what closes that gap: `get_popup`
         /// consumed the positioner at creation, so the only way to change any of it afterwards is
         /// `xdg_popup.reposition`.
-        ///
-        /// Without it a popup keeps whatever it opened at. That is invisible for a menu, whose
-        /// contents are fixed, and wrong for anything measured: a battery tooltip opened on
-        /// "69% charging" cannot grow when the estimate arrives and becomes
-        /// "69% charging, 1h 20m to full", so the hover that was already up cuts the words off.
         positioned: Option<Placement>,
         /// ADR-0051 decision 2 latch: pointer count at compositor dismissal. It blocks replacement
         /// while unchanged, preventing a `popup_done`/`visible = true` click-outside livelock. A
@@ -256,9 +246,8 @@ impl Placement {
 /// What the next `xdg_positioner::set_size` should ask for: the spec's own numbers, with each
 /// `Content` axis taken from the box the layout pass measured for this surface's root.
 ///
-/// `ceil`, not `round`: a card measuring 252.48 needs 253 or the half pixel it asked for is the
-/// half pixel the surface cuts off, which is the whole failure this sizing exists to end. Rounding
-/// is right for an anchor rect, which names a point, and wrong for an extent, which names room.
+/// `ceil`, not `round`: a card measuring 252.48 needs 253, or the surface cuts off its half pixel.
+/// Rounding is right for an anchor rect, which names a point, and wrong for an extent, which names room.
 ///
 /// A `Content` axis the tree reports as zero stays zero, for [`App::show_popup`] to decline on.
 pub(super) fn popup_requested_size(spec: &PopupSpec, root: crate::geometry::LogicalRect) -> (f32, f32) {
@@ -303,10 +292,7 @@ pub(super) struct TrackedSurface {
     /// unchanged, the texture behind it is not.
     ///
     /// Kept apart from clearing `last_painted` because that list is also the pin set
-    /// `ImageCache::trim` reads. Dropping it unpinned every image a mapped surface was showing for
-    /// the width of one repaint, and a wallpaper mid-dissolve repaints every frame, so `trim`
-    /// kept landing in that window, evicting a whole picker's thumbnails, which then re-decoded,
-    /// landed, and unpinned everything again.
+    /// `ImageCache::trim` reads: clearing it would unpin images still on screen.
     pub(super) stale: Option<std::time::Instant>,
     /// Files whose decode landed since this surface last painted, which the paint damages the
     /// shader draws sampling them for (ADR-0430).
@@ -704,14 +690,11 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::wayland) mod tests {
     use super::*;
 
     #[test]
     fn an_omitted_popup_axis_takes_the_measured_box_a_declared_one_ignores_it_and_nothing_measured_stays_zero() {
-        // The whole point of the `Content` axis: the number the positioner is given comes from
-        // what the tree measured, not from a guess in the config. A declared axis is untouched by
-        // the measurement, so one axis can be fixed and the other fitted.
         let measured = LogicalRect { x: 0.0, y: 0.0, width: 252.48, height: 36.0 };
         let mut spec = popup_spec_fixture();
         assert_eq!(popup_requested_size(&spec, measured), (200.0, 120.0), "declared numbers win outright");
@@ -726,9 +709,6 @@ mod tests {
         spec.height = node::SizeMode::Content;
         assert_eq!(popup_requested_size(&spec, measured), (253.0, 36.0));
 
-        // A content axis measuring nothing stays zero for `show_popup` to decline on. A hidden
-        // popup's tree is frozen at 0x0 (ADR-0124). Reporting that honestly is what lets
-        // `show_popup` wait a pass instead of opening at a size nothing measured.
         let nothing = LogicalRect::default();
         assert_eq!(popup_requested_size(&spec, nothing), (0.0, 0.0));
     }
@@ -748,7 +728,7 @@ mod tests {
         }
     }
 
-    fn window(id: &str) -> WindowSpec {
+    pub(in crate::wayland) fn window(id: &str) -> WindowSpec {
         WindowSpec {
             id: id.to_string(),
             title: String::new(),
@@ -760,12 +740,15 @@ mod tests {
         }
     }
 
+    fn hidden_window() -> TrackedSurface {
+        let role =
+            TrackedRole::Window { window: None, spec: window("settings"), geometry: (0, 0), refusal_logged: true };
+        TrackedSurface::new(role, "settings".to_string())
+    }
+
     #[test]
     fn a_dropped_role_object_leaves_an_unmapped_entry_that_pins_nothing() {
-        let mut tracked = TrackedSurface::new(
-            TrackedRole::Window { window: None, spec: window("settings"), geometry: (0, 0), refusal_logged: true },
-            "settings".to_string(),
-        );
+        let mut tracked = hidden_window();
         tracked.map_state = MapState::Mapped;
         tracked.last_painted = Some((
             PaintKey { physical: (640, 480), scale_120: 120, logical: (640, 480), fonts: 0 },
@@ -818,10 +801,7 @@ mod tests {
     /// covers the shader sampling it and takes it.
     #[test]
     fn a_landing_is_kept_for_the_next_paints_damage() {
-        let mut tracked = TrackedSurface::new(
-            TrackedRole::Window { window: None, spec: window("settings"), geometry: (0, 0), refusal_logged: false },
-            "settings".to_string(),
-        );
+        let mut tracked = hidden_window();
         let [a, b] = ["/a.png", "/wall.png"].map(std::path::PathBuf::from);
         tracked.mark_landed(std::slice::from_ref(&a));
         tracked.mark_landed(&[a.clone(), b.clone()]);
@@ -858,10 +838,7 @@ mod tests {
     /// owes it even when no tween ticks: the last tween frame may already have been drawn.
     #[test]
     fn a_repaint_deferred_to_a_frame_callback_comes_due_when_it_lands() {
-        let mut tracked = TrackedSurface::new(
-            TrackedRole::Window { window: None, spec: window("settings"), geometry: (0, 0), refusal_logged: false },
-            "settings".to_string(),
-        );
+        let mut tracked = hidden_window();
         assert!(!tracked.due_a_repaint(), "nothing deferred, nothing stale");
         (tracked.frame_pending, tracked.paint_deferred) = (true, true);
         assert!(!tracked.due_a_repaint(), "a second frame in one refresh is never shown");

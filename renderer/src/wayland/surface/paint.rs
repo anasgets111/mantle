@@ -199,8 +199,6 @@ impl App {
         }
         let surface_id = self.surfaces[index].surface_id.clone();
         let (width, height) = self.surfaces[index].scale.physical_size(self.surfaces[index].configured_size);
-        let width = width.max(1) as i32;
-        let height = height.max(1) as i32;
         let Some(surface_object_id) = self.surfaces[index].role.wl_surface().map(Proxy::id) else {
             // The window was hidden between requesting and performing the bind; there is nothing
             // to bind, and the map-state guard already stopped painting.
@@ -212,7 +210,7 @@ impl App {
         self.ensure_egl(&surface_id);
         let Some(egl) = self.egl.as_ref() else { return false };
 
-        let native_window = match WlEglSurface::new(surface_object_id, width, height) {
+        let native_window = match WlEglSurface::new(surface_object_id, width as i32, height as i32) {
             Ok(w) => w,
             Err(e) => {
                 log_bind_failure(&surface_id, "WlEglSurface::new", e);
@@ -246,9 +244,7 @@ impl App {
         self.current_egl_surface = Some(egl_surface);
 
         // Request non-blocking swaps on each newly current surface. EGL defaults to 1, which would
-        // stall this same thread's Wayland dispatch, Supervisor reads, and input. Today the loop
-        // paints only on dirty pushes, so pacing is unnecessary. Measured cost was 0.24-0.89 ms
-        // per swap across five swaps in 25 s; it matters when ADR-0130 adds per-frame animation.
+        // stall this same thread's Wayland dispatch, Supervisor reads, and input.
         // Failure is non-fatal and leaves EGL's current blocking default.
         if let Err(e) = egl.swap_interval(0) {
             warn!("{surface_id}: eglSwapInterval(0) failed ({e}); swaps on this surface keep EGL's blocking default");
@@ -263,8 +259,7 @@ impl App {
         });
 
         debug!("{surface_id} up: {width}x{height}, EGL context current");
-        self.surfaces[index].bound =
-            Some(BoundSurface { egl_surface, native_window, size: (width as u32, height as u32) });
+        self.surfaces[index].bound = Some(BoundSurface { egl_surface, native_window, size: (width, height) });
         // A new EGL surface has empty buffers, so the next paint is unconditional.
         self.surfaces[index].last_painted = None;
         true
@@ -346,12 +341,8 @@ impl App {
         }
         if damage.as_ref().is_some_and(Vec::is_empty) {
             // An unchanged list, or a change with nothing in view (ADR-0258). A mid-tween surface
-            // still has to commit: a frame callback is only answered after one, and a tween whose
-            // tick moved nothing visible would otherwise never get its next (ADR-0145). What it
-            // does not have to do is draw the same pixels again. A commit with no new buffer
-            // re-commits the state the surface already has, which is what makes the frame request
-            // below effective, so a hold, a lead-in `delay`, or a step easing sitting on one value
-            // costs a commit instead of make-current, clear, every draw call, and a swap.
+            // still commits, without drawing: only a commit makes its frame request effective, and a
+            // tween whose tick moved nothing visible would otherwise never get its next (ADR-0145).
             let tracked = &mut self.surfaces[index];
             tracked.dirty = false;
             tracked.stale = next_stale(owed, tracked.stale, None);
@@ -684,10 +675,9 @@ impl App {
         }
     }
 
-    /// Marks stale every surface whose last-painted list matches `stale_because`. A decoded image
-    /// invalidates any list that draws its file (ADR-0122), making the next repaint upload the new
-    /// texture. A landed capture frame changes no `Draw::Capture` field (ADR-0248): `list` still
-    /// names the right node, the texture behind it is just new.
+    /// Marks stale every surface whose last-painted list matches `stale_because`. A landed capture
+    /// frame changes no `Draw::Capture` field (ADR-0248): `list` still names the right node, the
+    /// texture behind it is just new.
     pub(in crate::wayland) fn mark_surfaces_stale_where(
         &mut self,
         stale_because: impl Fn(&layout::paint::DisplayList) -> bool,
@@ -735,10 +725,6 @@ impl App {
                 self.animation_frames_due.push(tracked.surface_id.clone());
             }
         }
-    }
-
-    pub(in crate::wayland) fn take_repaint_split(&mut self) -> RepaintSplit {
-        std::mem::take(&mut self.repaint_split)
     }
 
     /// Whether any mapped surface owes a repaint its tree cannot ask for. The main loop's repaint
@@ -997,35 +983,22 @@ mod tests {
 
     /// #191. `solid_color` accepts only a single full-surface, unrounded, borderless solid fill
     /// (including odd logical sizes at fractional scales whether `ceil(w*s)` rounds up past
-    /// `physical_size` or matches it) and rejects partial, bordered, rounded, gradient, or
-    /// multi-command display lists.
+    /// `physical_size` or matches it) and rejects partial, bordered, rounded, or multi-command
+    /// display lists.
     #[test]
     fn solid_color_matches_only_full_surface_borderless_unrounded_fills() {
         use layout::paint::{DisplayList, Draw, DrawCmd};
         let fill = node::Rgba { r: 0.125, g: 0.25, b: 0.5, a: 0.75 };
         let surface = PhysicalRect { x0: 0, y0: 0, x1: 1204, y1: 754 };
         let logical_scaled = (963.0 * 1.25, 603.0 * 1.25); // 1203.75 x 753.75
-        let box_cmd = |rect, clip, background, radius, widths| DrawCmd {
-            rect,
-            clip,
-            draw: Draw::Box {
-                background,
-                radius,
-                border: node::BorderPaint::default(),
-                widths,
-                dash: node::StrokeDash::default(),
-            },
+        let (square, bare) = (node::Radii::default, node::EdgeInsets::default());
+        let list = |rect, clip, radius, widths| {
+            let (background, border) = (vec![node::Fill::Color(fill)], node::BorderPaint::default());
+            let draw = Draw::Box { background, radius, border, widths, dash: node::StrokeDash::default() };
+            DisplayList { commands: vec![DrawCmd { rect, clip, draw }] }
         };
         let full_rect = LogicalRect { x: 0.0, y: 0.0, width: logical_scaled.0, height: logical_scaled.1 };
-        let ok = DisplayList {
-            commands: vec![box_cmd(
-                full_rect,
-                surface,
-                vec![node::Fill::Color(fill)],
-                node::Radii::default(),
-                node::EdgeInsets::default(),
-            )],
-        };
+        let ok = list(full_rect, surface, square(), bare);
         assert_eq!(solid_color(&ok, surface, logical_scaled), Some(fill), "fractional-scale .75 case matches");
 
         // 2560x1440 at 1.75x -> logical 1463x823: physical_size rounds half-up to 2560x1440 while
@@ -1033,48 +1006,18 @@ mod tests {
         let surface_175 = PhysicalRect { x0: 0, y0: 0, x1: 2560, y1: 1440 };
         let clip_175 = PhysicalRect { x0: 0, y0: 0, x1: 2561, y1: 1441 };
         let scaled_175 = (1463.0 * 1.75, 823.0 * 1.75);
-        let ok_175 = DisplayList {
-            commands: vec![box_cmd(
-                LogicalRect { x: 0.0, y: 0.0, width: scaled_175.0, height: scaled_175.1 },
-                clip_175,
-                vec![node::Fill::Color(fill)],
-                node::Radii::default(),
-                node::EdgeInsets::default(),
-            )],
-        };
+        let rect_175 = LogicalRect { x: 0.0, y: 0.0, width: scaled_175.0, height: scaled_175.1 };
+        let ok_175 = list(rect_175, clip_175, square(), bare);
         assert_eq!(solid_color(&ok_175, surface_175, scaled_175), Some(fill), "fractional-scale .25 case matches");
 
-        let rounded = DisplayList {
-            commands: vec![box_cmd(
-                full_rect,
-                surface,
-                vec![node::Fill::Color(fill)],
-                node::Radii::from(4.0),
-                node::EdgeInsets::default(),
-            )],
-        };
+        let rounded = list(full_rect, surface, node::Radii::from(4.0), bare);
         assert_eq!(solid_color(&rounded, surface, logical_scaled), None, "rounded corners need EGL");
 
-        let bordered = DisplayList {
-            commands: vec![box_cmd(
-                full_rect,
-                surface,
-                vec![node::Fill::Color(fill)],
-                node::Radii::default(),
-                node::EdgeInsets { top: 1.0, right: 1.0, bottom: 1.0, left: 1.0 },
-            )],
-        };
+        let bordered =
+            list(full_rect, surface, square(), node::EdgeInsets { top: 1.0, right: 1.0, bottom: 1.0, left: 1.0 });
         assert_eq!(solid_color(&bordered, surface, logical_scaled), None, "borders need EGL");
 
-        let partial = DisplayList {
-            commands: vec![box_cmd(
-                LogicalRect { width: 100.0, ..full_rect },
-                surface,
-                vec![node::Fill::Color(fill)],
-                node::Radii::default(),
-                node::EdgeInsets::default(),
-            )],
-        };
+        let partial = list(LogicalRect { width: 100.0, ..full_rect }, surface, square(), bare);
         assert_eq!(solid_color(&partial, surface, logical_scaled), None, "partial width needs EGL");
 
         let two = DisplayList { commands: vec![ok.commands[0].clone(), ok.commands[0].clone()] };

@@ -3,27 +3,6 @@
 
 use super::*;
 
-/// What `visible` owes a panel or window that is in `map_state`. Panels and windows share one
-/// table; only the calls differ. Popups add ADR-0051's dismissal latch, so they keep
-/// `xdg_shell::popup::popup_visibility_action`, and locks have no say at all.
-///
-/// Showing rebuilds from the spec because hiding destroyed the role object (ADR-0088). The two
-/// `Nothing` cells are the steady states: already shown, or already gone.
-fn visibility_action(map_state: MapState, visible: bool) -> VisibilityAction {
-    match (map_state, visible) {
-        (MapState::Unmapped, true) => VisibilityAction::Show,
-        (MapState::AwaitingConfigure | MapState::Mapped, false) => VisibilityAction::Hide,
-        _ => VisibilityAction::Nothing,
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum VisibilityAction {
-    Show,
-    Hide,
-    Nothing,
-}
-
 impl App {
     /// Apply resolved state to every tracked surface after a changed scene.
     pub(in crate::wayland) fn apply_resolved_surface_state(&mut self) {
@@ -106,18 +85,14 @@ impl App {
             // on a hidden panel, whose `LayerSurface` is gone (ADR-0088), and that is exactly the
             // panel `show_panel` is about to rebuild from this number.
             Some(Ok(fresh)) => {
-                if let TrackedRole::Panel { measured, .. } = &mut self.surfaces[index].role {
+                if let TrackedRole::Panel { measured, output_size, .. } = &mut self.surfaces[index].role {
                     *measured = layout::LogicalSize { width: tree_rect.width, height: tree_rect.height };
+                    // Re-derived every pass rather than fixed at creation: `width` and `height` are
+                    // live layer-shell fields (ADR-0038 decision 2), so a signal can move an axis
+                    // between a number and its content between one pass and the next.
+                    let (axes, ceiling) = layer::measurement(&fresh, *output_size);
+                    self.client.set_measured_axes(&surface_id, axes, ceiling);
                 }
-                // Re-derived every pass rather than fixed at creation: `width` and `height` are
-                // live layer-shell fields (ADR-0038 decision 2), so a signal can move an axis
-                // between a number and its content between one pass and the next.
-                let output_size = match &self.surfaces[index].role {
-                    TrackedRole::Panel { output_size, .. } => *output_size,
-                    _ => layout::LogicalSize::default(),
-                };
-                let (axes, ceiling) = layer::measurement(&fresh, output_size);
-                self.client.set_measured_axes(&surface_id, axes, ceiling);
                 self.apply_spec_change(index, fresh, visible);
             }
             Some(Err(err)) => log_invalid_re_resolve(&surface_id, "panel", err),
@@ -189,10 +164,6 @@ impl App {
     /// ADR-0195). The rects come from `layout::blur_regions`, which is where the policy lives; this
     /// is only the push.
     ///
-    /// Lazily created and never created at all for the common surface, because most surfaces never
-    /// set `compositor_blur` and an `ext_background_effect_surface_v1` per surface would be an object and a
-    /// destroy for nothing.
-    ///
     /// A compositor with no manager, or one whose `blur` capability is absent or withdrawn, gets
     /// nothing pushed and the config sees no error: an unavailable compositor feature is not a
     /// config mistake.
@@ -219,7 +190,6 @@ impl App {
         } else {
             regions
         };
-        let qh = self.queue_handle.clone();
         if effect && regions == self.surfaces[index].last_blur_region {
             return;
         }
@@ -227,11 +197,11 @@ impl App {
             // `blur_supported` only ever comes from a `capabilities` event, and the manager
             // global has to exist to send one, so this is unreachable. Logged rather than
             // silently skipped for exactly that reason: firing means that is wrong.
-            let effect = match self.background_effect.get_background_effect(&surface, &qh) {
+            let effect = match self.background_effect.get_background_effect(&surface, &self.queue_handle) {
                 Ok(effect) => effect,
                 Err(e) => {
-                    let name = self.surfaces[index].surface_id.clone();
-                    log_bind_failure(&name, "ext_background_effect_manager_v1::get_background_effect", e);
+                    let name = &self.surfaces[index].surface_id;
+                    log_bind_failure(name, "ext_background_effect_manager_v1::get_background_effect", e);
                     return;
                 }
             };
@@ -244,12 +214,9 @@ impl App {
             // A null region would remove the effect; an empty one keeps the object and blurs
             // nothing (on Hyprland, only on a layer surface): what a surface whose glass is hidden wants.
             effect.set_blur_region(Some(region.wl_region()));
-            // The region is double-buffered and lands on the next `wl_surface.commit`, and
-            // `paint_surface` skips both the draw and the commit when the display list is
-            // unchanged. A `compositor_blur` that flips with nothing else moving produces exactly that list,
-            // so without this the region would sit pending until some unrelated repaint. `stale`
-            // is the existing word for "the committed state is behind what this surface should be
-            // showing", and it costs one repaint of a surface whose glass just changed.
+            // The region is double-buffered and lands on the next `wl_surface.commit`, which
+            // `paint_surface` skips for an unchanged list, such as when only `compositor_blur` flips.
+            // `stale` makes the next paint commit.
             self.surfaces[index].stale = Some(std::time::Instant::now());
         }
         self.surfaces[index].last_blur_region = regions;
@@ -294,14 +261,16 @@ impl App {
         if !visible && let TrackedRole::Window { refusal_logged, .. } = &mut self.surfaces[index].role {
             *refusal_logged = false;
         }
-        match visibility_action(self.surfaces[index].map_state, visible) {
-            // `QueueHandle` is a cheap refcounted handle; clone it across `&mut self`.
-            VisibilityAction::Show => {
+        match (self.surfaces[index].map_state, visible) {
+            // Rebuilds from the spec, because hiding destroyed the role object (ADR-0088).
+            (MapState::Unmapped, true) => {
+                // `QueueHandle` is a cheap refcounted handle; clone it across `&mut self`.
                 let qh = self.queue_handle.clone();
                 show(self, &qh, index);
             }
-            VisibilityAction::Hide => self.drop_role_object(index),
-            VisibilityAction::Nothing => {}
+            (MapState::AwaitingConfigure | MapState::Mapped, false) => self.drop_role_object(index),
+            // Already shown, or already gone.
+            _ => {}
         }
     }
 }
@@ -492,13 +461,10 @@ mod tests {
     }
 
     /// #144: `bar` and its popup `menu` each hold a 40x20 card blurred while `glass` is on, the popup's at
-    /// opacity `fade`, fading in from 0 under `enter`. Runs `before` the popup opens and `after`.
-    fn glass_app(
-        hyprland: bool,
-        before: &str,
-        after: &str,
-    ) -> (App, tempfile::TempDir, wayland_client::EventQueue<App>, crate::wayland::test_support::MockWayland) {
-        let (mut app, dir, mut queue, mock) = App::test_app_with_wire(
+    /// opacity `fade`, fading in from 0 under `enter`. Runs `before` the popup opens and `after`, then gives the
+    /// rects each surface's last `set_blur_region` sent, panel first, `None` with no effect object.
+    fn glass_rects(hyprland: bool, before: &str, after: &str) -> [Option<Vec<[i32; 4]>>; 2] {
+        let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(
             r#"glass, fade, enter = state("glass", true), state("fade", 1), state("enter", false)
             local function card(o, a) return rect { width = 40, height = 20, compositor_blur = glass, opacity = o, animate = a } end
             local fade_in = enter:map(function(e) return e and { opacity = { duration = 1000, from = 0 } } or {} end)
@@ -516,12 +482,6 @@ mod tests {
             (0..2).for_each(|_| app.apply_resolved_surface_state());
         }
         queue.roundtrip(&mut app).unwrap();
-        (app, dir, queue, mock)
-    }
-
-    /// The rects each surface's last `set_blur_region` sent, panel first, `None` with no effect object.
-    fn glass_rects(hyprland: bool, before: &str, after: &str) -> [Option<Vec<[i32; 4]>>; 2] {
-        let (app, _dir, _queue, mock) = glass_app(hyprland, before, after);
         ["bar@TEST", "menu"].map(|name| {
             let i = app.surfaces.iter().position(|s| s.surface_id == name).unwrap();
             app.surfaces[i].blur_effect.as_ref().map(|fx| mock.last_blur_rects(fx.id().protocol_id()))
