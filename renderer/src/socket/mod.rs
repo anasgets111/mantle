@@ -123,7 +123,6 @@ const SKIPPABLE: &[&str] = &[
 /// Reads one frame, or `None` for a [`SKIPPABLE`] one that failed to decode. The wire bytes are
 /// scrubbed on return, before the caller's `send` can park. A kind that fails once fails on every
 /// frame, so only its first skip warns.
-///
 async fn next_frame<R: AsyncRead + Unpin>(reader: &mut R) -> Result<Option<SupervisorFrame>, FramingError> {
     let payload = Zeroizing::new(framing::read_frame(reader).await?);
     let err = match serde_json::from_slice(&payload) {
@@ -194,10 +193,9 @@ async fn pump<R, W>(
             }
         }
     };
-    tokio::pin!(reader, writer);
     tokio::select! {
-        _ = &mut reader => {}
-        _ = &mut writer => {}
+        () = reader => {}
+        () = writer => {}
     }
 }
 
@@ -356,12 +354,8 @@ mod tests {
         }
     }
 
-    /// `shared::framing::read_frame` does two sequential `read_exact`s, so partial progress lives
-    /// in its future. Old `pump` raced one `read_json_frame` against `outbound_rx.recv()` per
-    /// `select!`; outbound could drop a stalled read, losing consumed bytes, and the next iteration
-    /// read a length prefix from the middle of JSON. This reproduces the race with an inbound frame
-    /// split across writes and outbound activity between them. Fixed `pump` gives each direction a
-    /// long-lived loop, so the stalled read survives.
+    /// An inbound frame split across writes, with outbound activity while the read is stalled: see
+    /// [`pump`] for what racing the two would lose.
     #[tokio::test]
     async fn pump_survives_an_inbound_frame_split_around_an_outbound_frame() {
         let (mut wire, server) = tokio::io::duplex(4096);
