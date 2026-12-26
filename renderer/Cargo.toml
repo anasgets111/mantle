@@ -21,8 +21,7 @@ parley = { version = "0.14.0", default-features = false, features = ["std"] }
 # runs no hinting bytecode and throws the subpixel position away, so every stem lands as two
 # half-lit columns instead of one lit one. The feature swaps in `render_glyph_swash`, which scales
 # through skrifa with hinting on -- `HintingMode::Smooth`, the same slight hinting fontconfig hands
-# every other app here -- and rasterizes on the CPU at the real subpixel offset. Measured on this
-# machine's bar clock at 11px: whole-lit pixels 4.4% to 6.3% of the box for the same ink.
+# every other app here -- and rasterizes on the CPU at the real subpixel offset.
 #
 # Three crates, and only in this crate's tree: swash, zeno, yazi. read-fonts and font-types
 # arrive through Parley, and skrifa arrives through usvg.
@@ -39,7 +38,7 @@ fontdb = { version = "0.24.0", default-features = false, features = ["std", "fs"
 # A wrapped line's own direction, for `layout::scene`'s direction mark (ADR-0211).
 unicode-bidi = "0.3.18"
 unicode-segmentation.workspace = true
-# Inflating `.svgz` under a cap of our own, because `usvg::decompress_svgz` reads to the end
+# Inflating `.svgz` under a cap of our own: usvg's `svgz` feature, left off, reads to the end
 # (ADR-0234). Already compiled for `png`, so declaring it adds no crate.
 # ponytail: kept at 1.1.9 so it shares miniz_oxide 0.8 with png 0.18; drop the pin when png moves to miniz_oxide 0.9.
 flate2 = { version = "=1.1.9", default-features = false, features = ["rust_backend"] }
@@ -70,14 +69,14 @@ kurbo = "0.13.1"
 # are already in the tree.
 linesweeper = "0.5.0"
 # SVG text uses a snapshot of Mantle's configured fonts (`memmap-fonts` enables `text` and `fontdb`
-# and shares mapped faces zero-copy). `svgz` reuses flate2 from `png`. `raster-images` draws
-# `<image>` PNG/JPEG/GIF/WebP; its decoders are already compiled for `image`.
-resvg = { version = "0.51.0", default-features = false, features = ["memmap-fonts", "raster-images", "svgz"] }
+# and shares mapped faces zero-copy). `raster-images` draws `<image>`
+# PNG/JPEG/GIF/WebP; its decoders are already compiled for `image`.
+resvg = { version = "0.51.0", default-features = false, features = ["memmap-fonts", "raster-images"] }
 # Parse references exactly as usvg does; already compiled through resvg.
 svgtypes = "0.16.2"
 serde_json.workspace = true
 shared.workspace = true
-# No `calloop`: the event loop is our own poll (`wake.rs`). 154 to 150.
+# No `calloop`: the event loop is our own poll (`wake.rs`).
 smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["xkbcommon"] }
 taffy = { version = "0.17.0", default-features = false, features = ["std", "flexbox", "grid", "taffy_tree"] }
 thiserror.workspace = true
