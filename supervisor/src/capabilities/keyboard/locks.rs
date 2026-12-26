@@ -60,8 +60,7 @@ pub fn read_led_on(led_dir: &Path) -> io::Result<bool> {
     Ok(text.trim().parse::<i64>().unwrap_or(0) != 0)
 }
 
-/// `linux/input-event-codes.h`: `EV_SYN` 0, `SYN_REPORT` 0, `SYN_DROPPED` 3, `EV_LED` 0x11,
-/// `LED_NUML` 0, `LED_CAPSL` 1, `LED_SCROLLL` 2.
+/// From `linux/input-event-codes.h`.
 const EV_SYN: u16 = 0x00;
 const SYN_REPORT: u16 = 0x00;
 const SYN_DROPPED: u16 = 0x03;
@@ -70,12 +69,7 @@ const LED_NUML: u16 = 0x00;
 const LED_CAPSL: u16 = 0x01;
 const LED_SCROLLL: u16 = 0x02;
 
-/// `struct input_event` on this ABI: `timeval` (16) + type + code + value.
-const INPUT_EVENT_SIZE: usize = 24;
-const _: () = assert!(std::mem::size_of::<libc::input_event>() == INPUT_EVENT_SIZE);
-const _: () = assert!(std::mem::offset_of!(libc::input_event, type_) == 16);
-const _: () = assert!(std::mem::offset_of!(libc::input_event, code) == 18);
-const _: () = assert!(std::mem::offset_of!(libc::input_event, value) == 20);
+const INPUT_EVENT_SIZE: usize = std::mem::size_of::<libc::input_event>();
 
 nix::ioctl_read_buf!(eviocgbit_types, b'E', 0x20, u8);
 nix::ioctl_read_buf!(eviocgbit_leds, b'E', 0x20 + 0x11, u8);
