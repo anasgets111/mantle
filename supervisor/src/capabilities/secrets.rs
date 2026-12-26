@@ -20,10 +20,6 @@ const SCHEMA: &str = "io.github.anasgets111.mantle.Secret";
 const CONTENT_TYPE: &str = "text/plain;charset=utf-8";
 const NONE: &str = "/";
 
-fn ensure_utf8(secret: &[u8]) -> zbus::Result<()> {
-    if std::str::from_utf8(secret).is_ok() { Ok(()) } else { Err(zbus::Error::Failure("secret is not utf-8".into())) }
-}
-
 /// `(oayays)`: session path, empty parameters, secret bytes, content type.
 #[derive(serde::Serialize, Type)]
 #[zvariant(signature = "(oayays)")]
@@ -40,26 +36,21 @@ struct SecretBytes<'a> {
     default_path = "/org/freedesktop/secrets"
 )]
 trait Service {
-    #[zbus(name = "OpenSession")]
     fn open_session(&self, algorithm: &str, input: &Value<'_>) -> zbus::Result<(OwnedValue, OwnedObjectPath)>;
 
-    #[zbus(name = "ReadAlias")]
     fn read_alias(&self, name: &str) -> zbus::Result<OwnedObjectPath>;
 
-    #[zbus(name = "CreateCollection")]
     fn create_collection(
         &self,
         properties: HashMap<&str, Value<'_>>,
         alias: &str,
     ) -> zbus::Result<(OwnedObjectPath, OwnedObjectPath)>;
 
-    #[zbus(name = "Unlock")]
     fn unlock(&self, objects: &[&ObjectPath<'_>]) -> zbus::Result<(Vec<OwnedObjectPath>, OwnedObjectPath)>;
 }
 
 #[zbus::proxy(interface = "org.freedesktop.Secret.Collection", default_service = "org.freedesktop.secrets")]
 trait Collection {
-    #[zbus(name = "CreateItem")]
     fn create_item(
         &self,
         properties: HashMap<&str, Value<'_>>,
@@ -70,10 +61,9 @@ trait Collection {
 
 #[zbus::proxy(interface = "org.freedesktop.Secret.Prompt", default_service = "org.freedesktop.secrets")]
 trait Prompt {
-    #[zbus(name = "Prompt")]
     fn prompt(&self, window_id: &str) -> zbus::Result<()>;
 
-    #[zbus(signal, name = "Completed")]
+    #[zbus(signal)]
     fn completed(&self, dismissed: bool, result: Value<'_>) -> zbus::Result<()>;
 }
 
@@ -108,7 +98,7 @@ fn timed_out(err: &zbus::Error) -> bool {
 }
 
 async fn store_on(connection: &zbus::Connection, name: &str, secret: &[u8]) -> zbus::Result<()> {
-    ensure_utf8(secret)?;
+    std::str::from_utf8(secret).map_err(|_| zbus::Error::Failure("secret is not utf-8".into()))?;
     let service = ServiceProxy::builder(connection).cache_properties(zbus::proxy::CacheProperties::No).build().await?;
     let (_output, session) = service.open_session("plain", &Value::from("")).await?;
     let mut collection = service.read_alias("default").await?;
@@ -265,10 +255,7 @@ mod tests {
         schema: String,
         name: String,
         replace: bool,
-        parameters: Vec<u8>,
-        secret: Vec<u8>,
-        content_type: String,
-        secret_session: String,
+        secret: StoredSecret,
     }
 
     fn path(value: &str) -> OwnedObjectPath {
@@ -293,7 +280,6 @@ mod tests {
 
     #[zbus::interface(name = "org.freedesktop.Secret.Service")]
     impl StubService {
-        #[zbus(name = "OpenSession")]
         fn open_session(
             &mut self,
             algorithm: &str,
@@ -306,13 +292,11 @@ mod tests {
             Ok((OwnedValue::try_from(Value::from("")).expect("empty string"), session))
         }
 
-        #[zbus(name = "ReadAlias")]
         fn read_alias(&self, name: &str) -> OwnedObjectPath {
             assert_eq!(name, "default");
             path(if self.has_default { ALIAS } else { "/" })
         }
 
-        #[zbus(name = "CreateCollection")]
         fn create_collection(
             &mut self,
             properties: HashMap<String, OwnedValue>,
@@ -323,7 +307,6 @@ mod tests {
             (path("/"), path("/prompt/create"))
         }
 
-        #[zbus(name = "Unlock")]
         fn unlock(&self, objects: Vec<OwnedObjectPath>) -> (Vec<OwnedObjectPath>, OwnedObjectPath) {
             self.log.lock().expect("mutex poisoned").push(format!("Unlock {}", objects[0]));
             if self.locked { (vec![], path("/prompt/unlock")) } else { (objects, path("/")) }
@@ -339,7 +322,6 @@ mod tests {
 
     #[zbus::interface(name = "org.freedesktop.Secret.Prompt")]
     impl StubPrompt {
-        #[zbus(name = "Prompt")]
         async fn prompt(
             &self,
             window_id: &str,
@@ -377,7 +359,6 @@ mod tests {
 
     #[zbus::interface(name = "org.freedesktop.Secret.Collection")]
     impl StubCollection {
-        #[zbus(name = "CreateItem")]
         fn create_item(
             &mut self,
             properties: HashMap<String, OwnedValue>,
@@ -392,10 +373,7 @@ mod tests {
                 schema: attrs.get("xdg:schema").cloned().unwrap_or_default(),
                 name: attrs.get("name").cloned().unwrap_or_default(),
                 replace,
-                parameters: secret.parameters,
-                secret: secret.bytes,
-                content_type: secret.content_type,
-                secret_session: secret.session.to_string(),
+                secret,
                 opened,
             });
             Ok((path("/org/freedesktop/secrets/collection/default/1"), path("/")))
@@ -466,14 +444,14 @@ mod tests {
         let recorded = done_rx.recv().await.expect("CreateItem was recorded");
         assert_eq!(recorded.opened.algorithm, "plain");
         assert_eq!(recorded.opened.input, "");
-        assert_eq!(recorded.opened.session, recorded.secret_session);
+        assert_eq!(recorded.opened.session, recorded.secret.session.as_str());
         assert_eq!(recorded.label, "Mantle: mail");
         assert_eq!(recorded.schema, "io.github.anasgets111.mantle.Secret");
         assert_eq!(recorded.name, "mail");
         assert!(recorded.replace);
-        assert!(recorded.parameters.is_empty());
-        assert_eq!(recorded.secret, b"a\0b");
-        assert_eq!(recorded.content_type, "text/plain;charset=utf-8");
+        assert!(recorded.secret.parameters.is_empty());
+        assert_eq!(recorded.secret.bytes, b"a\0b");
+        assert_eq!(recorded.secret.content_type, "text/plain;charset=utf-8");
         assert_eq!(logged(&log), [format!("Unlock {ALIAS}"), format!("CreateItem {ALIAS}")]);
     }
 

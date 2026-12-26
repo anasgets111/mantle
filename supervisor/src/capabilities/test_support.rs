@@ -72,19 +72,12 @@ pub(crate) fn snapshot_frame_len(capability: shared::Capability, state: &impl se
 /// here, since binding a proxy makes no call unless it asks for `CacheProperties::Yes` -- that one
 /// fetches the cache inside `ProxyBuilder::build` and does need an answering peer.
 ///
-/// Installing them on the builder rather than through `client.object_server().at(..)` is the whole
-/// point. `Connection::object_server()` starts the dispatch task without waiting for it to
-/// subscribe, and the socket reader is running by then, so a call arriving in that window is
-/// broadcast to no receiver and dropped -- not delayed, dropped, which no timeout can rescue.
-/// `Builder::build` is the ordering that holds: it adds the interfaces, starts dispatch, awaits its
-/// started event, and only then calls `init_socket_reader`, with zbus's own comment there saying
-/// the reader would otherwise lose early messages. That race cost `tray`'s two answering tests
-/// their first call about one loaded `just check` in five, and a throwaway warm-up call papered
-/// over it in one of them for a while.
+/// Installed on the builder, not through `client.object_server().at(..)`: that starts dispatch
+/// without waiting for it to subscribe while the socket reader already runs, so an early call is
+/// dropped, which no timeout can rescue. `Builder::build` starts the reader only after dispatch.
 ///
-/// Both sides get a `method_timeout` only as a backstop, because zbus's default is `None` and a
-/// call nobody answers then waits for ever, wedging the suite instead of failing it. Nothing here
-/// should come near five seconds.
+/// Both sides get a `method_timeout` as a backstop: zbus's default is `None`, so a call nobody
+/// answers would wedge the suite instead of failing it.
 pub(crate) async fn p2p_pair() -> (zbus::Connection, zbus::Connection) {
     p2p_pair_serving(Ok).await
 }

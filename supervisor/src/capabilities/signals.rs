@@ -60,14 +60,8 @@ async fn recv_latest<T>(rx: &mut UnboundedReceiver<T>) -> Option<T> {
 /// Declares each capability channel once, generating [`Signals`], [`Senders`], cancel-safe
 /// [`Signals::next`], and their constructor.
 ///
-/// One macro replaces four hand-kept lists. Adding `shared::Capability` then fails `start` and
-/// `dispatch`; filling them without a signal path would otherwise build while Lua reads `nil`, the
-/// silent failure ADR-0076 removes.
-///
-/// Every roster variant appears in `channels` or `without_channel`; the exhaustive helper makes a
-/// missing row an `E0004` here. `Signal` stays hand-written because variants choose their payload;
-/// per-variant doc comments would flatten to punctuation in a macro row, while
-/// [`Capabilities::push`](super::Capabilities::push) guards the mapping exhaustively. Each compiler error names the next required edit.
+/// A `shared::Capability` without a row in `channels` or `without_channel` fails to compile here;
+/// otherwise Lua would read `nil` (ADR-0076). `Signal` stays hand-written for its payloads and docs.
 macro_rules! capability_channels {
     (
         channels {
@@ -121,10 +115,8 @@ macro_rules! capability_channels {
 capability_channels! {
     channels {
         AndroidConnect => android_connect: (), Some(()) => Signal::AndroidConnect;
-        // Mixer sends state directly (see `Signal::Audio`).
         Audio => audio: AudioState, Some(state) => Signal::Audio(state);
         AudioLevels => audio_levels: AudioLevelsState, Some(state) => Signal::AudioLevels(state);
-        // Workers send finished state (see `spawn_worker`).
         Network => network: NetworkState, Some(state) => Signal::Network(state);
         NetworkProfiles => network_profiles: NetworkProfilesState, Some(state) => Signal::NetworkProfiles(state);
         Bluetooth => bluetooth: BluetoothState, Some(state) => Signal::Bluetooth(state);
