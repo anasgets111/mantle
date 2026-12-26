@@ -9945,3 +9945,22 @@ left its window behind. GNOME, KDE, mako and SwayNC send one in `ActivationToken
 
 Rejected: focusing the window through each compositor's IPC, which needs a guess at which window the
 notification meant and overrides the user's focus policy.
+
+## 0440. Mantle is a greetd greeter, not a display manager
+
+greetd keeps PAM as root, sessions and seats. Mantle speaks its IPC through `mantle.greeter`, and answers
+take the lock's secure path, bound to the login they were typed for (ADR-0420).
+
+1. PAM starts at the first submit, not when a user is chosen: cancelling at a prompt counts as a failed
+   password, and pam_faillock locks after three. `begin()` starts it early for a fingerprint.
+2. An empty answer goes only to a prompt PAM shows, for the same reason.
+3. A config starts only installed sessions, by id. A custom command needs a session file.
+4. Under greetd, root alone may edit the config, the session files and every directory above them. Rust
+   enforces it, because whoever edits them runs commands as everyone who logs in. A sticky group-writable
+   directory above them passes, for `/nix/store`. A bad config stops Mantle; a bad session is skipped.
+5. Requests time out after 30 s, except while PAM may wait for a person. greetd cannot cancel a running
+   fingerprint scan, so the guide keeps that scan to one try of 10 s.
+
+Rejected: commands from Lua, as Quickshell allows; checking only that the greeter's own account cannot
+edit the config, which lets another user fake the screen; the `greetd_ipc` crate, which leaves the
+password in heap nothing scrubs.

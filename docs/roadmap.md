@@ -22,5 +22,5 @@ appearance and orchestration. A feature one config lacks is not an engine gap.
 | Framework settings schema | `persistent_table` with config-declared files | — |
 | Deferred surface loader | Wayland objects are created when shown; the [Lua CPU budget](guide/runtime.md#limits-and-budgets) guards one signal resolve, not a whole evaluation | 0157 |
 | Shaders over the desktop behind a surface | The compositor owns those pixels. `effect.shader` reads what this surface painted, a node's subtree; the input-less `shader` node and `image.transition` keep their contracts | 0184, 0253, 0336 |
-| Display manager (PAM as root, sessions, seats) | greetd; a greetd greeter is [#8](https://github.com/anasgets111/mantle/issues/8) | — |
+| Display manager (PAM as root, sessions, seats) | greetd, with Mantle as its [login screen](cookbook/login-screen.md) through [`mantle.greeter`](capabilities/greeter.md) | 0440 |
 | X11 or i3 | The target is a Wayland session shell | — |
