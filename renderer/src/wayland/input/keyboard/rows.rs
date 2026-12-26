@@ -217,7 +217,7 @@ mod tests {
     #[test]
     fn up_and_down_move_by_visual_row_keeping_the_goal_x_and_home_end_take_the_rows_ends() {
         let shaping = crate::text::shaping::ShapingHandle::spawn();
-        let face = crate::layout::hit::tests::face(14.0, 0.0);
+        let face = crate::layout::hit::tests::face();
         let text = "hello world\nab\nhello there";
         field_rows::with_rows(text, &face, 60.0, &shaping, |rows| {
             let spans: Vec<_> = rows.iter().map(|row| &text[row.start..row.end]).collect();
@@ -254,7 +254,7 @@ mod tests {
     #[test]
     fn end_on_a_mid_word_wrap_stays_on_its_row_for_the_keys_after_it() {
         let shaping = crate::text::shaping::ShapingHandle::spawn();
-        let face = crate::layout::hit::tests::face(14.0, 0.0);
+        let face = crate::layout::hit::tests::face();
         let text = "w".repeat(40);
         let end = field_rows::with_rows(&text, &face, 60.0, &shaping, |rows| {
             let at = (node::TextAlign::Start, 60.0);

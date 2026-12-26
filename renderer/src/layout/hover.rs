@@ -204,28 +204,15 @@ mod tests {
     use crate::lua::signal::DirtyFlag;
     use mlua::Value;
 
-    fn hover_userdata(lua: &Lua) -> (Signal, Value) {
+    fn hover_userdata(lua: &Lua) -> Value {
         let (over, _rect) = Signal::new_hover(DirtyFlag::new(), Value::Nil);
-        let ud = lua.create_userdata(over.clone()).unwrap();
-        (over, Value::UserData(ud))
+        Value::UserData(lua.create_userdata(over).unwrap())
     }
 
     fn node(rect: (f32, f32, f32, f32), hover: Option<Value>, children: Vec<ResolvedNode>) -> ResolvedNode {
-        node_with(rect, hover, None, children)
-    }
-
-    fn node_with(
-        rect: (f32, f32, f32, f32),
-        hover: Option<Value>,
-        on_hover: Option<Value>,
-        children: Vec<ResolvedNode>,
-    ) -> ResolvedNode {
         let mut properties = PropMap::default();
         if let Some(hover) = hover {
             properties.insert("hover", hover);
-        }
-        if let Some(on_hover) = on_hover {
-            properties.insert("on_hover", on_hover);
         }
         ResolvedNode { properties: properties.into(), ..ResolvedNode::test("row", rect, children) }
     }
@@ -243,7 +230,7 @@ mod tests {
         // The node is walked but never on the hit path, since `hit_path` refuses to enter an
         // invisible node. A tooltip that made its own trigger invisible would otherwise latch on.
         let lua = Lua::new();
-        let (_signal, hover) = hover_userdata(&lua);
+        let hover = hover_userdata(&lua);
         let mut tree = node((0.0, 0.0, 100.0, 20.0), Some(hover), vec![]);
         tree.visible = false;
 
@@ -256,7 +243,7 @@ mod tests {
         // below sits at (10, 5) inside a parent that is itself at (4, 2), so a parent-relative rect
         // would put the tooltip over the wrong part of the bar.
         let lua = Lua::new();
-        let (_signal, hover) = hover_userdata(&lua);
+        let hover = hover_userdata(&lua);
         let tree = node((4.0, 2.0, 100.0, 20.0), None, vec![node((10.0, 5.0, 30.0, 10.0), Some(hover), vec![])]);
 
         let writes = hover_writes_at(&tree, at(20.0, 10.0));

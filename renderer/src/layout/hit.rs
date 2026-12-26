@@ -13,7 +13,8 @@ use crate::layout::scene::ResolvedNode;
 use crate::text::shaping::{self, ShapeResult, ShapingHandle, x_spans};
 use cursor_icon::CursorIcon;
 
-/// Every node containing `point`, root-first and deepest-last; empty if the point misses `root`.
+/// Every node under `point` that claims it (`claims_hit`) or holds one that does, root-first and
+/// deepest-last; the root needs no claim. Empty if the point misses `root`.
 ///
 /// A path, not a topmost node: the supported tree is a clickable node whose `text` child has no
 /// `on_click`; returning only the deepest node would mean no container's handler ever fires
@@ -34,7 +35,7 @@ use cursor_icon::CursorIcon;
 /// `ResolvedNode::rect` is parent-relative. [`absolute_rect`] recovers a hit node's absolute rect
 /// from the path, which is why the return value is the whole chain.
 ///
-/// `layout::scene::MAX_TREE_DEPTH` refuses a tree deeper than 64 levels at resolve time.
+/// `layout::scene::MAX_TREE_DEPTH`, enforced at resolve time, is what bounds this recursion.
 pub fn hit_path(root: &ResolvedNode, point: LogicalPoint) -> Vec<&ResolvedNode> {
     let mut path = Vec::new();
     descend(root, point, 0.0, 0.0, true, &mut path);
@@ -283,8 +284,6 @@ pub(crate) mod tests {
     use crate::text::shaping::ShapeRequest;
     use mlua::Value;
 
-    // ---- cursor_under (ADR-0107) ----
-
     fn solid(kind: &'static str, rect: (f32, f32, f32, f32), children: Vec<ResolvedNode>) -> ResolvedNode {
         let mut node = ResolvedNode::test(kind, rect, children).with_clip(ClipShape::None);
         if let Some(PaintStyle::Box { background, .. }) = &mut node.paint {
@@ -432,14 +431,12 @@ pub(crate) mod tests {
         );
     }
 
-    // ---- link_under (ADR-0106) ----
-
     fn styled_text(content: &str, runs: Vec<StyleRun>, align: TextAlign, width: f32) -> ResolvedNode {
         let mut node = ResolvedNode::test("text", (0.0, 0.0, width, 60.0), Vec::new());
         node.paint = Some(PaintStyle::Text {
             content: content.into(),
             runs,
-            face: face(14.0, 0.0),
+            face: face(),
             color: crate::layout::node::Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 },
             align,
             elide: crate::layout::node::Elide::None,
@@ -480,13 +477,11 @@ pub(crate) mod tests {
             .width
     }
 
-    // ---- caret_at (ADR-0236) ----
-
-    pub(crate) fn face(font_size: f32, letter_spacing: f32) -> Typeface {
+    pub(crate) fn face() -> Typeface {
         Typeface {
-            font_size,
-            line_height: font_size * 1.2,
-            letter_spacing,
+            font_size: 14.0,
+            line_height: 14.0 * 1.2,
+            letter_spacing: 0.0,
             font_weight: 400.0,
             italic: false,
             variations: Default::default(),
@@ -494,11 +489,12 @@ pub(crate) mod tests {
         }
     }
 
-    fn field_paint(placeholder: &str, face: Typeface) -> PaintStyle {
+    fn field_paint() -> PaintStyle {
+        let face = face();
         let white = crate::layout::node::Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
         PaintStyle::TextField {
             target: None,
-            placeholder: placeholder.to_string(),
+            placeholder: String::new(),
             masked: true,
             mask: "*".to_string(),
             slots: None,
@@ -519,7 +515,7 @@ pub(crate) mod tests {
         let shaping = ShapingHandle::spawn();
         let text = "hello";
         let mut field = ResolvedNode::test("textfield", (10.0, 0.0, 200.0, 28.0), Vec::new());
-        field.paint = Some(field_paint("", face(14.0, 0.0)));
+        field.paint = Some(field_paint());
         let path = [&field];
         // The node sits at x = 10, and `point` is surface-local, so every press is offset by it.
         let at = |x: f32| caret_at(&path, LogicalPoint { x: 10.0 + x, y: 5.0 }, text, 0, &shaping);
@@ -558,7 +554,7 @@ pub(crate) mod tests {
     fn a_press_in_a_multiline_field_lands_on_the_row_under_it_through_its_scroll() {
         let shaping = ShapingHandle::spawn();
         let text = "hello\nhello";
-        let mut paint = field_paint("", face(14.0, 0.0));
+        let mut paint = field_paint();
         let PaintStyle::TextField { multiline, .. } = &mut paint else { unreachable!() };
         let submit = crate::layout::node::SubmitKey::CtrlReturn;
         *multiline = Some(crate::layout::node::Multiline { min_lines: 1, max_lines: None, submit });
@@ -616,10 +612,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_hittable_false_overlay_passes_the_pointer_to_the_sibling_under_it() {
-        let set = |mut node: ResolvedNode, value| {
-            std::rc::Rc::make_mut(&mut node.properties).insert("hittable", Value::Boolean(value));
-            node
-        };
+        let set = |node, value| with(node, "hittable", Value::Boolean(value));
         let tree = |over: ResolvedNode| {
             let under = solid("under", (0.0, 0.0, 50.0, 32.0), vec![]);
             ResolvedNode::test("panel", (0.0, 0.0, 100.0, 32.0), vec![under, over])

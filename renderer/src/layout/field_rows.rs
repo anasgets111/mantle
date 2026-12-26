@@ -135,7 +135,7 @@ mod tests {
     #[test]
     fn rows_wrap_at_words_and_end_a_paragraph_at_its_newline() {
         let shaping = ShapingHandle::spawn();
-        let face = crate::layout::hit::tests::face(14.0, 0.0);
+        let face = crate::layout::hit::tests::face();
         let text = "hello world foo bar  \n\nend";
         let paragraphs = shaping.shape_lines(text, &[], &face, Some(60.0));
         let rows = rows(text, &paragraphs);
@@ -166,8 +166,7 @@ mod tests {
     fn a_long_draft_keeps_its_caret_bar_inside_the_field_at_scale_2() {
         let shaping = ShapingHandle::spawn();
         let text = "a draft much wider than the field";
-        let shaped =
-            crate::layout::hit::field_line(text, &crate::layout::hit::tests::face(14.0, 0.0), &shaping).unwrap();
+        let shaped = crate::layout::hit::field_line(text, &crate::layout::hit::tests::face(), &shaping).unwrap();
         let line = shaped.shaped.first();
         let left = field_line_left(text, line, TextAlign::Start, 0.0, 40.0, text.len(), 3.0, 2.0);
         let bar = left + shaping::caret_x(text, line.unwrap(), text.len()) * 2.0;

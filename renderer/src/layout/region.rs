@@ -27,10 +27,6 @@ const EVERYTHING: LogicalRect = LogicalRect { x: -1e9, y: -1e9, width: 2e9, heig
 /// does (ADR-0204). Paint stands in for interactivity because a drawn overlay must not leak a click
 /// to the window behind it; nothing is behind the bottom layer, so there the proxy claims a whole
 /// output for a wallpaper that cannot use it and takes the desktop's focus-through with it.
-///
-/// Applies to any surface whose visible content is smaller than the surface itself: empty space
-/// (clicks pass through) with nothing visible, a no-op for a tightly-sized bar whose child fills
-/// it.
 pub fn overlay_input_regions(surface_root: &ResolvedNode, configured: (u32, u32)) -> Vec<PhysicalRect> {
     // A role with no `layer` at all -- window, popup, lock -- keeps the paint proxy.
     let claims = !matches!(node::fields::panel::layer.read(&surface_root.properties), Ok(node::LayerKind::Background));
@@ -55,11 +51,7 @@ pub fn overlay_input_regions(surface_root: &ResolvedNode, configured: (u32, u32)
 /// (ADR-0195). Pure; the `ext_background_effect_surface_v1::set_blur_region` push it feeds lives
 /// in `crate::wayland::App::apply_blur_region`.
 ///
-/// Opt-in, never inferred. The sibling walk above answers "what can be clicked", which has one
-/// correct answer and so needs no config input; "what should be blurred" is an aesthetic with no
-/// correct answer, and inferring it from `background` alpha would have been a guess: a control may
-/// be deliberately invisible at `#00000000`, and border-only or image-backed glass carries no
-/// background alpha to read.
+/// Opt-in, never inferred from `background` alpha (ADR-0195).
 ///
 /// Three differences from [`overlay_input_regions`], because blur follows painted content:
 ///
@@ -145,7 +137,7 @@ fn collect_blur_regions(
 /// The protocol's blur is on or off, so a node whose `opacity` run touches 0 asks only past half
 /// the highest value the run reaches (its higher end, or its highest keyframe): the blur arrives
 /// and leaves mid-fade rather than on its first or last frame (#114). Static ancestors scale both
-/// sides alike. A node at rest, or running between values above 0, is cut at 0 as before.
+/// sides alike. A node at rest, or running between values above 0, is cut at 0.
 ///
 /// ponytail: a run that interrupts a fade through 0 under its cut keeps that fade's span (#145),
 /// so one that stays under half the old peak, such as 1 to 0 cut short at 0.3 for 0.4, gets its
@@ -300,10 +292,8 @@ fn push_outline(loops: &[Vec<kurbo::Point>], rows: (i32, i32), out: &mut Vec<Phy
 
 /// How far row `row` of a corner band is inset from the side, for a corner of radius `r`.
 ///
-/// Sampled at the row's centre rather than its outer edge. The edge is where the arc is furthest
-/// in, so sampling there insets the outermost row by the whole radius and a box only as tall as
-/// its rounding loses every rectangle it had -- a 2x2 at radius 1 produced one empty rect and
-/// nothing else.
+/// Sampled at the row's centre: its outer edge insets the outermost row by the whole radius, so a box
+/// only as tall as its rounding would lose every rectangle.
 fn inset_at(r: i32, row: i32) -> i32 {
     let dy = (r - row) as f32 - 0.5;
     let r = r as f32;
@@ -403,7 +393,6 @@ mod tests {
 
     use super::*;
     use crate::client::tests::{client_for, run_startup};
-    use crate::layout::node::PropMap;
     use crate::layout::scene::NodeId;
 
     /// Shadow the scans for a surface its root fills.
@@ -415,16 +404,9 @@ mod tests {
         super::blur_regions(root, (0, 0))
     }
 
-    /// A `rect` carrying one paint property, the way the region scan sees one.
-    fn rect_paint(key: &'static str, value: impl FnOnce(&mlua::Lua) -> Value) -> Option<PaintStyle> {
-        let lua = mlua::Lua::new();
-        let mut properties = PropMap::default();
-        properties.insert(key, value(&lua));
-        node::paint_style("rect", &properties).unwrap()
-    }
-
     fn solid_paint() -> Option<PaintStyle> {
-        rect_paint("background", |lua| Value::String(lua.create_string("#112233").unwrap()))
+        let lua = mlua::Lua::new();
+        node::paint_style("rect", &node::rect_props(&lua, "return { background = '#112233' }")).unwrap()
     }
 
     fn region_node(
@@ -606,16 +588,6 @@ mod tests {
     /// An unclipped solid box claims itself and what sticks out of it, not every descendant inside.
     #[test]
     fn an_unclipped_solid_box_claims_its_box_and_only_the_overflow() {
-        let grandchild = region_node(1, "rect", (0.0, 0.0, 10.0, 10.0), solid_paint(), Vec::new());
-        let inside = region_node(2, "rect", (10.0, 10.0, 20.0, 20.0), solid_paint(), vec![grandchild]);
-        let outside = region_node(3, "rect", (80.0, 0.0, 40.0, 20.0), solid_paint(), Vec::new());
-        let parent = region_node(4, "rect", (0.0, 0.0, 100.0, 50.0), solid_paint(), vec![inside, outside]);
-        let root = region_node(5, "panel", (0.0, 0.0, 300.0, 300.0), None, vec![parent]);
-        assert_eq!(
-            overlay_input_regions(&root),
-            [PhysicalRect { x0: 0, y0: 0, x1: 100, y1: 50 }, PhysicalRect { x0: 80, y0: 0, x1: 120, y1: 20 }]
-        );
-
         let r = |x0, y0, x1, y1| PhysicalRect { x0, y0, x1, y1 };
         let bx = |rect, kids| region_node(1, "rect", rect, solid_paint(), kids);
         let leaf = |x, y, w, h| bx((x, y, w, h), vec![]);

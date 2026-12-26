@@ -2,10 +2,7 @@
 //! Surface instance; ADR-0038 decision 3). One declared surface is not one Wayland surface: a
 //! `panel` with `output = "all"` targets every connected output, each with its own
 //! `zwlr_layer_surface_v1` and size, why the retained scene keys by instance id, not declared id.
-//! Pure: no Wayland types, the testable seam with no headless harness. Per-output resolves to
-//! three answers per role: a `window` has no `output` (one instance regardless of
-//! monitor count); a `lock` has no `output` for the opposite reason (always every
-//! monitor); only a `panel` expands per output.
+//! Pure: no Wayland types, the testable seam with no headless harness.
 
 use crate::layout::node::{SizeMode, SurfaceSpec};
 use crate::layout::scene::LogicalSize;
@@ -32,12 +29,6 @@ pub struct SurfaceInstance {
     /// and `set_instance_size` leaves it alone, because the compositor's answer there is the size
     /// this surface asked for and writing it back would make the measurement its own cap.
     ///
-    /// That is not pedantry. A `Content` root over a `wrap = "word"` child does take its bound into
-    /// account: measured against 1000 the same paragraph is 342 wide on one line, against 180 it is
-    /// 180 wide on two. Feed the granted 342 back as the ceiling and the text can never grow wider
-    /// again -- it wraps taller inside the width it happened to open at. `TrackedRole::Panel`'s
-    /// `output_size` field exists for the same reason on the other side of the same conflation.
-    ///
     /// A `window` or `lock` root resolves a `Content` axis to `available` outright
     /// (`scene::pass::forced_root_size`), so its configure *is* its allocation and neither axis is ever
     /// measured. A `popup` seeds these here; a `panel` has them pushed by
@@ -48,7 +39,7 @@ pub struct SurfaceInstance {
 
 /// One connected output, as far as instance expansion cares: a name to match `output` against and
 /// a size to seed `available` with. Not `smithay_client_toolkit::output::OutputInfo`: `layout` has
-/// no Wayland types; `crate::wayland::App::output_geometries` derives these from a `wl_output`.
+/// no Wayland types; `crate::wayland::output::geometries_from` derives these from its `Screen`s.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OutputGeometry {
     pub name: String,
@@ -158,12 +149,10 @@ pub fn warn_unmatched_outputs(specs: &[SurfaceSpec], outputs: &[OutputGeometry])
 }
 
 /// Whether `instance_id` names an instance of the surface declared as `declared_id`: the inverse
-/// of the `"{id}@{output}"` rule [`expand_instances`] applies. One caller:
-/// `crate::wayland::App`'s popup parent lookup (ADR-0051 decision 1), pairing a declared `parent`
-/// against instances across both spellings: `"bar@eDP-1"` for a panel, bare `"settings"`
-/// for a window. A prefix test, not a split on `'@'`: `id` has no character restriction,
-/// so `"a@b"` on output `"DP-1"` must match both `"a@b"` and `"a@b@DP-1"`, which splitting on the
-/// first `'@'` gets wrong.
+/// of the `"{id}@{output}"` rule [`expand_instances`] applies, across both spellings:
+/// `"bar@eDP-1"` for a panel, bare `"settings"` for a window. A prefix test, not a split on `'@'`:
+/// `id` has no character restriction, so `"a@b"` on output `"DP-1"` must match both `"a@b"` and
+/// `"a@b@DP-1"`, which splitting on the first `'@'` gets wrong.
 ///
 /// ponytail: the id space is ambiguous at the edges; `"a@b@DP-1"` is what `panel { id = "a@b" }`
 /// on `"DP-1"` produces, and also what `panel { id = "a" }` on `"b@DP-1"` would. Fix: carry
