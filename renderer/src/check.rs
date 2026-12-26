@@ -430,14 +430,11 @@ fn evaluate(config_dir: &Path) -> Result<(LoadOutput, Vec<SurfaceSpec>, Namespac
     let dirty = DirtyFlag::new();
     let loader = Loader::new(dirty.clone(), config_dir).map_err(|err| format!("{}: {err}", config_dir.display()))?;
 
-    // Register `mantle`, `process.run` and `palette.quantize`: configs reach for all three during
-    // evaluation, and a bare `Loader` dies on the first `mantle.` access. Capabilities read `nil`,
-    // as at real boot before the first snapshot.
-    //
-    // Frames go into an undrained channel: without a Supervisor, `process.run` and every action have
-    // nowhere to run. Correct for a checker that evaluates, but does not start, a config. Nothing
-    // polls `palette.quantize` here either. The VM holds the receiver, so an action from a handler
-    // the sample passes run still queues instead of logging that the writer is gone.
+    // Evaluation reaches `mantle`, `process.run` and `palette.quantize`, and a bare `Loader` dies on the
+    // first `mantle.` access. Frames go into an undrained channel: without a Supervisor, `process.run`
+    // and every action have nowhere to run, and nothing polls `palette.quantize`. The VM holds the
+    // receiver, so an action from a handler the sample passes run still queues instead of logging that
+    // the writer is gone.
     let (outbound_tx, outbound_rx) = tokio::sync::mpsc::unbounded_channel::<shared::RendererFrame>();
     loader.lua().set_app_data(outbound_rx);
     let commands = CommandSender::new(0, outbound_tx);
@@ -466,15 +463,21 @@ mod tests {
         assert!(report.contains("panel   bar"), "the bar must be in the report:\n{report}");
     }
 
+    /// `mantle check` on `source` as a lone `shell.lua`, and the config dir it ran in.
+    fn check_source(source: &str) -> (tempfile::TempDir, Result<String, String>) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("shell.lua"), source).unwrap();
+        let result = super::run(dir.path());
+        (dir, result)
+    }
+
     /// `mantle check` on a panel `lens` (`props`) holding a pill `pill` with `shadow`.
     fn shadow_report(props: &str, shadow: &str) -> String {
-        let dir = tempfile::tempdir().unwrap();
         let source = format!(
             "return panel {{ id = \"lens\", layer = \"top\", {props}, child = rect {{ id = \"pill\", width = \"fill\", \
              height = \"fill\", background = \"#ffffff\", radius = 60, shadows = {{ {shadow} }} }} }}\n"
         );
-        std::fs::write(dir.path().join("shell.lua"), source).unwrap();
-        super::run(dir.path()).expect("a cut shadow is a warning, not a failure")
+        check_source(&source).1.expect("a cut shadow is a warning, not a failure")
     }
 
     const DROP: &str = r#"{ blur = 48, offset = { y = 18 } }"#;
@@ -487,20 +490,17 @@ mod tests {
         assert_eq!(report.matches("warning:").count(), 1, "four passes and four sides, one line: {report}");
         let hidden = shadow_report(r#"width = 360, height = 140, visible = state("open", false)"#, DROP);
         assert!(hidden.contains(line), "a hidden panel is checked as if shown: {hidden}");
-        let dir = tempfile::tempdir().unwrap();
         let shell = r#"return { panel { id = "bar", layer = "top" }, panel { id = "lens", layer = "top",
             visible = false, child = rect { shadows = { { blur = "wide" } } } }, panel { id = "pane",
             layer = "top", width = 360, height = 140, visible = false, child = rect { id = "pill",
             width = "fill", height = "fill", shadows = { { blur = 48 } } } } }"#;
-        std::fs::write(dir.path().join("shell.lua"), shell).unwrap();
-        let broken = super::run(dir.path()).expect("a hidden panel that fails shown is a warning");
+        let broken = check_source(shell).1.expect("a hidden panel that fails shown is a warning");
         let guard = r#"local apps = mantle.applications
             local shown = apps:map(function(s) return s and #s.entries > 0 end)
             local name = text { content = apps:map(function(s) return s.entries[1].name end) }
             return { panel { id = "g", layer = "top", visible = shown, child = name },
             window { id = "w", visible = shown, child = name } }"#;
-        std::fs::write(dir.path().join("shell.lua"), guard).unwrap();
-        let guarded = super::run(dir.path()).expect("a panel and window shown once their data arrives");
+        let guarded = check_source(guard).1.expect("a panel and window shown once their data arrives");
         assert!(!guarded.contains("warning"), "the passes with data check it: {guarded}");
         assert!(
             broken.contains(
@@ -517,8 +517,7 @@ mod tests {
             window { id = "bad", visible = false, child = rect { shadows = { { blur = "wide" } } } },
             popup { id = "worse", parent = "bar", anchor_rect = { x = 0, y = 0, width = 1, height = 1 },
             visible = false, child = rect { shadows = { { blur = "wide" } } } } }"#;
-        std::fs::write(dir.path().join("shell.lua"), closed).unwrap();
-        let closed = super::run(dir.path()).expect("a closed popup and window check shown");
+        let closed = check_source(closed).1.expect("a closed popup and window check shown");
         assert!(closed.contains(r#"warning: popup "menu": rect "pill"'s shadow is cut"#), "{closed}");
         assert!(closed.contains(r#"warning: window "prefs": rect "pill"'s shadow is cut"#), "{closed}");
         assert!(closed.contains(r#"warning: hidden window "bad" not checked: shell.lua:5: rect"#), "{closed}");
@@ -738,9 +737,7 @@ mod tests {
             let path = entry.unwrap().path();
             let source = std::fs::read_to_string(&path).unwrap();
             let want = source.lines().next().and_then(|line| line.strip_prefix("-- expect: ")).expect("first line");
-            let dir = tempfile::tempdir().unwrap();
-            std::fs::write(dir.path().join("shell.lua"), &source).unwrap();
-            let err = super::run(dir.path()).expect_err(&format!("{} must fail", path.display()));
+            let err = check_source(&source).1.expect_err(&format!("{} must fail", path.display()));
             assert!(err.contains(want), "{}: missing {want:?} in:\n{err}", path.display());
             if path.ends_with("misspelled_property.lua") {
                 assert!(err.contains("\n    | return panel {"), "the source line follows the error:\n{err}");
@@ -753,13 +750,10 @@ mod tests {
     /// A panel pinned to a named monitor still lays out, so its errors are caught too.
     #[test]
     fn a_layout_error_on_a_monitor_pinned_panel_fails_the_check() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("shell.lua"),
+        let (dir, result) = check_source(
             "return { panel { id = \"bar\", layer = \"top\", output = \"HDMI-A-1\", child = rect { width = \"Wide\", height = 10 } } }\n",
-        )
-        .unwrap();
-        let err = super::run(dir.path()).unwrap_err();
+        );
+        let err = result.unwrap_err();
         assert!(err.starts_with(&format!("{}: shell.lua:1: rect: invalid value", dir.path().display())), "{err}");
         assert!(
             err.lines().next().unwrap().ends_with("on `bar@HDMI-A-1`)"),
@@ -771,18 +765,15 @@ mod tests {
     /// its first push, so only the sample pass reaches this typo.
     #[test]
     fn a_typo_inside_an_each_fails_the_check_with_sample_capability_data() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("shell.lua"),
+        let (_dir, result) = check_source(
             r#"return { panel { id = "p", layer = "top", anchor = { top = true }, width = "fill", height = 30,
     child = list {
         items = mantle.workspaces:map(function(s) return s and s.outputs or {} end),
         each = function(o) return text { contnet = o.name } end,
     } } }
 "#,
-        )
-        .unwrap();
-        let err = super::run(dir.path()).unwrap_err();
+        );
+        let err = result.unwrap_err();
         assert!(err.contains("with sample capability data"), "the failing pass must be named: {err}");
         assert!(err.contains("contnet"), "{err}");
     }
@@ -790,15 +781,12 @@ mod tests {
     /// A raising `on_change` ends its own passes, not the report.
     #[test]
     fn a_failed_sample_push_keeps_the_layout_error_found_before_it() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("shell.lua"),
+        let (_dir, result) = check_source(
             r#"mantle.audio:on_change(function() error("handler broke") end)
 return panel { id = "p", layer = "top", child = rect { width = "Wide", height = 10 } }
 "#,
-        )
-        .unwrap();
-        let err = super::run(dir.path()).unwrap_err();
+        );
+        let err = result.unwrap_err();
         assert!(err.contains("rect: invalid value") && err.contains("(before capability data)"), "{err}");
         assert_eq!(err.matches("shell.lua:1: handler broke").count(), 1, "one entry for the passes it fails: {err}");
         assert!(err.contains("with empty sample lists"), "{err}");
@@ -822,15 +810,10 @@ return panel { id = "p", layer = "top", child = rect { width = "Wide", height = 
                 "with empty sample lists",
             ),
         ] {
-            let dir = tempfile::tempdir().unwrap();
-            std::fs::write(
-                dir.path().join("shell.lua"),
-                format!(
-                    "return panel {{ id = \"p\", layer = \"top\", child = list {{\n    items = {source},\n    each = function() return text {{ contnet = \"row\" }} end,\n}} }}\n"
-                ),
-            )
-            .unwrap();
-            let err = super::run(dir.path()).unwrap_err();
+            let (dir, result) = check_source(&format!(
+                "return panel {{ id = \"p\", layer = \"top\", child = list {{\n    items = {source},\n    each = function() return text {{ contnet = \"row\" }} end,\n}} }}\n"
+            ));
+            let err = result.unwrap_err();
             assert!(err.starts_with(&format!("{}: shell.lua:", dir.path().display())), "{source}: {err}");
             assert!(err.ends_with(&format!("\n({pass})")), "{source}: {err}");
             assert_eq!(
