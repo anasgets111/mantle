@@ -2,6 +2,7 @@
 local theme = require("theme")
 local target = require("targets")
 local layout = require("layout")
+local marks = require("marks")
 
 local placed = layout.placed("media")
 local cover_px = placed:map(function(p) return math.floor(math.min(240, p.width * 240 / 760)) end)
@@ -92,21 +93,11 @@ local function clock(us)
     return string.format("%d:%02d", s // 60, s % 60)
 end
 
-local chip = rect {
+local chip = marks.capsule {
     visible = player:map(function(p) return p ~= nil end),
-    margin = { right = 14 },
-    height = 40,
-    align_v = "center",
     padding = { left = 6, right = 16 },
-    radius = 20,
-    clip = "box",
     background = theme.surface,
-    scale = 1,
-    animate = {
-        scale = { duration = 320, easing = "out_back", from = 0.5 },
-        width = { duration = 260, easing = "out_cubic" },
-        move = { duration = 180, easing = "out_cubic" },
-    },
+    animate = { move = { duration = 180, easing = "out_cubic" } },
     children = {
         row {
             height = "fill",
@@ -183,20 +174,11 @@ local card = panel {
     anchor = { top = true, left = true },
     margin = placed:map(function(p) return { top = p.top, left = p.left } end),
     visible = mapped,
-    child = row {
+    child = row(marks.dropdown(open, {
         width = placed:map(function(p) return p.width end),
         padding = 28,
         spacing = 30,
         radius = 30,
-        background = theme.fade("crust", "e6"),
-        border_width = 1,
-        border_color = theme.overlay,
-        opacity = open:map(function(on) return on and 1 or 0 end),
-        translate = open:map(function(on) return { y = on and 0 or -20 } end),
-        animate = {
-            opacity = { duration = 200, from = 0 },
-            translate = { spring = { stiffness = 260, damping = 17 }, from = { y = -20 } },
-        },
         children = {
             rect {
                 width = cover_px,
@@ -262,7 +244,7 @@ local card = panel {
                 },
             },
         },
-    },
+    })),
 }
 
 return { chip = chip, card = card }

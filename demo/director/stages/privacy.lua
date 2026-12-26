@@ -1,6 +1,7 @@
 -- Demo: fed `mock_privacy` in `mantle.privacy`'s shape, so no real camera or microphone opens.
 local theme = require("theme")
 local target = require("targets")
+local marks = require("marks")
 local privacy = state("mock_privacy", { camera_users = {}, microphone_users = {}, screencast_users = {} })
 
 local KINDS = {
@@ -13,21 +14,11 @@ local function in_use(p)
     return #p.camera_users + #p.microphone_users + #p.screencast_users > 0
 end
 
-return rect {
+return marks.capsule {
     geometry = target("privacy"),
     visible = privacy:map(in_use),
-    margin = { right = 14 },
-    height = 40,
-    align_v = "center",
     padding = { left = 16, right = 18 },
-    radius = 20,
     background = theme.danger,
-    clip = "box",
-    scale = 1,
-    animate = {
-        scale = { duration = 320, easing = "out_back", from = 0.5 },
-        width = { duration = 260, easing = "out_cubic" },
-    },
     children = privacy:map(function(p)
         local children, names, seen = {}, {}, {}
         for _, kind in ipairs(KINDS) do

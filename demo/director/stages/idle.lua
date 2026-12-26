@@ -1,23 +1,14 @@
 -- Demo: fed `mock_idle` in `mantle.idle`'s shape, so the take needs no real inhibitor.
 local theme = require("theme")
 local target = require("targets")
+local marks = require("marks")
 local idle = state("mock_idle", { inhibited = false, inhibitors = {} })
 
-local indicator = rect {
+local indicator = marks.capsule {
     geometry = target("idle"),
     visible = idle:map(function(i) return i.inhibited end),
-    margin = { right = 14 },
-    height = 40,
-    align_v = "center",
     padding = { left = 16, right = 18 },
-    radius = 20,
     background = theme.caution,
-    clip = "box",
-    scale = 1,
-    animate = {
-        scale = { duration = 320, easing = "out_back", from = 0.5 },
-        width = { duration = 260, easing = "out_cubic" },
-    },
     children = {
         row {
             height = "fill",

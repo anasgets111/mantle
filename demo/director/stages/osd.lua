@@ -1,6 +1,7 @@
 -- The cookbook's volume OSD, centred on the stage the director's code pane leaves open.
 local theme = require("theme")
 local layout = require("layout")
+local marks = require("marks")
 
 local placed = layout.placed("osd")
 local osd = state("volume_osd", { volume = 0, muted = false })
@@ -58,22 +59,9 @@ return panel {
         },
         children = {
             icon { name = osd:map(level_icon), size = 28, foreground = theme.text, align_v = "center" },
-            rect {
-                width = "fill",
-                height = 8,
-                radius = 4,
-                align_v = "center",
-                background = theme.overlay,
-                children = {
-                    rect {
-                        height = "fill",
-                        radius = 4,
-                        background = theme.accent,
-                        width = osd:map(function(entry) return percent(entry) .. "%" end),
-                        animate = { width = { duration = 160, easing = "out_cubic" } },
-                    },
-                },
-            },
+            marks.level_bar(
+                8, theme.overlay, osd:map(function(entry) return percent(entry) .. "%" end), 160, "center"
+            ),
             text {
                 content = osd:map(function(entry) return percent(entry) .. "%" end),
                 width = 60,

@@ -2,6 +2,7 @@
 local theme = require("theme")
 local target = require("targets")
 local layout = require("layout")
+local marks = require("marks")
 
 local placed = layout.placed("control")
 
@@ -122,22 +123,9 @@ local function slider(glyph, value)
         spacing = 16,
         children = {
             icon { name = glyph, size = 26, align_v = "center", foreground = theme.text },
-            rect {
-                width = "fill",
-                height = 10,
-                radius = 5,
-                align_v = "center",
-                background = theme.surface,
-                children = {
-                    rect {
-                        height = "fill",
-                        radius = 5,
-                        background = theme.accent,
-                        width = value:map(function(v) return math.floor(v) .. "%" end),
-                        animate = { width = { duration = 400, easing = "out_cubic" } },
-                    },
-                },
-            },
+            marks.level_bar(
+                10, theme.surface, value:map(function(v) return math.floor(v) .. "%" end), 400, "center"
+            ),
         },
     }
 end
@@ -148,20 +136,11 @@ local panel_node = panel {
     anchor = { top = true, left = true },
     margin = placed:map(function(p) return { top = p.top, left = p.left } end),
     visible = mapped,
-    child = column {
+    child = column(marks.dropdown(open, {
         width = placed:map(function(p) return p.width end),
         padding = 24,
         spacing = 16,
         radius = 30,
-        background = theme.fade("crust", "e6"),
-        border_width = 1,
-        border_color = theme.overlay,
-        opacity = open:map(function(on) return on and 1 or 0 end),
-        translate = open:map(function(on) return { y = on and 0 or -20 } end),
-        animate = {
-            opacity = { duration = 200, from = 0 },
-            translate = { spring = { stiffness = 260, damping = 17 }, from = { y = -20 } },
-        },
         children = {
             row { width = "fill", spacing = 14, children = { tile(tiles[1]), tile(tiles[2]) } },
             row { width = "fill", spacing = 14, children = { tile(tiles[3]), tile(tiles[4]) } },
@@ -173,7 +152,7 @@ local panel_node = panel {
                 return 0
             end, 0)),
         },
-    },
+    })),
 }
 
 -- The bar's radio icons, lit while each radio is on.

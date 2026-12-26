@@ -2,6 +2,7 @@
 local theme = require("theme")
 local target = require("targets")
 local layout = require("layout")
+local marks = require("marks")
 
 local placed = layout.placed("updates")
 
@@ -9,21 +10,11 @@ local updates = state("mock_updates", { packages = {}, installing = false })
 local open = state("updates_open", false)
 local mapped = computed({ open, delay(open, 300) }, function(now, was) return now or was end)
 
-local badge = rect {
+local badge = marks.capsule {
     geometry = target("updates"),
     visible = updates:map(function(u) return #u.packages > 0 or u.installing end),
-    margin = { right = 14 },
-    height = 40,
-    align_v = "center",
     padding = { left = 14, right = 18 },
-    radius = 20,
-    clip = "box",
     background = theme.surface,
-    scale = 1,
-    animate = {
-        scale = { duration = 320, easing = "out_back", from = 0.5 },
-        width = { duration = 260, easing = "out_cubic" },
-    },
     children = {
         row {
             height = "fill",
@@ -75,7 +66,7 @@ local popover = panel {
     child = column {
         width = placed:map(function(p) return p.width end),
         padding = { top = 14 },
-        children = { column {
+        children = { column(marks.dropdown(open, {
             width = "fill",
             padding = 26,
             spacing = 16,
@@ -90,15 +81,6 @@ local popover = panel {
                 { op = "corner", points = { 0, "100%" },                         radius = 28 },
                 { op = "Z",      points = {} },
             } },
-            background = theme.fade("crust", "e6"),
-            border_width = 1,
-            border_color = theme.overlay,
-            opacity = open:map(function(on) return on and 1 or 0 end),
-            translate = open:map(function(on) return { y = on and 0 or -20 } end),
-            animate = {
-                opacity = { duration = 200, from = 0 },
-                translate = { spring = { stiffness = 260, damping = 17 }, from = { y = -20 } },
-            },
             children = updates:map(function(u)
                 local done = not u.installing and #u.packages == 0
                 local out = {
@@ -112,24 +94,8 @@ local popover = panel {
                     },
                 }
                 if u.installing then
-                    out[#out + 1] = rect {
-                        width = "fill",
-                        height = 8,
-                        radius = 4,
-                        background = theme.surface,
-                        children = {
-                            rect {
-                                height = "fill",
-                                radius = 4,
-                                background = theme.accent,
-                                width = string.format(
-                                    "%d%%",
-                                    u.install_current_step * 100 // math.max(1, u.install_total_steps)
-                                ),
-                                animate = { width = { duration = 500, easing = "out_cubic" } },
-                            },
-                        },
-                    }
+                    local percent = u.install_current_step * 100 // math.max(1, u.install_total_steps)
+                    out[#out + 1] = marks.level_bar(8, theme.surface, string.format("%d%%", percent), 500)
                 end
                 for _, p in ipairs(u.packages) do
                     out[#out + 1] = package_row(p)
@@ -157,7 +123,7 @@ local popover = panel {
                 end
                 return out
             end),
-        } },
+        })) },
     },
 }
 

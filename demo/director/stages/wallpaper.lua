@@ -4,6 +4,7 @@
 local theme = require("theme")
 local target = require("targets")
 local layout = require("layout")
+local marks = require("marks")
 local DIR = mantle.config_dir .. "/wallpapers"
 local THUMBS = DIR .. "/thumbs/"
 mantle.folders:watch(DIR, { "png" })
@@ -63,18 +64,9 @@ local picker = panel {
     anchor = { top = true, left = true },
     margin = picker_box:map(function(p) return { top = p.top, left = p.left } end),
     visible = mapped,
-    child = row {
+    child = row(marks.dropdown(open, {
         padding = 16,
         radius = 26,
-        background = theme.fade("crust", "e6"),
-        border_width = 1,
-        border_color = theme.overlay,
-        opacity = open:map(function(on) return on and 1 or 0 end),
-        translate = open:map(function(on) return { y = on and 0 or -20 } end),
-        animate = {
-            opacity = { duration = 200, from = 0 },
-            translate = { spring = { stiffness = 260, damping = 17 }, from = { y = -20 } },
-        },
         children = {
             list {
                 direction = "horizontal",
@@ -87,7 +79,7 @@ local picker = panel {
                 each = thumbnail,
             },
         },
-    },
+    })),
 }
 
 return { image = image_node, picker = picker }
