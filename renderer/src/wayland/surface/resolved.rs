@@ -22,7 +22,7 @@ impl App {
         }
     }
 
-    /// The ADR-0051 latch, for the popups this turn's [`turn::StateScope`] did not reach; see
+    /// The ADR-0051 latch, for the popups this turn's state push did not reach; see
     /// [`turn::surface_state_for_turn`] for why a click owes this and the scene does not.
     ///
     /// Popups only, and visibility only. The role fields and the input region are what a tick has

@@ -282,21 +282,12 @@ pub fn run(
             app.mark_surfaces_stale_where(|list| list.captures_any_of(&captured));
         }
         // What protocol state this turn owes; `surface_state_for_turn` carries the reasoning.
-        let state = turn::surface_state_for_turn(
-            passed,
-            targeted_instances.is_some(),
-            !ticked.is_empty(),
-            app.input_serial.is_some(),
-        );
-        match state.scope {
-            turn::StateScope::Everything => app.apply_resolved_surface_state(),
-            turn::StateScope::Targeted => {
-                if let Some(ref ids) = targeted_instances {
-                    app.apply_resolved_surface_state_for(&[ids, &ticked]);
-                }
-            }
-            turn::StateScope::Ticked => app.apply_resolved_surface_state_for(&[&ticked]),
-            turn::StateScope::Nothing => {}
+        let targeted = targeted_instances.as_deref().unwrap_or_default();
+        let state = turn::surface_state_for_turn(passed, targeted_instances.is_some(), app.input_serial.is_some());
+        if state.everything {
+            app.apply_resolved_surface_state();
+        } else {
+            app.apply_resolved_surface_state_for(&[targeted, &ticked]);
         }
         if state.popup_latch {
             app.apply_popup_visibility_for_armed_input();

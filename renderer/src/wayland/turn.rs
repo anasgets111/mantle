@@ -49,23 +49,12 @@ pub(super) fn repaint_for_turn(changes: TurnChanges) -> Repaint {
     }
 }
 
-/// Which surfaces owe a protocol-state push this turn.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum StateScope {
-    /// Every tracked surface, because a pass can change any tree.
-    Everything,
-    /// Targeted instances from a narrowed pass.
-    Targeted,
-    /// The instances a tick named, and no others.
-    Ticked,
-    Nothing,
-}
-
-/// The protocol-state half of a turn: what [`App::apply_resolved_state`](super::App::apply_resolved_state) is run over, and whether
-/// ADR-0051's popup latch still has to be looked at for the popups that misses.
+/// The protocol-state half of a turn: whether [`App::apply_resolved_state`](super::App::apply_resolved_state) is run over every
+/// surface or only the targeted and ticked ones, and whether ADR-0051's popup latch still has to be
+/// looked at for the popups that misses.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct SurfaceStateWork {
-    pub(super) scope: StateScope,
+    pub(super) everything: bool,
     pub(super) popup_latch: bool,
 }
 
@@ -79,21 +68,10 @@ pub(super) struct SurfaceStateWork {
 /// writes no signal -- `on_click` setting an already-true `visible` -- re-resolves nothing, so
 /// nothing would look at whether the compositor has dismissed a popup the config still calls
 /// visible. That reopen used to depend on some unrelated surface happening to be mid-tween.
-pub(super) fn surface_state_for_turn(
-    passed: bool,
-    targeted: bool,
-    ticked: bool,
-    armed_input: bool,
-) -> SurfaceStateWork {
-    let scope = match (passed, targeted, ticked) {
-        (true, false, _) => StateScope::Everything,
-        (true, true, _) => StateScope::Targeted,
-        (false, _, true) => StateScope::Ticked,
-        (false, _, false) => StateScope::Nothing,
-    };
-    // `Everything` has already visited every popup with this turn's serial in hand.
-    let popup_latch = armed_input && scope != StateScope::Everything;
-    SurfaceStateWork { scope, popup_latch }
+pub(super) fn surface_state_for_turn(passed: bool, targeted: bool, armed_input: bool) -> SurfaceStateWork {
+    let everything = passed && !targeted;
+    // `everything` has already visited every popup with this turn's serial in hand.
+    SurfaceStateWork { everything, popup_latch: armed_input && !everything }
 }
 
 #[cfg(test)]
@@ -137,27 +115,23 @@ mod tests {
     /// `visible` stayed true would be reopened only when some unrelated surface was mid-tween.
     #[test]
     fn a_click_gets_the_popup_latch_looked_at_whatever_else_the_turn_did() {
-        let turn = |passed, ticked, armed_input| surface_state_for_turn(passed, false, ticked, armed_input);
+        let turn = |passed, targeted, armed_input| {
+            let work = surface_state_for_turn(passed, targeted, armed_input);
+            (work.everything, work.popup_latch)
+        };
 
         // A pass visits every popup with this turn's serial in hand, so the latch is not owed
         // twice.
-        assert_eq!(turn(true, false, true), SurfaceStateWork { scope: StateScope::Everything, popup_latch: false });
-        assert_eq!(turn(true, false, false), SurfaceStateWork { scope: StateScope::Everything, popup_latch: false });
+        assert_eq!(turn(true, false, true), (true, false));
+        assert_eq!(turn(true, false, false), (true, false));
 
-        assert_eq!(
-            surface_state_for_turn(true, true, false, true),
-            SurfaceStateWork { scope: StateScope::Targeted, popup_latch: true }
-        );
+        // A narrowed pass re-derives state for what it named, which may not be the popup.
+        assert_eq!(turn(true, true, true), (false, true));
 
-        // A tween frame re-derives state for what it advanced. The click on top of it is still
-        // owed the latch, because the surfaces the tick named are not the popup's.
-        assert_eq!(turn(false, true, false), SurfaceStateWork { scope: StateScope::Ticked, popup_latch: false });
-        assert_eq!(turn(false, true, true), SurfaceStateWork { scope: StateScope::Ticked, popup_latch: true });
-
-        // The case that was never handled at all: a click, no signal written, nothing animating.
-        assert_eq!(turn(false, false, true), SurfaceStateWork { scope: StateScope::Nothing, popup_latch: true });
+        // The case that was never handled at all: a click, no signal written, whatever is animating.
+        assert_eq!(turn(false, false, true), (false, true));
 
         // An idle turn pushes nothing (ADR-0124).
-        assert_eq!(turn(false, false, false), SurfaceStateWork { scope: StateScope::Nothing, popup_latch: false });
+        assert_eq!(turn(false, false, false), (false, false));
     }
 }
