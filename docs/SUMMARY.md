@@ -16,6 +16,7 @@
   - [Volume OSD](cookbook/volume-osd.md)
   - [Workspaces](cookbook/workspaces.md)
   - [Lock screen](cookbook/lock-screen.md)
+  - [Login screen](cookbook/login-screen.md)
   - [Power menu](cookbook/power-menu.md)
   - [Notification popups](cookbook/notifications.md)
   - [App launcher](cookbook/launcher.md)

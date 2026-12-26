@@ -95,6 +95,7 @@ capabilities your config uses. Each capability page says what happens when its b
 | [`outputs`](../capabilities/outputs.md#backend) | `zwlr_output_manager_v1`; `zwlr_output_power_manager_v1` for `power`, which niri lacks |
 | [`idle`](../capabilities/idle.md#backend) | `ext-idle-notify-v1`, logind |
 | [`lock`](../capabilities/lock.md#backend) | `ext-session-lock-v1`, logind, the Mantle PAM stack ([system files](#system-files)) |
+| [`greeter`](../capabilities/greeter.md#backend) | greetd as the parent, a config only root can edit, `startx` (xorg-xinit) for X11 sessions ([setup](../cookbook/login-screen.md#set-it-up)) |
 | [`polkit`](../capabilities/polkit.md#backend) | polkitd with its helper socket `/run/polkit/agent-helper.socket`, `$XDG_SESSION_ID` or logind, no other polkit agent running |
 | [`sysinfo`](../capabilities/sysinfo.md#backend) | hwmon `k10temp`, `coretemp` or `acpitz` for CPU temperature; `amdgpu`, `nouveau`, `nvidia`, `i915` or `xe` for GPU temperature; `lsblk` for disks; `nvidia-smi`, `nvtop` or DRM sysfs for GPU telemetry; `/proc/net/dev` for network throughput |
 | [`updates`](../capabilities/updates.md#backend) | `pacman` with `checkupdates` (pacman-contrib) and `fakeroot`, `dnf` or `apt-get`; `pkexec`, answered by the polkit agent; paru or yay for AUR |

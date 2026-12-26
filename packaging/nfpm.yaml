@@ -71,6 +71,7 @@ overrides:
     # Fingerprint unlock: Debian ships pam_fprintd apart from the daemon.
     suggests:
       - fprintd
+      - greetd
       - libpam-fprintd
   rpm:
     # rpm's own soname capabilities, so no Fedora package name is hardcoded.
@@ -91,3 +92,4 @@ overrides:
     suggests:
       - fprintd
       - fprintd-pam
+      - greetd

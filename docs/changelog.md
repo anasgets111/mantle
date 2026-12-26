@@ -9,7 +9,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ### Added
 
-- **Login screens (`mantle.greeter`)** can be written in Lua and run under greetd: name a user, answer PAM's prompts through a secure field, list the installed sessions and start one. A password never reaches Lua. Mantle refuses to start as a greeter on a config someone but root can edit ([greeter](capabilities/greeter.md)).
+- **Login screens (`mantle.greeter`)** can be written in Lua and run under greetd: name a user, answer PAM's prompts through a secure field, list the installed sessions and start one. A password never reaches Lua. Mantle refuses to start as a greeter on a config someone but root can edit ([greeter](capabilities/greeter.md), [recipe](cookbook/login-screen.md)).
 
 ### Fixed
 
