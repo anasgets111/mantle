@@ -37,7 +37,7 @@ tag-release version:
 
 # The just-built shell on `config`, which keeps a dev run off `~/.config/mantle`.
 run config="share/starter": build
-    target/debug/mantle -c {{config}}
+    "${CARGO_TARGET_DIR:-target}/debug/mantle" -c {{config}}
 
 # Records the demo video to `out` (default ~/Videos/mantle-demo.mp4). `demo/director` stops every
 # running shell for the take, drives a scratch one on camera, then restarts yours. The swap build
@@ -324,8 +324,8 @@ swap args="":
     # `install` unlinks the destination before writing, so a running binary is no obstacle; the wait
     # is for the old instances to release their sockets and locks.
     just stop
-    install -Dm755 target/{{profile}}/mantle          "{{cargo_bin}}/mantle"
-    install -Dm755 target/{{profile}}/mantle-renderer "{{cargo_bin}}/mantle-renderer"
+    install -Dm755 "${CARGO_TARGET_DIR:-target}/{{profile}}/mantle"          "{{cargo_bin}}/mantle"
+    install -Dm755 "${CARGO_TARGET_DIR:-target}/{{profile}}/mantle-renderer" "{{cargo_bin}}/mantle-renderer"
     "{{cargo_bin}}/mantle" -d {{args}}
 
 # Dev binaries: `[profile.release] strip = true` leaves a capture of bare addresses. The prefix
@@ -341,7 +341,9 @@ heaptrack which="renderer" secs="900": build
     #!/usr/bin/env bash
     set -euo pipefail
     case "{{which}}" in renderer|supervisor) ;; *) echo "which: renderer or supervisor" >&2; exit 2;; esac
-    work="$PWD/target/heaptrack"
+    # Absolute: the wrappers below run from wherever the shell does.
+    target="$(realpath -m "${CARGO_TARGET_DIR:-target}")"
+    work="$target/heaptrack"
     mkdir -p "$work/bin" "$work/prefix"
     # heaptrack resolves helpers as `$EXE_PATH/../lib`, so the copy needs that layout.
     ln -sfn /usr/lib "$work/lib"
@@ -352,15 +354,15 @@ heaptrack which="renderer" secs="900": build
         -e 's|^    $COMPRESSOR < $pipe > "$output" &|    setsid sh -c "$COMPRESSOR < $pipe > $output" \&|' \
         "$(command -v heaptrack)" > "$work/bin/heaptrack"
     chmod +x "$work/bin/heaptrack"
-    cp target/debug/mantle "$work/prefix/mantle"
+    cp "$target/debug/mantle" "$work/prefix/mantle"
     if [ "{{which}}" = renderer ]; then
-        printf '#!/bin/sh\nexec "%s/bin/heaptrack" -o "%s/renderer" "%s/target/debug/mantle-renderer" "$@"\n' \
-            "$work" "$work" "$PWD" > "$work/prefix/mantle-renderer"
+        printf '#!/bin/sh\nexec "%s/bin/heaptrack" -o "%s/renderer" "%s/debug/mantle-renderer" "$@"\n' \
+            "$work" "$work" "$target" > "$work/prefix/mantle-renderer"
     else
         # `spawn_group_leader` adds to the inherited environment, so heaptrack's LD_PRELOAD would
         # trace the Renderer too: two writers on one fifo, its "duplicate exe event".
-        printf '#!/bin/sh\nexec env -u LD_PRELOAD -u DUMP_HEAPTRACK_OUTPUT "%s/target/debug/mantle-renderer" "$@"\n' \
-            "$PWD" > "$work/prefix/mantle-renderer"
+        printf '#!/bin/sh\nexec env -u LD_PRELOAD -u DUMP_HEAPTRACK_OUTPUT "%s/debug/mantle-renderer" "$@"\n' \
+            "$target" > "$work/prefix/mantle-renderer"
     fi
     chmod +x "$work/prefix/mantle-renderer"
     rm -f "$work/{{which}}.zst"
