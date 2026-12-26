@@ -131,7 +131,7 @@ impl Changes {
         match (interface.as_str(), member.as_str()) {
             (PROPERTIES, "PropertiesChanged") => self.changed(&signal.body()),
             (PLAYER, "Seeked") => {
-                // A malformed one still resyncs, as it did when each signal resynced.
+                // A malformed one still resyncs.
                 if let Ok(position) = signal.body().deserialize::<i64>() {
                     let mut pending = self.lock();
                     // ponytail: a queued `Seeked` can inherit a newer `GetAll` seed's track until the next

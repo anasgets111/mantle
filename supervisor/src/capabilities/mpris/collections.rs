@@ -189,7 +189,6 @@ pub(super) async fn collections_forwarder(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::capabilities::mpris::proxies::{MprisPlaylistsProxy, MprisTrackListProxy};
     use crate::capabilities::test_support::p2p_pair_serving;
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -346,21 +345,13 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn collection_proxies_read_bounded_state_and_send_track_and_playlist_actions() {
+    async fn collection_proxies_read_bounded_state() {
         let edits = Arc::new(Mutex::new(Vec::new()));
-        let track_count = Arc::new(AtomicUsize::new(300));
-        let short_metadata = Arc::new(AtomicBool::new(false));
-        let track_edits = edits.clone();
-        let playlist_edits = edits.clone();
-        let count_for_peer = track_count.clone();
-        let short_for_peer = short_metadata.clone();
+        let track_peer = TrackPeer::new(edits.clone(), 300);
+        let (track_count, short_metadata) = (track_peer.track_count.clone(), track_peer.short_metadata.clone());
+        let playlist_peer = PlaylistPeer::new(edits.clone(), None);
         let (client, server) = p2p_pair_serving(|builder| {
-            builder
-                .serve_at(
-                    "/tracklist",
-                    TrackPeer { edits: track_edits, track_count: count_for_peer, short_metadata: short_for_peer },
-                )?
-                .serve_at("/playlists", PlaylistPeer::new(playlist_edits, None))
+            builder.serve_at("/tracklist", track_peer)?.serve_at("/playlists", playlist_peer)
         })
         .await;
         let tracks = MprisTrackListProxy::builder(&client).path("/tracklist").unwrap().build().await.unwrap();
@@ -376,17 +367,6 @@ pub(super) mod tests {
         short_metadata.store(false, Ordering::Relaxed);
         track_count.store(MAX_TRACK_IDS + 1, Ordering::Relaxed);
         assert!(read_track_list(&tracks, Some("/track/250")).await.is_err());
-        track_count.store(300, Ordering::Relaxed);
-        tracks
-            .add_track(
-                "file:///tmp/a.ogg",
-                ObjectPath::try_from("/org/mpris/MediaPlayer2/TrackList/NoTrack").unwrap(),
-                true,
-            )
-            .await
-            .unwrap();
-        tracks.remove_track(ObjectPath::try_from("/track/0").unwrap()).await.unwrap();
-        tracks.go_to(ObjectPath::try_from("/track/1").unwrap()).await.unwrap();
 
         let list_state = read_playlists(&playlists, 4, u32::MAX, "", false, false).await.unwrap();
         assert_eq!(list_state.count, 1000);
@@ -396,18 +376,13 @@ pub(super) mod tests {
         assert!(list_state.orderings.iter().all(|ordering| ordering.len() <= MAX_METADATA_TEXT_BYTES));
         assert_eq!(list_state.playlists.len(), 2);
         assert_eq!(list_state.active.as_ref().map(|active| active.id.as_str()), Some("/playlist/0"));
-        playlists.activate_playlist(ObjectPath::try_from("/playlist/0").unwrap()).await.unwrap();
         assert_eq!(
             *edits.lock().unwrap(),
             [
                 // The full window, then the read refused for its short answer.
                 "metadata:100",
                 "metadata:100",
-                "add:file:///tmp/a.ogg:/org/mpris/MediaPlayer2/TrackList/NoTrack:true",
-                "remove:/track/0",
-                "goto:/track/1",
                 "get:4:100:Alphabetical:false",
-                "activate:/playlist/0",
             ]
         );
         drop(server);

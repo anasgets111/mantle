@@ -25,9 +25,7 @@ fn monotonic_micros() -> i64 {
 ///
 /// Either way the last real reading is kept **with its own timestamp**. A stale position under a
 /// fresh stamp tells a client extrapolating from the pair that the track jumped backwards, which is
-/// worse than either half alone. This is the retention `album_art_path` and `length` already do
-/// across a same-track update, for the same reason: the player stopped describing something it had
-/// not actually changed.
+/// worse than either half alone.
 ///
 /// A zero on a track we were *not* already inside is published, because that is where a new one
 /// begins.

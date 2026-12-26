@@ -184,6 +184,7 @@ mod tests {
     use zbus::zvariant::{Array, ObjectPath, OwnedValue, Signature, Str, Value};
 
     use super::*;
+    use crate::capabilities::test_support::properties;
 
     fn parse(metadata: &HashMap<String, OwnedValue>) -> ParsedMetadata {
         parse_metadata(&decoded(metadata))
@@ -194,28 +195,17 @@ mod tests {
     }
 
     fn real_metadata() -> HashMap<String, OwnedValue> {
-        let mut artists = Array::new(&Signature::Str);
-        artists.append(Value::Str(Str::from("Ahmed Ebrahim"))).unwrap();
-        let mut map = HashMap::new();
-        map.insert("xesam:title".to_string(), owned(Value::Str(Str::from("Track Title"))));
-        map.insert("xesam:artist".to_string(), owned(Value::Array(artists)));
-        map.insert("xesam:album".to_string(), owned(Value::Str(Str::from("Record"))));
-        let mut album_artists = Array::new(&Signature::Str);
-        album_artists.append(Value::Str(Str::from("Producer A"))).unwrap();
-        album_artists.append(Value::Str(Str::from("Producer B"))).unwrap();
-        map.insert("xesam:albumArtist".to_string(), owned(Value::Array(album_artists)));
-        let mut genres = Array::new(&Signature::Str);
-        genres.append(Value::Str(Str::from("Rock"))).unwrap();
-        genres.append(Value::Str(Str::from("Folk"))).unwrap();
-        map.insert("xesam:genre".to_string(), owned(Value::Array(genres)));
-        map.insert("mpris:artUrl".to_string(), owned(Value::Str(Str::from("file:///home/someone/art.png"))));
-        map.insert("mpris:length".to_string(), owned(Value::I64(1_302_000_000)));
-        map.insert(
-            "mpris:trackid".to_string(),
-            owned(Value::ObjectPath(ObjectPath::try_from("/org/mpris/MediaPlayer2/firefox").unwrap())),
-        );
-        map.insert("xesam:url".to_string(), owned(Value::Str(Str::from("https://example.com/watch"))));
-        map
+        properties(&[
+            ("xesam:title", Value::from("Track Title")),
+            ("xesam:artist", Value::from(vec!["Ahmed Ebrahim"])),
+            ("xesam:album", Value::from("Record")),
+            ("xesam:albumArtist", Value::from(vec!["Producer A", "Producer B"])),
+            ("xesam:genre", Value::from(vec!["Rock", "Folk"])),
+            ("mpris:artUrl", Value::from("file:///home/someone/art.png")),
+            ("mpris:length", Value::from(1_302_000_000_i64)),
+            ("mpris:trackid", Value::from(ObjectPath::from_static_str_unchecked("/org/mpris/MediaPlayer2/firefox"))),
+            ("xesam:url", Value::from("https://example.com/watch")),
+        ])
     }
 
     #[test]

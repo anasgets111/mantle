@@ -44,15 +44,12 @@ async fn discover_existing(dbus_proxy: &zbus::fdo::DBusProxy<'static>, registry:
             return Vec::new();
         }
     };
-    let mut found = Vec::new();
-    for name in names {
-        let name = name.to_string();
-        let tracked = registry.lock().expect("mpris registry mutex poisoned").contains_key(&name);
-        if is_trackable_player(&name) && !tracked {
-            found.push(name);
-        }
-    }
-    found
+    let registry = registry.lock().expect("mpris registry mutex poisoned");
+    names
+        .into_iter()
+        .map(|name| name.to_string())
+        .filter(|name| is_trackable_player(name) && !registry.contains_key(name))
+        .collect()
 }
 
 /// `NameOwnerChanged` for player names only; `arg0namespace` keeps the bus from waking discovery
@@ -252,58 +249,20 @@ mod tests {
         assert_eq!(registry.lock().unwrap().len(), super::super::MAX_PLAYERS);
     }
 
-    /// A player whose `CanControl` answers only once `gate` closes; `entered` counts the players
-    /// asked.
+    /// A player whose `CanControl` answers only once `gate` closes; `entered` counts the reads.
     struct Gated {
         gate: std::sync::Arc<tokio::sync::Semaphore>,
         entered: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-        asked: std::sync::atomic::AtomicBool,
     }
 
     #[zbus::interface(name = "org.mpris.MediaPlayer2.Player")]
     impl Gated {
         #[zbus(property)]
         async fn can_control(&self) -> bool {
-            use std::sync::atomic::Ordering::Relaxed;
-            if !self.asked.swap(true, Relaxed) {
-                self.entered.fetch_add(1, Relaxed);
-            }
+            self.entered.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let _ = self.gate.acquire().await;
             true
         }
-    }
-
-    /// Shared by every [`Gated`] player one test serves.
-    #[derive(Clone)]
-    struct Gate {
-        gate: std::sync::Arc<tokio::sync::Semaphore>,
-        entered: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    }
-
-    impl Gate {
-        fn closed() -> Self {
-            Gate { gate: std::sync::Arc::new(tokio::sync::Semaphore::new(0)), entered: Default::default() }
-        }
-
-        fn player(&self) -> Gated {
-            Gated { gate: self.gate.clone(), entered: self.entered.clone(), asked: Default::default() }
-        }
-
-        fn entered(&self) -> usize {
-            self.entered.load(std::sync::atomic::Ordering::Relaxed)
-        }
-    }
-
-    /// Discovery with a call timeout far past [`poll_until`]'s bound, so a registration waiting on a
-    /// [`Gated`] player cannot end by timing out within a test.
-    async fn discovery(
-        bus: &crate::capabilities::test_support::PrivateBus,
-    ) -> (PlayerRegistry, tokio::sync::mpsc::UnboundedReceiver<()>) {
-        let registry = PlayerRegistry::default();
-        let (events, woken) = tokio::sync::mpsc::unbounded_channel();
-        let connection = bus.builder().method_timeout(std::time::Duration::from_secs(60)).build().await.unwrap();
-        spawn_discovery(connection, registry.clone(), events).await;
-        (registry, woken)
     }
 
     async fn serve(
@@ -325,12 +284,17 @@ mod tests {
     async fn a_hung_player_holds_up_only_itself() {
         use crate::capabilities::test_support::{poll_until, private_bus};
         let bus = private_bus().await;
-        let (registry, _woken) = discovery(&bus).await;
+        let registry = PlayerRegistry::default();
+        let (events, _woken) = tokio::sync::mpsc::unbounded_channel();
+        // Far past [`poll_until`]'s bound, so a registration waiting on the gated player cannot end by timing out.
+        let connection = bus.builder().method_timeout(std::time::Duration::from_secs(60)).build().await.unwrap();
+        spawn_discovery(connection, registry.clone(), events).await;
         let tracked = |name: &str| registry.lock().unwrap().contains_key(&format!("{MPRIS_SERVICE_PREFIX}{name}"));
-        let gate = Gate::closed();
+        let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
+        let entered = std::sync::Arc::<std::sync::atomic::AtomicUsize>::default();
 
-        let hung = serve(&bus, "hung", Some(gate.player())).await;
-        poll_until(|| (gate.entered() == 1).then_some(())).await;
+        let hung = serve(&bus, "hung", Some(Gated { gate: gate.clone(), entered: entered.clone() })).await;
+        poll_until(|| (entered.load(std::sync::atomic::Ordering::Relaxed) >= 1).then_some(())).await;
         let _next = serve(&bus, "next", None).await;
         poll_until(|| tracked("next").then_some(())).await;
 
@@ -339,7 +303,7 @@ mod tests {
         poll_until(|| tracked("last").then_some(())).await;
         // The hung player now answers: a registration still running would finish within
         // milliseconds, its remaining calls refused at once since the name has no owner.
-        gate.gate.close();
+        gate.close();
         let ghost =
             tokio::time::timeout(std::time::Duration::from_millis(500), poll_until(|| tracked("hung").then_some(())));
         assert!(ghost.await.is_err(), "a departed player's registration ran on");

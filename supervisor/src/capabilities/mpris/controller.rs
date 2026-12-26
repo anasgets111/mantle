@@ -279,8 +279,6 @@ impl MprisController {
             |entry: &PlayerEntry| Some((entry.player.clone(), entry.cached_trackid.clone(), entry.last_known.length));
         let Some((player, trackid, length)) = self.find(id, "seek", pick) else { return };
         let target = clamp_seek_target(target_us, length);
-        // Some players never report `mpris:trackid`; `Player.Seek` takes a relative offset, so the
-        // absolute target has to be converted against a live position.
         let result = match trackid.as_deref().and_then(|trackid| object_path(id, "SetPosition", trackid)) {
             Some(path) => player.set_position(path, target).await,
             None => self.seek_by_difference(id, &player, target).await,
