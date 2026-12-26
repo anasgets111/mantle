@@ -5,18 +5,10 @@
 
 ## Why a script rather than a formatter binary
 
-The Lua half of this repo is the larger half by file count and had no formatting gate at all, so
-`just check` stayed green over files a reviewer would have sent back. The obvious answer was stylua,
-which is one packaged binary and one `--check` flag. It was the wrong one: an editor pointed at
-`lua-language-server` (Zed's default for Lua, and this repo's own `just types` dependency) formats on
-save with EmmyLuaCodeStyle, and the two disagree. They disagree loudly on `align_continuous_assign
-_statement`, which lines up runs of assignments and table fields, the style Lua token tables are
-written in. A stylua gate would have flattened those columns on every `just fmt` and an
-editor would have put them back on every save.
-
-So the gate runs the formatter the editor runs. Nothing is bundled or vendored here: this drives the
-same `lua-language-server` binary through the same request an editor sends, so there is no second
-implementation to drift.
+The gate runs the formatter an editor on `lua-language-server` runs on save (EmmyLuaCodeStyle), through
+the same request, so the two never disagree. stylua would: it flattens the columns that
+`align_continuous_assign_statement` lines up, the style Lua token tables are written in, and the editor
+would put them back on every save.
 
 ## What it speaks
 
@@ -32,6 +24,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -44,11 +37,8 @@ REPLY_TIMEOUT = 30.0
 # How many times a file is re-formatted before its output is taken as final.
 #
 # One pass is not a fixed point. On a file with aligned assignments *and* trailing comments, the
-# first pass collapses each comment to one space after the
-# value and the second re-aligns the comments into their own column, after which it is stable. A
-# formatter that disagrees with its own output makes `just fmt` and `just fmt-check` disagree too:
-# the sweep wrote pass one, the gate then asked for pass two, and `just check` was red on a tree
-# that had just been formatted. So both modes settle the file first and compare against that.
+# first pass collapses each comment to one space after the value and the second re-aligns the comments
+# into their own column, after which it is stable. Both modes settle the file first.
 MAX_PASSES = 4
 
 
@@ -58,10 +48,8 @@ def find_server():
     The same lookup `just types` does, and for the same reason: on the machine this was written on
     that editor copy is the only one, so a PATH-only search would fail there. Newest wins.
     """
-    for directory in os.environ.get("PATH", "").split(os.pathsep):
-        candidate = os.path.join(directory, "lua-language-server")
-        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            return candidate
+    if found := shutil.which("lua-language-server"):
+        return found
     editor_copies = glob.glob(
         os.path.expanduser("~/.local/share/zed/extensions/work/lua/lua-language-server-*/bin/lua-language-server")
     )

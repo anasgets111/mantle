@@ -19,61 +19,51 @@ rows = [
 [[group]]
 id = "sup_runtime"
 title = "Supervisor runtime"
-process = "supervisor"
 color = "#0ca678"
 
 [[group]]
 id = "sup_auth"
 title = "Auth"
-process = "supervisor"
 color = "#099268"
 
 [[group]]
 id = "sup_compositor"
 title = "Compositor"
-process = "supervisor"
 color = "#2f9e44"
 
 [[group]]
 id = "sup_caps"
 title = "Capabilities"
-process = "supervisor"
 color = "#74b816"
 
 [[group]]
 id = "ren_runtime"
 title = "Renderer runtime"
-process = "renderer"
 color = "#1c7ed6"
 
 [[group]]
 id = "ren_lua"
 title = "Lua"
-process = "renderer"
 color = "#7048e8"
 
 [[group]]
 id = "ren_wayland"
 title = "Wayland"
-process = "renderer"
 color = "#4263eb"
 
 [[group]]
 id = "ren_scene"
 title = "Scene and layout"
-process = "renderer"
 color = "#ae3ec9"
 
 [[group]]
 id = "ren_paint"
 title = "Paint, text and images"
-process = "renderer"
 color = "#15aabf"
 
 [[group]]
 id = "shared"
 title = "Shared crate: the wire and its payloads"
-process = "shared"
 color = "#868e96"
 
 # Supervisor runtime

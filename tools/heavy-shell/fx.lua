@@ -9,10 +9,7 @@ local TEXT, DARK = "#CDD6F4", "#1E1E2E"
 local CARDS = 36
 
 local function swap(s, off, active)
-    return s:map(function(v)
-        if v then return active end
-        return off
-    end)
+    return s:map(function(v) return v and active or off end)
 end
 local function ramp(a, b) return { gradient = "linear", angle = 135, stops = { { 0, a }, { 1, b } } } end
 

@@ -283,26 +283,13 @@ def main():
                     break
             sccs.append(comp)
 
-    sys.setrecursionlimit(10000)
     for v in range(len(boxes)):
         if v not in index:
             strong(v)
-    comp_of = {v: ci for ci, comp in enumerate(sccs) for v in comp}
     cycles = [sorted(c) for c in sccs if len(c) > 1]
     # Mutual pairs: the concrete two-way edges a reader can act on.
     mutual = sorted({tuple(sorted(k)) for k in edges if (k[1], k[0]) in edges})
 
-    # Longest chain in the condensation, counted in boxes.
-    memo = {}
-
-    def depth(c):
-        if c not in memo:
-            memo[c] = 1 + max(
-                (depth(comp_of[w]) for v in sccs[c] for w in adj[v] if comp_of[w] != c), default=0
-            )
-        return memo[c]
-
-    longest = max((depth(c) for c in range(len(sccs))), default=0)
     limit = cfg.get("max_mutual_pairs")
     if limit is not None:
         state = "pass" if len(mutual) <= limit else "fail"
@@ -416,7 +403,6 @@ def main():
             "edges": len(edges),
             "mutual": len(mutual),
             "cycle_boxes": sum(len(c) for c in cycles),
-            "longest": longest,
             "lines": sum(code_lines(p) for p in files),
             "churn_days": CHURN_DAYS,
         },

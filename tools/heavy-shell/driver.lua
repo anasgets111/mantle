@@ -29,15 +29,6 @@ return function(mode, cal_hidden, listwin, gallery, theme, fx)
         if tick % 40 == 0 then cal_hidden:set(not cal_hidden:get()) end
     end
 
-    -- `mantle call hs.fuzzy_us 200`: microseconds one fuzzy score costs here, to size `hs_rows`
-    -- against the 2.5 ms budget a `computed` runs under.
-    action("hs.fuzzy_us", function(n)
-        n = tonumber(n) or 200
-        local started = os.clock()
-        for i = 1, n do fuzzy(string.format("tango mike %04d", i), "al") end
-        return math.floor((os.clock() - started) / n * 1e6 + 0.5)
-    end)
-
     local function flipper()
         if not flip:get() then
             flip_armed = false
