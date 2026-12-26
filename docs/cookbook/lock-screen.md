@@ -24,8 +24,10 @@ local hint = mantle.lock:map(function(lock)
         return "Checking…"
     elseif last then
         return last.text
-    elseif lock.error ~= "" then
+    elseif lock.error == "authentication failed" then
         return lock.attempts > 1 and string.format("Wrong password (%d tries)", lock.attempts) or "Wrong password"
+    elseif lock.error ~= "" then
+        return lock.error -- PAM itself failed, and this says how
     end
     return lock.prompt and lock.prompt.text or "Type your password and press Enter"
 end, "")
