@@ -33,7 +33,16 @@ fn submit_frame_for(
         debug!(2; "secure submit to {} dropped: the field is empty", target.action);
         return None;
     }
-    Some(secure_submit_frame(generation_id, target.action, target.name.as_deref(), buffer))
+    // Read once with `expose_secret`, then zeroize before the frame leaves this thread (ADR-0005/0027);
+    // the socket thread scrubs its copy after its wire write in `crate::socket::pump`.
+    let frame = RendererFrame::SecureSubmit(SecureSubmit {
+        generation_id,
+        target: target.action,
+        name: target.name.clone(),
+        secret: buffer.expose_secret().to_vec(),
+    });
+    buffer.zeroize();
+    Some(frame)
 }
 
 /// The focused `secure_submit` field and the keystrokes typed into it (ADR-0005/0009/0027). The
@@ -93,7 +102,7 @@ impl std::ops::Deref for SecureSlot {
 /// Sole writer of `focus.secure`, for `leave`, capability removal and pointer retarget. A
 /// field change replaces the focus and so scrubs, even between nodes sharing a destination;
 /// re-arming the same node keeps it (ADR-0050 decision 4).
-/// Free for unit-testing without Wayland, as with [`secure_submit_frame`].
+/// Free for unit-testing without Wayland, as with [`submit_frame_for`].
 pub(super) fn retarget_secure_submit(focused: &mut Option<SecureFocus>, next: Option<FocusedField>) {
     if focused.as_deref() != next.as_ref() {
         *focused = next.map(SecureFocus::new);
@@ -149,25 +158,6 @@ fn push_limited(buffer: &mut shared::SecureBuffer, text: &str, max: Option<usize
 /// arm a field the next key prunes.
 fn focus_is_still_armed(field: &FocusedField, scope: &[String], its_surface_is_live: bool) -> bool {
     scope.contains(&field.surface_id) && its_surface_is_live
-}
-
-/// Build a `RendererFrame::SecureSubmit` (ADR-0005/ADR-0027). Read once with `expose_secret`, then
-/// zeroize before the frame leaves this thread; the socket thread scrubs its copy after its wire
-/// write in `crate::socket::pump`. Kept free for unit-testing without a live `wl_surface`.
-fn secure_submit_frame(
-    generation_id: u32,
-    target: shared::SecureAction,
-    name: Option<&str>,
-    buffer: &mut shared::SecureBuffer,
-) -> RendererFrame {
-    let frame = RendererFrame::SecureSubmit(SecureSubmit {
-        generation_id,
-        target,
-        name: name.map(str::to_owned),
-        secret: buffer.expose_secret().to_vec(),
-    });
-    buffer.zeroize();
-    frame
 }
 
 impl App {
@@ -424,9 +414,11 @@ mod tests {
     fn a_submit_frame_empties_the_buffer_it_read() {
         let mut buffer = shared::SecureBuffer::new();
         buffer.push_str("private");
-        let frame = secure_submit_frame(5, shared::SecureAction::SecretsStore, Some("mail"), &mut buffer);
+        let target = node::SecureSubmitTarget { action: shared::SecureAction::SecretsStore, name: Some("mail".into()) };
+        let Some(RendererFrame::SecureSubmit(submit)) = submit_frame_for(5, &target, &mut buffer) else {
+            unreachable!()
+        };
         assert!(buffer.is_empty());
-        let RendererFrame::SecureSubmit(submit) = frame else { unreachable!() };
         assert_eq!((submit.name.as_deref(), submit.secret.as_slice()), (Some("mail"), b"private".as_slice()));
     }
 

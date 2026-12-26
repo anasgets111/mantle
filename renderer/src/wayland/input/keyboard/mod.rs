@@ -191,7 +191,7 @@ fn clipboard_chord(event: &KeyEvent, masked: bool) -> Option<crate::lua::focus::
 ///
 /// Filter control characters by text, not keysym: xkbcommon returns C0 text for Escape, Tab, and
 /// Return, and appending it would put an invisible ESC in a PAM password. Ignore repeated Enter;
-/// `secure_submit_frame` zeroizes on submit, so repeat would send an empty PAM attempt.
+/// `submit_frame_for` zeroizes on submit, so repeat would send an empty PAM attempt.
 fn key_action<'a>(event: &'a KeyEvent, repeat: bool, ctrl: bool, shift: bool) -> KeyAction<'a> {
     let (selects_all, z, y) =
         (chord_letter(event, 'a', 30), chord_letter(event, 'z', 44), chord_letter(event, 'y', 21));

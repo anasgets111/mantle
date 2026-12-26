@@ -272,7 +272,7 @@ pub struct ProcessExited {
 /// Renderer -> Supervisor: completed `textfield` `secure_submit` (ADR-0005/ADR-0009/ADR-0027).
 /// `secret` is read once through `SecureBuffer::expose_secret`, never through
 /// [`CommandParams::arguments`], whose `Vec<serde_json::Value>` would leave a plaintext copy
-/// `.zeroize()` cannot reach. The Renderer zeroizes the source in `secure_submit_frame`
+/// `.zeroize()` cannot reach. The Renderer zeroizes the source in `submit_frame_for`
 /// (`renderer/src/wayland/input/keyboard/secure.rs`) and this copy after `pump` writes it
 /// (`renderer/src/socket/mod.rs`). Because the frame crosses an unbounded, unwrapped channel,
 /// `Zeroize`/`ZeroizeOnDrop` also scrub failed sends and buffered frames when `outbound_rx` drops.
