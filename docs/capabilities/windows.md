@@ -106,7 +106,9 @@ list {
             if window.column then tiled[#tiled + 1] = window end
         end
         table.sort(tiled, function(a, b)
-            if a.workspace_id ~= b.workspace_id then return a.workspace_id < b.workspace_id end
+            if a.workspace_id ~= b.workspace_id then
+                return tonumber(a.workspace_id) < tonumber(b.workspace_id)
+            end
             if a.column ~= b.column then return a.column < b.column end
             return a.tile < b.tile
         end)
