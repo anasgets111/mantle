@@ -114,10 +114,8 @@ impl BluetoothController {
         // Hydrate before returning, because the forwarders above are already queueing and zbus
         // yields a cached property's current value as its stream's first item: one of them writes
         // the first snapshot a config ever sees. Each signal re-derives only its own half, so
-        // whichever won that race published the other half's `Default`. A `DeviceRegistryChanged`
-        // arriving first announced a powered adapter as `enabled = false`, and the `AdapterChanged`
-        // behind it then read as the user switching Bluetooth on: an OSD showed "bluetooth on" at
-        // every shell start. `network` is safe by accident: every signal it emits is a full re-derive.
+        // whichever won that race published the other half's `Default`, such as a powered adapter as
+        // `enabled = false`.
         controller.handle_signal(BluetoothSignal::AdapterChanged).await;
         controller.handle_signal(BluetoothSignal::DeviceRegistryChanged).await;
         controller
@@ -236,10 +234,7 @@ impl BluetoothController {
         drop(busy);
         let _ = self.events.send(BluetoothSignal::DeviceRegistryChanged);
         Some(DropGuard::new(mac.to_string(), move |mac| {
-            let mut busy = match self.busy.lock() {
-                Ok(g) => g,
-                Err(p) => p.into_inner(),
-            };
+            let mut busy = self.busy.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             // BlueZ sends no Cancel for a code display. Clear it before admitting another pair.
             if action == DeviceAction::Pairing && agent::clear_display(&self.prompts, &mac) {
                 let _ = self.events.send(BluetoothSignal::PairingChanged);
@@ -292,7 +287,7 @@ impl BluetoothController {
     }
 
     /// `bluetooth:set_enabled(en)`: writes `Adapter1.Powered`. The adapter signal forwarder
-    /// observes the real change; `main.rs` then rebuilds and pushes state.
+    /// observes the real change; the bluetooth worker then rebuilds state for the main loop to push.
     pub async fn set_enabled(&self, enabled: bool) {
         let Some(adapter) = self.adapter() else {
             debug!("set_enabled({enabled}) failed: no Bluetooth adapter is present");
@@ -552,14 +547,8 @@ pub(crate) mod tests {
         let (caller, served) =
             crate::capabilities::test_support::p2p_pair_serving(|peer| peer.serve_at(PATH, headset)).await;
         let path = OwnedObjectPath::try_from(PATH).unwrap();
-        let device = Device1Proxy::builder(&caller).path(path.clone()).unwrap().build().await.unwrap();
         let (controller, _receiver) = controller();
-        let entry = DeviceEntry {
-            mac: "AA".into(),
-            device,
-            battery: None,
-            _forwarder: crate::task::AbortOnDrop(tokio::spawn(async {})),
-        };
+        let entry = DeviceEntry::idle(&caller, path.clone(), "AA").await;
         controller.devices.lock().unwrap().insert(path, entry);
         (controller, counts, caller, served)
     }
@@ -716,7 +705,6 @@ pub(crate) mod tests {
         bus: &PrivateBus,
         devices: &[(&'static str, bool)],
         calls: Calls,
-        second_adapter: bool,
     ) -> zbus::Connection {
         let mut builder = bus
             .builder()
@@ -726,9 +714,6 @@ pub(crate) mod tests {
             .unwrap()
             .serve_at("/org/bluez/hci0", FakeAdapter(calls.clone(), AtomicBool::default()))
             .unwrap();
-        if second_adapter {
-            builder = builder.serve_at("/org/bluez/hci1", FakeAdapter(calls.clone(), AtomicBool::default())).unwrap();
-        }
         for &(mac, paired) in devices {
             let path = format!("/org/bluez/hci0/dev_{}", mac.replace(':', "_"));
             builder = builder.serve_at(path, FakeDevice { mac, paired, calls: calls.clone() }).unwrap();
@@ -736,7 +721,7 @@ pub(crate) mod tests {
         builder.name("org.bluez").unwrap().build().await.unwrap()
     }
 
-    /// Applies signals as the main loop does until `done` holds for the state they build.
+    /// Applies signals as the worker does until `done` holds for the state they build.
     async fn until(
         controller: &BluetoothController,
         signals: &mut tokio::sync::mpsc::UnboundedReceiver<BluetoothSignal>,
@@ -764,9 +749,8 @@ pub(crate) mod tests {
     async fn a_restarted_bluetoothd_is_hydrated_afresh_and_gets_the_agent_again() {
         let bus = private_bus().await;
         let (registered, mut registrations) = tokio::sync::mpsc::unbounded_channel();
-        let first =
-            serve_bluez(&bus, &[("AA:AA:AA:AA:AA:AA", true), ("BB:BB:BB:BB:BB:BB", false)], registered.clone(), false)
-                .await;
+        let devices = [("AA:AA:AA:AA:AA:AA", true), ("BB:BB:BB:BB:BB:BB", false)];
+        let first = serve_bluez(&bus, &devices, registered.clone()).await;
         let (events, mut signals) = tokio::sync::mpsc::unbounded_channel();
         let controller = BluetoothController::new(bus.connection().await, events).await;
         assert_eq!(within(registrations.recv()).await.as_deref(), Some("KeyboardDisplay"));
@@ -781,7 +765,7 @@ pub(crate) mod tests {
         until(&controller, &mut signals, |state| !state.available && macs(state).is_empty()).await;
         assert!(!agent::submit(&controller.prompts, "old/BB:BB:BB:BB:BB:BB", shared::Zeroizing::new(b"1234".to_vec())));
 
-        let _second = serve_bluez(&bus, &[("CC:CC:CC:CC:CC:CC", true)], registered, false).await;
+        let _second = serve_bluez(&bus, &[("CC:CC:CC:CC:CC:CC", true)], registered).await;
         until(&controller, &mut signals, |state| state.available && macs(state) == ["CC:CC:CC:CC:CC:CC"]).await;
         assert_eq!(within(registrations.recv()).await.as_deref(), Some("KeyboardDisplay"));
     }
@@ -793,7 +777,7 @@ pub(crate) mod tests {
         const MAC: &str = "AA:AA:AA:AA:AA:AA";
         let bus = private_bus().await;
         let (calls, mut received) = tokio::sync::mpsc::unbounded_channel();
-        let _bluez = serve_bluez(&bus, &[(MAC, false)], calls, false).await;
+        let _bluez = serve_bluez(&bus, &[(MAC, false)], calls).await;
         let (events, mut signals) = tokio::sync::mpsc::unbounded_channel();
         let controller = BluetoothController::new(bus.connection().await, events).await;
         assert_eq!(within(received.recv()).await.as_deref(), Some("KeyboardDisplay"));
@@ -810,16 +794,7 @@ pub(crate) mod tests {
         let scanning = |on: bool| poll_until(move || (adapter.cached_discovering().unwrap() == Some(on)).then_some(()));
         dispatch("start_discovery", vec![]);
         assert_eq!(next().await, "StartDiscovery");
-        within(async {
-            loop {
-                match signals.recv().await {
-                    Some(BluetoothSignal::DiscoveryCleared) => break,
-                    Some(_) => {}
-                    None => panic!("the controller dropped its signal sender"),
-                }
-            }
-        })
-        .await;
+        while within(signals.recv()).await.expect("the controller is alive") != BluetoothSignal::DiscoveryCleared {}
         scanning(true).await;
         // Stopped before `pair`, which reconciles discovery itself and would start the scan alone.
         dispatch("stop_discovery", vec![]);
@@ -842,10 +817,7 @@ pub(crate) mod tests {
         dispatch("forget", vec![MAC.into()]);
         assert_eq!(next().await, "RemoveDevice /org/bluez/hci0/dev_AA_AA_AA_AA_AA_AA");
 
-        let (reply, mut answer) = tokio::sync::oneshot::channel();
-        let mut pending = agent::PendingPrompt::display(MAC);
-        pending.reply = Some(reply);
-        *controller.prompts.lock().unwrap() = Some(pending);
+        let mut answer = pin_entry(&controller, "1", MAC);
         dispatch("answer_pairing", vec!["BB:BB:BB:BB:BB:BB".into(), false.into()]);
         dispatch("answer_pairing", vec![MAC.into()]);
         assert!(controller.prompts.lock().unwrap().is_some(), "another device or no answer leaves it up");
@@ -859,7 +831,7 @@ pub(crate) mod tests {
     async fn the_controller_exports_the_agent_bluez_calls() {
         let bus = private_bus().await;
         let (calls, _received) = tokio::sync::mpsc::unbounded_channel();
-        let bluez = serve_bluez(&bus, &[], calls, false).await;
+        let bluez = serve_bluez(&bus, &[], calls).await;
         let connection = bus.connection().await;
         let supervisor = connection.unique_name().unwrap().to_owned();
         let (events, _signals) = tokio::sync::mpsc::unbounded_channel();

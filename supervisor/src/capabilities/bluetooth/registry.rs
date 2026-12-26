@@ -28,6 +28,15 @@ pub(super) struct DeviceEntry {
     pub(super) _forwarder: AbortOnDrop,
 }
 
+#[cfg(test)]
+impl DeviceEntry {
+    /// `mac` at `path`, without a battery or a running forwarder.
+    pub(super) async fn idle(connection: &zbus::Connection, path: OwnedObjectPath, mac: &str) -> Self {
+        let device = bind(connection, path).await.unwrap();
+        DeviceEntry { mac: mac.into(), device, battery: None, _forwarder: AbortOnDrop(tokio::spawn(async {})) }
+    }
+}
+
 pub(super) type DeviceRegistry = Arc<Mutex<HashMap<OwnedObjectPath, DeviceEntry>>>;
 
 /// The adapter in use and the task watching its properties.
@@ -203,9 +212,6 @@ fn reset(devices: &DeviceRegistry, adapter: &AdapterSlot) {
 /// [`release_adapter`]. When `org.bluez` changes owner everything is [`reset`], the prompt the old
 /// `bluetoothd` held comes down, and a new owner is hydrated and given the agent. This task owns
 /// mutation so a write command's lookup sees an up-to-date registry.
-///
-/// Takes already-subscribed streams, not the bare proxy: subscription must finish before
-/// `GetManagedObjects()` hydration, or a change in that window is permanently missed.
 pub(super) fn spawn_object_manager_forwarder(
     object_manager: zbus::fdo::ObjectManagerProxy<'static>,
     (mut added, mut removed, mut owners): ObjectManagerStreams,

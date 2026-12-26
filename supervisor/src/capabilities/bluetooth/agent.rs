@@ -399,7 +399,6 @@ pub(super) async fn register_with_bluez(connection: &zbus::Connection) {
 mod tests {
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
-    use super::super::proxies::Device1Proxy;
     use super::super::registry::DeviceEntry;
     use super::*;
     use crate::capabilities::test_support::{PrivateBus, p2p_pair_serving, private_bus};
@@ -597,32 +596,13 @@ mod tests {
         }
     }
 
-    async fn tracked_with(
-        served_device: impl zbus::object_server::Interface,
-        cache: zbus::proxy::CacheProperties,
-    ) -> (DeviceRegistry, zbus::Connection, zbus::Connection) {
-        let (caller, served) = p2p_pair_serving(|peer| peer.serve_at(dummy_device_path(), served_device)).await;
-        let device = Device1Proxy::builder(&caller)
-            .path(dummy_device_path())
-            .unwrap()
-            .cache_properties(cache)
-            .build()
-            .await
-            .unwrap();
-        let entry = DeviceEntry {
-            mac: MAC.to_string(),
-            device,
-            battery: None,
-            _forwarder: crate::task::AbortOnDrop(tokio::spawn(async {})),
-        };
+    /// A registry tracking one device at `dummy_device_path()` whose `Paired` reads `paired`.
+    async fn tracked(paired: bool) -> (DeviceRegistry, zbus::Connection, zbus::Connection) {
+        let (caller, served) = p2p_pair_serving(|peer| peer.serve_at(dummy_device_path(), Bonded(paired))).await;
+        let entry = DeviceEntry::idle(&caller, dummy_device_path().into(), MAC).await;
         let devices = DeviceRegistry::default();
         devices.lock().unwrap().insert(dummy_device_path().into(), entry);
         (devices, caller, served)
-    }
-
-    /// A registry tracking one device at `dummy_device_path()` whose `Paired` reads `paired`.
-    async fn tracked(paired: bool) -> (DeviceRegistry, zbus::Connection, zbus::Connection) {
-        tracked_with(Bonded(paired), zbus::proxy::CacheProperties::Lazily).await
     }
 
     #[tokio::test]

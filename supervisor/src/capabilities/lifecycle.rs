@@ -831,7 +831,7 @@ mod tests {
     async fn bluetooth_queues_commands_takes_a_pin_and_stops_a_departed_generations_discovery() {
         let (mut shell, bus) = shell().await;
         let (calls, mut received) = mpsc::unbounded_channel();
-        let _bluez = serve_bluez(&bus, &[(MAC, false)], calls, false).await;
+        let _bluez = serve_bluez(&bus, &[(MAC, false)], calls).await;
         shell.capabilities.start(Capability::Bluetooth).await;
         assert_eq!(within(received.recv()).await.as_deref(), Some("KeyboardDisplay"));
 
