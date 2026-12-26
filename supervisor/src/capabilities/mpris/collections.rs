@@ -175,6 +175,9 @@ pub(super) async fn collections_forwarder(
             entry.last_known.playlists = new_playlists;
             entry.playlist_revision += 1;
             changed = true;
+        } else if entry.playlist_revision != playlist_revision && entry.playlist_request == 0 {
+            // A page landed meanwhile, perhaps read before the change this reread was for.
+            changes.collections.notify_one();
         }
         drop(guard);
         if changed && events.send(()).is_err() {
@@ -211,13 +214,16 @@ pub(super) mod tests {
         pub(in crate::capabilities::mpris) edits: Arc<Mutex<Vec<String>>>,
         /// Sent as a `PlaylistCount` change by the next `GetPlaylists`, before it answers.
         pub(in crate::capabilities::mpris) count_on_get: Mutex<Option<u32>>,
+        /// The next `GetPlaylists` for each index here waits for its gate before it answers.
+        pub(in crate::capabilities::mpris) held: Mutex<HashMap<u32, Arc<tokio::sync::Notify>>>,
         /// `PlaylistCount`, 1000 until [`playlist_count_changed`] moves it.
         pub(in crate::capabilities::mpris) count: Arc<AtomicU32>,
     }
 
     impl PlaylistPeer {
         pub(in crate::capabilities::mpris) fn new(edits: Arc<Mutex<Vec<String>>>, count_on_get: Option<u32>) -> Self {
-            Self { edits, count_on_get: Mutex::new(count_on_get), count: Arc::new(AtomicU32::new(1000)) }
+            let count = Arc::new(AtomicU32::new(1000));
+            Self { edits, count_on_get: Mutex::new(count_on_get), held: Mutex::default(), count }
         }
     }
 
@@ -286,6 +292,10 @@ pub(super) mod tests {
             let count = self.count_on_get.lock().unwrap().take();
             if let Some(count) = count {
                 playlist_count_changed(&emitter, &self.count, count).await;
+            }
+            let gate = self.held.lock().unwrap().remove(&index);
+            if let Some(gate) = gate {
+                gate.notified().await;
             }
             (0..max_count.min(2))
                 .map(|index| (path(&format!("/playlist/{index}")), format!("List {index}"), String::new()))

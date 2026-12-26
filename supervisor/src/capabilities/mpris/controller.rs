@@ -154,6 +154,8 @@ impl MprisController {
             && entry.playlist_request == request
         {
             entry.playlist_request = 0;
+            // A reread still in flight holds the page before this one.
+            entry.playlist_revision += 1;
             if let Some(state) = state
                 && entry.last_known.playlists != state
             {
@@ -518,6 +520,38 @@ mod tests {
         poll_until(|| (count() == 8).then_some(())).await;
         let read = ["metadata:3", "get:0:100:Alphabetical:false"];
         assert_eq!(player.calls(), [read, read].concat(), "one re-read per change");
+    }
+
+    /// A reread that began before the page landed holds the old page. It must not replace the new
+    /// one, and the change it was for must still be read.
+    #[tokio::test]
+    async fn a_reread_that_ends_after_a_requested_page_keeps_the_page() {
+        let (events, _woken) = tokio::sync::mpsc::unbounded_channel();
+        let controller = MprisController { registry: Arc::default(), events };
+        let (player, peer) = tracked_player(&controller, "fixture", Player::default()).await;
+        let path = "/org/mpris/MediaPlayer2";
+        let served = peer.object_server().interface::<_, PlaylistPeer>(path).await.unwrap();
+        let emitter = zbus::object_server::SignalEmitter::new(&peer, path).unwrap();
+        let (requested, reread) = (Arc::new(tokio::sync::Notify::new()), Arc::new(tokio::sync::Notify::new()));
+        served.get().await.held.lock().unwrap().extend([(4, requested.clone()), (0, reread.clone())]);
+        let gets = |index: u32| {
+            let call = format!("get:{index}:");
+            player.calls().iter().filter(|made| made.starts_with(&call)).count()
+        };
+        let playlists =
+            || controller.registry.lock().unwrap()["org.mpris.MediaPlayer2.fixture"].last_known.playlists.clone();
+
+        let page = serde_json::json!(["fixture", 4, 10, "Alphabetical", true]);
+        super::super::dispatch(&controller, &command("playlists_get", page));
+        poll_until(|| (gets(4) == 1).then_some(())).await;
+        super::super::collections::tests::playlist_count_changed(&emitter, &served.get().await.count, 8).await;
+        poll_until(|| (gets(0) == 1).then_some(())).await;
+        requested.notify_one();
+        poll_until(|| (playlists().index == 4).then_some(())).await;
+        reread.notify_one();
+        poll_until(|| (gets(4) == 2).then_some(())).await;
+        poll_until(|| (playlists().count == 8).then_some(())).await;
+        assert_eq!(playlists().index, 4);
     }
 
     /// Every action reaches its own player method through `dispatch`; an argument the player

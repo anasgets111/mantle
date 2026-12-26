@@ -19,6 +19,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 - **Update sizes (`mantle.updates`, Debian and Ubuntu)** are right for a package installed for two architectures, such as `libc6` and `libc6:i386`. Both used to show the same size ([updates](capabilities/updates.md)).
 - **`mantle check`** reports every error it finds when an `on_change` handler raises on its sample data. It used to report only the handler's error and hide layout errors found before it.
 - **Unplugging a mouse** while it drags or hovers ends the drag (`on_drag` gets its `"end"`) and the hover, even when the compositor sends no leave first.
+- **`mantle.mpris:playlists_get`** keeps the page it asked for when the player reports a playlist change at the same moment. The previous page could replace it.
 
 ## 0.18.3 - 2026-12-25
 
