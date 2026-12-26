@@ -506,7 +506,7 @@ props! {
         /// Colour for the SVG's `currentColor` (CSS `color`), which tints symbolic icons (ADR-0072); a `-symbolic` icon with no `currentColor` is recoloured whole, hard-coded fills included. Full-colour icons ignore it.
         foreground: Bound<Color> = absent(Prose("the file's own colours"));
     }
-    /// A picture from a file, decoded off-thread: PNG, JPEG, WebP, GIF, ICO, BMP, SVG or SVGZ.
+    /// A picture from a file, decoded off-thread with `async = true`: PNG, JPEG, WebP, GIF, ICO, BMP, SVG or SVGZ.
     mod image(IMAGE) {
         /// File path, absolute or `~/` under `$HOME`, never a theme name; `""` draws nothing. PNG, JPEG, WebP, GIF, ICO, BMP, SVG or SVGZ; animated GIF, WebP and APNG loop (ADR-0233).
         ///

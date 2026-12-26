@@ -361,7 +361,7 @@ function text(props) end
 ---@return Node
 function icon(props) end
 
----A picture from a file, decoded off-thread: PNG, JPEG, WebP, GIF, ICO, BMP, SVG or SVGZ.
+---A picture from a file, decoded off-thread with `async = true`: PNG, JPEG, WebP, GIF, ICO, BMP, SVG or SVGZ.
 ---[docs](https://anasgets111.github.io/mantle/nodes/image.html)
 ---@param props ImageProps
 ---@return Node
