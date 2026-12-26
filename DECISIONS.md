@@ -9917,3 +9917,14 @@ Cost: `notify-send --wait` or `-A` without `-t` runs until the entry is removed.
 
 Rejected: removing the actions at expiry, as KDE does, which makes the history read-only. GNOME and
 SwayNC keep the notification open, as here.
+
+## 0438. A sender that quits takes its notification's actions with it
+
+An action is a signal to the connection that sent the notification. Once that is gone the button in
+the history does nothing, and pressing it removes the entry as if it had worked.
+
+The server keeps each entry's sender and, when that connection leaves the bus, clears its actions,
+default action and reply. The entry stays. KDE does the same; GNOME removes the notification.
+
+Cost: a script that sends with one program and listens with another loses its buttons, because the
+bus cannot tell it from an app that quit.

@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use enumflags2::BitFlags;
+use futures_util::StreamExt;
 use shared::{debug, warn};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::watch;
@@ -13,7 +14,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 use zbus::fdo::RequestNameFlags;
 
-use super::actions::{declares_action, parse_actions};
+use super::actions::{declares_action, is_answerable, parse_actions};
 use super::hints::{Hints, desktop_entry_from_hint, reply_placeholder_from_hint, urgency_from_hint_byte};
 use super::icon::{
     RawImageData, default_trusted_icon_roots, delete_icon_file, encode_image_data_to_png, hint_path,
@@ -29,7 +30,7 @@ use super::{
     NOTIFICATIONS_OBJECT_PATH, Notification, NotificationsState, Urgency,
 };
 use crate::capabilities::truncate_utf8_bytes;
-use crate::capabilities::{Dict, epoch_seconds};
+use crate::capabilities::{Dict, epoch_seconds, name_departures};
 
 struct NotificationsQueueState {
     queue: VecDeque<Notification>,
@@ -113,6 +114,24 @@ impl NotificationsController {
             );
             controller.connection = None;
             return controller;
+        }
+        let kept = "buttons of apps that quit stay";
+        let departures = match zbus::fdo::DBusProxy::new(&connection).await {
+            Ok(dbus) => name_departures(&dbus, kept).await,
+            Err(err) => {
+                warn!("failed to bind the bus; {kept}: {err}");
+                None
+            }
+        };
+        if let Some(mut departures) = departures {
+            let controller = controller.clone();
+            crate::task::spawn(async move {
+                while let Some(left) = departures.next().await {
+                    if let Ok(left) = left.args() {
+                        controller.sender_left(left.name());
+                    }
+                }
+            });
         }
         match connection.request_name_with_flags(NOTIFICATIONS_BUS_NAME, BitFlags::<RequestNameFlags>::empty()).await {
             Ok(zbus::fdo::RequestNameReply::PrimaryOwner) => return controller,
@@ -442,9 +461,8 @@ fn spool_raw_image(id: u32, raw: &RawImageData) -> Option<String> {
     }
 }
 
-#[zbus::interface(name = "org.freedesktop.Notifications")]
 impl NotificationsController {
-    #[zbus(name = "Notify")]
+    /// `Notify` without its caller, which [`NotificationsController::adopt`] records.
     #[allow(clippy::too_many_arguments)]
     async fn notify(
         &self,
@@ -511,6 +529,7 @@ impl NotificationsController {
             has_default_action: parsed_actions.has_default,
             resident,
             incarnation,
+            sender: None,
         };
 
         let cleanup = {
@@ -562,6 +581,62 @@ impl NotificationsController {
             }
         }
 
+        id
+    }
+
+    /// Records `id`'s sender. One that quit before this is caught by asking; a later exit by the
+    /// watcher in [`NotificationsController::new`].
+    async fn adopt(&self, id: u32, sender: &zbus::names::UniqueName<'_>) {
+        let answerable = {
+            let mut state = self.state.lock().expect("mutex poisoned");
+            let Some(entry) = state.queue.iter_mut().find(|entry| entry.id == id) else { return };
+            entry.sender = Some(sender.to_string());
+            is_answerable(entry)
+        };
+        let Some(connection) = self.connection.as_ref().filter(|_| answerable) else { return };
+        let owned = async { zbus::fdo::DBusProxy::new(connection).await?.name_has_owner(sender.clone().into()).await };
+        if matches!(owned.await, Ok(false)) {
+            self.sender_left(sender);
+        }
+    }
+
+    /// Withdraws the actions and reply of everything `sender` sent: nobody is left to hear them (ADR-0438).
+    fn sender_left(&self, sender: &str) {
+        let mut changed = false;
+        for entry in &mut self.state.lock().expect("mutex poisoned").queue {
+            if entry.sender.as_deref() == Some(sender) && is_answerable(entry) {
+                entry.actions.clear();
+                entry.has_default_action = false;
+                entry.has_reply = false;
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = self.events.send(());
+        }
+    }
+}
+
+#[zbus::interface(name = "org.freedesktop.Notifications")]
+impl NotificationsController {
+    #[zbus(name = "Notify")]
+    #[allow(clippy::too_many_arguments)]
+    async fn notify_from(
+        &self,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        app_name: String,
+        replaces_id: u32,
+        app_icon: String,
+        summary: String,
+        body: String,
+        actions: Vec<String>,
+        hints: Dict<Hints>,
+        expire_timeout: i32,
+    ) -> u32 {
+        let id = self.notify(app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout).await;
+        if let Some(sender) = header.sender() {
+            self.adopt(id, sender).await;
+        }
         id
     }
 
@@ -621,7 +696,6 @@ mod tests {
     use super::super::icon::valid_rgba_image;
     use super::*;
     use crate::capabilities::test_support::{dispatcher, p2p_pair_serving, poll_until, private_bus, within};
-    use futures_util::StreamExt;
     use serde_json::json;
 
     async fn notifications_proxy<'a>(connection: &'a zbus::Connection, destination: &'a str) -> zbus::Proxy<'a> {
@@ -695,6 +769,45 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(controller.snapshot().feed.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_app_that_quits_takes_its_actions_and_nothing_else() {
+        let bus = private_bus().await;
+        let (events, mut pushed) = tokio::sync::mpsc::unbounded_channel();
+        let (_, sound_tx) = test_channels();
+        let controller = NotificationsController::new(bus.connection().await, events, sound_tx).await;
+        let (quits, stays) = (bus.connection().await, bus.connection().await);
+        let hints = HashMap::<String, zbus::zvariant::Value<'_>>::new();
+        let mut ids = Vec::new();
+        for app in [&quits, &stays] {
+            let actions = vec!["default", "", "inline-reply", "Reply", "open", "Open"];
+            let id: u32 = notifications_proxy(app, NOTIFICATIONS_BUS_NAME)
+                .await
+                .call("Notify", &("app", 0u32, "", "summary", "", actions, &hints, 0i32))
+                .await
+                .unwrap();
+            ids.push(id);
+        }
+        let offers = |id: u32| {
+            let feed = controller.snapshot().feed;
+            let entry = feed.iter().find(|n| n.id == id).expect("the entry stays in the history");
+            (entry.has_default_action, entry.has_reply, entry.actions.len())
+        };
+        assert_eq!((offers(ids[0]), offers(ids[1])), ((true, true, 1), (true, true, 1)));
+        while pushed.try_recv().is_ok() {}
+
+        let gone = quits.unique_name().unwrap().to_owned();
+        quits.close().await.unwrap();
+        within(pushed.recv()).await.unwrap();
+        assert_eq!((offers(ids[0]), offers(ids[1])), ((false, false, 0), (true, true, 1)));
+
+        // Queued after its sender had already left, so no departure is still to come.
+        for only in ["open", "default", "inline-reply"] {
+            let late = notify_as(&controller, "app", 0, vec![only.into(), "Open".into()], 0).await;
+            controller.adopt(late, &gone).await;
+            assert_eq!(offers(late), (false, false, 0), "{only}");
+        }
     }
 
     #[tokio::test]

@@ -79,14 +79,15 @@ pub struct Notification {
     /// Sender's desktop id, e.g. `"org.telegram.desktop"`, for `mantle.applications.by_app_id`;
     /// `nil` when absent or containing `/` (ADR-0101).
     pub desktop_entry: Option<String>,
-    /// The sender accepts `mantle.notifications:reply(id, text)`.
+    /// The sender accepts `mantle.notifications:reply(id, text)`. False once the sender quits.
     pub has_reply: bool,
     /// Placeholder for an empty reply field, e.g. `"Reply to Alice"`, capped at 64 bytes; `nil`
     /// when unset (ADR-0101).
     pub reply_placeholder: Option<String>,
-    /// Buttons in sender order, at most 8, excluding `default` and `inline-reply`.
+    /// Buttons in sender order, at most 8, excluding `default` and `inline-reply`. Empty once the
+    /// sender quits.
     pub actions: Vec<NotificationAction>,
-    /// Clicking the card may `:invoke_action(id, "default")`.
+    /// Clicking the card may `:invoke_action(id, "default")`. False once the sender quits.
     pub has_default_action: bool,
     /// `hints["resident"]`: keep the notification after an action, as media prev/next needs;
     /// bookkeeping only and omitted from payload (`#[serde(skip)]`).
@@ -96,6 +97,9 @@ pub struct Notification {
     /// timers can detect replacement.
     #[serde(skip)]
     pub incarnation: u64,
+    /// Bookkeeping only (`#[serde(skip)]`): the bus connection that sent it, which its actions need.
+    #[serde(skip)]
+    pub sender: Option<String>,
 }
 
 /// `mantle.notifications`'s payload (ADR-0033).

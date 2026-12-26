@@ -130,6 +130,7 @@ mod test_support {
             has_default_action: false,
             resident: false,
             incarnation: 0,
+            sender: None,
         }
     }
 }
@@ -168,6 +169,7 @@ mod tests {
             has_default_action: false,
             resident: false,
             incarnation: 0,
+            sender: None,
         };
         let href = worst_case_text(MAX_BODY_BYTES / 2);
         let body = icon::sanitize_body(&format!(r#"<a href="{href}">{}"#, "<b>x</b>y".repeat(MAX_BODY_BYTES)), &[]);

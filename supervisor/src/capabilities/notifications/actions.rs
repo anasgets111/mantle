@@ -59,6 +59,11 @@ pub(super) fn declares_action(notification: &Notification, key: &str) -> bool {
     (key == "default" && notification.has_default_action) || notification.actions.iter().any(|a| a.key == key)
 }
 
+/// Whether `notification` offers anything its sender must be running to hear.
+pub(super) fn is_answerable(notification: &Notification) -> bool {
+    notification.has_default_action || notification.has_reply || !notification.actions.is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::test_support::sample_notification;

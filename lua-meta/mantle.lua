@@ -355,14 +355,14 @@
 
 ---@class Notification
 ---One `notifications.feed` entry (ADR-0033).
----@field actions NotificationAction[] Buttons in sender order, at most 8, excluding `default` and `inline-reply`.
+---@field actions NotificationAction[] Buttons in sender order, at most 8, excluding `default` and `inline-reply`. Empty once the sender quits.
 ---@field app_icon? string Application icon for `icon { name = ... }`: a theme name such as `"firefox"` or an absolute path, or `nil` (ADR-0091).
 ---@field app_name string Sending application, truncated to 64 bytes.
 ---@field body NotificationSpan[] Parsed body markup; the raw body is truncated to 4096 bytes first. A body whose spans take over 32 KiB as JSON, as with a style change every few characters or one long `href` over many, ends early.
 ---@field desktop_entry? string Sender's desktop id, e.g. `"org.telegram.desktop"`, for `mantle.applications.by_app_id`; `nil` when absent or containing `/` (ADR-0101).
 ---@field expired boolean The timeout ran out: drop it from popups, keep it in history until dismissed (ADR-0100). Never true for critical or `expire_timeout = 0`; a replacement resets it.
----@field has_default_action boolean Clicking the card may `:invoke_action(id, "default")`.
----@field has_reply boolean The sender accepts `mantle.notifications:reply(id, text)`.
+---@field has_default_action boolean Clicking the card may `:invoke_action(id, "default")`. False once the sender quits.
+---@field has_reply boolean The sender accepts `mantle.notifications:reply(id, text)`. False once the sender quits.
 ---@field id integer Server id, from `1`; a replacement keeps the id it replaces.
 ---@field image_path? string Attached picture (album art, avatar) as an existing absolute path, or `nil`. Never a theme name (ADR-0091).
 ---@field reply_placeholder? string Placeholder for an empty reply field, e.g. `"Reply to Alice"`, capped at 64 bytes; `nil` when unset (ADR-0101).

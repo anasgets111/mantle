@@ -39,14 +39,14 @@ One `notifications.feed` entry.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `actions` | `NotificationAction[]` | Buttons in sender order, at most 8, excluding `default` and `inline-reply`. |
+| `actions` | `NotificationAction[]` | Buttons in sender order, at most 8, excluding `default` and `inline-reply`. Empty once the sender quits. |
 | `app_icon?` | `string` | Application icon for `icon { name = ... }`: a theme name such as `"firefox"` or an absolute path, or `nil`. |
 | `app_name` | `string` | Sending application, truncated to 64 bytes. |
 | `body` | `NotificationSpan[]` | Parsed body markup; the raw body is truncated to 4096 bytes first. A body whose spans take over 32 KiB as JSON, as with a style change every few characters or one long `href` over many, ends early. |
 | `desktop_entry?` | `string` | Sender's desktop id, e.g. `"org.telegram.desktop"`, for `mantle.applications.by_app_id`; `nil` when absent or containing `/`. |
 | `expired` | `boolean` | The timeout ran out: drop it from popups, keep it in history until dismissed. Never true for critical or `expire_timeout = 0`; a replacement resets it. |
-| `has_default_action` | `boolean` | Clicking the card may `:invoke_action(id, "default")`. |
-| `has_reply` | `boolean` | The sender accepts `mantle.notifications:reply(id, text)`. |
+| `has_default_action` | `boolean` | Clicking the card may `:invoke_action(id, "default")`. False once the sender quits. |
+| `has_reply` | `boolean` | The sender accepts `mantle.notifications:reply(id, text)`. False once the sender quits. |
 | `id` | `integer` | Server id, from `1`; a replacement keeps the id it replaces. |
 | `image_path?` | `string` | Attached picture (album art, avatar) as an existing absolute path, or `nil`. Never a theme name. |
 | `reply_placeholder?` | `string` | Placeholder for an empty reply field, e.g. `"Reply to Alice"`, capped at 64 bytes; `nil` when unset. |
@@ -109,6 +109,7 @@ Mantle is the `org.freedesktop.Notifications` server on the session bus.
 | Name | If `mako`, `dunst` or another daemon owns it, `feed` stays empty until that daemon exits; Mantle then takes the name and keeps it while the shell runs |
 | Retention | 1000-entry FIFO; `feed` shows the newest 200 |
 | Expiry | A negative `expire_timeout` means 5 s. Critical and `0` never expire. An expired entry stays open for its sender, so its actions, reply and updates still work; a `transient` one closes |
+| Sender quits | Its notifications stay, without actions or reply. A program that sends one and exits cannot offer actions, even if another program listens for them |
 | Close reasons | `NotificationClosed` sends 1 a `transient` entry expired, 2 `dismiss` or `reply`, 3 `CloseNotification` or `invoke_action`, 4 evicted from the FIFO or the shell stopped. `reply` also emits `NotificationReplied(id, text)` |
 | Body markup | Keeps `<b>`, `<i>`, `<u>`, `<a href>`, `<img src>`. Other tags lose their markup and keep their text; `script` and `style` lose both. The raw body keeps 4096 bytes, and its parsed spans 32 KiB as JSON |
 | Images | A path or `file://` URI in `image-path` or `<img>` must be a regular file with a path of at most 1024 bytes under `/usr/share/icons`, `/usr/share/pixmaps`, `$XDG_DATA_HOME/icons` or `~/.icons`; an `image-path` without `/` and every action icon are theme names. Raw `image-data` (8-bit RGB or RGBA, at most 128 px a side) is spooled as `notifications/notif-<id>.png` |

@@ -7,6 +7,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+### Changed
+
+- **Notification buttons (`mantle.notifications`)** go away when the app that sent them quits, since nothing would answer: `actions` empties, and `has_default_action` and `has_reply` turn false. A script must stay running to offer actions, as `notify-send -A` does ([details](capabilities/notifications.md#backend)).
+
 ### Fixed
 
 - **Notification history (`mantle.notifications`)** keeps actions and replies working after a popup times out, as long as the app is still running. The app is now told a notification closed only when it leaves the history or the shell stops, so `notify-send --wait` or `-A` without `-t` also waits until then ([details](capabilities/notifications.md#backend)).
