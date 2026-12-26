@@ -15,10 +15,11 @@ rect {
     children = {
         text {
             content = mantle.radio:map(function(radio)
+                local blocked = {}
                 for _, r in ipairs(radio.radios) do
-                    if r.hard_blocked then return "airplane (switch)" end
+                    if r.soft_blocked or r.hard_blocked then blocked[#blocked + 1] = r.kind end
                 end
-                return "radios"
+                return #blocked > 0 and "blocked: " .. table.concat(blocked, ", ") or "radios on"
             end, ""),
         },
     },
