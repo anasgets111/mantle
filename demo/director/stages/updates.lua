@@ -142,7 +142,7 @@ local popover = panel {
                         radius = 16,
                         margin = { top = 6 },
                         background = theme.accent,
-                        on_click = function() mantle.updates:install() end,
+                        -- No `on_click`: the list is a mock, and a click would upgrade the real system.
                         children = {
                             text {
                                 content = "Update all",
