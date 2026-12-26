@@ -668,6 +668,7 @@ pub(super) mod tests {
         let (events, mut pushed) = tokio::sync::mpsc::unbounded_channel();
         for registered in [name, "org.example.Item2"] {
             let resolved = resolve_registration(&host, registered, None).await.unwrap();
+            assert_eq!(resolved.destination.as_str(), registered, "addressed by the name it registered, not its owner");
             assert_eq!(register_item(&host, &registry, &events, resolved, true).await, RegisterOutcome::Registered);
             assert_eq!(pushed.try_recv(), Ok(()));
         }
