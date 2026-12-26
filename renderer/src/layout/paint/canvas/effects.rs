@@ -131,7 +131,7 @@ pub(super) fn paint_shape_inset(
     );
     canvas.restore();
     canvas.set_render_target(target);
-    let Some(cast) = cast_shadow(
+    let Some((cast, _)) = cast_shadow(
         painter,
         walk,
         content,
@@ -275,10 +275,11 @@ pub(super) fn draw_layer(
                 None => raw_content,
             };
             let mut content_read = false;
+            let mut unblurred = false;
             let mut casts: Vec<ImageId> = shadows
                 .iter()
                 .map_while(|shadow| {
-                    let cast = cast_shadow(
+                    let (cast, blurred) = cast_shadow(
                         painter,
                         walk,
                         content,
@@ -287,19 +288,18 @@ pub(super) fn draw_layer(
                         target,
                         cast_snug,
                         source_dirty,
-                    );
-                    if cast.is_some() {
-                        if walk.shaders.is_some() && shadow.blur / 2.0 >= MIN_SIGMA {
-                            if source_dirty {
-                                content_read = false;
-                                source_dirty = false;
-                            }
-                        } else {
-                            // Sharp shadow queued an unflushed femtovg read of `content`.
-                            content_read = true;
+                    )?;
+                    if blurred {
+                        if source_dirty {
+                            content_read = false;
+                            source_dirty = false;
                         }
+                    } else {
+                        // Sharp shadow queued an unflushed femtovg read of `content`.
+                        content_read = true;
+                        unblurred |= walk.shaders.is_some() && shadow.blur / 2.0 >= MIN_SIGMA;
                     }
-                    cast
+                    Some(cast)
                 })
                 .collect();
             let blurred =
@@ -308,8 +308,10 @@ pub(super) fn draw_layer(
                 content_read = false;
             }
             // A filter a full pool refused leaves this frame unfiltered, not every frame after.
-            let filtered =
-                casts.len() == shadows.len() && sharp == blurred.is_none() && shader.is_none() == shaded.is_none();
+            let filtered = casts.len() == shadows.len()
+                && !unblurred
+                && sharp == blurred.is_none()
+                && shader.is_none() == shaded.is_none();
             // All or none: the layers kept would be the top ones, the bottom ones missing. The partial
             // casts stay in `walk.scratch` and recycle with the frame.
             if casts.len() != shadows.len() {
@@ -630,7 +632,7 @@ fn gaussian(
 }
 
 /// `content` (covering `source_clip`) blurred into `target_clip`, then recoloured by `SourceIn`
-/// keeping each pixel's alpha (ADR-0254).
+/// keeping each pixel's alpha (ADR-0254), and whether the blur ran; without it the cast is sharp.
 #[allow(clippy::too_many_arguments)]
 fn cast_shadow(
     painter: &mut TextPainter,
@@ -641,7 +643,7 @@ fn cast_shadow(
     target: RenderTarget,
     snug: bool,
     flush: bool,
-) -> Option<ImageId> {
+) -> Option<(ImageId, bool)> {
     let sigma = shadow.blur / 2.0;
     let size = rect_size(target_clip);
     let blurred =
@@ -667,7 +669,7 @@ fn cast_shadow(
     canvas.fill_path(&whole, &Paint::color(shadow.color.into()));
     canvas.restore();
     canvas.set_render_target(target);
-    Some(cast)
+    Some((cast, blurred.is_some()))
 }
 
 /// Blurs and recolours (sigma and tone) what the current target holds under the command's clip,
