@@ -97,9 +97,7 @@ impl Slot {
         super::decode::refuse_irregular(&self.path).ok()?;
         let file = std::fs::File::open(&self.path).ok()?;
         let reader = png::Decoder::new(BufReader::new(file)).read_info().ok()?;
-        let info = reader.info();
-        let (width, height) = (info.width, info.height);
-        let text = &info.uncompressed_latin1_text;
+        let text = &reader.info().uncompressed_latin1_text;
         let mtime = text.iter().find(|chunk| chunk.keyword == "Thumb::MTime")?;
         if mtime.text.trim().parse::<i64>().ok()? != self.mtime_secs {
             return None;
@@ -113,20 +111,10 @@ impl Slot {
         }) {
             return None;
         }
-        // A thumbnail at this path is at most `px` on its longest edge, because that is what the
-        // directory it sits in means. This one is not, so it is not a thumbnail: something else
-        // wrote a full-size PNG into a shared `$XDG_CACHE_HOME` any process of this user can
-        // write to. Refuse it here, where the header is already open and free to read.
-        if width.max(height) > self.px {
-            return None;
-        }
         drop(reader);
-        // `px` again, and this is the limit that actually holds: the check above validated the
-        // file this open read, and the decode below opens the path a second time. Anything can
-        // land there in between, and the decode takes no pool permit, so the ceiling has to bind
-        // the decoder that produces the pixels rather than a header this call has already closed.
-        // Free stays right underneath it: a thumbnail bounded by the slot size the caller asked
-        // for never approaches the pool budget (ADR-0187).
+        // `px` binds the decoder, not this header: the decode opens the path a second time, and any
+        // process of this user can put a full-size PNG there. `Free` takes no pool permit, which is
+        // safe because a thumbnail bounded by its slot size never approaches the pool budget (ADR-0187).
         let decoded = super::decode::decode_within_limits(&self.path, self.px, super::Charge::Free, &|| true)
             .ok()?
             .0

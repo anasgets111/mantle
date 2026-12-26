@@ -668,7 +668,7 @@ impl ImageCache {
                 self.waits += 1;
             }
             if cached.gif_completion == Some(GifCompletion::Deferred)
-                && self.queue_image(&key, request)
+                && self.queue_image(&key, request, false)
                 && let Some(entry) = self.entries.get_mut(&key)
             {
                 entry.gif_completion = Some(GifCompletion::Queued);
@@ -691,7 +691,7 @@ impl ImageCache {
         }
         if load == Load::Background {
             self.waits += 1;
-            if self.queue_image(&key, request) {
+            if self.queue_image(&key, request, false) {
                 self.insert(key, Slot::Pending);
             }
             return None;
@@ -710,15 +710,16 @@ impl ImageCache {
         );
         let text = decoded.as_ref().is_ok_and(|decoded| decoded.text);
         let slot = upload_or_log(canvas, &key, decoded);
-        let completion = (first_gif_frame && matches!(slot, Slot::Ready { .. }))
-            .then(|| if self.queue_image(&key, request) { GifCompletion::Queued } else { GifCompletion::Deferred });
+        let completion = (first_gif_frame && matches!(slot, Slot::Ready { .. })).then(|| {
+            if self.queue_image(&key, request, false) { GifCompletion::Queued } else { GifCompletion::Deferred }
+        });
         let entry = self.insert(key.clone(), slot);
         entry.text = text;
         entry.gif_completion = completion;
         self.showing(canvas, &key, request.clock)
     }
 
-    fn queue_image(&mut self, key: &CacheKey, request: &ImageRequest) -> bool {
+    fn queue_image(&mut self, key: &CacheKey, request: &ImageRequest, size_only: bool) -> bool {
         if !self.admit(key) {
             return false;
         }
@@ -727,7 +728,7 @@ impl ImageCache {
             key: key.clone(),
             tint: request.tint,
             wants_size: request.wants_size,
-            size_only: false,
+            size_only,
             animation_bytes: self.animation_bytes(),
         }) {
             Ok(()) => true,
@@ -753,29 +754,12 @@ impl ImageCache {
             Slot::Pending => return None,
         };
         if loaded == Loaded::Ready(None) && request.wants_size && !entry.sized {
-            let job = Job {
-                fonts: self.fonts.clone(),
-                key: key.clone(),
-                tint: None,
-                wants_size: true,
-                size_only: true,
-                animation_bytes: 0,
-            };
-            // `sized` only once queued, so a refused send is asked again next draw.
-            if self.admit(&key) {
-                match self.pool.try_send(job) {
-                    Ok(()) => {}
-                    Err(Refused::Full) => {
-                        self.unwant(&key);
-                        self.deferred = Some(Instant::now());
-                        return Some(loaded);
-                    }
-                    // No worker will ever answer; asking again every draw would only repeat this.
-                    Err(Refused::Disconnected) => self.unwant(&key),
-                }
-                if let Some(entry) = self.entries.get_mut(&key) {
-                    entry.sized = true;
-                }
+            // `sized` only once queued, so a refused send is asked again next draw. With no worker to
+            // ever answer, asking again every draw would only repeat this.
+            if (self.pool.workers == 0 || self.queue_image(&key, request, true))
+                && let Some(entry) = self.entries.get_mut(&key)
+            {
+                entry.sized = true;
             }
         }
         Some(loaded)
