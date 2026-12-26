@@ -268,7 +268,8 @@
 ---@field ready boolean `false` until the first listing lands, then `true` even when empty or failed.
 
 ---@class GpuTelemetry
----Telemetry metrics for the first detected GPU device.
+---Telemetry metrics for one GPU. When `nvtop` lists several, the first discrete one reporting VRAM use,
+---else the first.
 ---@field mem_total? integer Total VRAM in bytes, or `nil` if shared or unavailable.
 ---@field mem_used? integer Dedicated/used VRAM in bytes, or `nil` if shared or unavailable.
 ---@field name string Device model name reported by driver/tool, e.g. "Raptor Lake-P (Iris Xe Graphics)" or "NVIDIA GeForce RTX 4070".

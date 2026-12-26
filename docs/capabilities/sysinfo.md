@@ -63,7 +63,8 @@ One mounted partition under a physical block device.
 
 ### `GpuTelemetry`
 
-Telemetry metrics for the first detected GPU device.
+Telemetry metrics for one GPU. When `nvtop` lists several, the first discrete one reporting VRAM use,
+else the first.
 
 | Field | Type | Description |
 | --- | --- | --- |

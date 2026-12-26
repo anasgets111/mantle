@@ -90,7 +90,8 @@ pub struct DiskDevice {
     pub busy_percent: u8,
 }
 
-/// Telemetry metrics for the first detected GPU device.
+/// Telemetry metrics for one GPU. When `nvtop` lists several, the first discrete one reporting VRAM use,
+/// else the first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct GpuTelemetry {
