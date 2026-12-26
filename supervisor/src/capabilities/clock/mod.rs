@@ -1,6 +1,4 @@
 //! `mantle.clock` provides reactive wall-clock time.
-//!
-//! Persisted state lives in `mantle.storage`, where config names the file (ADR-0136).
 
 pub mod controller;
 
