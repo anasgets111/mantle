@@ -17,6 +17,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 - **Undo in a `textfield`** takes back a whole run of typing. Each press of Shift used to start a new undo step, so Ctrl+Z after `Hello World` only removed `World` ([keys](guide/input.md#text-fields)).
 - **`mantle check`** no longer fails a config that paints with `mantle.appearance`'s `accent`: its sample data held a word there, not a colour ([check](guide/cli.md#what-check-covers)).
 - **Update sizes (`mantle.updates`, Debian and Ubuntu)** are right for a package installed for two architectures, such as `libc6` and `libc6:i386`. Both used to show the same size ([updates](capabilities/updates.md)).
+- **`mantle check`** reports every error it finds when an `on_change` handler raises on its sample data. It used to report only the handler's error and hide layout errors found before it.
 
 ## 0.18.3 - 2026-12-25
 

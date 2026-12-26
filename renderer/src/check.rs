@@ -102,11 +102,11 @@ fn lay_out_passes(
     ];
     let (shape, mut hidden) = (sample_shape(), Vec::new());
     for (pass, set) in passes {
-        if let Some(set) = set {
-            push_samples(namespace, loader, set, &shape)
-                .map_err(|err| vec![format!("{pass}: {}", crate::lua::location::describe(&err))])?;
-        }
-        match lay_out(output, specs, loader, shaping, size) {
+        let pushed = set.map_or(Ok(()), |set| push_samples(namespace, loader, set, &shape));
+        let laid_out = pushed
+            .map_err(|err| crate::lua::location::describe(&err))
+            .and_then(|()| lay_out(output, specs, loader, shaping, size));
+        match laid_out {
             Ok((scene, instances)) => {
                 shadow_cuts(&scene, &instances, specs, &mut cuts);
                 let mut ids: Vec<String> = Vec::new();
@@ -785,6 +785,23 @@ mod tests {
         let err = super::run(dir.path()).unwrap_err();
         assert!(err.contains("with sample capability data"), "the failing pass must be named: {err}");
         assert!(err.contains("contnet"), "{err}");
+    }
+
+    /// A raising `on_change` ends its own passes, not the report.
+    #[test]
+    fn a_failed_sample_push_keeps_the_layout_error_found_before_it() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("shell.lua"),
+            r#"mantle.audio:on_change(function() error("handler broke") end)
+return panel { id = "p", layer = "top", child = rect { width = "Wide", height = 10 } }
+"#,
+        )
+        .unwrap();
+        let err = super::run(dir.path()).unwrap_err();
+        assert!(err.contains("rect: invalid value") && err.contains("(before capability data)"), "{err}");
+        assert_eq!(err.matches("shell.lua:1: handler broke").count(), 1, "one entry for the passes it fails: {err}");
+        assert!(err.contains("with empty sample lists"), "{err}");
     }
 
     /// The first set reads `muted = true` and battery `"unknown"`, and lists one entry long, so
