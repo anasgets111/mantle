@@ -147,9 +147,7 @@ fn hold_through_glitch(previous: &BatteryState, current: BatteryState) -> Batter
 /// move and state flip into one message. A UPower that exits or restarts ends no stream, so an owner
 /// change re-reads too: no owner fails `GetAll` (not present), a new one answers fresh.
 ///
-/// **No timer, per ADR-0080.** sysfs misses capacity changes the kernel does not announce: a plug
-/// event can arrive, then `capacity` fall 69 to 65 with zero `power_supply` uevents. UPower already
-/// polls and emits refreshes for other clients.
+/// No timer: UPower already polls and signals (ADR-0080).
 async fn run_battery_task(
     system_bus: zbus::Connection,
     state: Arc<Mutex<BatteryState>>,
@@ -199,7 +197,6 @@ async fn run_battery_task(
             }
             Some(_) = changed.next() => {},
             Some(_) = owner.next() => {},
-            else => return,
         }
         let current = BatteryState {
             peripherals: previous.peripherals.clone(),
@@ -219,9 +216,6 @@ async fn run_battery_task(
 mod tests {
     use super::*;
     use shared::state::battery::ChargeThreshold;
-
-    use tokio::sync::mpsc;
-    use zbus::zvariant::OwnedObjectPath;
 
     use super::super::fixtures::{FakeDevice, MOUSE, SUPPLY, serve};
     use crate::capabilities::test_support::{envelope, private_bus, properties, within};
