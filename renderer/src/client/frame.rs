@@ -21,8 +21,8 @@ pub enum FrameOutcome {
     Inject { id: u64, inject: Inject },
     /// A successful `Reevaluate`, which may change the surface set (`crate::wayland::App::apply_pending`).
     ApplyPending,
-    /// The focused password must follow the new polkit request even without a layout pass.
-    PolkitRequestChanged,
+    /// The focused password must follow its new request even without a layout pass.
+    SecureRequestChanged,
     /// Icons now resolve to other files under unchanged display lists.
     IconThemeChanged,
 }
@@ -46,19 +46,23 @@ impl RendererClient {
     pub fn handle_frame(&mut self, frame: SupervisorFrame) -> FrameOutcome {
         match frame {
             SupervisorFrame::StateSnapshot(snapshot) => {
-                let mut polkit_changed = false;
-                if snapshot.capability == "polkit" {
-                    let id = snapshot.payload["request_id"].as_str().filter(|id| !id.is_empty());
-                    if id != self.polkit_request_id.as_deref() {
-                        self.polkit_request_id = id.map(str::to_owned);
-                        polkit_changed = true;
-                    }
+                let mut request_changed = false;
+                let bound = shared::SecureAction::ALL.into_iter().filter(|action| action.binds_request());
+                if let Some(capability) =
+                    bound.map(shared::SecureAction::capability).find(|bound| bound.as_str() == snapshot.capability)
+                {
+                    let id = snapshot.payload["request_id"].as_str().filter(|id| !id.is_empty()).map(str::to_owned);
+                    request_changed = id.as_ref() != self.request_ids.get(&capability);
+                    match id {
+                        Some(id) => self.request_ids.insert(capability, id),
+                        None => self.request_ids.remove(&capability),
+                    };
                 }
                 if let Err(err) = self.apply_state_snapshot(snapshot) {
                     warn!("failed to convert a pushed StateSnapshot to a Lua value: {err}");
                 }
-                if polkit_changed {
-                    return FrameOutcome::PolkitRequestChanged;
+                if request_changed {
+                    return FrameOutcome::SecureRequestChanged;
                 }
             }
             SupervisorFrame::Reevaluate => {

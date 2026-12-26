@@ -873,7 +873,7 @@ mod tests {
                 child = column {{ children = {{ {field}, {field} }} }} }}"#
         ));
         app.focus.keyboard = Some("prompt".to_string());
-        app.client.polkit_request_id = Some("1".to_string());
+        app.client.request_ids.insert(shared::Capability::Polkit, "1".to_string());
         let list = app.scoped_controls(&app.keyboard_focus_scope());
         let [first, last] = &list[..] else { panic!("two fields") };
         let (first_id, last) = (first.focus.id, last.clone());

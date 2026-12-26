@@ -39,6 +39,12 @@ impl SecureAction {
         }
     }
 
+    /// Whether the Renderer stamps the capability's current `request_id` on the field, so an answer
+    /// never reaches a request that replaced the one it was typed for (ADR-0420).
+    pub const fn binds_request(self) -> bool {
+        matches!(self, Self::PolkitAuthenticate)
+    }
+
     /// The Lua `action` spelling.
     pub const fn action(self) -> &'static str {
         match self {

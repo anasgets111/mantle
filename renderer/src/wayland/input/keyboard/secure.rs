@@ -164,12 +164,12 @@ impl App {
     /// Every replacement of `focus.secure`, funnelled so [`retarget_secure_submit`] enforces the
     /// buffer's lifetime; [`SecureSlot`] keeps other files from assigning it.
     pub(in crate::wayland) fn focus_secure_submit(&mut self, mut next: Option<FocusedField>) {
-        // ponytail: input between a polkit id change and the frame that shows the new request is
-        // bound to the new request. Upgrade: hold polkit input until the prompt presents it.
+        // ponytail: input between a request id change and the frame that shows the new request is
+        // bound to the new request. Upgrade: hold such input until the prompt presents it.
         if let Some(field) = &mut next
-            && field.target.action == shared::SecureAction::PolkitAuthenticate
+            && field.target.action.binds_request()
         {
-            field.target.name.clone_from(&self.client.polkit_request_id);
+            field.target.name = self.client.request_ids.get(&field.target.action.capability()).cloned();
         }
         if self.focus.secure.as_deref() != next.as_ref() {
             self.repeating = None;
@@ -265,8 +265,8 @@ impl App {
                 .and_then(|tree| super::focus::secure_target_at(tree, field.id));
             if !declared.is_some_and(|target| field.target.matches_declared(target)) {
                 self.focus_secure_submit(None);
-            } else if field.target.action == shared::SecureAction::PolkitAuthenticate
-                && field.target.name != self.client.polkit_request_id
+            } else if field.target.action.binds_request()
+                && field.target.name.as_ref() != self.client.request_ids.get(&field.target.action.capability())
             {
                 self.focus_secure_submit(Some(field.clone()));
             }
@@ -614,20 +614,15 @@ mod tests {
         app.apply_key(&key(keysym, Some(utf8)), false, Some(1));
     }
 
-    fn push_polkit_request(app: &mut App, request_id: &str) {
+    fn push_request(app: &mut App, capability: &str, request_id: &str) {
         use crate::client::FrameOutcome;
 
-        let state = shared::state::polkit::PolkitState {
-            active: !request_id.is_empty(),
-            request_id: request_id.into(),
-            ..Default::default()
-        };
         let frame = shared::SupervisorFrame::StateSnapshot(shared::StateSnapshot {
-            capability: "polkit".into(),
+            capability: capability.into(),
             revision: 0,
-            payload: serde_json::to_value(state).unwrap(),
+            payload: serde_json::json!({ "request_id": request_id }),
         });
-        assert_eq!(app.client.handle_frame(frame), FrameOutcome::PolkitRequestChanged);
+        assert_eq!(app.client.handle_frame(frame), FrameOutcome::SecureRequestChanged);
         app.prune_secure_focus_after_resolve();
     }
 
@@ -638,7 +633,7 @@ mod tests {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         app.outbound_tx = tx;
         app.generation_id = 9;
-        push_polkit_request(&mut app, "1");
+        push_request(&mut app, "polkit", "1");
         arm(&mut app);
         for text in ["p", "w", "x"] {
             press(&mut app, Keysym::a, text);
@@ -663,12 +658,12 @@ mod tests {
         let (mut app, _dir) =
             prompt_app(r#"textfield { secure_submit = { capability = "polkit", action = "authenticate" } }"#);
         while app.client.re_resolve_if_dirty() {}
-        push_polkit_request(&mut app, "1");
+        push_request(&mut app, "polkit", "1");
         arm(&mut app);
         for (id, expected) in [("2", Some("2")), ("", None)] {
             press(&mut app, Keysym::a, "a");
             assert!(!app.focus.secure.as_ref().unwrap().buffer.is_empty());
-            push_polkit_request(&mut app, id);
+            push_request(&mut app, "polkit", id);
             assert!(!app.client.re_resolve_if_dirty());
             let focus = app.focus.secure.as_ref().unwrap();
             assert!(focus.buffer.is_empty());

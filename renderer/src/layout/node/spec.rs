@@ -186,10 +186,10 @@ pub struct SecureSubmitTarget {
 
 impl SecureSubmitTarget {
     /// Whether a field focused for `self` is still the one `declared` in the scene. Focus stamps
-    /// polkit's request id into `name` (`App::focus_secure_submit`); a polkit declaration has none.
+    /// the request id into the `name` of a [`shared::SecureAction::binds_request`] target
+    /// (`App::focus_secure_submit`), whose declaration has none.
     pub fn matches_declared(&self, declared: &Self) -> bool {
-        self.action == declared.action
-            && (declared.action == shared::SecureAction::PolkitAuthenticate || self.name == declared.name)
+        self.action == declared.action && (declared.action.binds_request() || self.name == declared.name)
     }
 }
 
