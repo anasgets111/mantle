@@ -305,7 +305,8 @@ mod tests {
 
     /// Idles ~30s rather than forever: a test binary killed outright runs no `Drop`, and its orphans
     /// must still end by themselves.
-    const IDLE: &str = "for _ in $(seq 600); do sleep 0.05; done";
+    /// Counts in the shell itself: bash can lose a SIGINT that lands during a `$(seq ..)`.
+    const IDLE: &str = "i=0; while [ $((i += 1)) -le 600 ]; do sleep 0.05; done";
 
     /// A shell that installs `trap`, then touches `marker`, then idles.
     ///
