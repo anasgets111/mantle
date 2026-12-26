@@ -8,6 +8,5 @@ root = true
 indent_style = space
 indent_size = 4
 max_line_length = 120
-# The columns in `config/theme.lua` and `config/icons.lua`. Those files are tables of constants
-# where a wrong swatch or a duplicated codepoint is spotted by the column, not by reading the line.
+# Keeps the columns in tables of constants aligned.
 align_continuous_assign_statement = true

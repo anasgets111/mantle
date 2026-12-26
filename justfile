@@ -66,8 +66,7 @@ preview-beat from to:
     MANTLE_DEMO_FROM="{{from}}" MANTLE_DEMO_TO="{{to}}" \
         MANTLE_DEMO_SHOTS="$(realpath -m "${CARGO_TARGET_DIR:-target}")/demo-shots/{{from}}" demo/director/tools/run.sh
 
-# Headless, stops no shell: planner tests, every checkpoint through `mantle check` at three screens,
-# layout fit, typing budget and line length. See `demo/director/tools/check.sh`.
+# Headless, stops no shell. See `demo/director/tools/check.sh`.
 [doc('Validate every demo checkpoint at three screens, layout fit, typing time and line length.')]
 demo-check:
     demo/director/tools/check.sh
@@ -220,8 +219,7 @@ shots:
     UPDATE_SHOTS=1 {{locked}} cargo test -p renderer every_lua_block_in_the_docs
     @git status --short -- docs/images
 
-# Separate from `lint` because a diff and a warning fail differently, and folding them buries the
-# diff. 71266cb and c83e79e landed four unformatted files with `just check` green on both.
+# Separate from `lint` because a diff and a warning fail differently, and folding them buries the diff.
 [doc('rustfmt as a gate. `just fmt` fixes it.')]
 fmt-check:
     cargo fmt --all -- --check
@@ -236,8 +234,7 @@ unmutated:
     fi
 
 # cargo-mutants over this branch's diff from main, in one crate. In place, to reuse the warm
-# target: a copy rebuilds the crate from scratch. A killed run can leave a mutation behind, which
-# `unmutated` catches here and in `just check`.
+# target: a copy rebuilds the crate from scratch.
 [doc('Mutation-test the diff from main in one crate; reports when the run proved nothing.')]
 mutants crate:
     #!/usr/bin/env bash

@@ -2,17 +2,8 @@
 members = ["shared", "supervisor", "renderer"]
 resolver = "3"
 
-# One version for the three crates. They ship together, the Supervisor spawns the Renderer as a
-# sibling binary, and `shared` is only ever consumed by those two, so three numbers could differ
-# only by mistake. It is also the number `mantle --version` prints, the one `mantle.version` hands
-# a config, and the one stamped into the generated language-server stubs, and those three
-# disagreeing is exactly the failure worth designing out.
-#
-# Versioning tracks the Lua API, because that is the only public interface this has. Minor for an
-# IDL field added or changed, patch for everything else. A config gates on it with
-# `mantle.version.minor >= n`.
-#
-# In force from the first release. `just tag-release` sets it; `release.yml` refuses a tag that
+# One version for the three crates, which ship together. It tracks the Lua API, the only public
+# interface: minor for a field added or changed, patch for everything else. `just tag-release` sets it.
 # disagrees.
 [workspace.package]
 version = "0.18.3"
@@ -56,31 +47,12 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
-# On in release, which is not the default. The Renderer does its geometry in `i32` physical pixels
-# and hands the results to allocators: `layout/paint/canvas/mod.rs`'s `draw_clipped` computes
-# `(clip.x1 - clip.x0) as usize` and asks femtovg for a texture that size. A wrapped subtraction
-# there is a `usize::MAX` allocation and no message, and the 134 casts clippy's pedantic group
-# flags across this workspace are all deliberate, so gating them at compile time would cost 134
-# `#[allow]`s to catch nothing.
-#
-# This costs a branch per arithmetic op and buys a clean abort instead. The architecture is already
-# built to absorb one: release is `panic = "abort"` and `supervisor/src/generation.rs`'s
-# `classify_departure` reads the signal, logs it, and restarts behind the crash-loop brake
-# (ADR-0058 decision 3). Cheaper than being wrong quietly.
-overflow-checks = true
+# On in release, which is not the default: `i32` geometry sizes allocations, so a wrapped subtraction
+# would ask for a huge one with no message. This aborts instead, and the Supervisor logs it and
+# restarts (ADR-0058).
 
-# Dependencies at full optimization in a dev build; this workspace's own crates stay at `dev`'s
-# `opt-level = 0`, so debugging and incremental rebuilds are unaffected.
-#
-# The Renderer's per-frame cost is mostly other people's tight pixel loops. Rasterizing a glyph
-# through femtovg/swash, decoding a JPEG through `image`, rasterizing an SVG through `resvg`: none
-# of it is workspace code, and all of it is exactly what `opt-level = 0` punishes hardest. Measured
-# on the first paint of the panel host, which rasterizes every glyph it shows into femtovg's atlas:
-# 272.8ms of text drawing unoptimized against 6.2ms optimized, and a 5162x2160 wallpaper 9636ms
-# against 114ms. A dev build was dropping frames that release never would, which turns every
-# animation judgement made against it into a guess.
-#
-# Dependencies rebuild only when one changes, so this is paid once rather than per edit.
+# A dev frame's cost is mostly dependencies' pixel loops, so those build at full optimization; this
+# workspace's own crates stay debuggable and quick to rebuild (ADR-0179).
 [profile.dev.package."*"]
 opt-level = 3
 

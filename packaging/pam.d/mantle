@@ -1,15 +1,7 @@
-# Mantle's PAM stack, for the lock screen (ADR-0052) and polkit authentication
-# (ADR-0028). Install to /etc/pam.d/mantle.
+# Mantle's PAM stack for the lock screen (ADR-0052). Install to /etc/pam.d/mantle.
 #
-# Until this file exists the worker authenticates against "login" instead, which works but is the
-# console-login stack and does considerably more than an unlock needs: pam_shells, pam_nologin,
-# pam_access, pam_time, pam_lastlog2, pam_motd, pam_mail, pam_loginuid, pam_keyinit and
-# pam_systemd all sit on the path between a typed password and an unlocked screen.
-#
-# Two of those are not merely surplus, they are ways to be locked out of your own session:
-# pam_nologin refuses authentication outright while /etc/nologin exists, and pam_shells refuses
-# an account whose shell is not in /etc/shells. Neither has anything to say about whether the
-# person at the keyboard is the person who locked the screen.
+# Without this file Mantle uses "login", whose pam_nologin (while /etc/nologin exists) and
+# pam_shells (a shell not in /etc/shells) can refuse the right password and lock you out.
 #
 # `system-auth` rather than a hand-written list, so the machine's real password policy is what
 # answers -- pam_faillock, pam_unix and pam_systemd_home included, whatever the admin has set.
