@@ -490,7 +490,7 @@
 ---@field position_updated_at integer `CLOCK_MONOTONIC` microseconds when `position` was read: the clock of `mantle.clock:now()` in seconds, so `mantle.clock:now() - position_updated_at / 1e6` is the age.
 ---@field rate number MPRIS playback rate.
 ---@field shuffle boolean MPRIS shuffle setting.
----@field title string Track title; empty when unset, normal between tracks. Cut at 1024 bytes, like the four below.
+---@field title string Track title; empty when unset, normal between tracks. Cut at 1024 bytes, like `artist`, `album`, `album_artist` and `genre`.
 ---@field track_list TrackListState Nearby tracks from the optional MPRIS TrackList interface.
 ---@field url string `xesam:url` as sent, e.g. a `file://` path or an `https://` page; empty when unset (ADR-0137).
 ---@field volume number MPRIS volume in percent, `100` when unreported. The protocol permits amplification above `100`.
@@ -796,7 +796,7 @@
 ---@field ethernet_enabled boolean A wired device is activated; `set_ethernet_enabled`'s read-back, unlike carrier.
 ---@field ethernet_ip? string The first activated wired device's IPv4 address without prefix, or `nil`.
 ---@field ethernet_present boolean At least one wired device exists, cable or not.
----@field ethernet_speed? integer That wired device's link speed in Mb/s; `nil` when unknown or none is activated.
+---@field ethernet_speed? integer The first activated wired device's link speed in Mb/s; `nil` when unknown or none is activated.
 ---@field networking_enabled boolean NetworkManager networking is on (`NetworkingEnabled`).
 ---@field password_ssid? string The join SSID awaiting a password from a `network`/`connect` secure field on any device, or `nil`. Also set after a rejected key; cleared when a join starts or by `cancel_connect`.
 ---@field ssid? string `"Ethernet"` when the default route is wired, else the associated SSID, else `nil`. An association still getting an address has an `ssid` while `connected` is `false`.

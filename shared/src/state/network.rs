@@ -206,7 +206,7 @@ pub struct NetworkState {
     pub ethernet_ip: Option<String>,
     /// The first activated wired device's DNS servers, IPv4 then IPv6; empty when it has none or none is activated.
     pub ethernet_dns: Vec<String>,
-    /// That wired device's link speed in Mb/s; `nil` when unknown or none is activated.
+    /// The first activated wired device's link speed in Mb/s; `nil` when unknown or none is activated.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ethernet_speed: Option<u32>,
     /// The current join's SSID on any Wi-Fi device, or `nil`; clears on a verdict or `abort_connect`.

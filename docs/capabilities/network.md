@@ -35,7 +35,7 @@ text {
 | `ethernet_enabled` | `boolean` | A wired device is activated; `set_ethernet_enabled`'s read-back, unlike carrier. |
 | `ethernet_ip?` | `string` | The first activated wired device's IPv4 address without prefix, or `nil`. |
 | `ethernet_present` | `boolean` | At least one wired device exists, cable or not. |
-| `ethernet_speed?` | `integer` | That wired device's link speed in Mb/s; `nil` when unknown or none is activated. |
+| `ethernet_speed?` | `integer` | The first activated wired device's link speed in Mb/s; `nil` when unknown or none is activated. |
 | `networking_enabled` | `boolean` | NetworkManager networking is on (`NetworkingEnabled`). |
 | `password_ssid?` | `string` | The join SSID awaiting a password from a `network`/`connect` secure field on any device, or `nil`. Also set after a rejected key; cleared when a join starts or by `cancel_connect`. |
 | `ssid?` | `string` | `"Ethernet"` when the default route is wired, else the associated SSID, else `nil`. An association still getting an address has an `ssid` while `connected` is `false`. |

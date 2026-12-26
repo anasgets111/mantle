@@ -70,7 +70,8 @@ pub struct PlayerState {
     pub minimum_rate: f64,
     /// MPRIS maximum playback rate, or `0` when unavailable.
     pub maximum_rate: f64,
-    /// Track title; empty when unset, normal between tracks. Cut at 1024 bytes, like the four below.
+    /// Track title; empty when unset, normal between tracks. Cut at 1024 bytes, like
+    /// `artist`, `album`, `album_artist` and `genre`.
     pub title: String,
     /// Artists joined with `", "`; empty when unset.
     pub artist: String,

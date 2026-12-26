@@ -83,7 +83,7 @@ One of `"playing"`, `"paused"`, `"stopped"`.
 | `position_updated_at` | `integer` | `CLOCK_MONOTONIC` microseconds when `position` was read: the clock of `mantle.clock:now()` in seconds, so `mantle.clock:now() - position_updated_at / 1e6` is the age. |
 | `rate` | `number` | MPRIS playback rate. |
 | `shuffle` | `boolean` | MPRIS shuffle setting. |
-| `title` | `string` | Track title; empty when unset, normal between tracks. Cut at 1024 bytes, like the four below. |
+| `title` | `string` | Track title; empty when unset, normal between tracks. Cut at 1024 bytes, like `artist`, `album`, `album_artist` and `genre`. |
 | `track_list` | `TrackListState` | Nearby tracks from the optional MPRIS TrackList interface. |
 | `url` | `string` | `xesam:url` as sent, e.g. a `file://` path or an `https://` page; empty when unset. |
 | `volume` | `number` | MPRIS volume in percent, `100` when unreported. The protocol permits amplification above `100`. |
