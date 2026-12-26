@@ -125,20 +125,12 @@ enum SignalKind {
     /// `image_status(name)`: an `image`'s load, written by the pass for a changed `source` and by
     /// paint once its decode lands or fails.
     ImageStatus(CellId, Rc<RefCell<Value>>),
-    /// `delay(signal, ms)` (ADR-0146): follows `source` once it has held a new value for `hold`.
-    /// A read notes the pending value and its due time, arms a wake through `held::WakeDeadline`, and
-    /// keeps answering the held value until a read after the due time adopts the new one; the
-    /// wake writes `cell`, so its readers make that read (ADR-0275), and [`held::follow_unread`]
-    /// makes it when nothing else does, and after each source write. A source that returns to the
-    /// held value before then cancels the change, which makes this a trailing debounce as well
-    /// as a close-hold.
+    /// `delay(signal, ms)` (ADR-0146): answers the held value until `source` has held a new one for
+    /// `hold`. `due` is when a pending value may be adopted; the wake then writes `cell`, so its
+    /// readers read again (ADR-0275). See `held`.
     Delayed { hold: Duration, due: Rc<Cell<Option<Instant>>>, cell: CellId },
-    /// `pulse(signal, ms)` (ADR-0153): `true` for `ms` after `source` changes value, `false`
-    /// otherwise. The other half of [`SignalKind::Delayed`]'s shape and the same machinery -- that
-    /// one answers the old value until a change settles, this one says a change just happened --
-    /// and it is what fires a one-shot animation, which a config has no way to call `restart()` on
-    /// (ADR-0152). A read compares against the value it last saw, arms the wake, and falls back to
-    /// `false` on the read after the window closes, which the wake writing `cell` prompts.
+    /// `pulse(signal, ms)` (ADR-0153): `true` for `hold` after `source` changes value, else `false`.
+    /// `until` is when the open window closes; `cell` is as in [`SignalKind::Delayed`]. See `held`.
     Pulse { hold: Duration, until: Rc<Cell<Option<Instant>>>, cell: CellId },
 }
 
@@ -167,18 +159,11 @@ impl SignalKind {
 /// unchanged. Shared by `new_state` and `set`; `new_live` receives Rust data.
 fn check_lua_authored(value: &Value) -> Result<(), marshal::MarshalError> {
     match value {
-        Value::Number(n) => {
-            marshal::check_number(*n)?;
-        }
-        Value::Integer(i) => {
-            marshal::check_integer(*i)?;
-        }
-        Value::String(s) => {
-            marshal::check_string_len(s.as_bytes().len())?;
-        }
-        _ => {}
+        Value::Number(n) => marshal::check_number(*n).map(drop),
+        Value::Integer(i) => marshal::check_integer(*i).map(drop),
+        Value::String(s) => marshal::check_string_len(s.as_bytes().len()),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// Read-only reactive value: plain (`State`/Rust-pushed) or recomputed Lua closure (`Computed`).
@@ -670,8 +655,7 @@ mod tests {
     /// A hole is an entry, not the end of the list, so a dependency after it is never dropped.
     #[test]
     fn computed_names_the_hole_in_its_dependencies() {
-        let lua = lua_with_state().0;
-        lua.globals().set("a", Signal::new_state(Value::Integer(3), DirtyFlag::new()).unwrap()).unwrap();
+        let lua = lua_with_signal("a", Value::Integer(3));
         let err = |source: &str| lua.load(source).exec().unwrap_err().to_string();
 
         let hole = err("computed({a, nil, a}, function(x, y, z) return x end)");
@@ -682,8 +666,7 @@ mod tests {
 
     #[test]
     fn computed_passes_plain_dependencies_through_as_constants() {
-        let lua = lua_with_state().0;
-        lua.globals().set("a", Signal::new_state(Value::Integer(3), DirtyFlag::new()).unwrap()).unwrap();
+        let lua = lua_with_signal("a", Value::Integer(3));
         let sum: i64 =
             lua.load("return computed({a, 4, {5}}, function(x, y, t) return x + y + t[1] end):get()").eval().unwrap();
         assert_eq!(sum, 12);

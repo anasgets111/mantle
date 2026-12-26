@@ -30,8 +30,7 @@ pub(super) fn finite(method: &str, offset: f64) -> mlua::Result<f32> {
 }
 
 impl Signal {
-    /// Scroll offset starting at top (ADR-0069 decision 2). Plain number, not a hover-like pair: no
-    /// scrollbar uses content extent yet, so the first such config can define its shape.
+    /// Scroll offset starting at top (ADR-0069 decision 2).
     pub(super) fn new_scroll(dirty: DirtyFlag) -> Self {
         Signal(SignalKind::Scroll {
             id: next_cell_id(),
@@ -42,10 +41,14 @@ impl Signal {
     }
 
     /// Asks the next positioning pass for `asked`, marking dirty (ADR-0112). The last request
-    /// wins, except that a `By` adds to a pending `To` or `By`. Other kinds return false for the
-    /// method's named refusal.
-    fn request_scroll(&self, asked: ScrollRequest) -> bool {
-        let SignalKind::Scroll { id, request, dirty, .. } = &self.0 else { return false };
+    /// wins, except that a `By` adds to a pending `To` or `By`.
+    pub(super) fn scroll_request(&self, method: &str, asked: ScrollRequest) -> mlua::Result<()> {
+        let SignalKind::Scroll { id, request, dirty, .. } = &self.0 else {
+            return Err(mlua::Error::runtime(format!(
+                "signal:{method}() is only valid on a scroll(name) signal, and this is {} signal",
+                self.0.describe()
+            )));
+        };
         request.set(Some(match (request.get(), asked) {
             (Some(ScrollRequest::To(to)), ScrollRequest::By(by)) => ScrollRequest::To(to + by),
             (Some(ScrollRequest::By(first)), ScrollRequest::By(by)) => ScrollRequest::By(first + by),
@@ -53,7 +56,7 @@ impl Signal {
         }));
         dirty.note_scroll_request(*id, request);
         dirty.mark_cell(*id);
-        true
+        Ok(())
     }
 
     /// The request waiting for the next positioning pass, left in place.
@@ -65,16 +68,6 @@ impl Signal {
     /// fight an already honored one.
     pub(crate) fn take_scroll(&self) -> Option<ScrollRequest> {
         if let SignalKind::Scroll { request, .. } = &self.0 { request.take() } else { None }
-    }
-
-    pub(super) fn scroll_request(&self, method: &str, asked: ScrollRequest) -> mlua::Result<()> {
-        if self.request_scroll(asked) {
-            return Ok(());
-        }
-        Err(mlua::Error::runtime(format!(
-            "signal:{method}() is only valid on a scroll(name) signal, and this is {} signal",
-            self.0.describe()
-        )))
     }
 
     /// Scroll write end for wheel and positioning clamp; `None` for other kinds keeps wheels off

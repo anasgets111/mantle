@@ -308,11 +308,9 @@ fn parse_hold(what: &str, ms: Num) -> Result<Duration, mlua::Error> {
     Ok(Duration::from_millis(rounded))
 }
 
-/// Registers `computed`, `delay` and `pulse` (ADR-0146, ADR-0153), `state` (ADR-0044 decision 5),
-/// `hover`, `hover_rect`, `focused`, and `scroll`. Dependencies are signal-like userdata. Pass the shared
-/// dirty flag explicitly, not via `app_data`: a hidden coupling failing inside a config author's
-/// `state()` call is worse than threading one argument through. `set` marks the same flag
-/// `new_live` returns and `RendererClient` drains.
+/// Registers the signal globals. `dirty` is an argument, not `app_data`: a hidden coupling failing
+/// inside a config author's `state()` call is worse than threading one argument through. `set` marks
+/// the same flag `new_live` returns and `RendererClient` drains.
 pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
     // Before any config code runs, so every coroutine it ever creates inherits the hook.
     install_hook(lua)?;
@@ -479,8 +477,8 @@ pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
     lua_fn!(
         lua,
         /// Whether the node whose `focused` is bound to this signal, or a node inside it, holds keyboard
-        /// control focus, however it got there; `false` until it does. Not `focus_target(name)`, which requests
-        /// focus for a textfield. One name, one signal, across reloads. Read-only.
+        /// control focus, however it got there; `false` until it does. Not `focus_target(name)`, which moves
+        /// focus. One name, one signal, across reloads. Read-only.
         /// [docs](https://anasgets111.github.io/mantle/guide/input.html#keyboard-controls-and-accessibility)
         fn focused(lua, name: String) -> SignalOf<bool> {
             Ok(focus_slot(lua, SlotKind::Focused, name, &focused_dirty))
@@ -662,7 +660,6 @@ fn hover_slot(lua: &Lua, dirty: &DirtyFlag, name: String) -> mlua::Result<(Signa
 #[cfg(test)]
 mod tests {
     use super::super::tests::lua_with_state;
-    use super::super::*;
     use super::*;
 
     #[test]
@@ -816,9 +813,7 @@ mod tests {
     /// ADR-0112: keybind writes target config state; refuse missing names and non-boolean toggles.
     #[test]
     fn a_control_clients_write_reaches_a_declared_state_and_is_refused_otherwise() {
-        let lua = Lua::new();
-        let dirty = DirtyFlag::new();
-        register(&lua, dirty.clone()).unwrap();
+        let (lua, dirty) = lua_with_state();
         lua.load(r#"OPEN = state("launcher_open", false); KIND = state("panel_kind", "none")"#).exec().unwrap();
         promote_states(&lua);
         dirty.take();

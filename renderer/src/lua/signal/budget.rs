@@ -105,8 +105,8 @@ pub(crate) fn thread_cpu_time() -> Option<Duration> {
 /// cheap and catches a runaway closure within roughly one batch of the 50ms cap, not seconds later.
 const CHECK_EVERY_N_INSTRUCTIONS: u32 = 1000;
 
-/// Max live [`Signal::get_value`](super::Signal::get_value) calls before `mlua::Error`, matching `layout::scene`'s
-/// `MAX_TREE_DEPTH`. [`CpuBudget::enter`] wraps dependency resolution, so it bounds body recursion
+/// Max live [`Signal::get_value`](super::Signal::get_value) calls before `mlua::Error`.
+/// [`CpuBudget::enter`] wraps dependency resolution, so it bounds body recursion
 /// and chains (`s:map(f):map(g):...`). A 200-link chain reaches depth 200 with Rust depth 1 if the
 /// deadline wraps only the closure; 5000 links abort with `fatal runtime error: stack overflow`,
 /// beyond the CPU hook because the chain does no Lua work. 32 leaves headroom; scene measurements
@@ -126,11 +126,8 @@ const CPU_CAP_EXCEEDED: &str = "exceeded the 50ms CPU limit for one evaluation; 
 const LAYOUT_PASS_CAP_EXCEEDED: &str = "the layout pass exceeded its 2s CPU budget";
 
 /// RAII claim on the runaway cap for dependency resolution plus closure call. Deadlines stack in
-/// `app_data` because computed dependencies, body reads, and self/mutual cycles re-enter; a single
-/// mlua hook removed by an inner call would strip the outer cap. Install on 0->1 holders, remove on
-/// 1->0. `stack[0]`, not `last()`, is the outer evaluation's deadline and the minimum: LIFO pushes
-/// are non-decreasing, while `last()` is freshly reset and misses expiry. `first()` is O(1) versus
-/// scanning up to 32 entries per hook.
+/// `app_data` because computed dependencies, body reads, and self/mutual cycles re-enter.
+/// Nested levels copy the outermost deadline, and only `first()` is anchored and checked.
 pub(crate) struct CpuBudget<'lua> {
     lua: &'lua Lua,
     /// No outer evaluation had started its CPU clock, so an overrun is this evaluation's own.
@@ -239,17 +236,16 @@ pub(super) fn forget_frame_warnings(lua: &Lua) {
 pub(super) struct PassDeadline(pub(super) Option<Deadline>);
 
 /// RAII claim on [`LAYOUT_PASS_CAP`] for the whole pass. It covers metamethod-aware `Table::get`
-/// after [`CpuBudget`] drops its hook (a `while true` `margin.__index` once hung Wayland), and
-/// stops a margined tree buying one evaluation budget per `get_value` under ADR-0021. Runs beside
-/// [`CpuBudget`]; the earlier
-/// [`expired_budget`] wins, preserving the runaway cap and adding a pass ceiling.
+/// outside any [`CpuBudget`] (a `while true` `margin.__index` once hung Wayland), and stops a margined
+/// tree buying one evaluation budget per `get_value` under ADR-0021. Runs beside [`CpuBudget`]; the
+/// earlier [`expired_budget`] wins, preserving the runaway cap and adding a pass ceiling.
 pub(crate) struct LayoutPassBudget<'lua> {
     lua: &'lua Lua,
 }
 
 impl<'lua> LayoutPassBudget<'lua> {
-    /// Starts the pass clock and holds the hook across it, putting `__index` under a budget. Also
-    /// opens the [`EvaluationMemo`](super::tracking::EvaluationMemo) for the pass: a computed then answers once for every node and
+    /// Starts the pass clock, putting `__index` under a budget. Also opens
+    /// the [`EvaluationMemo`](super::tracking::EvaluationMemo) for the pass: a computed then answers once for every node and
     /// property that reads it, instead of once per property (ADR-0157).
     pub(crate) fn enter(lua: &'lua Lua) -> Self {
         crate::lua::app_data_or_default::<PassDeadline>(lua).0 = Some(Deadline::lasting(LAYOUT_PASS_CAP));
@@ -284,9 +280,7 @@ impl Drop for LayoutPassBudget<'_> {
 }
 
 impl<'lua> CpuBudget<'lua> {
-    /// Claims one nesting level, refusing past [`MAX_SIGNAL_NESTING_DEPTH`]. Install hook before
-    /// pushing so early return cannot strand a deadline and disable the VM's cap; no Lua runs
-    /// between the two, and the hook tolerates an empty stack.
+    /// Claims one nesting level, refusing past [`MAX_SIGNAL_NESTING_DEPTH`].
     pub(crate) fn enter(lua: &'lua Lua, site: Option<Site>) -> mlua::Result<Self> {
         let mut budgets = crate::lua::app_data_or_default::<Budgets>(lua);
         let stack = &mut budgets.stack;
@@ -344,7 +338,7 @@ impl Drop for CpuBudget<'_> {
 }
 
 /// Returns the earlier expired signal/pass deadline. Signal uses outermost `first()`; pass stays
-/// separate so that lookup remains O(1). No deadline means no expiry, allowing hook installation.
+/// separate so that lookup remains O(1). No deadline means no expiry.
 fn expired_budget(lua: &Lua, anchor: bool) -> Option<&'static str> {
     if let Some(budgets) = lua.app_data_ref::<Budgets>() {
         // `anchor` is true only from the hook: one sample per tick.
@@ -424,16 +418,10 @@ mod tests {
     #[test]
     fn a_coroutine_is_covered_by_the_cpu_cap_whether_made_before_any_budget_or_inside_one() {
         let lua = lua_with_burners();
-        // Before: created while nothing is budgeted -- at the top level of `shell.lua`, before any
-        // getter runs -- so it inherited no hook, because installing one does not retrofit threads
-        // that already exist. Resuming it later from inside a budget then spun with nothing to
-        // stop it, and `mantle call` made that reachable from outside the process.
+        // Coroutines made outside or inside a budget must both carry the hook: see `install_hook`.
         lua.load("spin_then_finish = coroutine.wrap(function() spin(200) finished = true end)").exec().unwrap();
         for (row, body) in [
             ("made before any budget", "return computed({a}, function(x) return spin_then_finish() end):get()"),
-            // Inside: it inherits the hook that body installed. Per-thread `Lua::set_hook` left
-            // coroutine work unhooked: measured 5.75s returning `Ok`. Unhooked, both rows here
-            // return `Ok` with `finished` set; the CPU clock never anchored, so no gate fired.
             (
                 "made inside the body",
                 "return computed({a}, function(x) return coroutine.wrap(function() spin(200) finished = true end)() end):get()",

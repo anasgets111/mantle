@@ -554,19 +554,10 @@ pub(crate) fn add_unique(frame: &mut Vec<CellId>, cells: &[CellId]) {
 /// computeds would otherwise run again with nothing changed. So an impure answer holds through its
 /// pass's follow-up too, as it holds in a node no pass re-resolves.
 ///
-/// [`LayoutPassBudget`](super::LayoutPassBudget) opens the table, so one pass is the scope whenever a pass is running
-/// (ADR-0157): a shared computed answers once for the pass rather than once for
-/// `background`, once for `border_color`, and once for the label colour of every row. Outside a
-/// pass -- startup evaluation, a `capability::CapabilityHandle::notify_change` handler -- the
-/// outermost `Computed` still owns it, which is what keeps a handler that `:set()`s between its
-/// own `:get()`s observing its own writes.
-///
-/// The cost is that `layout::scene` writes two cells mid-pass, and a derived readout of either now
-/// holds the value it had when the pass started rather than depending on where in the tree the
-/// reader sits: the `Scroll` clamp ([`LiveSignalHandle::set_quiet`](super::LiveSignalHandle::set_quiet), whose own contract already
-/// says a derived readout sees the clamp next pass) and the `geometry(name)` publish (whose move
-/// schedules the follow-up pass `RendererClient::settle_layout` runs). Both settle on the next pass, and
-/// both were previously answered one way above the writer and another way below it.
+/// [`LayoutPassBudget`](super::LayoutPassBudget) opens the table for a pass; outside one the outermost
+/// `Computed` owns it, so a handler that `:set()`s between its own `:get()`s observes its own writes
+/// (ADR-0157). The two cells `layout::scene` writes mid-pass, the `Scroll` clamp and the
+/// `geometry(name)` publish, are therefore seen by a derived readout on the next pass, not this one.
 pub(crate) struct EvaluationMemo<'lua> {
     lua: &'lua Lua,
     owner: bool,
@@ -800,12 +791,6 @@ mod tests {
 
     #[test]
     fn a_diamond_dependency_graph_costs_one_call_per_level_not_two_to_the_level() {
-        // History, because this assertion inverted twice. 20 diamond levels first made 2^20-1 calls
-        // and returned `Ok(1048576)` in 1.9s; budgeting resolution then cut it off around 3,200
-        // calls, and this test asserted the cut-off. [`EvaluationMemo`] removes the blow-up
-        // instead: the second edge into each level is a lookup, so the graph is 20 calls, finishes,
-        // and still answers 2^20 -- the same number the slow version reached the long way.
-        //
         // Counts calls, not time: a descheduled thread blows a wall-clock bound without more work,
         // while 20 against 2^20-1 calls catches the blow-up on any machine at any load.
         let lua = lua_with_signal("a", Value::Integer(1));
