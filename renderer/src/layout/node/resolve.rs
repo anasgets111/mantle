@@ -125,7 +125,8 @@ pub(crate) fn settle_property_signals(
     let mut keys: Vec<_> = properties.keys().copied().collect();
     keys.sort_unstable();
     for property in keys {
-        if !is_structural_property(kind, property) {
+        // `initial_text` is read once, untracked; settling it here would subscribe the surface to it.
+        if !is_structural_property(kind, property) && property != "initial_text" {
             resolved_value(properties, kind, property, tables_plain, lua)?;
         }
     }

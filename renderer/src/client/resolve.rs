@@ -451,6 +451,21 @@ mod tests {
         assert!(queued_starts(&mut outbound_rx).contains(&"polkit".to_string()));
     }
 
+    /// `initial_text` is read once, untracked. Another property's write must not subscribe the field to it.
+    #[test]
+    fn a_seed_write_resolves_nothing_even_after_another_property_changed() {
+        let (_dir, _, mut client, _outbound) = client_for(
+            r#"wide, seed = state("wide", 40), state("seed", "a")
+            return panel { id = "p", layer = "top", child = textfield {
+                width = wide, height = 20, initial_text = seed, on_change = function() end } }"#,
+        );
+        run_startup(&mut client);
+        client.lua().load("wide:set(60)").exec().unwrap();
+        assert!(client.re_resolve_if_dirty());
+        client.lua().load(r#"seed:set("b")"#).exec().unwrap();
+        assert!(!client.re_resolve_if_dirty());
+    }
+
     /// The other half of ADR-0070 decision 5: a field a pushed value reveals must register its
     /// agent on the re-resolve that reveals it. `re_resolve_if_dirty` never reads `shell.lua`, so
     /// waiting for the next reevaluation left a revealed prompt with no agent behind it.
