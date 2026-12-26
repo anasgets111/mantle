@@ -250,6 +250,8 @@ local battery_label = mantle.battery:map(function(battery)
     local level = levels[math.min(#levels, battery.percent // 20 + 1)]
     return string.format("%s %d%%", level, battery.percent)
 end, "")
+
+return text { content = battery_label }
 ```
 
 Work that is slow by nature (parsing a large file, searching many entries) belongs in a program

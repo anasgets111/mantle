@@ -1,13 +1,13 @@
 ```lua
 local function text_of(state)
-    local pending = state and state.pending
+    local pending = state.pending
     return pending and ("Reverting in " .. pending.seconds_left .. " s. Click to keep") or ""
 end
 
 return column {
     children = {
         list {
-            items = mantle.outputs:map(function(state) return state and state.outputs or {} end),
+            items = mantle.outputs:map(function(state) return state.outputs end),
             key = function(output) return output.name end,
             each = function(output)
                 return row {

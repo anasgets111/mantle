@@ -135,10 +135,9 @@ Use `process.run` when you need the output.
 ```lua
 -- SIGINT lets the recorder finish the file; shutdown uses it too.
 local recorder = session_process { name = "recorder", stop_signal = "INT" }
-local recording = recorder.running:map(function(running) return running == true end)
 
 local function toggle()
-    if recording:get() then
+    if recorder.running:get() then
         recorder:stop()
     else
         local file = (os.getenv("HOME") or "") .. "/Videos/" .. os.date("%Y%m%d_%H%M%S") .. ".mp4"
@@ -152,11 +151,11 @@ return panel {
         on_click = toggle,
         children = {
             text {
-                content = computed({ recording, recorder.start_error }, function(on, err)
+                content = computed({ recorder.running, recorder.start_error }, function(on, err)
                     if err and err ~= "" then return "Recorder failed: " .. err end
                     return on and "● REC" or "Record"
                 end),
-                foreground = recording:map(function(on) return on and "#F38BA8" or "#CDD6F4" end),
+                foreground = recorder.running:map(function(on) return on and "#F38BA8" or "#CDD6F4" end),
             },
         },
     },

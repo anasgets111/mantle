@@ -12,7 +12,7 @@ column {
     children = {
         text {
             content = mantle.polkit:map(function(polkit)
-                return polkit.message or ""
+                return polkit.message
             end, ""),
         },
         text {
@@ -32,7 +32,7 @@ column {
             foreground = "#F38BA8",
             content = mantle.polkit:map(function(polkit)
                 local last = polkit.messages[#polkit.messages]
-                return last and last.text or polkit.error or ""
+                return last and last.text or polkit.error
             end, ""),
         },
         list {

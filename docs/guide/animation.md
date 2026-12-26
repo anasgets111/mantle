@@ -461,13 +461,12 @@ and delay have the same meanings as a property tween. `from`, `keyframes`, `loop
 are refused. A new node has no previous position, so it appears at its new rect.
 
 ```lua
-local card = rect {
+return rect {
     id = "notice-42",
     width = 280,
     height = 60,
     animate = { move = { duration = 180, easing = "out_cubic" } },
 }
-return card
 ```
 
 Use a stable [`id`](../nodes/index.md#identity-and-reconciliation) on a child that can change
@@ -517,7 +516,7 @@ return column {
 `list`, or a card dropped from `children`. The block holds one timing for every property, and the
 values to ease to.
 
-```lua
+```lua,fragment
 exit = { duration = 150, easing = "in_quad", opacity = 0, translate = { y = 16 } }
 ```
 
@@ -657,9 +656,7 @@ switch the card out of `children` and let `delay` hold the popup open while it f
 ```lua
 local over = hover("clock")
 -- Stay mapped 120 ms after the pointer leaves, so the card's exit can play.
-local mapped = computed({ over, delay(over, 120) }, function(now, was)
-    return now == true or was == true
-end)
+local mapped = computed({ over, delay(over, 120) }, function(now, was) return now or was end)
 
 local card = rect {
     width = 180,

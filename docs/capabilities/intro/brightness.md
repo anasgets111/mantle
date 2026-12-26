@@ -6,7 +6,7 @@ rect {
         local brightness = mantle.brightness:get()
         if brightness then
             local percent = brightness.percent + steps * 5 -- fractions round to the nearest raw step
-            mantle.brightness:set(math.max(1, math.min(100, percent)))
+            mantle.brightness:set(math.max(1, percent))
         end
     end,
     children = {

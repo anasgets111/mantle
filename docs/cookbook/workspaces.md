@@ -23,9 +23,7 @@ local function focus_step(name, step)
     for index, workspace in ipairs(output.workspaces) do
         if workspace.id == output.active_workspace then
             local target = output.workspaces[math.max(1, math.min(#output.workspaces, index + step))]
-            if target then
-                mantle.workspaces:focus(target.id)
-            end
+            mantle.workspaces:focus(target.id)
             return
         end
     end
@@ -61,7 +59,7 @@ local function strip(name)
                     end
                     return items
                 end),
-                key = function(item) return tostring(item.id) end,
+                key = function(item) return item.id end,
                 each = function(item)
                     return rect {
                         width = item.active and 36 or 22,

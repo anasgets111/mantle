@@ -421,6 +421,9 @@ first family that covers it. `files` registers font files the config ships.
 
 ```lua
 fonts { "Inter", "Symbols Nerd Font", "Noto Color Emoji" }
+```
+
+```lua
 fonts { files = { "fonts/Caveat-Regular.ttf" }, "Caveat", "Noto Sans" }
 ```
 

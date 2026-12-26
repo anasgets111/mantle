@@ -114,7 +114,6 @@ a `radius` table is smoothed by the one value, and a `"scoop"` refuses it. `imag
 return rect {
     width = 160, height = 96, radius = 24, corner_smoothing = 0.6,
     background = "#1E1E2E", border_width = 2, border_color = "#89B4FA",
-    animate = { corner_smoothing = 200 },
 }
 ```
 
@@ -164,7 +163,7 @@ offscreen passes. `border_dash_offset` moves the pattern along the outline and t
 zone whose dashes march while a file is over it:
 
 ```lua
-local over = state("drop_over", false)
+local over = drop_hover("zone")
 
 return rect {
     width = 160,
@@ -172,6 +171,7 @@ return rect {
     radius = 12,
     border_width = 2,
     border_color = "#A6ADC8",
+    drop_hover = over,
     border_dash = { 6, 4 },
     border_dash_offset = over:map(function(on) return on and -40 or 0 end),
     animate = { border_dash_offset = { duration = 800 } },
@@ -327,7 +327,7 @@ return row {
 
 `background`, `mask` and `border_color` take a gradient table.
 
-```lua
+```lua,fragment
 background = {
     gradient = "linear",
     angle = 90,

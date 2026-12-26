@@ -103,7 +103,7 @@ end, {})
 
 -- "_Quit" -> "Quit"; "__" is a literal underscore.
 local function strip_mnemonic(label)
-    return ((label or ""):gsub("__", "\0"):gsub("_", ""):gsub("%z", "_"))
+    return ((label or ""):gsub("__", "\0"):gsub("_", ""):gsub("\0", "_"))
 end
 
 local function marker(entry)
