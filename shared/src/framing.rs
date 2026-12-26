@@ -150,12 +150,8 @@ pub fn read_frame_blocking(mut reader: impl std::io::Read) -> Result<Vec<u8>, Fr
 }
 
 /// `serde_json`'s sink, backed by the buffer that already knows how to grow without leaving
-/// plaintext behind ([`crate::secure_buffer::SecureBuffer`]).
-///
-/// `serde_json::to_vec` hands back a plain `Vec`, which `Drop` frees without clearing and which
-/// reallocates as it grows -- freeing each old block with the secret still in it, beyond the reach
-/// of zeroizing the final buffer. `SecureBuffer` was written for exactly that problem, so this is
-/// a sink over it rather than a second implementation of the same trick.
+/// plaintext behind ([`crate::secure_buffer::SecureBuffer`]). `serde_json::to_vec` would return a
+/// plain, unscrubbed `Vec`.
 struct ScrubbingWriter(crate::secure_buffer::SecureBuffer);
 
 impl std::io::Write for ScrubbingWriter {

@@ -212,8 +212,7 @@ fn absolute_all<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec
 mod tests {
     use super::*;
 
-    /// The wire stays `(action, [arguments])`; each case is a coercion the hand parsers once got
-    /// wrong or a Lua marshalling quirk a config really sends.
+    /// The wire is `(action, [arguments])`; cases include Lua marshalling quirks a config really sends.
     #[test]
     fn a_command_decodes_positionally_into_its_typed_variant_or_says_why_not() {
         use serde_json::json;
@@ -262,7 +261,6 @@ mod tests {
             ),
             // Relative would resolve against the Supervisor's working directory (ADR-0136).
             (decode::<StorageAction>("set", json!(["s.json", "theme", 1])), Err("absolute")),
-            // The Supervisor ignored these two silently; now the call raises in the config.
             (
                 decode::<NotificationsAction>("set_sound", json!(["low", ""])),
                 Ok(r#"SetSound { urgency: Low, path: "" }"#),

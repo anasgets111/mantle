@@ -1,14 +1,6 @@
 //! Proves `push_str` never hands plaintext back to the allocator unscrubbed when its
 //! internal storage has to grow (ADR-0005, ADR-0014).
 //!
-//! `push_str` is documented as being called once per edit diff, not once per keystroke --
-//! but that still means multiple calls per secret, each one potentially needing more
-//! capacity than the buffer currently has. If growth were left to `Vec`'s own reallocation,
-//! each grow would allocate a new block, copy the existing bytes over, and free the old
-//! block without zeroing it first: a plaintext prefix of the secret sitting in a freed
-//! block that neither the later `.zeroize()` call nor `Drop` ever touches again, since both
-//! only ever scrub the *current* backing allocation.
-//!
 //! Same allocator-hook technique as `secure_buffer_drop_zeroizes.rs`, but scanning every
 //! block handed to `dealloc` (not just one watched pointer) for a plaintext prefix of the
 //! secret, since growth can free several intermediate blocks over the course of building
@@ -24,7 +16,6 @@ use shared::SecureBuffer;
 /// not an incidental collision with unrelated allocations elsewhere in the process. Longer than
 /// `SecureBuffer::new()`'s 64 bytes, so building it has to grow the buffer.
 const SECRET: &str = "Tr0ub4dor&3-zK9qLpXwRt-hunter2exposed-3F7dM1sQ-v8Nc2YbLe5Hj-Wq4Zx7Pm1Ks9-Ga6Rd3Tf0Uy";
-// `SecureBuffer::new()` starts at 64 bytes; a shorter secret would never grow the buffer.
 const _: () = assert!(SECRET.len() > 64);
 
 /// Shortest prefix length worth flagging. Below this, a chance collision in unrelated
@@ -112,11 +103,10 @@ fn decoding_a_secret_never_leaks_plaintext_to_freed_memory() {
     let malformed = format!(r#"{{"Response":{{"secret":[{},"x"]}}}}"#, numbers.join(","));
 
     WATCHING.store(true, Ordering::SeqCst);
-    let decoded: shared::PamMessage = serde_json::from_str(&valid).unwrap();
+    let mut decoded: shared::PamMessage = serde_json::from_str(&valid).unwrap();
     assert!(serde_json::from_str::<shared::PamMessage>(&malformed).is_err());
     WATCHING.store(false, Ordering::SeqCst);
 
-    let mut decoded = decoded;
     assert_eq!(decoded, shared::PamMessage::Response { secret: SECRET.as_bytes().to_vec() });
     zeroize::Zeroize::zeroize(&mut decoded);
     assert!(!LEAK_FOUND.load(Ordering::SeqCst), "decoding freed a block holding a plaintext prefix");

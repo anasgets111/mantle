@@ -82,8 +82,7 @@ pub struct VpnSecretRequest {
     pub retry: bool,
 }
 
-/// `wifi_devices[].state`: NetworkManager's `Device.State`. Connecting states are `"prepare"`,
-/// `"config"`, `"need_auth"`, `"ip_config"`, `"ip_check"` and `"secondaries"`.
+/// `wifi_devices[].state`: NetworkManager's `Device.State`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]

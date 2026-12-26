@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A radio class, named as the kernel's rfkill type; discriminants are the kernel type ids.
+/// A radio class, named as the kernel's rfkill type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "lowercase")]

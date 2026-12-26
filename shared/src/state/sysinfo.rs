@@ -13,9 +13,8 @@ pub struct SysinfoState {
     pub ram_percent: u8,
     /// Swap in use, `0` to `100`, rounded down; also `0` without swap.
     pub swap_percent: u8,
-    /// CPU temperatures in whole Celsius: per core (`coretemp`) or per CCD (`k10temp`), else one
-    /// package or `acpitz` reading; empty without a sensor. An unreadable sensor is skipped.
-    /// `temp_source` says which.
+    /// CPU temperatures in whole Celsius, one per unit `temp_source` names; empty without a sensor.
+    /// An unreadable sensor is skipped.
     pub temp_cores: Vec<i64>,
     /// What each `temp_cores` entry measures; `nil` exactly when `temp_cores` is empty.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -50,7 +49,7 @@ pub enum TempSource {
 }
 
 /// One mounted partition under a physical block device.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DiskPartition {
     /// Mountpoint path, e.g. "/" or "/home".
@@ -68,7 +67,7 @@ pub struct DiskPartition {
 }
 
 /// One physical block device and its mounted partitions.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DiskDevice {
     /// Kernel block device name, e.g. "nvme0n1" or "sda".
@@ -92,7 +91,7 @@ pub struct DiskDevice {
 
 /// Telemetry metrics for one GPU. When `nvtop` lists several, the first discrete one reporting VRAM use,
 /// else the first.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct GpuTelemetry {
     /// Device model name reported by driver/tool, e.g. "Raptor Lake-P (Iris Xe Graphics)" or "NVIDIA GeForce RTX 4070".
