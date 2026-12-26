@@ -1,9 +1,7 @@
 //! Generates `lua-meta/mantle.lua` and `docs/capabilities/<name>.md` from the types that actually
 //! cross the socket.
 //!
-//! Hand-written stubs were wrong twice in one session: `process.run` callback arity, and
-//! `mantle.notifications` claiming seven commands while `dispatch` has four (`low`/`normal`/
-//! `critical` are urgency arms). A copied schema describes belief, not running code.
+//! Derived, because a hand-copied schema drifts from the running code.
 //!
 //! Payloads are derived: each `*State` already has `Serialize`; adding `JsonSchema` makes each
 //! field's Rust doc comment its LuaCATS description.
@@ -29,16 +27,7 @@ fn payload_class(schema: &Schema) -> String {
 
 /// `audio` -> `AudioCapability`.
 fn capability_class(capability: &str) -> String {
-    let mut out = String::new();
-    for part in capability.split('_') {
-        let mut chars = part.chars();
-        if let Some(first) = chars.next() {
-            out.push(first.to_ascii_uppercase());
-            out.push_str(chars.as_str());
-        }
-    }
-    out.push_str("Capability");
-    out
+    capability.split('_').map(|part| part[..1].to_ascii_uppercase() + &part[1..]).collect::<String>() + "Capability"
 }
 
 /// A schema's `enum` as its string variants, or `None` if it has none.
@@ -54,10 +43,7 @@ fn string_enum(fragment: &serde_json::Value) -> Option<String> {
 }
 
 /// Fieldless enum form with one `oneOf`/`const` branch per documented variant. schemars switches to
-/// it when a variant has a doc comment; `BatteryStatus` first needed it because `PendingCharge` and
-/// `PendingDischarge` do not explain themselves.
-///
-/// Returns each variant with its description; preserving those is the point of documenting them.
+/// it when a variant has a doc comment.
 fn const_enum(body: &serde_json::Value) -> Option<Vec<(&str, Option<&str>)>> {
     let branches = body.get("oneOf")?.as_array()?;
     let mut variants: Vec<(&str, Option<&str>)> = Vec::new();
@@ -79,9 +65,7 @@ fn const_enum(body: &serde_json::Value) -> Option<Vec<(&str, Option<&str>)>> {
 }
 
 /// JSON Schema fragment as a LuaCATS type expression.
-///
-/// Only five payload shapes occur: `$defs` `$ref`, array, `BTreeMap<String, T>` object with
-/// `additionalProperties`, string enum, and scalar. No `type` means `serde_json::Value`, or `any`.
+/// No `type` means `serde_json::Value`, so `any`.
 fn lua_type(fragment: &serde_json::Value) -> String {
     if let Some(reference) = fragment.get("$ref").and_then(|r| r.as_str()) {
         return reference.rsplit('/').next().unwrap_or("table").to_string();
@@ -89,12 +73,11 @@ fn lua_type(fragment: &serde_json::Value) -> String {
     if let Some(union) = string_enum(fragment) {
         return union;
     }
-    // `Option<SomeStruct>` uses `anyOf: [{$ref}, {"type": "null"}]`, not a type array: `$ref` has
-    // no type to widen. Missing this made optional structs `any`, losing `ActiveClient` from
-    // `WorkspacesState.active_client`.
     if let Some(literal) = fragment.get("const").and_then(|c| c.as_bool()) {
         return literal.to_string();
     }
+    // `Option<SomeStruct>` uses `anyOf: [{$ref}, {"type": "null"}]`, not a type array: `$ref` has
+    // no type to widen.
     if let Some(branches) = fragment.get("anyOf").and_then(|a| a.as_array()) {
         let concrete: Vec<_> =
             branches.iter().filter(|b| b.get("type").and_then(|t| t.as_str()) != Some("null")).collect();
@@ -192,12 +175,7 @@ fn render_class(name: &str, body: &serde_json::Value, out: &mut String) {
 /// An object schema's fields by name, as `(type, optional, description)`.
 fn fields(body: &serde_json::Value) -> BTreeMap<String, (String, bool, String)> {
     let mut fields: BTreeMap<String, (String, bool, String)> = BTreeMap::new();
-    let mut variants: Vec<&serde_json::Value> = Vec::new();
-    if let Some(one_of) = body.get("oneOf").and_then(|o| o.as_array()) {
-        variants.extend(one_of.iter());
-    } else {
-        variants.push(body);
-    }
+    let variants = body.get("oneOf").and_then(|o| o.as_array()).map_or_else(|| vec![body], |b| b.iter().collect());
     let tagged = variants.len() > 1;
 
     for variant in &variants {
@@ -211,9 +189,9 @@ fn fields(body: &serde_json::Value) -> BTreeMap<String, (String, bool, String)> 
         for (field, fragment) in properties {
             // Flattened variant fields are optional because other variants omit them; the
             // discriminator is the exception because every variant has it.
-            let is_discriminator = fragment.get("const").is_some() || (tagged && field == "kind");
+            let is_discriminator = tagged && fragment.get("const").is_some();
             let optional = !required.contains(&field.as_str()) || (tagged && !is_discriminator);
-            let type_name = if is_discriminator && tagged {
+            let type_name = if is_discriminator {
                 variants
                     .iter()
                     .filter_map(|v| v.get("properties")?.get(field)?.get("const")?.as_str())
@@ -224,7 +202,7 @@ fn fields(body: &serde_json::Value) -> BTreeMap<String, (String, bool, String)> 
                 lua_type(fragment)
             };
             let mut description = one_line(fragment.get("description"));
-            if description.is_empty() && is_discriminator && tagged {
+            if description.is_empty() && is_discriminator {
                 description = " Which variant this is; each other field belongs to one variant.".into();
             }
             fields.entry(field.clone()).or_insert((type_name, optional, description));
@@ -281,9 +259,7 @@ pub fn render() -> String {
     let mut defs: BTreeMap<String, serde_json::Value> = BTreeMap::new();
     for schema in schemas.iter().flat_map(|(_, payload, actions)| std::iter::once(payload).chain(actions)) {
         if let Some(entries) = schema.as_value().get("$defs").and_then(|d| d.as_object()) {
-            for (name, body) in entries {
-                defs.insert(name.clone(), body.clone());
-            }
+            defs.extend(entries.clone());
         }
     }
 
@@ -359,13 +335,9 @@ const GENERATED_HEADER: &str = r#"---@meta
 /// ADR-0141). Its actions stay `None`: `register` without the local callbacks fires into nothing,
 /// and `forget_thresholds` would drop the config's own thresholds (ADR-0158).
 ///
-/// Use `---@field`, not `function IdleCapability:...`: a class of `---@field` methods has no local
-/// binding for a later function, so calls read `undefined-field`. The first version did this;
-/// `just types` caught it.
-///
-/// Every emitted line starts at column zero. `lua-meta` is formatted by `just fmt`, which strips
-/// leading whitespace from a comment line, so an indented one here made `just stubs` and
-/// `just fmt-check` undo each other on every run.
+/// Use `---@field`, not `function IdleCapability:...`: the class has no local binding for a later
+/// function, so calls read `undefined-field`. Every emitted line starts at column zero, since `just fmt`
+/// strips a comment line's leading whitespace and the generated file would then differ.
 fn hand_written_methods(capability: &str) -> &'static str {
     match capability {
         "idle" => {

@@ -165,8 +165,7 @@ fn verbose_count(arg: &str) -> Option<u8> {
     (!vees.is_empty() && vees.bytes().all(|b| b == b'v')).then_some(vees.len() as u8)
 }
 
-/// Options `is_option` recognizes: exact spellings, then `--name=` prefixes. A test checks each is
-/// accepted by `parse`; a flag added only to `parse` must be listed here by hand.
+/// Options `is_option` recognizes, then `--name=` prefixes. List every option `parse` takes here by hand.
 const FLAGS: &[&str] = &[
     "-c",
     "--config",
@@ -281,7 +280,6 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, String> {
             match (positional.next(), positional.next()) {
                 (None, _) => Command::ListDeclared(shared::Declared::States),
                 (Some(name), None) => Command::SetState(shared::SetState { name, write: shared::StateWrite::Toggle }),
-                // The same reading as `set`: JSON when it parses, a string otherwise.
                 (Some(name), Some(value)) => Command::SetState(shared::SetState {
                     name,
                     write: shared::StateWrite::ToggleTo(json_or_string(value)),
@@ -292,8 +290,6 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, String> {
             let mut positional = positional.into_iter();
             match positional.next() {
                 None => Command::ListDeclared(shared::Declared::Actions),
-                // The same reading as `set`: JSON when it parses, a string otherwise, so a keybind
-                // passing a word needs no shell quoting.
                 Some(name) => Command::Call { name, arguments: positional.map(json_or_string).collect() },
             }
         }
@@ -398,9 +394,6 @@ mod tests {
         parse(std::iter::once("mantle".to_string()).chain(args.iter().map(|a| (*a).to_string())))
     }
 
-    /// The state name and value are taken before flags so a value like `-5` is not read as one,
-    /// but an option the parser knows is still an option in that slot. Taking `-c` as the toggle
-    /// value stored a flag in the state and then failed on the directory behind it.
     #[test]
     fn an_option_after_a_state_name_is_still_an_option() {
         use shared::{SetState, StateWrite};

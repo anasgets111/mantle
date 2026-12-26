@@ -2,8 +2,7 @@
 //!
 //! `run_supervisor`'s `select!` owns event order; this owns each operation's state. Receivers stay
 //! in `main.rs`, one per arm. `select!` drops losing futures before running the winner, allowing
-//! `child.wait()` and `&mut supervisor` in separate branches. Most operations address only the
-//! authoritative generation via `self.authoritative.generation_id`; `hydrate` is the exception.
+//! `child.wait()` and `&mut supervisor` in separate branches.
 //! Tests use a private bus and a stub child to exercise boot hydration without a live shell.
 
 use std::collections::HashMap;
@@ -292,8 +291,7 @@ impl Supervisor {
 
     /// Every `last_snapshots` entry for `--profile`: serialized bytes, pushes sent and pushes
     /// deduped, largest first. All of them, because which capability's published state grows
-    /// with traffic is the question, not the premise. Serializing to measure is the work
-    /// `push_snapshot` already does per change, and this runs once per report.
+    /// with traffic is the question, not the premise.
     pub(crate) fn snapshot_sizes(&self) -> Vec<memory::SnapshotStat> {
         let mut sizes: Vec<memory::SnapshotStat> = self
             .last_snapshots
@@ -395,7 +393,6 @@ impl Supervisor {
                 if let Some(pid) = child.id() {
                     self.registry.expect_generation(replacement_generation_id, nix::unistd::Pid::from_raw(pid as i32));
                 }
-                // The departed generation's id must not stay claimable by whatever inherits its pid.
                 let departed = self.authoritative.generation_id;
                 // Unknown until it says: its config may have changed since the last one read it.
                 self.authoritative = Authoritative { generation_id: replacement_generation_id, child, can_lock: None };
@@ -655,8 +652,6 @@ pub(crate) mod tests {
             }
             assert_eq!(snapshots["polkit"]["active"], false);
             if locked {
-                // A default `active = false` would tell the shell the session is unlocked while the
-                // compositor still holds it (ADR-0060).
                 assert!(!snapshots.contains_key("lock"), "an owed relock must not read as unlocked");
                 let replayed = snapshots.len();
                 assert_eq!(
@@ -827,8 +822,6 @@ pub(crate) mod tests {
         supervisor.reap().await;
     }
 
-    /// Only `lock`/`authenticate` reaches the lock's PAM conversation; a submit addressed anywhere
-    /// else leaves it untouched.
     #[tokio::test]
     async fn only_lock_authenticate_answers_the_lock() {
         let bus = private_bus().await;

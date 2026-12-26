@@ -1,9 +1,9 @@
 //! Supervisor-side config-file watcher (`CONTEXT.md`, Watcher; ADR-0047 decision 3).
 //!
 //! Watches the whole config directory tree (`~/.config/mantle/` by default), not just `shell.lua`,
-//! for `.lua` and `.frag` changes. Coalesces save bursts
-//! (`CREATE`+`CLOSE_WRITE`, or atomic-save `MOVED_TO`) and triggers after the debounce
-//! window since the last relevant event. Watches directories, not inodes, because atomic-save
+//! for `.lua` and `.frag` changes. Coalesces save bursts (`CREATE`+`CLOSE_WRITE`, or atomic-save
+//! `MOVED_TO`) and triggers after the debounce window since the last relevant event, capped at
+//! [`MAX_WAIT`](crate::debounce::MAX_WAIT). Watches directories, not inodes, because atomic-save
 //! editors unlink/recreate files.
 //!
 //! inotify has no recursive mode, so add one watch per directory and map `WatchDescriptor` to path.
@@ -85,7 +85,7 @@ fn walk(
     Ok(())
 }
 
-/// Forgets `dir` and descendants, reporting whether a hashed `.lua` was removed. Directory rename
+/// Forgets `dir` and descendants, reporting whether a hashed file was removed. Directory rename
 /// emits one `MOVED_FROM`, not child deletes; without this, watches leak toward
 /// `fs.inotify.max_user_watches` and recreated identical files keep stale hashes. `rm -rf` emits
 /// per-file deletes; `git stash`/`git checkout` hit this. Report hashed files only; an untouched

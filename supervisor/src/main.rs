@@ -180,7 +180,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             }
             Ok(())
         }
-        cli::Command::Stop => instance::stop(&instance(false)?, instance::STOP_WAIT),
+        cli::Command::Stop => instance::stop(&instance(false)?),
         cli::Command::Check => match setup::check(&config_dir()?) {
             Ok(report) => {
                 print!("{report}");
@@ -366,7 +366,6 @@ async fn run_supervisor(
             }
             Some(_) = memory::tick_sampler(&mut memory_sampler) => {
                 memory::log_sample(
-                    "steady state",
                     supervisor.authoritative.generation_id,
                     &supervisor.authoritative.child,
                     supervisor.snapshot_sizes(),

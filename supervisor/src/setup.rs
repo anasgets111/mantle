@@ -29,15 +29,10 @@ fn stale_stubs(dir: &Path) -> impl Iterator<Item = &'static (&'static str, &'sta
 /// `renderer_binary_path` resolves its sibling: `$PREFIX/lib/mantle/mantle` implies
 /// `$PREFIX/share/mantle/lua-meta`. `None` is the normal answer for `cargo install` and `target/`.
 pub fn packaged_stub_dir() -> Option<PathBuf> {
-    packaged_stub_dir_from(std::env::current_exe().ok()?.parent()?)
-}
-
-/// The layout probe itself, taking the directory rather than reading `current_exe`, so the tests
-/// below exercise this resolver instead of restating it.
-///
-/// Try a package's `$PREFIX/lib/mantle` (two levels up), then flat `$PREFIX/bin` (one up).
-/// Check rather than assume; a wrong path silently falls back to embedded stubs.
-fn packaged_stub_dir_from(exe_dir: &Path) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let exe_dir = exe.parent()?;
+    // Try a package's `$PREFIX/lib/mantle` (two levels up), then flat `$PREFIX/bin` (one up).
+    // Check rather than assume; a wrong path silently falls back to embedded stubs.
     ["../..", ".."]
         .iter()
         .map(|up| exe_dir.join(up).join("share").join("mantle").join("lua-meta"))
@@ -202,9 +197,6 @@ fn run_into(config_dir: &Path, force: bool, user_stubs: Option<&Path>) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    // `run_into` injects the stub directory, so tests neither touch `$XDG_DATA_HOME` nor the real
-    // `~/.local/share`; no environment mutex is needed.
 
     /// Stubs change while the version stays put, so a same-version edit must still be rewritten.
     #[test]

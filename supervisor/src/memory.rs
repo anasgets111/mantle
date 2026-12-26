@@ -14,9 +14,6 @@ use shared::{Malloc, debug, info};
 use std::path::Path;
 use std::time::Duration;
 
-/// Passed in at the one production call site, [`log_sample`], instead of being reached for inside
-/// the readers, so a test can point them at a tempdir of fake files. Every sysfs and procfs reader
-/// in `capabilities` takes its root the same way.
 const PROC_ROOT: &str = "/proc";
 
 /// One process's `smaps_rollup`, in KiB, `/proc`'s native unit. [`report_line`] converts to MiB.
@@ -169,15 +166,12 @@ pub(crate) fn fold_drm_clients(clients: impl IntoIterator<Item = DrmClient>) -> 
     Gpu { resident, shared, clients: kept.len() }
 }
 
-/// One log line per sample. `total pss` sums supervisor and renderer PSS (ADR-0043 decision 1
-/// item 1, against 50 MiB per monitor); GPU stays on the renderer clause because `smaps` omits it.
-/// DRM client count shows [`fold_drm_clients`]
-/// deduped rather than summed: `1` beside a plausible number is measured, not luck.
-pub(crate) fn report_line(label: &str, sample: &Sample) -> String {
+/// One log line per sample.
+pub(crate) fn report_line(sample: &Sample) -> String {
     let total_pss: u64 =
         sample.supervisor.rollup.pss + sample.renderer.iter().map(|(_, memory)| memory.rollup.pss).sum::<u64>();
     let mut line = format!(
-        "{label}: total pss {:.1} MiB; supervisor pss {:.1} MiB uss {:.1} MiB \
+        "steady state: total pss {:.1} MiB; supervisor pss {:.1} MiB uss {:.1} MiB \
          (malloc in_use {:.1} free {:.1} arena {:.1} mmap {:.1} MiB)",
         mib(total_pss),
         mib(sample.supervisor.rollup.pss),
@@ -237,12 +231,9 @@ fn read_process_memory(proc_root: &Path, who: &str) -> io::Result<ProcessMemory>
 /// Sums DRM residency across `<process_dir>/fdinfo`. A missing directory or fd vanishing between
 /// `read_dir` and `read` (normal, as fds close constantly) means no DRM memory, not an error.
 fn read_gpu(process_dir: &Path) -> Gpu {
-    let Ok(entries) = std::fs::read_dir(process_dir.join("fdinfo")) else {
-        return fold_drm_clients(std::iter::empty());
-    };
-    let clients = entries
-        .flatten()
-        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok().and_then(|text| parse_drm_client(&text)));
+    let entries = std::fs::read_dir(process_dir.join("fdinfo")).into_iter().flatten().flatten();
+    let clients =
+        entries.filter_map(|entry| std::fs::read_to_string(entry.path()).ok().and_then(|text| parse_drm_client(&text)));
     fold_drm_clients(clients)
 }
 
@@ -265,9 +256,8 @@ pub(crate) fn sample(
     Ok(Sample { supervisor, malloc: Malloc::now(), snapshots, renderer, renderer_nvml: None })
 }
 
-/// Builds the `--profile` steady-state sampler (ADR-0043 amendment), or `None`. `smaps_rollup` is
-/// always externally readable, so an always-on timer adds only a log line. First tick is one
-/// period out because a new Renderer is not steady; `Skip` keeps a late sampler current.
+/// Builds the `--profile` steady-state sampler (ADR-0043 amendment), or `None`. First tick is
+/// one period out because a new Renderer is not steady; `Skip` keeps a late sampler current.
 pub(crate) fn sampler(period: Option<Duration>) -> Option<tokio::time::Interval> {
     let period = period?;
     let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
@@ -278,7 +268,7 @@ pub(crate) fn sampler(period: Option<Duration>) -> Option<tokio::time::Interval>
 /// Reads and logs one sample across the Supervisor and the authoritative Renderer (ADR-0043
 /// decision 1), from `main.rs`'s steady-state timer. A reaped `Child` with `id() == None` is left
 /// out, not reported as zero.
-pub(crate) fn log_sample(label: &str, generation_id: u32, child: &tokio::process::Child, snapshots: Vec<SnapshotStat>) {
+pub(crate) fn log_sample(generation_id: u32, child: &tokio::process::Child, snapshots: Vec<SnapshotStat>) {
     match sample(Path::new(PROC_ROOT), child.id().map(|pid| (generation_id, pid)), snapshots) {
         // A count that climbs between samples is a task leak.
         Ok(mut sample) => {
@@ -288,13 +278,9 @@ pub(crate) fn log_sample(label: &str, generation_id: u32, child: &tokio::process
             {
                 sample.renderer_nvml = child.id().and_then(nvml::resident_kib);
             }
-            info!(
-                "{}; tasks {}",
-                report_line(label, &sample),
-                tokio::runtime::Handle::current().metrics().num_alive_tasks()
-            )
+            info!("{}; tasks {}", report_line(&sample), tokio::runtime::Handle::current().metrics().num_alive_tasks())
         }
-        Err(err) => debug!("{label} sample failed: {err}"),
+        Err(err) => debug!("steady state sample failed: {err}"),
     }
 }
 

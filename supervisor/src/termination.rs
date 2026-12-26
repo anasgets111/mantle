@@ -39,8 +39,8 @@ pub struct Received {
     pub sender: String,
 }
 
-/// Catches [`TERMINATING`], the way TERM and INT were caught before. Overrides an inherited
-/// ignore too, so a shell started as a background job still stops on Ctrl-C's signal.
+/// Catches [`TERMINATING`], overriding an inherited ignore, so a shell started as a background job
+/// still stops on Ctrl-C's signal.
 pub fn watch() -> std::io::Result<UnboundedReceiver<Received>> {
     watch_signals(&TERMINATING)
 }

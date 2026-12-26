@@ -140,10 +140,6 @@ pub(crate) fn classify_departure(status: std::process::ExitStatus) -> RendererDe
     }
 }
 
-/// ADR-0058 decision 3: at most `RESTART_LIMIT` restarts inside `RESTART_WINDOW`, then a
-/// `RESTART_COOLDOWN` wait. Without the brake, one dead bar turns into a lock screen flickering
-/// every few hundred milliseconds.
-///
 /// Sliding window, not total count: a Renderer dying once a day for a month is a logged bug, not a
 /// restart loop; a total would eventually refuse a shell healthy since the last reboot.
 #[derive(Default)]

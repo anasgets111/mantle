@@ -181,8 +181,7 @@ impl Supervisor {
         }
     }
 
-    /// Sends what is due by `now`, or kills a Renderer past a watchdog bound. Nothing more goes to
-    /// it, so no deadline stays armed; its exit moves the lock to `Recovering`.
+    /// Sends what is due by `now`, or kills a Renderer past a watchdog bound.
     pub(crate) fn lock_deadline_passed(&mut self, now: Instant) {
         let overdue = match self.lock_phase {
             _ if !self.lock_ready() => "report whether it can lock",
@@ -196,7 +195,8 @@ impl Supervisor {
     }
 
     /// Kills the authoritative Renderer the lock waits on. Nothing more goes to it, even if it
-    /// reconnects or reports `CanLock` first; its exit moves the lock to `Recovering`.
+    /// reconnects or reports `CanLock` first, so no deadline stays armed; its exit moves the lock to
+    /// `Recovering`.
     fn retire(&mut self, why: &str) {
         let generation = self.authoritative.generation_id;
         self.killed = Some(generation);
@@ -527,7 +527,7 @@ mod tests {
     }
 
     /// Only the acquisition in flight, by generation and id, moves the phase, the marker or logind's
-    /// hint: a late `Locked` after an unlock must not lock the next restart (finding 6).
+    /// hint: a late `Locked` after an unlock must not lock the next restart.
     #[tokio::test]
     async fn a_report_counts_only_for_the_acquisition_it_names() {
         let bus = private_bus().await;
@@ -577,7 +577,7 @@ mod tests {
     }
 
     /// The marker goes down before the lock frame, so a Supervisor that dies before the answer
-    /// leaves its successor knowing the compositor may hold one (finding 2).
+    /// leaves its successor knowing the compositor may hold one.
     #[tokio::test]
     async fn a_supervisor_that_dies_with_a_lock_in_flight_leaves_its_successor_to_retake_it() {
         let bus = private_bus().await;
@@ -593,7 +593,7 @@ mod tests {
     }
 
     /// A refusal proves nothing was taken, so a lock asked for clears the marker it wrote; a refused
-    /// takeover proves nothing about the lock the compositor already holds (finding 3).
+    /// takeover proves nothing about the lock the compositor already holds.
     #[tokio::test]
     async fn a_refused_lock_clears_its_marker_but_a_refused_takeover_keeps_it_and_retries_with_backoff() {
         let bus = private_bus().await;
@@ -816,17 +816,18 @@ mod tests {
         settles(&mut supervisor);
     }
 
+    fn sleep(supervisor: &mut Supervisor) -> tokio::sync::oneshot::Receiver<()> {
+        let (locked_tx, locked) = tokio::sync::oneshot::channel();
+        supervisor.lock_before_sleep(locked_tx);
+        locked
+    }
+
     #[tokio::test]
     async fn sleep_locks_and_waits_for_the_lock_it_asked_for_unless_one_is_up_and_staying() {
         use tokio::sync::oneshot::error::TryRecvError::Empty;
         let bus = private_bus().await;
         let dir = tempfile::tempdir().unwrap();
         let (mut supervisor, started, _open) = booted(&bus, dir.path()).await;
-        let sleep = |supervisor: &mut Supervisor| {
-            let (locked_tx, locked) = tokio::sync::oneshot::channel();
-            supervisor.lock_before_sleep(locked_tx);
-            locked
-        };
         // Before the boot Renderer says whether it can lock, the suspend waits to learn it.
         let mut waiting = sleep(&mut supervisor);
         assert_eq!(waiting.try_recv(), Err(Empty));
@@ -982,11 +983,6 @@ mod tests {
         let bus = private_bus().await;
         let dir = tempfile::tempdir().unwrap();
         let (mut supervisor, _started, _open) = booted(&bus, dir.path()).await;
-        let sleep = |supervisor: &mut Supervisor| {
-            let (locked_tx, locked) = tokio::sync::oneshot::channel();
-            supervisor.lock_before_sleep(locked_tx);
-            locked
-        };
         // A config without a lock does not hold a suspend once it has said so; after a respawn, only
         // until the replacement says so too, as its config may have changed.
         supervisor.record_can_lock(false);
@@ -1077,9 +1073,7 @@ mod tests {
         let (mut supervisor, _started, _open) = booted(&bus, dir.path()).await;
         let spawned = supervisor.spawned_at.expect("just booted");
         assert_eq!(supervisor.next_lock_deadline(), None);
-        let (locked_tx, locked) = tokio::sync::oneshot::channel();
-        supervisor.lock_before_sleep(locked_tx);
-        drop(locked);
+        drop(sleep(&mut supervisor));
         assert_eq!(supervisor.next_lock_deadline(), Some(spawned + STARTUP_BOUND));
         let mut frames = up(&mut supervisor);
         assert_eq!(sent(&mut frames), [(true, 1)]);
@@ -1115,7 +1109,7 @@ mod tests {
     }
 
     /// A Renderer that owes the lock an answer and stops giving one is killed at its bound, and the
-    /// lock goes to its replacement (finding 4): one that never says whether it can lock, never
+    /// lock goes to its replacement: one that never says whether it can lock, never
     /// answers a lock, or never confirms an unlock.
     #[tokio::test]
     async fn a_renderer_that_stops_answering_the_lock_is_killed_and_the_lock_left_to_its_replacement() {
