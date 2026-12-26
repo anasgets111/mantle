@@ -100,7 +100,8 @@ class Server:
                 length = int(line.split(b":")[1])
         if length is None:
             return None
-        return json.loads(self.proc.stdout.read(length))
+        body = self.proc.stdout.read(length)
+        return json.loads(body) if len(body) == length else None
 
     def _notify(self, method, params):
         self._send({"jsonrpc": "2.0", "method": method, "params": params})

@@ -947,7 +947,8 @@ return lock {
 [popup](../surfaces/popup.md)'s `anchor_rect` wants. The click is a pointer release, so the popup may
 take its grab. This menu hangs from the node. To open it at the click instead, take `on_click`'s third
 argument, `pointer`, which counts from the node's corner, and anchor to
-`{ x = rect.x + pointer.x, y = rect.y + pointer.y, width = 1, height = 1 }`.
+`{ x = rect.x + pointer.x, y = rect.y + pointer.y, width = 1, height = 1 }`. Both ignore transforms, so
+this is off on a node that is scaled, rotated or translated, or inside one.
 
 <!-- shot-alt: A context menu with New window and Downloads open beneath a Files button with a folder icon. -->
 ```lua,shot

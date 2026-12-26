@@ -8,14 +8,15 @@ it, and so does `mantle toggle power_menu_open` from a keybind.
 ```lua,shot
 local open = state("power_menu_open", false)
 local pending = state("power_menu_pending", "") -- the action waiting for its second click
+local workspaces = mantle.workspaces -- read here: the first read starts it, and its first push comes later
 
 local function close()
     open:set(false)
 end
 
 local function log_out()
-    local workspaces = mantle.workspaces:get()
-    local compositor = workspaces and workspaces.compositor
+    local current = workspaces:get()
+    local compositor = current and current.compositor
     if compositor == "niri" then
         process.detach("niri", { "msg", "action", "quit", "--skip-confirmation" })
     elseif compositor == "hyprland" then

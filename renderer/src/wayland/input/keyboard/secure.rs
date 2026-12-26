@@ -419,6 +419,17 @@ mod tests {
         Some(focus)
     }
 
+    /// The frame takes the secret and scrubs what it copied, without relying on the focus's own wipe.
+    #[test]
+    fn a_submit_frame_empties_the_buffer_it_read() {
+        let mut buffer = shared::SecureBuffer::new();
+        buffer.push_str("private");
+        let frame = secure_submit_frame(5, shared::SecureAction::SecretsStore, Some("mail"), &mut buffer);
+        assert!(buffer.is_empty());
+        let RendererFrame::SecureSubmit(submit) = frame else { unreachable!() };
+        assert_eq!((submit.name.as_deref(), submit.secret.as_slice()), (Some("mail"), b"private".as_slice()));
+    }
+
     /// A password typed under the mask before an echo-on prompt arrived must not be drawn when that
     /// prompt unmasks the field; text typed while unmasked survives masking again.
     #[test]

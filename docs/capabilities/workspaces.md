@@ -157,19 +157,21 @@ own output, as `number` does, and moves no focus. On niri a click here toggles t
 click moves the workspace shown on the first output, by connector name, to the front:
 
 ```lua
-rect {
+local workspaces = mantle.workspaces -- read here: the first read starts it, and its first push comes later
+
+return rect {
     on_click = function(_, button)
-        local state = mantle.workspaces:get()
+        local state = workspaces:get()
         if state == nil then
             return -- no push yet, or no supported compositor
         end
         if button == "middle" then
             local first = state.outputs[1]
             if first then
-                mantle.workspaces:move_to_index(first.active_workspace, 1)
+                workspaces:move_to_index(first.active_workspace, 1)
             end
         else
-            mantle.workspaces:set_overview(not state.overview_open)
+            workspaces:set_overview(not state.overview_open)
         end
     end,
     children = { text { content = "overview" } },

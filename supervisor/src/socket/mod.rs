@@ -558,7 +558,7 @@ mod tests {
                 generation_id,
                 capability: "audio".to_string(),
                 action: "set_volume".to_string(),
-                arguments: Vec::new(),
+                arguments: vec![serde_json::json!(0.5)],
                 legacy_expected_revision: 0,
             },
         })

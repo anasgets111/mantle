@@ -363,7 +363,7 @@ heaptrack which="renderer" secs="900": build
     fi
     chmod +x "$work/prefix/mantle-renderer"
     rm -f "$work/{{which}}.zst"
-    stop() { just stop "$work/prefix/mantle" '*/mantle-renderer'; }
+    stop() { just stop "'$work/prefix/mantle'" '*/mantle-renderer'; }
     stop
     if [ "{{which}}" = renderer ]; then
         "$work/prefix/mantle" -d --profile=120

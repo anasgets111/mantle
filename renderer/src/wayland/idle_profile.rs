@@ -95,8 +95,8 @@ impl Phases {
     }
 }
 
-/// What the poll found ready: Wayland, and the waker or a file watch. Neither means a deadline passed
-/// or `poll` failed.
+/// What the poll found ready: Wayland, and the waker or a file watch. Neither means a deadline passed,
+/// `poll` failed or the socket only has room to write.
 #[derive(Clone, Copy)]
 pub struct Wake {
     pub wayland: bool,
