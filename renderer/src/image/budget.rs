@@ -57,9 +57,7 @@ pub(crate) enum Charge<'a> {
     /// A background worker: waits until its pixels fit, which is what serializes four wallpapers
     /// arriving together.
     Waiting(&'a Budget),
-    /// The Wayland dispatch thread: counted, so the workers see it, but never waiting. Blocking
-    /// here stalls Wayland dispatch, Supervisor reads and input, trading a frozen shell for an
-    /// accounting nicety.
+    /// The Wayland dispatch thread: counted, never waiting, since blocking here freezes the shell.
     Immediate(&'a Budget),
 }
 
@@ -76,10 +74,7 @@ impl<'a> Charge<'a> {
 
 /// Whether `bytes` fits a pool of `limit` with `in_flight` already charged.
 ///
-/// Pure so the rule is testable without threads, which is where the deadlock would be. An empty
-/// pool admits any size. `decode_within_limits` has already refused any output past
-/// [`DECODE_POOL_BYTES`], so a larger charge runs only alone, and no decode waits on waiters that
-/// are all waiting on it.
+/// Pure so the rule is testable without threads, which is where the deadlock would be.
 fn admits(in_flight: u64, bytes: u64, limit: u64) -> bool {
     in_flight == 0 || in_flight + bytes <= limit
 }
@@ -93,9 +88,6 @@ pub(crate) struct Permit<'a> {
 
 impl Drop for Permit<'_> {
     fn drop(&mut self) {
-        if self.bytes == 0 {
-            return;
-        }
         if let Ok(mut in_flight) = self.budget.in_flight.lock() {
             *in_flight = in_flight.saturating_sub(self.bytes);
         }

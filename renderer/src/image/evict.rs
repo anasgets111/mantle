@@ -147,15 +147,9 @@ impl ImageCache {
         // order exactly where nothing has been asked for twice.
         self.tick += 1;
         while self.entries.len() >= CACHE_CAPACITY {
-            // Least recently *asked for*, not oldest inserted (ADR-0183). This bound is the one
-            // eviction path that never sees the pin list, and the oldest insert is typically the
-            // wallpaper: put up first and asked for on every frame since, so a picker filling the
-            // map evicted the one texture certain to be on screen. `image` bumps `last_hit` on
-            // every hit, so whatever a mapped surface drew this frame is the newest thing here.
-            //
-            // ponytail: a linear scan of at most `CACHE_CAPACITY` entries, on the insert that hits
-            // the bound and not on the others. A heap would order it in log time and would have to
-            // be reordered on every hit, which is the common case; this is the rarer one.
+            // Least recently *asked for*, not oldest inserted (ADR-0183): this bound never sees the pin
+            // list, and `image` bumps `last_hit` on every hit, so what a mapped surface drew is newest.
+            // ponytail: a linear scan, only on an insert at the bound; a heap would reorder on every hit.
             //
             // Never one this paint asked for: with more images visible than the cap, evicting them
             // re-decodes every one on each repaint. The map exceeds the cap until they go unused;
@@ -261,10 +255,9 @@ fn compatible_stand_in(wanted: &CacheKey, candidate: &CacheKey) -> bool {
 #[cfg(test)]
 mod tests {
     use std::path::Path;
-    use std::time::{Duration, Instant};
 
     use super::*;
-    use crate::image::tests::{PIL_2X2_RGBA_PNG, key};
+    use crate::image::tests::{PIL_2X2_RGBA_PNG, key, wait_for};
     use crate::image::{FileVersion, Fit, Load, Loaded};
 
     #[test]
@@ -291,12 +284,9 @@ mod tests {
 
     #[test]
     fn a_pending_size_can_draw_a_ready_size_until_its_decode_lands() {
-        use crate::layout::paint::{init_headless_egl, text_painter};
-        use crate::text::shaping::ShapingHandle;
+        use crate::layout::paint::test_painter;
 
-        let Some(instance) = init_headless_egl(64, 64) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 64) else { return };
+        let Some((_, mut painter)) = test_painter(64, 64) else { return };
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("picture.png");
         std::fs::write(&path, PIL_2X2_RGBA_PNG).unwrap();
@@ -324,12 +314,10 @@ mod tests {
             *natural = None;
         }
         let sized = ImageRequest { wants_size: true, ..small };
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while cache.loaded(&sized) != Some(Loaded::Ready(Some((2, 2)))) {
-            assert!(Instant::now() < deadline, "the header read never landed");
+        wait_for(&mut cache, |cache| {
             cache.poll();
-            std::thread::yield_now();
-        }
+            cache.loaded(&sized) == Some(Loaded::Ready(Some((2, 2))))
+        });
         assert_eq!(cache.loaded(&large), None);
         let missing = dir.path().join("missing.png");
         let gone = ImageRequest { path: &missing, ..small };
@@ -343,13 +331,10 @@ mod tests {
     /// mid-decode lets both go.
     #[test]
     fn a_switched_sampler_holds_its_last_texture_until_the_new_file_lands() {
-        use crate::layout::paint::{ShaderRole, init_headless_egl, text_painter};
+        use crate::layout::paint::{ShaderRole, test_painter};
         use crate::layout::scene::NodeId;
-        use crate::text::shaping::ShapingHandle;
 
-        let Some(instance) = init_headless_egl(64, 64) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 64) else { return };
+        let Some((_, mut painter)) = test_painter(64, 64) else { return };
         let dir = tempfile::tempdir().unwrap();
         let [a, b, c, bad] = ["a.png", "b.png", "c.png", "bad.png"].map(|name| dir.path().join(name));
         for (path, edge) in [(&a, 2), (&b, 3), (&c, 4)] {
@@ -363,11 +348,7 @@ mod tests {
         cache.set_texture_budget(0);
         let node = (NodeId::test(1), ShaderRole::Node);
         let land = |cache: &mut ImageCache, canvas: &mut Canvas<OpenGl>, path: &Path| {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while !cache.poll().iter().any(|landed| landed == path) {
-                assert!(Instant::now() < deadline, "{path:?} never landed");
-                std::thread::yield_now();
-            }
+            wait_for(cache, |cache| cache.poll().iter().any(|landed| landed == path));
             cache.upload_landed(canvas);
             cache.sampler(canvas, node, "tex", path)
         };
@@ -413,13 +394,10 @@ mod tests {
     /// surface's next paint to draw again, and that draw queues it.
     #[test]
     fn a_refused_sampler_is_reported_until_a_draw_queues_it() {
-        use crate::layout::paint::{ShaderRole, init_headless_egl, text_painter};
+        use crate::layout::paint::{ShaderRole, test_painter};
         use crate::layout::scene::NodeId;
-        use crate::text::shaping::ShapingHandle;
 
-        let Some(instance) = init_headless_egl(64, 64) else { return };
-        let shaping = ShapingHandle::spawn();
-        let Some(mut painter) = text_painter(&instance, &shaping, 64, 64) else { return };
+        let Some((_, mut painter)) = test_painter(64, 64) else { return };
         let dir = tempfile::tempdir().unwrap();
         let wall = dir.path().join("wall.png");
         std::fs::write(&wall, PIL_2X2_RGBA_PNG).unwrap();
@@ -440,11 +418,7 @@ mod tests {
         fillers.iter().for_each(|filler| cache.unwant(filler));
         assert!(cache.sampler(painter.canvas_mut(), node, "tex", &wall).is_none(), "queued now");
         assert!(cache.take_refused().is_empty());
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !cache.poll().contains(&wall) {
-            assert!(Instant::now() < deadline, "the sampler never landed");
-            std::thread::yield_now();
-        }
+        wait_for(&mut cache, |cache| cache.poll().contains(&wall));
         cache.upload_landed(painter.canvas_mut());
         assert!(cache.sampler(painter.canvas_mut(), node, "tex", &wall).is_some());
     }

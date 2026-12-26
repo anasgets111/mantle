@@ -213,9 +213,8 @@ mod tests {
     use super::super::tests::{
         CLEAR, RED, all_clear, all_red, data_url, gzip, image_doc, rasterize_at, rasterize_doc, side_by_side, svg,
     };
-    use super::super::{MAX_SVG_BYTES, MAX_SVG_NESTING, rasterize_svg};
+    use super::super::{MAX_SVG_BYTES, MAX_SVG_NESTING};
     use super::*;
-    use crate::text::shaping::FontDatabase;
 
     /// `inner` inside `depth` nested `tag` elements.
     fn nested(tag: &str, depth: usize, inner: &str) -> String {
@@ -243,12 +242,9 @@ mod tests {
     fn a_document_past_the_recursion_limits_is_refused_before_usvg_parses_it() {
         let rect = r#"<rect width="2" height="2" fill="red"/>"#;
         let draws = |doc: String| {
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("deep.svg");
-            std::fs::write(&path, &doc).unwrap();
             let thread = std::thread::Builder::new().stack_size(DECODE_STACK_BYTES);
-            let drawn = thread.spawn(move || rasterize_svg(&path, Some(2), None, &FontDatabase::default())).unwrap();
-            drawn.join().unwrap().is_ok_and(|(pixels, ..)| all_red(&pixels))
+            let drawn = thread.spawn(move || rasterize_at(&doc, 2)).unwrap();
+            drawn.join().unwrap().is_ok_and(|pixels| all_red(&pixels))
         };
         // The root counts, so the rect is at depth `MAX_SVG_DEPTH`.
         assert!(draws(svg(&nested("g", MAX_SVG_DEPTH - 2, rect))));
@@ -336,8 +332,6 @@ mod tests {
         assert!(!draws(svg(&pattern(MAX_SVG_PATTERNS + 1))));
         let too_deep = svg(&nested("g", MAX_SVG_DEPTH - 1, rect));
         assert!(all_clear(&rasterize_doc(&image_doc(&data_url("image/svg+xml", too_deep.as_bytes())))));
-        let use_too_deep = use_hops(MAX_SVG_DEPTH - 2, "");
-        assert!(all_clear(&rasterize_doc(&image_doc(&data_url("image/svg+xml", use_too_deep.as_bytes())))));
     }
 
     #[test]

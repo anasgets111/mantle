@@ -70,8 +70,7 @@ use femtovg::{Canvas, ImageId};
 const CACHE_CAPACITY: usize = 384;
 
 /// Starting texture budget, replaced by [`ImageCache::set_texture_budget`] as soon as the outputs
-/// are known (ADR-0182). Before any budget, moved-on 1920x1200 wallpapers (12 MB each) survived the
-/// next 128 inserts and closed picker tiles did too.
+/// are known (ADR-0182).
 ///
 /// [`ImageCache::trim`] charges only idle bytes against it, so it is an allowance on top of what
 /// mapped surfaces show and not a total.
@@ -116,14 +115,8 @@ const MAX_SAMPLER_EDGE: u32 = 2_048;
 /// Upgrade: draw a capped tile at its source size from the slot's `natural`.
 const MAX_TILE_EDGE: u32 = MAX_SAMPLER_EDGE;
 
-/// Decoded pixels the background pool holds at once, and the most one decode may produce.
-///
-/// This replaced a 64 MiB *per-decode* cap whose own doc said the real ceiling was itself times
-/// [`MAX_DECODE_WORKERS`]. A per-decoder proxy for a pool figure gets the pool right and each
-/// decode wrong: a 6024x3401 wallpaper decodes to 78 MiB, well inside a 256 MiB pool and refused
-/// unread by a 64 MiB slice of it, so a legitimate file was permanently unloadable while three
-/// quarters of the budget sat idle. The ceiling is unchanged; where it is enforced is not
-/// (ADR-0187).
+/// Decoded pixels the background pool holds at once, and the most one decode may produce: a pool
+/// figure, not a per-worker share, so one large file may use it all (ADR-0187).
 const DECODE_POOL_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Screenfuls of host bytes one animated source's kept deltas may hold (ADR-0235). Display-derived
@@ -848,7 +841,7 @@ impl ImageCache {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::geometry::LogicalRect;
 
@@ -892,15 +885,16 @@ mod tests {
     ];
 
     pub(super) fn request(path: &Path, edge: u32) -> ImageRequest<'_> {
-        ImageRequest {
-            path,
-            box_px: (edge, edge),
-            tint: None,
-            fit: Fit::Contain,
-            blur_px: 0,
-            wants_size: false,
-            clock: None,
-            fit_inside: false,
+        ImageRequest { fit: Fit::Contain, ..ImageRequest::mask(path, (edge, edge)) }
+    }
+
+    /// Asks `done`, which polls `cache`, until it answers `true`.
+    #[track_caller]
+    pub(crate) fn wait_for(cache: &mut ImageCache, mut done: impl FnMut(&mut ImageCache) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done(cache) {
+            assert!(Instant::now() < deadline, "the decode never landed");
+            std::thread::yield_now();
         }
     }
 

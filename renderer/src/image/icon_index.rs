@@ -109,9 +109,6 @@ pub(crate) fn parse(text: &str) -> ThemeIndex {
 }
 
 fn push_dir(section: &str, raw: &RawDir, parsed: &mut Vec<IconDir>) {
-    if section.is_empty() {
-        return;
-    }
     let Some(size) = raw.size else { return };
     let scale = raw.scale.unwrap_or(1).max(1);
     parsed.push(IconDir {

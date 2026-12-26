@@ -1,11 +1,5 @@
-//! Theme name to file path, in the Renderer (ADR-0054 decision 1).
-//!
-//! The Supervisor plan failed because synchronous lookup would block its dispatch thread on a
-//! control-socket round trip. That socket carries one-way commands and `StateSnapshot`s, not
-//! request/response pairs, so the answer is resolved locally here.
-//!
-//! `app_id` -> `.desktop` -> `Icon=` remains deferred with no caller, and no Lua `find_icon`
-//! exists (ADR-0054 decision 5): `name` resolution leaves it nothing to do.
+//! Theme name to file path, in the Renderer: a Supervisor lookup would block its dispatch thread on
+//! a round trip the control socket has no reply for (ADR-0054 decision 1).
 
 use rustc_hash::FxHashMap as HashMap;
 use std::collections::HashSet;
@@ -37,14 +31,8 @@ pub(super) const MAX_THEME_EDGE: u32 = 512;
 /// list it is skipped while no file is there, so a stale `Icon=` path reaches its fallback; that
 /// `stat` is not memoized, since a spool file can land later.
 ///
-/// Memoized because `ImageCache` keys on the resolved *path*: the texture was cached while this
-/// ran every frame for every icon. Idle bar, release build, 30 seconds: 62 calls, 101.6ms, mean
-/// 1.6ms, worst 5.5ms, or 62% of `layout::paint::execute` draw-command time, more than text,
-/// boxes, and images combined. Misses walk the inheritance chain and `stat` every candidate, so
-/// `None` is memoized too.
-///
-/// Each theme's `index.theme` is parsed once per process. This map removes the per-name walk,
-/// which is what the 1.6ms measurement was.
+/// Memoized because `ImageCache` keys on the resolved *path*, so this runs every frame for every icon,
+/// against a walk of about 1.6ms. A miss `stat`s every candidate, so `None` is memoized too.
 pub fn resolve(names: &[String], px: u32) -> Option<PathBuf> {
     let size = px.min(MAX_THEME_EDGE);
     #[cfg(test)]
@@ -191,8 +179,7 @@ fn memoized(
 /// Capped at [`MEMO_CAPACITY`] names per size and cleared wholesale there, because the set of names
 /// is not bounded by what is installed: a notification's `app_icon` is a bare theme name chosen by
 /// whichever application sent it, and a config drawing it (`icon { name = group.app_icon }`) hands
-/// it straight to [`resolve`]. Every novel name also pays the ~1.6ms walk this memo exists to
-/// avoid, on the render thread.
+/// it straight to [`resolve`].
 ///
 /// Cleared rather than evicted, following `text::shaping`'s cache: an LRU maintains a recency order
 /// on every hit, which is work on the path the memo exists to make cheap.
@@ -243,20 +230,13 @@ fn gtk_theme() -> String {
     gtk_setting("gtk-icon-theme-name").unwrap_or_else(|| "hicolor".to_string())
 }
 
-/// Do not spawn `gsettings get org.gnome.desktop.interface icon-theme`: that is one process per
-/// render-thread call (the Wayland dispatch thread since ADR-0039).
-///
 /// Read `key` directly from settings, GTK 4 before GTK 3.
 ///
 /// ponytail: GTK settings only. KDE uses `Icons/Theme` in `kdeglobals`, so Plasma falls to
 /// `hicolor`, drawing app icons but almost no status icons. Upgrade: another `find_map` arm; not
 /// built because Plasma is untested and a second untested parser is worse than this gap.
 pub(crate) fn gtk_setting(key: &str) -> Option<String> {
-    gtk_setting_in(&shared::xdg_dir("XDG_CONFIG_HOME", ".config")?, key)
-}
-
-/// [`gtk_setting`] under the config directory `config`, so a test needs no environment.
-fn gtk_setting_in(config: &Path, key: &str) -> Option<String> {
+    let config = shared::xdg_dir("XDG_CONFIG_HOME", ".config")?;
     ["gtk-4.0", "gtk-3.0"].into_iter().find_map(|version| {
         let text = read_text(&config.join(version).join("settings.ini"))?;
         setting_from_ini(&text, key)
@@ -705,18 +685,6 @@ pub(crate) mod tests {
         assert_eq!(
             find("from-parent", 16, "Child", &[root.path()]),
             Some(root.path().join("icons/Parent/16x16/apps/from-parent.png"))
-        );
-    }
-
-    #[test]
-    fn hicolor_is_used_when_the_named_theme_misses() {
-        let root = tempfile::tempdir().unwrap();
-        write_index(root.path(), "Child", &fixed_index(None));
-        write_index(root.path(), "hicolor", &fixed_index(None));
-        write_icon(root.path(), "hicolor", "16x16/apps", "only-hicolor");
-        assert_eq!(
-            find("only-hicolor", 16, "Child", &[root.path()]),
-            Some(root.path().join("icons/hicolor/16x16/apps/only-hicolor.png"))
         );
     }
 

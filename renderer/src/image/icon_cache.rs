@@ -71,9 +71,7 @@ pub(super) fn dirs_with(theme_dir: &Path, name: &str) -> Option<Vec<String>> {
 
 /// GTK's `icon_name_hash`: `h * 31 + c` over the name's bytes as signed chars.
 fn name_hash(name: &str) -> u32 {
-    let mut bytes = name.bytes().map(|byte| byte as i8 as u32);
-    let first = bytes.next().unwrap_or(0);
-    bytes.fold(first, |hash, byte| (hash << 5).wrapping_sub(hash).wrapping_add(byte))
+    name.bytes().fold(0u32, |hash, byte| hash.wrapping_mul(31).wrapping_add(byte as i8 as u32))
 }
 
 #[cfg(test)]

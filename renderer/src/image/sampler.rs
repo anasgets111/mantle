@@ -46,9 +46,7 @@ impl ImageCache {
                     if held.wanted != wanted {
                         held.wanted = wanted.clone();
                     }
-                    if held.shown != wanted {
-                        held.shown = wanted;
-                    }
+                    held.shown = wanted;
                 }
                 None => {
                     self.held.entry(owner).or_default().push((name.to_owned(), Held { shown: wanted.clone(), wanted }))
@@ -57,9 +55,7 @@ impl ImageCache {
             return exact;
         }
         let (_, held) = held?;
-        if held.wanted != wanted {
-            held.wanted = wanted;
-        }
+        held.wanted = wanted;
         let shown = held.shown.clone();
         self.showing(canvas, &shown, None)
     }

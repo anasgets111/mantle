@@ -456,25 +456,6 @@ pub(in crate::image) mod tests {
     use super::super::{CacheKey, Decoded, FileVersion, STARTING_TEXTURE_BUDGET};
     use super::*;
 
-    /// Writes a `width`x`height` GIF frame of one RGBA colour at `rect`, with `dispose` and `delay`
-    /// (centiseconds, the file's own unit).
-    fn write_frame(
-        encoder: &mut gif::Encoder<&mut std::fs::File>,
-        rect: (u16, u16, u16, u16),
-        rgba: [u8; 4],
-        dispose: gif::DisposalMethod,
-        delay: u16,
-    ) {
-        let (left, top, width, height) = rect;
-        let mut pixels = rgba.repeat(width as usize * height as usize);
-        let mut frame = gif::Frame::from_rgba(width, height, &mut pixels);
-        frame.left = left;
-        frame.top = top;
-        frame.dispose = dispose;
-        frame.delay = delay;
-        encoder.write_frame(&frame).unwrap();
-    }
-
     pub(in crate::image) type Frame = ((u16, u16, u16, u16), [u8; 4], gif::DisposalMethod);
 
     /// A GIF of `size` holding `frames` (rect, colour, disposal), each shown 5 centiseconds.
@@ -488,7 +469,11 @@ pub(in crate::image) mod tests {
         let mut file = std::fs::File::create(&path).unwrap();
         let mut encoder = gif::Encoder::new(&mut file, size.0, size.1, &[]).unwrap();
         for &(rect, rgba, dispose) in frames {
-            write_frame(&mut encoder, rect, rgba, dispose, 5);
+            let (left, top, width, height) = rect;
+            let mut pixels = rgba.repeat(width as usize * height as usize);
+            let mut frame = gif::Frame::from_rgba(width, height, &mut pixels);
+            (frame.left, frame.top, frame.dispose, frame.delay) = (left, top, dispose, 5);
+            encoder.write_frame(&frame).unwrap();
         }
         drop(encoder);
         path

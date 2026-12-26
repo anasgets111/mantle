@@ -162,11 +162,6 @@ impl Slot {
         }
         result
     }
-
-    #[cfg(test)]
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
 }
 
 #[cfg(test)]
@@ -194,8 +189,8 @@ mod tests {
 
         let pixels = vec![9u8, 8, 7, 255, 6, 5, 4, 255];
         slot.write(&pixels, 2, 1).unwrap();
-        assert!(slot.path().starts_with(cache.join("thumbnails/normal")));
-        let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(slot.path()).unwrap().permissions());
+        assert!(slot.path.starts_with(cache.join("thumbnails/normal")));
+        let mode = std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&slot.path).unwrap().permissions());
         assert_eq!(mode & 0o777, 0o600);
         assert_eq!(slot.read_valid(), Some((pixels.clone(), 2, 1)));
 
@@ -236,9 +231,6 @@ mod tests {
         assert!(slot.read_valid().is_some());
     }
 
-    /// Four decode workers share a pid, so a temp named after the process and the source mtime
-    /// collided across sources written in the same second, and the loser's cleanup unlinked the
-    /// winner's file.
     #[test]
     fn concurrent_writers_of_same_second_sources_all_land_their_thumbnails() {
         assert_ne!(temp_name(), temp_name(), "two writers must never pick the same temp");

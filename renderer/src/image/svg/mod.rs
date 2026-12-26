@@ -38,9 +38,7 @@ pub(super) fn rasterize_svg(
     tint: Option<Rgba>,
     fonts: &FontDatabase,
 ) -> Result<(Vec<u8>, u32, u32, bool, super::Natural), String> {
-    // Read through a limited reader rather than checking `metadata` and then reading: the file can
-    // grow between the two, and the read is what allocates. `usvg` parses whatever it is handed
-    // into a tree with no ceiling of its own (see `MAX_SVG_BYTES`).
+    // A capped read, not a `metadata` check, since the file can grow between the two.
     let data = read_capped(path, MAX_SVG_BYTES)
         .map_err(|err| format!("{}: {err}", path.display()))?
         .ok_or_else(|| format!("svg is over the {MAX_SVG_BYTES}-byte limit and was not parsed"))?;
@@ -121,11 +119,6 @@ pub(super) fn rasterize_svg(
     }
     let size = tree.size();
     let longest = size.width().max(size.height());
-    // Check finiteness as well as sign: `<= 0.0` lets NaN reach `scale` and a zero-sized pixmap,
-    // producing a worse error farther from the cause.
-    if !longest.is_finite() || longest <= 0.0 {
-        return Err(format!("svg declares a {}x{} viewport", size.width(), size.height()));
-    }
     let edge = box_px.map_or(longest.min(MAX_TILE_EDGE as f32), |edge| edge.min(MAX_DECODE_EDGE) as f32);
     let scale = edge / longest;
     let width = ((size.width() * scale).round() as u32).max(1);
@@ -327,21 +320,17 @@ pub(super) mod tests {
     fn only_a_symbolic_icon_without_current_color_recolours_its_hard_coded_fills() {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2"><path fill="#222" style="fill:#333" d="M0 0h2v2h-2z"/></svg>"##;
         let dir = tempfile::tempdir().unwrap();
-        let render = |name: &str| {
+        let render = |name: &str, doc: &str| {
             let path = dir.path().join(name);
-            std::fs::write(&path, svg).unwrap();
+            std::fs::write(&path, doc).unwrap();
             rasterize_svg(&path, Some(2), Some(tint()), &FontDatabase::default()).unwrap().0
         };
-        assert_eq!(&render("mic-symbolic.svg")[..4], &[0xcd, 0xd6, 0xf4, 0xff]);
-        assert_eq!(&render("slack.svg")[..4], &[0x33, 0x33, 0x33, 0xff]);
+        assert_eq!(&render("mic-symbolic.svg", svg)[..4], &[0xcd, 0xd6, 0xf4, 0xff]);
+        assert_eq!(&render("slack.svg", svg)[..4], &[0x33, 0x33, 0x33, 0xff]);
         let accent = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2 2" fill="currentColor"><path fill="#ff7800" d="M0 0h2v2h-2z"/></svg>"##;
-        let path = dir.path().join("caution-symbolic.svg");
-        std::fs::write(&path, accent).unwrap();
-        let pixels = rasterize_svg(&path, Some(2), Some(tint()), &FontDatabase::default()).unwrap().0;
+        let pixels = render("caution-symbolic.svg", accent);
         assert_eq!(&pixels[..4], &[0xff, 0x78, 0x00, 0xff], "a currentColor icon keeps its accent");
-        let path = dir.path().join("lower-symbolic.svg");
-        std::fs::write(&path, accent.replace("currentColor", "currentcolor")).unwrap();
-        let pixels = rasterize_svg(&path, Some(2), Some(tint()), &FontDatabase::default()).unwrap().0;
+        let pixels = render("lower-symbolic.svg", &accent.replace("currentColor", "currentcolor"));
         assert_eq!(&pixels[..4], &[0xff, 0x78, 0x00, 0xff], "`currentcolor` is the same keyword");
         assert!(is_symbolic(Path::new("/i/Adwaita/symbolic/apps/x.svg")));
         assert!(!is_symbolic(Path::new("/i/hicolor/apps/symbolic-ish.svg")));
@@ -430,11 +419,8 @@ pub(super) mod tests {
             .map(|(i, href)| format!(r#"<image href="{href}" x="{}" width="2" height="2"/>"#, 2 * i))
             .collect();
         let width = 2 * hrefs.len();
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("row.svg");
         let doc = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="2">{images}</svg>"#);
-        std::fs::write(&path, doc).unwrap();
-        let pixels = rasterize_svg(&path, Some(width as u32), None, &FontDatabase::default()).unwrap().0;
+        let pixels = rasterize_at(&doc, width as u32).unwrap();
         (0..hrefs.len()).map(|i| pixels.as_chunks::<4>().0[2 * i]).collect()
     }
 

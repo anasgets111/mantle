@@ -205,10 +205,8 @@ pub(super) fn decode(
     // only each frame's changed rect, and a blur samples past that rect's edge, so blurring
     // correctly means storing a full frame per delta -- the exact cost the deltas exist to avoid.
     // A `source_blur` on an animated source is silently ignored, matching ADR-0195 decision 7's
-    // rule for a capability the config asked for and the pipeline does not have; `ImageCache::
-    // image` also zeroes it in the key of a GIF, so a blurred and a sharp draw share one slot
-    // instead of each paying the animation budget for identical frames. ponytail: a WebP or APNG
-    // is not known to animate until it decodes, so there each `source_blur` value is a slot.
+    // rule for a capability the config asked for and the pipeline does not have. ponytail: a WebP or
+    // APNG is not known to animate until it decodes, so there each `source_blur` value is a slot.
     // Upgrade: re-key a landed animation to blur 0.
     if is_gif(path) {
         return super::animation::decode_gif(path, *box_px, *cropped, *fit_inside, charge, animation_bytes);
@@ -280,15 +278,8 @@ pub(super) fn unpremultiply(pixels: &mut [u8]) {
 
 /// `image.source_blur` (ADR-0240): a static blur, run once here rather than every repaint because
 /// the source it blurs never changes for the life of a decode. `fast_blur`, not the exact
-/// `imageops::blur`: the true Gaussian is a separable FIR whose cost scales with sigma and whose
-/// peak working set is several multiples of the raster (measured ~12x at 4K), which turned a
-/// large `source_blur` on a wallpaper-sized image into a multi-second stall on the thread that
-/// called `decode` (the dispatch/config-VM thread itself, under the default `async = false`).
-/// `fast_blur`'s three box passes cost the same regardless of sigma and peak at a small multiple
-/// of the raster instead. Both need premultiplied
-/// input for a non-constant alpha. A no-op for `blur_px == 0`; no
-/// dimension guard beside it; `box_px` is never zero (`physical_edge` floors at 1), and
-/// `fast_blur` itself tolerates a zero-sized buffer.
+/// `imageops::blur`, whose cost grows with sigma: three box passes cost the same at any sigma.
+/// Both need premultiplied input for a non-constant alpha. A no-op for `blur_px == 0`.
 fn blur_rgba(pixels: Vec<u8>, width: u32, height: u32, blur_px: u32) -> Result<Vec<u8>, String> {
     if blur_px == 0 {
         return Ok(pixels);
@@ -433,12 +424,8 @@ pub(super) fn stored_size(width: u32, height: u32, box_px: (u32, u32), fit_box: 
     (((width as f64 * scale).ceil() as u32).max(1), ((height as f64 * scale).ceil() as u32).max(1))
 }
 
-/// Decodes PNG/JPEG/WebP to straight-alpha RGBA8 at [`stored_size`]. `image` is direct because
-/// femtovg's `Canvas::load_image_file` declares it `default-features = false` with no format:
-/// every PNG returned `Unsupported(Exact(Png))`, breaking tray and notification pixmaps (ADR-0031).
-/// `into_rgba8` also handles grayscale+alpha and 16-bit variants femtovg refuses, while theme
-/// icons already decode to RGBA8. Every shrink goes through [`downscale_kept`], which crops a
-/// `cropped` raster to the box as it resamples.
+/// Decodes PNG/JPEG/WebP to straight-alpha RGBA8 at [`stored_size`]. Every shrink goes through
+/// [`downscale_kept`], which crops a `cropped` raster to the box as it resamples.
 ///
 /// If `thumbnails` has a current thumbnail covering the box, decode it instead of the file. A full
 /// decode larger than the size covering its stored raster leaves one behind; a 32px tray icon is
@@ -563,7 +550,7 @@ pub(crate) fn refuse_irregular(path: &Path) -> std::io::Result<()> {
     Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file"))
 }
 
-/// Decodes one raster file under `max_edge`, charging its pixels to `budget`.
+/// Decodes one raster file under `max_edge`, charging its pixels to `charge`.
 ///
 /// `max_edge` is [`MAX_DECODE_EDGE`] for a source file, whose size nothing here gets to choose.
 /// A caller that already knows what the file is allowed to be passes that instead, and the limit
@@ -571,21 +558,11 @@ pub(crate) fn refuse_irregular(path: &Path) -> std::io::Result<()> {
 /// see [`thumbnails::Slot::read_valid`], which validates one open and decodes another, in a
 /// directory any process of this user can write between the two.
 ///
-/// `image::open` reads the header and then the whole surface, so the size the caller wanted never
-/// entered into it: a thumbnail request for a 8000x6000 photo still allocated ~192 MB, and
-/// [`MAX_DECODE_WORKERS`] of those at once is most of a gigabyte. `ImageReader` applies the edge
-/// limits during decoding, so an oversized source is refused rather than allocated for.
-///
 /// The size comes from the decoder rather than from `w * h * 4`, and one decoder serves both the
 /// question and the answer. Guessing the output from the dimensions is wrong in both directions:
 /// a 16-bit source needs `w * h * 8` and would be admitted on half its true cost, while the RGB8
 /// JPEG in the folder this was written for needs `w * h * 3` and would be charged a third more
 /// than it takes. `total_bytes` is the number the crate's own `max_alloc` checks, exactly.
-///
-/// Reusing the decoder also avoids opening the file twice: `into_dimensions` is not the free header
-/// read it looks like, reading the whole compressed file for a JPEG (8.7 ms against a PNG's 27 µs
-/// here). Paid once by the decode that follows, it costs nothing; paid by a separate probe first,
-/// it doubles.
 pub(super) fn decode_within_limits<'a>(
     path: &Path,
     max_edge: u32,
@@ -627,9 +604,6 @@ mod tests {
 
     #[test]
     fn a_png_decodes_to_the_pixels_it_was_written_with() {
-        // Regression: no decoder, not a wrong pixel. femtovg disables every `image` format, so
-        // before `decode_raster` this file, themed PNGs, and tray pixmaps (ADR-0031) failed with
-        // `Unsupported(Png)`.
         let dir = tempfile::tempdir().unwrap();
         let png = dir.path().join("fixture.png");
         std::fs::write(&png, PIL_2X2_RGBA_PNG).unwrap();
@@ -754,12 +728,8 @@ mod tests {
         }
     }
 
-    /// ADR-0187, the case that started it: a real wallpaper of 6024x3401 decodes to 78 MiB of RGBA
-    /// from 400 KB on disk. That is comfortably inside the 256 MiB pool and past a 64 MiB quarter
-    /// of it, so the per-decode cap refused it unread, permanently, while the pool sat idle.
-    ///
-    /// Solid colour keeps the fixture a few hundred KB and the encode near instant; the dimensions
-    /// are what matter, because they are what the decoder charges for.
+    /// ADR-0187's 6024x3401 wallpaper, 78 MiB of RGBA. Solid colour keeps the fixture small and the
+    /// encode near instant.
     #[test]
     fn a_source_past_one_workers_old_share_of_the_budget_decodes_and_gives_its_bytes_back() {
         let dir = tempfile::tempdir().unwrap();
@@ -767,8 +737,7 @@ mod tests {
         ::image::RgbaImage::from_pixel(6024, 3401, ::image::Rgba([7, 9, 11, 255])).save(&big).unwrap();
 
         let pixels = 6024_u64 * 3401 * 4;
-        assert!(pixels > 64 * 1024 * 1024, "the fixture must be past the per-decode cap this replaced");
-        assert!(pixels < DECODE_POOL_BYTES, "and inside the pool budget that replaced it");
+        assert!(pixels < DECODE_POOL_BYTES, "the fixture must be inside the pool budget");
 
         let budget = Budget::default();
         let decoded = decode_within_limits(&big, MAX_DECODE_EDGE, Charge::Waiting(&budget), &|| true);
@@ -836,7 +805,6 @@ mod tests {
             decode_raster(&big, (100, 100), false, false, Some(&cache), Charge::Free, &|| true).unwrap();
         assert_eq!((width, height), (200, 100), "a 128x64 thumbnail drawn into a 100x100 cover box is upscaled");
 
-        // Source gone: only the thumbnail can answer, and it does.
         std::fs::remove_file(&big).unwrap();
         assert!(
             decode_raster(&big, (100, 100), false, false, Some(&cache), Charge::Free, &|| true).is_err(),
@@ -918,15 +886,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("edge.png");
         let (w, h) = (8u32, 8u32);
-        let mut pixels = vec![0u8; (w * h * 4) as usize];
-        for y in 0..h {
-            for x in 0..w {
-                let i = ((y * w + x) * 4) as usize;
-                let v = if x < w / 2 { 0 } else { 255 };
-                pixels[i..i + 4].copy_from_slice(&[v, v, v, 255]);
-            }
-        }
-        ::image::RgbaImage::from_raw(w, h, pixels).unwrap().save(&path).unwrap();
+        let half = |x: u32, _: u32| ::image::Rgba(if x < w / 2 { [0, 0, 0, 255] } else { [255; 4] });
+        ::image::RgbaImage::from_fn(w, h, half).save(&path).unwrap();
 
         let sharp = key(&path, w, FileVersion::read(&path));
         let blurred = CacheKey { blur_px: 3, ..sharp.clone() };

@@ -113,15 +113,8 @@ fn replay_steps(current: usize, target: usize) -> (bool, std::ops::Range<usize>)
 /// Canvas-dependent half of a load: one texture, from the base frame, plus the later frames' rects
 /// kept on the CPU for [`ImageCache::showing`] to replay (ADR-0235).
 ///
-/// `decode` premultiplies whatever the decoder produced (ADR-0184). `image` and `gif` hand back
-/// straight alpha and `resvg` hands back premultiplied, and passing that difference on as a femtovg
-/// flag was enough while femtovg was the only thing sampling these textures. A config shader
-/// samples them directly, and cannot be handed two conventions: it would have to know which decoder
-/// produced its endpoint, which is an engine detail with no business in a config's `main()`.
-///
-/// Multiplying after the sample would not do instead. A texture lookup filters between texels
-/// first, so a straight-alpha edge interpolates colour the alpha was meant to hide, and no later
-/// multiply recovers it.
+/// `decode` premultiplies whatever the decoder produced: config shaders sample these textures, and
+/// filtering straight alpha between texels bleeds hidden colour (ADR-0184).
 ///
 /// An animation's texture waits for a draw without a node: each `image` node draws its own.
 fn upload(
@@ -211,9 +204,9 @@ impl ImageCache {
         key: &CacheKey,
         node_clock: Option<(NodeId, bool)>,
     ) -> Option<ImageId> {
-        // A still, or an animation with nothing to replay, never reads a clock or the budget.
+        // A still never reads a clock or the budget.
         match &self.entries.get(key)?.slot {
-            Slot::Ready { anim: Some(anim), .. } if !anim.deltas.is_empty() => {}
+            Slot::Ready { anim: Some(_), .. } => {}
             Slot::Ready { image, .. } => return *image,
             _ => return None,
         }
@@ -339,7 +332,7 @@ impl ImageCache {
     /// Counts `slot` into, or out of, `path`'s animated slots when it is one, for
     /// [`ImageCache::is_animated`]: a slot where one size fails or plays nothing says nothing of another's.
     pub(super) fn count_animated(&mut self, path: &Path, slot: &Slot, landed: bool) {
-        if !matches!(slot, Slot::Ready { anim: Some(anim), .. } if !anim.deltas.is_empty()) {
+        if !matches!(slot, Slot::Ready { anim: Some(_), .. }) {
             return;
         }
         if landed {
@@ -477,11 +470,7 @@ pub(in crate::image) mod tests {
         canvas.fill_path(&rect, &femtovg::Paint::image(first, 0.0, 0.0, 2.0, 2.0, 0.0, 1.0));
         canvas.flush();
         assert_eq!(canvas.screenshot().unwrap()[(1_u32, 1_u32)], femtovg::rgb::RGBA8::new(255, 0, 0, 255));
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while cache.poll().is_empty() {
-            assert!(Instant::now() < deadline, "the full decode never landed");
-            std::thread::yield_now();
-        }
+        crate::image::tests::wait_for(&mut cache, |cache| !cache.poll().is_empty());
         cache.upload_landed(canvas);
         let Slot::Ready { anim: Some(anim), .. } = &cache.entries[&key].slot else { panic!("the animation was lost") };
         assert_eq!(anim.base, red.repeat(4));
