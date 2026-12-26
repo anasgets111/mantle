@@ -524,29 +524,12 @@ mod tests {
             r#"panel {{ id = "bar", width = 200,
                 child = column {{ children = {{ text {{ content = "{LONG}", wrap = "word" }} }} }} }}"#
         ));
-        let laid_out = scene.surface("bar@TEST").unwrap().children[0].children[0].rect.height;
-
-        let line_height = 12.0 * 1.2;
-        let fresh = |max_width| {
-            shaping
-                .shape(crate::text::shaping::ShapeRequest {
-                    letter_spacing: 0.0,
-                    font_weight: 400.0,
-                    italic: false,
-                    variations: Default::default(),
-                    text: LONG.to_string(),
-                    font_size: 12.0,
-                    line_height,
-                    max_width,
-                    runs: Vec::new(),
-                    font: None,
-                })
-                .line_ranges
-                .len()
-        };
+        let text = &scene.surface("bar@TEST").unwrap().children[0].children[0];
+        let Some(PaintStyle::Text { face, .. }) = &text.paint else { panic!("a text") };
+        let fresh = |max_width| shaping.shape(face.request(LONG.to_string(), max_width, Vec::new())).line_ranges.len();
         assert_eq!(fresh(None), 1, "the probe's answer, which the box must not keep");
         assert!(fresh(Some(200.0)) > 1, "the fixture has to wrap for this to test anything");
-        assert_eq!(laid_out, fresh(Some(200.0)) as f32 * line_height);
+        assert_eq!(text.rect.height, fresh(Some(200.0)) as f32 * 12.0 * 1.2);
     }
 
     /// Paint shapes each wrapped line alone, so a line of an Arabic paragraph that opens on an

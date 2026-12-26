@@ -1248,18 +1248,8 @@ pub(super) mod tests {
     /// `clock` writes only the clock, so the list keeps its items (ADR-0269); `source` writes the
     /// list's source, so it builds them all; `item` writes the first row's `hover`, so it resolves
     /// that row again (ADR-0293); `theme` writes a signal every row binds as a `background`, so
-    /// every row resolves again and none builds (ADR-0293). On this machine:
-    ///
-    /// | rows | `clock` p50 | `source` p50 | `item` p50 | `theme` p50 | note |
-    /// |---|---|---|---|---|---|
-    /// | 12 | 0.16 ms | 0.44 ms | 0.14 ms | 0.18 ms | one viewport of a virtualized list |
-    /// | 50 | 0.48 ms | 1.51 ms | 0.49 ms | 0.68 ms | ADR-0132's fifty tiles |
-    /// | 125 | 1.17 ms | 3.97 ms | 1.21 ms | 1.66 ms | 500 wallpapers, four to a row |
-    /// | 500 | 5.2 ms | 18.2 ms | 4.5 ms | 7.1 ms | 2000 wallpapers |
-    /// | 125, no text | 0.86 ms | 3.05 ms | 0.86 ms | 1.27 ms | |
-    ///
-    /// Linear in source length either way: about 9us a row kept, 30us a row built. The last block,
-    /// 1000 keyed rows in a scroll, builds only its window (ADR-0374).
+    /// every row resolves again and none builds (ADR-0293). The last block, 1000 keyed
+    /// rows in a scroll, builds only its window (ADR-0374).
     #[test]
     #[ignore]
     fn list_pass_cost() {
@@ -1600,40 +1590,22 @@ pub(super) mod tests {
             "one level past the cap must be refused, reporting the limit actually enforced: {err:?}"
         );
     }
-}
-
-#[cfg(test)]
-mod pass_budget_tests {
-    use super::tests::{apply_at, full};
-    use super::*;
-    use crate::layout::node::scene_lua;
-    use crate::lua::nodes::deserialize_lua_table;
-    use crate::text::shaping::ShapingHandle;
 
     /// The failure rolls back like every other one (`CONTEXT.md`, Rollback). A pass refused
     /// halfway must not leave the scene holding a partly-resolved tree, or the next repaint draws
     /// it.
     #[test]
     fn a_pass_refused_by_the_budget_leaves_the_scene_as_it_was() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let lua = scene_lua();
-
-        let good: mlua::Table =
-            lua.load(r#"return panel { id = "bar", child = rect { width = 40, height = 10 } }"#).eval().unwrap();
-        apply_at(&mut scene, &[deserialize_lua_table(&good).unwrap()], full(), &shaping, &lua).unwrap();
+        let (mut scene, lua, shaping, _) =
+            applied(r#"return panel { id = "bar", child = rect { width = 40, height = 10 } }"#);
         let before = scene.surface("bar@TEST").unwrap().children[0].rect.width;
 
-        let runaway: mlua::Table = lua
-            .load(
-                r#"
-                local m = setmetatable({}, { __index = function() while true do end end })
-                return panel { id = "bar", child = rect { width = 99, height = 10, margin = m } }
-                "#,
-            )
-            .eval()
-            .unwrap();
-        let outcome = apply_at(&mut scene, &[deserialize_lua_table(&runaway).unwrap()], full(), &shaping, &lua);
+        let runaway = surface_in(
+            &lua,
+            r#"local m = setmetatable({}, { __index = function() while true do end end })
+            return panel { id = "bar", child = rect { width = 99, height = 10, margin = m } }"#,
+        );
+        let outcome = apply_at(&mut scene, &[runaway], full(), &shaping, &lua);
 
         assert!(matches!(outcome, Err(LayoutError::PassBudgetExceeded)), "{outcome:?}");
         assert_eq!(scene.surface("bar@TEST").unwrap().children[0].rect.width, before, "the good tree survives");

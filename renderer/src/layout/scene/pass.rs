@@ -14,8 +14,7 @@ use super::solver::{
 };
 use super::tick::{advance_leaving, advanced_dissolve, prepare_retained};
 use super::{
-    LayoutStyle, LogicalSize, NodeId, PreparedChild, PreparedNode, ResolvedNode, Scene, close, ensure_node_admissible,
-    open_span,
+    LogicalSize, NodeId, PreparedChild, PreparedNode, ResolvedNode, Scene, close, ensure_node_admissible, open_span,
 };
 use crate::layout::node::DroppedValues;
 use crate::layout::node::{self, LayoutError, PropMap, SizeMode, fields};
@@ -23,14 +22,15 @@ use crate::lua::nodes::VirtualNode;
 use crate::lua::signal::{self, ComputedFrame, ScrollRequest};
 use crate::text::shaping::ShapingHandle;
 
-/// Resolves only a surface root's `Fill`/`Percent` against available room. `Content` stays `auto`
-/// until children are known; descendants use the solver.
-fn resolve_non_content(mode: SizeMode, available: f32) -> Option<f32> {
+/// A surface root's size on one axis, `Fill`/`Percent` against available room; descendants use the
+/// solver. `Content` stays `auto` until children are known, unless the root's protocol allocated that
+/// axis: always for `window`/`lock`, and for a `panel` anchored at both opposite edges.
+fn root_axis(mode: SizeMode, allocated: bool, available: f32) -> taffy::Dimension {
     match mode {
-        SizeMode::Content => None,
-        SizeMode::Pixels(n) => Some(n),
-        SizeMode::Fill => Some(available),
-        SizeMode::Percent(p) => Some(available * p),
+        SizeMode::Content if !allocated => taffy::Dimension::auto(),
+        SizeMode::Content | SizeMode::Fill => taffy::Dimension::length(available),
+        SizeMode::Pixels(n) => taffy::Dimension::length(n),
+        SizeMode::Percent(p) => taffy::Dimension::length(available * p),
     }
 }
 
@@ -47,17 +47,11 @@ pub(super) fn solve_instance(
     subtree_stamp: Option<u64>,
 ) -> Result<ResolvedNode, LayoutError> {
     let style = &prepared.style;
-    let forced = forced_root_size(prepared.allocated_axes, style, available);
+    let allocated = prepared.allocated_axes;
     let mut root_style = tree.style(prepared.taffy).map_err(taffy_failed)?.clone();
     root_style.size = taffy::Size {
-        width: match forced.0.or_else(|| resolve_non_content(style.width_mode, available.width)) {
-            Some(width) => taffy::Dimension::length(width),
-            None => taffy::Dimension::auto(),
-        },
-        height: match forced.1.or_else(|| resolve_non_content(style.height_mode, available.height)) {
-            Some(height) => taffy::Dimension::length(height),
-            None => taffy::Dimension::auto(),
-        },
+        width: root_axis(style.width_mode, allocated.0, available.width),
+        height: root_axis(style.height_mode, allocated.1, available.height),
     };
     // A root's margin is the layer-shell anchor offset; taffy 0.15 would also inset the root by it.
     root_style.margin = taffy::Rect::zero();
@@ -138,20 +132,6 @@ fn measure_content_sizes(
         pinned = true;
     }
     Ok((pinned, moving(node)))
-}
-
-/// A configured `Content` axis belongs to the root when its protocol allocated that axis:
-/// always for `window`/`lock`, and for a `panel` anchored at both opposite edges. A panel's
-/// unspanned `Content` axis remains measured from its children.
-fn forced_root_size(
-    allocated: (bool, bool),
-    style: &LayoutStyle,
-    available: LogicalSize,
-) -> (Option<f32>, Option<f32>) {
-    (
-        (allocated.0 && style.width_mode == SizeMode::Content).then_some(available.width),
-        (allocated.1 && style.height_mode == SizeMode::Content).then_some(available.height),
-    )
 }
 
 /// The first of the two walks: identity, resolution, parsing and tree construction, in the order

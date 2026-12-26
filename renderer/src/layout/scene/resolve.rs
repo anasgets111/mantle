@@ -127,7 +127,7 @@ pub(super) fn resolve(
         read = Rc::new(copy);
     }
     // A declaration that resolved to itself shares the map the memo keeps rather than a copy.
-    let properties = if same_declaration(&read, &properties) { Rc::clone(&read) } else { Rc::new(properties) };
+    let properties = if *read == properties { Rc::clone(&read) } else { Rc::new(properties) };
     let memo =
         Rc::new(ResolveMemo { raw, read, lua: lua.weak(), stamp, cells, dropped, tables_plain, omitted, decided });
     let style = Rc::new(LayoutStyle::parse(&properties)?);
@@ -204,20 +204,6 @@ pub(super) fn drop_injected_sizes(properties: &mut Rc<PropMap>, memo: &ResolveMe
     dropped
 }
 
-/// The same Lua values under the same keys: by address for what has one, by value otherwise.
-fn same_declaration(kept: &PropMap, fresh: &PropMap) -> bool {
-    kept.len() == fresh.len()
-        && kept.iter().all(|(key, a)| {
-            fresh.get(key).is_some_and(|b| match (a, b) {
-                (Value::String(a), Value::String(b)) => a.as_bytes() == b.as_bytes(),
-                (Value::Table(_) | Value::Function(_) | Value::UserData(_) | Value::Thread(_), _) => {
-                    node::same_lua_value(a, b)
-                }
-                (a, b) => a == b,
-            })
-        })
-}
-
 impl ResolveMemo {
     /// The declaration this resolve read.
     pub(super) fn raw(&self) -> &Rc<PropMap> {
@@ -229,8 +215,10 @@ impl ResolveMemo {
         self.cells.contains(&cell)
     }
 
+    /// The same Lua values under the same keys: `==` on them is raw, by address for what has one, by
+    /// value otherwise. It panics across VMs, so the VM is compared first.
     pub(super) fn same_raw(&self, raw: &Rc<PropMap>, lua: &Lua) -> bool {
-        self.lua == lua.weak() && (Rc::ptr_eq(&self.raw, raw) || same_declaration(&self.raw, raw))
+        self.lua == lua.weak() && (Rc::ptr_eq(&self.raw, raw) || self.raw == *raw)
     }
 }
 

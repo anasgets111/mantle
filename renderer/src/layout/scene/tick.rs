@@ -1797,63 +1797,6 @@ mod tests {
         }
     }
 
-    /// Two instances of one surface, one per output, as `output = "all"` makes them.
-    fn two_outputs(surface: &VirtualNode) -> [SurfaceInstance; 2] {
-        ["A", "B"].map(|output| SurfaceInstance {
-            instance_id: format!("bar@{output}"),
-            output: output.to_string(),
-            ..instance_at(surface, full())
-        })
-    }
-
-    /// `tick_cost`'s tree on two outputs, one at 165 Hz and one at 60 Hz, for one second: ticking
-    /// every animating instance on each callback, against ticking only the one whose callback it
-    /// was. `cargo test -p renderer --release mixed_refresh_tick_cost -- --ignored --nocapture`.
-    #[test]
-    #[ignore]
-    fn mixed_refresh_tick_cost() {
-        let (lua, surface) = surface_from(
-            r##"local v = state("v", 8)
-            local kids = {}
-            for i = 1, 40 do
-              kids[i] = row { spacing = 2, background = "#204080FF", children = {
-                rect { width = 8, height = 8, background = "#FFFFFFFF" },
-                text { content = "item " .. i, font_size = 12 },
-                rect { width = 8, height = 8, background = "#00FF00FF" } } }
-            end
-            kids[1] = rect { width = v, height = 8, animate = { width = { duration = 60000, easing = "linear" } } }
-            return panel { id = "bar", child = row { spacing = 4, children = kids } }"##,
-        );
-        let shaping = ShapingHandle::spawn();
-        let [a, b] = two_outputs(&surface);
-        let mut callbacks: Vec<(u64, &SurfaceInstance)> = (0..165u64).map(|i| (i * 1_000_000 / 165, &a)).collect();
-        callbacks.extend((0..60u64).map(|i| (i * 1_000_000 / 60, &b)));
-        callbacks.sort_by_key(|(at, _)| *at);
-        for per_surface in [false, true] {
-            let mut scene = Scene::new();
-            let both = [a.clone(), b.clone()];
-            scene.apply(std::slice::from_ref(&surface), &both, &shaping, &lua).unwrap();
-            lua.load(r#"state("v", 8):set(40)"#).exec().unwrap();
-            scene.apply(std::slice::from_ref(&surface), &both, &shaping, &lua).unwrap();
-            lua.load(r#"state("v", 8):set(8)"#).exec().unwrap();
-            let started = scene.surface("bar@A").unwrap().children[0].children[0].tweens[0].started;
-            let (clock, mut relaid) = (Instant::now(), 0);
-            for (at, due) in &callbacks {
-                let now = started + std::time::Duration::from_micros(*at);
-                let ticked = if per_surface {
-                    scene.tick([*due], &shaping, &lua, now)
-                } else {
-                    scene.tick(&both, &shaping, &lua, now)
-                };
-                relaid += ticked.len();
-            }
-            println!(
-                "MIXED per_surface={per_surface} relayouts={relaid} total={:.1}ms",
-                clock.elapsed().as_secs_f64() * 1e3
-            );
-        }
-    }
-
     #[test]
     fn font_size_tween_invalidates_text_memo() {
         let (mut scene, lua, shaping, surface) = applied(

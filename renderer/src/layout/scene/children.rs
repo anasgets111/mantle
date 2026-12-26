@@ -147,21 +147,11 @@ pub(super) fn pair_children_by_id_then_position(
     let mut old_slots: Vec<Option<ResolvedNode>> = old_children.into_iter().map(Some).collect();
 
     let mut retained_by_id: HashMap<&str, usize> = HashMap::with_capacity(old_ids.len());
-    for (index, id) in old_ids.iter().enumerate() {
-        if let Some(id) = id {
-            retained_by_id.insert(id.as_str(), index);
-        }
-    }
+    retained_by_id.extend(old_ids.iter().enumerate().filter_map(|(index, id)| Some((id.as_deref()?, index))));
 
     // Identified subsequence: a miss stays `None`, not a positional slot.
-    let mut matched: Vec<Option<ResolvedNode>> = Vec::with_capacity(fresh_children.len());
-    for fresh_id in &fresh_ids {
-        let claimed = fresh_id
-            .as_deref()
-            .and_then(|id| retained_by_id.get(id).copied())
-            .and_then(|index| old_slots[index].take());
-        matched.push(claimed);
-    }
+    let claim = |id: &Option<String>| old_slots[*retained_by_id.get(id.as_deref()?)?].take();
+    let mut matched: Vec<Option<ResolvedNode>> = fresh_ids.iter().map(claim).collect();
 
     // Id-less subsequences zip in order (ADR-0023); identified retained children are excluded.
     let mut unidentified_old = old_ids.iter().enumerate().filter(|(_, id)| id.is_none()).map(|(index, _)| index);
