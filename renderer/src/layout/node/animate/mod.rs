@@ -668,6 +668,13 @@ mod tests {
         let text = refused(&lua, "return { animate = { exit = { opacity = 0 } } }");
         assert!(text.contains("animate.exit") && text.contains("duration"), "{text}");
 
+        // Fresh VMs, each with its own string hashes: the error names the same one of several mistakes.
+        for _ in 0..16 {
+            let source = "return { animate = { exit = { duration = 100, widht = 0, heihgt = 0, opactiy = 0 } } }";
+            let text = refused(&Lua::new(), source);
+            assert!(text.contains("`heihgt`"), "{text}");
+        }
+
         // A block naming nothing has nothing to time, so it stays legal and simply never runs.
         assert!(parse_animate("rect", &rect_props(&lua, "return { animate = { exit = {} } }")).is_ok());
     }

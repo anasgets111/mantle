@@ -378,16 +378,21 @@ pub(super) fn parse_exit(kind: &str, block: &Value) -> Result<Option<ExitBlock>,
             other => Err(invalid("animate.exit", format!("expected a table, got {}", preview_for_error(other)))),
         };
     };
-    let mut out = Vec::new();
+    // Sorted, as in `parse_animate`.
+    let mut raw = BTreeMap::new();
     for pair in exit.pairs::<Value, Value>() {
         let (key, target) = pair.map_err(|e| invalid("animate.exit", e.to_string()))?;
         let Value::String(key) = key else {
             return Err(invalid("animate.exit", format!("keys are property names, got {}", preview_for_error(&key))));
         };
         let property = key.to_str().map_err(|e| invalid("animate.exit", e.to_string()))?;
-        if ExitBlock::TIMING.contains(&property.as_ref()) {
-            continue;
+        if !ExitBlock::TIMING.contains(&property.as_ref()) {
+            raw.insert((*property).to_owned(), target);
         }
+    }
+
+    let mut out = Vec::new();
+    for (property, target) in raw {
         let name = animatable_name(kind, &property, "animate.exit")?;
         let field = format!("animate.exit.{name}");
         let target = Animatable::from_value(name, Some(&target))?.ok_or_else(|| {
