@@ -10,6 +10,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 ### Fixed
 
 - **Undo in a `textfield`** takes back a whole run of typing. Each press of Shift used to start a new undo step, so Ctrl+Z after `Hello World` only removed `World` ([keys](guide/input.md#text-fields)).
+- **`mantle check`** no longer fails a config that paints with `mantle.appearance`'s `accent`: its sample data held a word there, not a colour ([check](guide/cli.md#what-check-covers)).
 
 ## 0.18.3 - 2026-12-25
 

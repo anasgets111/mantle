@@ -38,6 +38,7 @@ pub struct AppearanceState {
     pub color_scheme: ColorScheme,
     /// System accent colour as `"#rrggbb"` (sRGB), or `nil` when none is set.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(example = "#3584e4"))]
     pub accent: Option<String>,
     /// Preferred contrast level.
     pub contrast: Contrast,

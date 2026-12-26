@@ -36,6 +36,10 @@ pub fn check_samples() -> String {
 /// `None` for a type already being built above it, so a recursive type (a menu of menus) ends in
 /// an empty array rather than looping.
 fn sample<'a>(fragment: &'a Value, root: &'a Value, set: Set, path: &mut Vec<&'a str>) -> Option<Value> {
+    // A string with a format the type cannot say, such as a colour, names a sample itself.
+    if let Some(example) = fragment.get("examples").and_then(|examples| examples.get(0)) {
+        return Some(example.clone());
+    }
     if let Some(reference) = fragment.get("$ref").and_then(Value::as_str) {
         let name = reference.rsplit('/').next()?;
         if path.contains(&name) {
@@ -114,6 +118,7 @@ mod tests {
                 assert!(sets[set][capability.as_str()].is_object(), "{set} {capability}");
             }
         }
+        assert_eq!(sets["first"]["appearance"]["accent"], "#3584e4", "a colour a config can paint with");
         assert_eq!(sets["first"]["applications"]["by_app_id"]["sample"], 1);
     }
 }
