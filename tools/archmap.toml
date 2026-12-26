@@ -554,7 +554,7 @@ title = "Unlock"
 
 [[flow.step]]
 title = "Secure field submits"
-anchor = "renderer/src/wayland/input/keyboard/secure.rs::secure_submit_frame"
+anchor = "renderer/src/wayland/input/keyboard/secure.rs::submit_frame_for"
 note = "the password goes straight into a frame, never a Lua string"
 
 [[flow.step]]
