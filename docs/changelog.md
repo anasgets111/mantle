@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+Fixes notification buttons and replies that stopped working from the history once the popup timed out, and lets a clicked notification bring its app to the front. No config needs an edit; on Hyprland, raising the app needs `misc:focus_on_activate` in its own settings.
+
 ### Added
 
 - **Clicking a notification (`mantle.notifications`)** can bring its app to the front: `invoke_action` from a click or key press passes the app permission to raise its window. The compositor decides whether to focus it, and on Hyprland that needs `misc:focus_on_activate` ([details](capabilities/notifications.md#backend)).
