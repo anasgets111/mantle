@@ -247,14 +247,7 @@ mod tests {
     const PATH: &str = "/org/freedesktop/portal/desktop";
 
     async fn serve(bus: &PrivateBus, values: Vec<(&'static str, Value<'static>)>) -> zbus::Connection {
-        bus.builder()
-            .serve_at(PATH, FakePortal { values })
-            .unwrap()
-            .name("org.freedesktop.portal.Desktop")
-            .unwrap()
-            .build()
-            .await
-            .unwrap()
+        bus.serve("org.freedesktop.portal.Desktop", PATH, FakePortal { values }).await
     }
 
     fn all_four(accent: (f64, f64, f64)) -> Vec<(&'static str, Value<'static>)> {

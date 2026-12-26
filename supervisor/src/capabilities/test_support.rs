@@ -5,6 +5,7 @@
 use tokio::io::AsyncBufReadExt;
 use tokio::net::UnixStream;
 
+use zbus::object_server::Interface;
 use zbus::zvariant::{OwnedValue, Value};
 
 /// A Lua command as `dispatch` receives it, for a capability's dispatch tests. Generation and id
@@ -129,6 +130,11 @@ impl PrivateBus {
     /// A plain client connection to this bus.
     pub(crate) async fn connection(&self) -> zbus::Connection {
         self.builder().build().await.expect("connect to the private bus")
+    }
+
+    /// A connection owning `name` that serves `iface` at `path`.
+    pub(crate) async fn serve(&self, name: &str, path: &str, iface: impl Interface) -> zbus::Connection {
+        self.builder().serve_at(path, iface).unwrap().name(name).unwrap().build().await.unwrap()
     }
 }
 
