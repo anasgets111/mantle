@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Headless demo validation, no shell started or stopped: the planner tests, every edit's checkpoint
 # through `mantle check` at three screens with and without the mock samples (`typo` must fail,
-# naming `aling_v`), layout fit, typing budget and line length. Everything runs; the exit code is
-# the failure count. Mocks run at every size: a popup's data can overflow only on some screens, and
-# the 6 runs per checkpoint cost about 1 s each.
+# naming `aling_v`), layout fit, typing budget and line length. Everything runs; exits 1 if anything
+# failed, 2 if it could not run. Mocks run at every size: a popup's data can overflow only on some
+# screens, and the 6 runs per checkpoint cost about 1 s each.
 set -uo pipefail
 cd "$(dirname "$0")/../../.."
 MAX_COLS=108

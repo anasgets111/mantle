@@ -88,7 +88,7 @@ end
 function M.locate(name, surface, next, found, tries)
     if run.fast then return next() end
     run.demo({ "call", "where", name }, function(code, out)
-        local ok, box = pcall(json.decode, table.concat(out or {}, "\n"))
+        local ok, box = pcall(json.decode, table.concat(out, "\n"))
         if code ~= 0 or not ok or type(box) ~= "table" or not box.width then
             if (tries or 0) < 15 then
                 return timer(100, function() M.locate(name, surface, next, found, (tries or 0) + 1) end)

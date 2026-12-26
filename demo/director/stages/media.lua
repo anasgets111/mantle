@@ -93,7 +93,6 @@ local function clock(us)
 end
 
 local chip = rect {
-    geometry = target("media"),
     visible = player:map(function(p) return p ~= nil end),
     margin = { right = 14 },
     height = 40,

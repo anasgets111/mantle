@@ -72,9 +72,8 @@ local tiles = {
 }
 
 local function tile(spec)
-    local on = spec.on:map(function(v) return v == true end)
     local function pick(a, b)
-        return computed({ on, a, b }, function(v, yes, no) return v and yes or no end)
+        return computed({ spec.on, a, b }, function(v, yes, no) return v and yes or no end)
     end
     return row {
         geometry = target("control:" .. spec.key),
@@ -83,7 +82,7 @@ local function tile(spec)
         padding = { left = 20, right = 20 },
         radius = 24,
         background = pick(theme.accent, theme.surface),
-        scale = on:map(function(v) return v and 1 or 0.97 end),
+        scale = spec.on:map(function(v) return v and 1 or 0.97 end),
         animate = { background = 220, scale = { spring = { stiffness = 380, damping = 20 } } },
         -- The radios are mocks: a click on them must not reach your real Wi-Fi or Bluetooth.
         on_click = spec.persisted and function() flip(spec.key) end or nil,

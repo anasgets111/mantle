@@ -62,7 +62,7 @@ local function agent(shown, args, pick, canned, accept)
             put()
             if i < #shown then return later(30, function() key(i + 1) end) end
             demo(args, function(code, out, ok)
-                local picked = ok and pick(code, out or {})
+                local picked = ok and pick(code, out)
                 if not picked then log.warn("agent beat fallback: " .. shown) end
                 for _, r in ipairs(picked or canned) do
                     rows[#rows + 1] = r
@@ -96,7 +96,7 @@ end
 local function ensure_focus(next)
     if run.fast then return next() end
     demo({ "set" }, function(_, out)
-        for _, line in ipairs(out or {}) do
+        for _, line in ipairs(out) do
             if line == "focus_on\ttrue" then return next() end
         end
         log.warn("agent beat fallback: focus")

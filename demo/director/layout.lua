@@ -69,8 +69,6 @@ end
 
 M.SHADOW_ROOM = M.shadow_room(M.SHADOWS)
 
-local function center(screen, design) return box(screen, design) end
-
 local function dock(screen, design) return box(screen, design, true) end
 
 -- Four tiles: row padding 16, gap 16, thumbnail padding 4. Borders take no layout space.
@@ -128,9 +126,9 @@ end
 
 -- Every popup's placement in one place: its layout and design width.
 M.POPUPS = {
-    media = { center, 760 },
-    osd = { center, 380 },
-    polkit = { center, 640, top = 0.22 },
+    media = { box, 760 },
+    osd = { box, 380 },
+    polkit = { box, 640, top = 0.22 },
     control = { dock, 620 },
     updates = { dock, 620 },
     notifications = { dock, 660 },

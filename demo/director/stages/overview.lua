@@ -2,7 +2,6 @@
 -- as the sheet maps, so the sheet fades in from 0: its first frame is clear of the one it captures.
 local theme = require("theme")
 local taskbar = require("taskbar")
-local target = require("targets")
 local layout = require("layout")
 
 local open = state("overview_open", false)
@@ -13,7 +12,6 @@ local frame = layout.placed("overview")
 
 local function card(w)
     return column {
-        geometry = target("card:" .. w.id),
         width = frame:map(function(b) return b.card end),
         padding = 18,
         radius = 20,

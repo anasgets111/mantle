@@ -40,12 +40,12 @@ function M.demo(args, done, accept)
     local function go()
         session.run(cmd, argv, function(code, out)
             local ok = code == 0
-            if accept then ok = accept(code, out or {}) end
+            if accept then ok = accept(code, out) end
             if not ok and not expired and not M.finished then
                 M.progress = M.progress + 1
                 return timer(100, go)
             end
-            if done then done(code, out, ok) end
+            done(code, out, ok)
         end)
     end
     go()
