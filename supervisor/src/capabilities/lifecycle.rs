@@ -181,10 +181,6 @@ impl Capabilities {
     /// Stops every program declared with `session_process` and waits for it, the session-lifetime
     /// counterpart to `reap_processes`. A no-op on most shutdowns: the controller exists only
     /// once a config has read `mantle.processes`.
-    ///
-    /// Awaited rather than dropped because these are the processes whose exit path was worth
-    /// declaring a signal for; a shell that exits without giving them theirs is the reason the
-    /// signal is configurable.
     pub async fn reap_sessions(&self) {
         if let Some(processes) = &self.processes {
             processes.reap_all().await;
@@ -257,10 +253,9 @@ impl Capabilities {
     }
 
     /// Drops what a departed generation asked for. Its replacement starts with fresh state (named
-    /// state survives only an in-place reload), so nothing would send the Bluetooth discovery stop
-    /// or the Wi-Fi prompt cancel the old one owed, and discovery ran for the rest of the session.
-    /// Its folder watches likewise kept a task and a kernel watch. The worker sends are queued
-    /// behind that generation's own requests, so none runs after it.
+    /// state survives only an in-place reload), so nothing else stops its Bluetooth discovery,
+    /// cancels its Wi-Fi prompt or drops its folder watches, each a task and a kernel watch. The
+    /// worker sends are queued behind that generation's own requests, so none runs after it.
     pub fn forget_departed_requests(&self, departed: u32) {
         if let Some(audio) = &self.audio {
             audio.forget(departed);
@@ -538,13 +533,13 @@ impl Capabilities {
                     let _ = self.senders.idle.send(idle.snapshot());
                 }
             }
-            // `LockController` is boot-built in `main.rs` (ADR-0060); polkit starts its agent
-            // there.
             Capability::Secrets => {
                 self.secrets.get_or_insert_with(|| SecretsController::new(self.senders.secrets.clone()));
             }
             // Pushes nothing until `audio:set_level_meters` names a device.
             Capability::AudioLevels => self.ensure_mixer_thread(),
+            // `LockController` is boot-built in `main.rs` (ADR-0060); polkit starts its agent
+            // there.
             Capability::Lock | Capability::Polkit => {}
         }
     }
@@ -591,39 +586,26 @@ impl Capabilities {
             Signal::Network(state) => push!(Capability::Network, &state),
             Signal::NetworkProfiles(state) => push!(Capability::NetworkProfiles, &state),
             Signal::Bluetooth(state) => push!(Capability::Bluetooth, &state),
-            // No debounce: `snapshot` already reads recomputed data (ADR-0031).
             Signal::Tray => push_held!(Tray, self.tray),
-            // No debounce (ADR-0036).
             Signal::Mpris => push_held!(Mpris, self.mpris),
-            // No debounce; each mutation re-derives notification state (ADR-0033).
             Signal::Notifications => push_held!(Notifications, self.notifications),
-            // Poll task already wrote fields under its lock; clone and push (ADR-0035).
             Signal::Sysinfo => push_held!(Sysinfo, self.sysinfo),
             Signal::Keyboard(state) => push!(Capability::Keyboard, &state),
             Signal::Battery => push_held!(Battery, self.battery),
-            // Only emitted when a backlight device exists (ADR-0053).
             Signal::Brightness => push_held!(Brightness, self.brightness),
             Signal::Radio => push_held!(Radio, self.radio),
-            // Controller already filters compositor events to real changes.
             Signal::Workspaces => push_held!(Workspaces, self.workspaces),
             Signal::Windows => push_locked!(Windows, self.windows),
             Signal::Outputs => push_locked!(Outputs, self.outputs),
-            // Controller filters UPower's roughly once-per-minute EnergyRate repeats.
             Signal::Power => push_held!(Power, self.power),
             Signal::Applications => push_locked!(Applications, self.applications),
-            // `watch`/`unwatch` and each settled folder-change burst.
             Signal::Folders => push_held!(Folders, self.folders),
-            // Every `open`/`set`, before debounced save (ADR-0136).
             Signal::Storage => push_held!(Storage, self.storage),
-            // Every declare, start, signal answered, and exit noticed.
             Signal::Processes => push_held!(Processes, self.processes),
-            // Once per clock tick (ADR-0053 decision 2).
             Signal::Clock => push_held!(Clock, self.clock),
             Signal::Privacy => push_held!(Privacy, self.privacy),
             Signal::Appearance => push_held!(Appearance, self.appearance),
-            // Periodic checks and install progress updates.
             Signal::Updates => push_locked!(Updates, self.updates),
-            // Inhibitor watch sends state directly, like `Audio`.
             Signal::Idle(state) => push!(Capability::Idle, &state),
             Signal::Secrets(state) => push!(Capability::Secrets, &state),
         }
