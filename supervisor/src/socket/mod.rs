@@ -870,44 +870,22 @@ mod tests {
 
     /// #63: a Renderer speaking another protocol, or one that predates the field, is closed and
     /// recorded, so its departure stops the Supervisor. Not a registration: nothing is replayed.
-    /// Each peer is a child group leader, [`refused_peer`], so the refusal's delayed kill of the
-    /// claimed pid's group can only reach that child, never the test runner.
     #[tokio::test]
     async fn a_renderer_of_another_protocol_is_refused_and_recorded() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("control.sock");
         let (registry, _routes, _inbound, mut connected) = spawn_listener(&path).unwrap();
+        expect_this_process(&registry, &[1, 2]);
         let newer = serde_json::json!({ "generation_id": 1, "protocol": shared::PROTOCOL_VERSION + 1 });
         let older = serde_json::json!({ "generation_id": 2 });
         for (generation_id, handshake) in [(1, newer), (2, older)] {
-            let args = ["socket::tests::refused_peer", "--exact", "--ignored"].map(String::from);
-            let env = [(PEER_SOCKET_ENV, path.clone().into()), (PEER_HANDSHAKE_ENV, handshake.to_string().into())];
-            let mut peer = crate::process::spawn_group_leader(std::env::current_exe().unwrap(), &args, &env).unwrap();
-            registry.expect_generation(generation_id, Pid::from_raw(peer.id().unwrap() as i32));
-            // Exits 0 once it reads the EOF, or dies to the delayed kill first.
-            let status = within(peer.wait()).await.unwrap();
-            let killed = std::os::unix::process::ExitStatusExt::signal(&status) == Some(9);
-            assert!(status.success() || killed, "{handshake}: {status}");
+            let mut client = UnixStream::connect(&path).await.unwrap();
+            framing::write_json_frame(&mut client, &handshake).await.unwrap();
+            assert_eq!(within(client.read(&mut [0])).await.unwrap(), 0, "{handshake}: must be closed");
             assert!(!registry.is_registered(generation_id));
             assert!(registry.take_protocol_refusal(generation_id), "{handshake} must be recorded");
         }
         assert!(connected.try_recv().is_err());
-    }
-
-    const PEER_SOCKET_ENV: &str = "MANTLE_TEST_PEER_SOCKET";
-    const PEER_HANDSHAKE_ENV: &str = "MANTLE_TEST_PEER_HANDSHAKE";
-
-    /// The child peer [`a_renderer_of_another_protocol_is_refused_and_recorded`] runs: sends the
-    /// handshake it is given and passes only once the listener closes the connection.
-    #[tokio::test]
-    #[ignore = "a child of a_renderer_of_another_protocol_is_refused_and_recorded"]
-    async fn refused_peer() {
-        // A no-op under `--ignored` alone.
-        let Some(path) = std::env::var_os(PEER_SOCKET_ENV) else { return };
-        let handshake: serde_json::Value = serde_json::from_str(&std::env::var(PEER_HANDSHAKE_ENV).unwrap()).unwrap();
-        let mut client = UnixStream::connect(path).await.unwrap();
-        framing::write_json_frame(&mut client, &handshake).await.unwrap();
-        assert_eq!(client.read(&mut [0]).await.unwrap(), 0, "the listener must close the connection");
     }
 
     /// ADR-0070 decision 3: an unknown capability name is dropped, and the connection lives on.
