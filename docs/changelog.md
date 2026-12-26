@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+## 0.19.0 - 2026-12-26
+
 Fixes undo in text fields, stuck drags after a mouse is unplugged, and settings, windows and prompts that went wrong after a slow answer or a crash. Breaking for configs that pass `session_process` a list with a hole in it, or `configure` a misspelled key: both now raise an error naming the mistake.
 
 ### Breaking
