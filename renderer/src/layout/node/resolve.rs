@@ -12,16 +12,10 @@ use super::*;
 /// over for one property. The snapshot covers *signals* only: a plain table with an `__index`
 /// metamethod is copied as-is, and each `table.get` a parser makes re-runs it (see `NumberOrEdges`'s read).
 ///
-/// Per entry: a key [`is_structural_property`] names for this `kind` is copied through raw, signal and
-/// all. A table value is walked by [`resolve_nested`], which copies the tables that hold a signal. A
-/// signal is read through `Signal::get_value` and the *result* stored in its place; a result that is
-/// itself a `Signal` is an error naming the property, avoiding an unbounded loop on a cyclic
-/// construction. A `Value::Nil` result **omits the key** (ADR-0044 decision 1's amendment), which
-/// matters at boot: `run_startup_evaluation` runs before the poll loop drains any frame, so every
-/// `shared::Capability::ALL` signal reads `nil` at the first `Scene::apply`, and a bare capability
-/// binding must not fail layout there. Every property resolves, including ones no
-/// parser reads: the paint stage reads colours and radii straight off the resolved map. A getter that
-/// raises fails the whole apply, since deferring it would mean the second read this function prevents.
+/// A signal reading nil **omits the key** (ADR-0044 decision 1's amendment): every
+/// `shared::Capability::ALL` signal reads `nil` at the first `Scene::apply`, before the poll loop
+/// drains a frame, and a bare capability binding must not fail layout there. A getter that raises
+/// fails the whole apply, since deferring it would mean the second read this function prevents.
 ///
 /// When no signal is present, at the top level or in a table, resolution completes in place with no
 /// allocations or sorting. `tables_plain` vouches that the walked tables hold no signal.
@@ -99,10 +93,8 @@ pub(crate) fn resolve_declared(
         }
     }
     // `on_hover` fires on the crossing its node's own `hover` signal reports through
-    // `Signal::pointer_crossed`, so that signal is where the pointer's record lives (ADR-0095).
-    // Without a slot the callback is unreachable, and this is the kind of silence
-    // `deserialize_lua_table`'s unknown-key rejection exists to end: a config that declared it
-    // would watch a handler never fire with nothing anywhere saying why.
+    // `Signal::pointer_crossed`, so that signal is where the pointer's record lives (ADR-0095);
+    // without it the callback cannot fire.
     if properties.contains_key("on_hover") && !properties.contains_key("hover") {
         return Err(invalid(
             "on_hover",
@@ -303,18 +295,8 @@ pub(super) fn resolve_signal(
     }
 }
 
-/// The carve-outs from decision 1's "parsers resolve a `Signal`" rule, the rows typed
-/// [`prop::Structural`]: [`SurfaceTopology`]'s five fields, a popup's `parent`, and every node's
-/// optional `id` (ADR-0045 decision 1) keep rejecting one outright.
-/// Each is read once per evaluation and a *structural* decision is made on it (where a surface is
-/// placed, which retained node a fresh one is), which a `Signal` changing between passes would leave
-/// stale. `surface_topology` runs on every `Scene::apply` so `pending_surfaces` can diff it against
-/// `applied_topology` (ADR-0216); a surface could otherwise move layer or output with no rebuild. `id`
-/// pairs a fresh child against its retained counterpart. ADR-0044 decision 1 leaves both out: a gap,
-/// not a rejected case. Every
-/// other property only shapes the pass it was read in. This works because [`resolve_declared`] passes
-/// the keys [`is_structural_property`] names through raw: a resolved signal is indistinguishable from
-/// a literal by the time it reaches a map.
+/// Refuses a signal in a [`prop::Structural`] field, which [`is_structural_property`] keeps raw so it
+/// can be seen here.
 pub(super) fn reject_signal_in_structural_field(property: &str, value: &Value) -> Result<(), LayoutError> {
     if matches!(value, Value::UserData(_)) {
         return Err(LayoutError::UnsupportedSignalProperty(property.to_string()));

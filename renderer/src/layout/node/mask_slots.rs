@@ -261,9 +261,7 @@ mod tests {
 
     fn laid_out(field: &str) -> Result<(), String> {
         static SHAPING: std::sync::LazyLock<ShapingHandle> = std::sync::LazyLock::new(ShapingHandle::spawn);
-        let lua = Lua::new();
-        crate::lua::nodes::register_node_constructors(&lua).unwrap();
-        crate::lua::signal::register(&lua, crate::lua::signal::DirtyFlag::new()).unwrap();
+        let lua = scene_lua();
         lua.load("function box(extra) local n = { width = 10, height = 10 } for k, v in pairs(extra or {}) do n[k] = v end return rect(n) end").exec().unwrap();
         let panel =
             format!(r#"return panel {{ id = "p", layer = "top", child = textfield {{ width = 100, {field} }} }}"#);

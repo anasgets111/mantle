@@ -197,7 +197,7 @@ pub(crate) const PLACED: u16 = ALL & !SURFACES;
 pub(crate) const BOX: u16 = RECT | ROW | COLUMN | SURFACES;
 
 // A key in no row for its kind is refused, so a misspelled `aling_v` raises instead of being read by
-// nothing. Rows sharing a name agree on `choices`, `range` and a parser-read default;
+// nothing. Rows sharing a name agree on any `range` and number default they give;
 // the stubs and docs keep the order here.
 
 props! {
@@ -449,7 +449,7 @@ props! {
         ///
         /// Book: `true` flows children onto new lines when the next does not fit the main axis, CSS `flex-wrap`; see [wrapping](row-column.md#wrapping). Refused with `scroll`
         wrap: Bound<Flag> = absent(Bool(false));
-        /// Px between lines under `wrap`, `0` by default; negative values overlap them. Ignored without `wrap`.
+        /// Px between lines under `wrap`; negative values overlap them. Ignored without `wrap`.
         line_spacing: Bound<Num> = absent(Number(0.0));
     }
     /// One paragraph in the font chain or a named family, sized to its content; wraps and elides inside a bounded width.
@@ -468,7 +468,7 @@ props! {
         line_height: Bound<Num> = range(0.1, 10.0).absent(Number(1.2));
         /// Extra space between characters in logical pixels. Negative values tighten text.
         letter_spacing: Bound<Num> = range(-100.0, 100.0).absent(Number(0.0));
-        /// Font weight from 1 to 1000. A run with `bold = true` uses weight 700.
+        /// Font weight. A run with `bold = true` uses weight 700.
         font_weight: Bound<Num> = range(1.0, 1000.0).absent(Number(400.0));
         /// Use the family's italic face when available. A run with `italic = true` stays italic.
         italic: Bound<Flag> = absent(Bool(false));
@@ -556,7 +556,7 @@ props! {
         /// Include the pointer in the frame.
         paint_cursor: Bound<Flag> = absent(Bool(false));
     }
-    /// A config fragment shader over the node's box, with no input textures (ADR-0253). No intrinsic size; without a pointer handler it is transparent to the pointer. Reads `v_uv`, `u_size` and `u_progress` as in `Transition.shader`, writes premultiplied `fragColor`; `opacity`, `shadows` and `effect.blur` apply.
+    /// A config fragment shader over the node's box; it reads no textures but the `images` it names (ADR-0253). No intrinsic size; without a pointer handler it is transparent to the pointer. Reads `v_uv`, `u_size` and `u_progress` as in `Transition.shader`, writes premultiplied `fragColor`; `opacity`, `shadows` and `effect.blur` apply.
     mod shader(SHADER) {
         /// Absolute, or `~/` under `$HOME`, `.frag` path; relative is refused, `""` draws nothing. Saving the file recompiles it; one that fails to build logs once and draws nothing.
         ///

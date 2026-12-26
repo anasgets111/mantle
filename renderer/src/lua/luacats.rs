@@ -29,6 +29,11 @@ impl<T: mlua::FromLuaMulti> mlua::FromLuaMulti for Args<T> {
     }
 }
 
+/// `choices` as a LuaCATS union of string literals.
+pub(crate) fn union(choices: &[&str]) -> String {
+    choices.iter().map(|choice| format!("\"{choice}\"")).collect::<Vec<_>>().join("|")
+}
+
 /// [`bad_argument`] for a userdata method's arguments, numbered without `self`.
 pub(crate) fn bad_method_argument(err: mlua::Error) -> mlua::Error {
     let mlua::Error::BadArgument { to, .. } = &err else { return err };

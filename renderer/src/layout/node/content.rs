@@ -156,13 +156,7 @@ spelled!(Region => LogicalRect::lua());
 impl Prop for Region {
     type Out = Option<LogicalRect>;
     fn read(row: &Property, value: Option<&Value>) -> Result<Option<LogicalRect>, LayoutError> {
-        let Some(value) = value else {
-            return Ok(None);
-        };
-        let Value::Table(table) = value else {
-            let got = preview_for_error(value);
-            return Err(invalid("region", format!("expected an {{ x, y, width, height }} table, got {got}")));
-        };
+        let Some(table) = optional_table("region", "an { x, y, width, height } table", value)? else { return Ok(None) };
         let region = LogicalRect::read("region", table)?;
         for n in [region.x, region.y, region.width, region.height] {
             prop::within(row, n)?;
@@ -203,19 +197,11 @@ impl TextAlign {
 /// `font`: the font family this node measures and paints in, as the config wrote it
 /// (ADR-0144). Absent -- which is most nodes -- means the chain `fonts { ... }` declared.
 ///
-/// A family name rather than a fixed set of roles, because a Nerd-Font-patched body family carries
-/// the private-use icon block itself and always wins per-glyph fallback: no chain ordering reaches
-/// a second family that also has those codepoints, so the node has to name one. The same mechanism
-/// then covers a heading face or a monospaced readout without new IDL.
-///
 /// `Arc<str>` rather than `String`: this is cloned into a measurement cache key, a display-list
 /// command and a paint call for every text node every pass, and the string is a theme constant
 /// repeated across dozens of nodes.
 ///
-/// The name is not validated here. Parsing sees the property, not the loaded font set -- and the
-/// set is not fixed at parse time, since a family is resolved on first sight. An unresolvable name
-/// draws in the declared chain and logs it once at `-vvv`, the same bargain `fonts { ... }` already
-/// makes for a chain entry nothing on the system answers.
+/// Not validated here: an unknown name draws in the declared chain.
 pub(crate) struct Font;
 
 spelled!(Font => String::lua());
@@ -250,12 +236,8 @@ const MAX_AXES: usize = 64;
 impl Prop for FontVariations {
     type Out = Variations;
     fn read(row: &Property, value: Option<&Value>) -> Result<Variations, LayoutError> {
-        let table = match value {
-            None | Some(Value::Nil) => return Ok(Variations::default()),
-            Some(Value::Table(table)) => table,
-            Some(other) => {
-                return Err(expected(row.name, "a table of axis tags", other));
-            }
+        let Some(table) = optional_table(row.name, "a table of axis tags", value)? else {
+            return Ok(Variations::default());
         };
         let mut out = Vec::new();
         for pair in table.pairs::<Value, Value>() {
@@ -484,9 +466,6 @@ mod tests {
         }
     }
 
-    /// Zero is the uncapped spelling a `Bound` needs, since a signal has no way to be absent. A
-    /// negative has no reading at all, and clamping one would swallow a sign slip in a config's
-    /// own arithmetic.
     #[test]
     fn max_lines_treats_absent_and_zero_alike_and_refuses_a_negative() {
         let lua = mlua::Lua::new();

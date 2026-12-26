@@ -170,24 +170,17 @@ pub fn parse_radius(properties: &PropMap) -> Result<Radii, LayoutError> {
 
 /// The range an overshooting easing is clamped into: the property table's `range`, else
 /// `[0, 8192]`; `margin`, `spacing` and `line_spacing`, which no parser bounds, tween through negatives as `translate` does.
-/// The tween clamps every numeric property, even those without a row range. `spacing`, icon
-/// `size`, and `margin` accept negatives. `padding` takes the `[0, 8192]` range, though the solver
-/// would absorb a negative: overflow is spelled with a negative `margin`, so padding only insets.
-/// `snap_to_physical` bounds the coordinates that reach `wl_region`. Otherwise, give a row a range
-/// only where a consumer refuses the value.
+/// `padding` takes `[0, 8192]`, though the solver would absorb a negative: overflow is spelled with a
+/// negative `margin`. Otherwise, give a row a range only where a consumer refuses the value.
 ///
 /// `radius` and `border_width` share the `8192` ceiling with `width`/`height`. It is femtovg's:
 /// above roughly 8.4e6 `curve_divisions` (`path/cache.rs:911`) divides by `acos(1.0) == 0.0`, and
 /// `inf as u32` becomes `u32::MAX`, so billions of iterations and tens of GB of vertices land on
-/// the Wayland dispatch thread. Below zero, `radius = -4` silently squares
-/// corners (`path.rs:458` treats under 0.1 as unrounded) and `border_width = -4` clamps to 0 and
-/// clears paint alpha.
+/// the Wayland dispatch thread.
 /// ponytail: femtovg 0.27's `curve_divisions` is unclamped; lift the ceiling once it clamps.
 ///
-/// `font_size` alone floors at 1. A zero size gives the shaper a zero line height. Flooring in the
-/// row rather than in a consumer covers the tween too, which clamps into this same range. Icon
-/// `size` needs no floor: it becomes a `Measure::Square` and the painter takes its pixels from the
-/// resolved box, so it never reaches a shaper.
+/// `font_size` alone floors at 1: a zero size gives the shaper a zero line height, and the row's
+/// range covers the tween too.
 pub(super) fn range_of(property: &str) -> (f32, f32) {
     if property == "scroll" {
         return (0.0, f32::MAX);

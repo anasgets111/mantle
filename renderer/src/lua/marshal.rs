@@ -2,7 +2,7 @@
 //! and `String`. `mlua` maps shape but does not reject NaN, unsafe integers, or oversized
 //! strings.
 
-use crate::geometry::LogicalRect;
+use crate::geometry::{LogicalPoint, LogicalRect};
 use mlua::Value;
 
 /// `2^53 - 1`, the largest exact integer in Lua's IEEE-754-double `number`, even when its integer
@@ -65,6 +65,14 @@ pub(crate) fn rect_table(lua: &mlua::Lua, rect: LogicalRect) -> mlua::Result<mlu
     table.set("width", rect.width)?;
     table.set("height", rect.height)?;
     Ok(table)
+}
+
+/// The node-local `{ x, y }` table `on_drag`, `on_click` and `on_drop` pass.
+pub(crate) fn local_pointer_table(lua: &mlua::Lua, local: LogicalPoint) -> mlua::Result<mlua::Table> {
+    let pointer = lua.create_table()?;
+    pointer.set("x", local.x)?;
+    pointer.set("y", local.y)?;
+    Ok(pointer)
 }
 
 /// Held `(ctrl, shift, alt, super)` as the `Modifiers` table `on_key` and the pointer handlers read.

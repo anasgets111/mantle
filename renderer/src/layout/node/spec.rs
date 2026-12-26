@@ -165,8 +165,7 @@ impl Prop for Children {
         let mut children = Vec::with_capacity(table.raw_len().min(MAX_ARRAY_ELEMENTS));
         // A misspelled child does not hide its siblings' mistakes.
         let mut failed = Vec::new();
-        // By index to `#children`, not `sequence_values`: that stopped at the first nil, silently
-        // dropping every child after it.
+        // By index: `sequence_values` stops at the first nil.
         for index in 1..=table.raw_len() {
             if index > MAX_ARRAY_ELEMENTS {
                 return Err(invalid("children", format!("more than {MAX_ARRAY_ELEMENTS} children in one node")));
@@ -366,7 +365,6 @@ mod tests {
         }
     }
 
-    /// `sequence_values` stopped at the hole and dropped `b` without a word.
     #[test]
     fn a_nil_hole_in_children_is_refused_by_index() {
         let lua = mlua::Lua::new();

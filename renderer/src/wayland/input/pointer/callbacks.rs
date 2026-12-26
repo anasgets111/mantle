@@ -2,14 +2,6 @@
 
 use super::*;
 
-/// The node-local `{ x, y }` table `on_drag` and `on_click` pass.
-pub(super) fn local_pointer_table(lua: &Lua, local: crate::geometry::LogicalPoint) -> mlua::Result<mlua::Table> {
-    let pointer = lua.create_table()?;
-    pointer.set("x", local.x)?;
-    pointer.set("y", local.y)?;
-    Ok(pointer)
-}
-
 /// Call `on_click` with its node rect in surface logical coordinates (ADR-0050 decision 3), the
 /// button, and `position` as a node-local pointer like `on_drag`'s. The rect round-trips to popup
 /// `anchor_rect` through Lua. Error labels distinguish building the engine's argument from a

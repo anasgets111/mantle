@@ -109,10 +109,7 @@ impl IntoLua for Dropped {
         table.set("uris", self.uris)?;
         table.set("text", self.text)?;
         table.set("rect", crate::lua::marshal::rect_table(lua, self.rect)?)?;
-        let pointer = lua.create_table()?;
-        pointer.set("x", self.pointer.x)?;
-        pointer.set("y", self.pointer.y)?;
-        table.set("pointer", pointer)?;
+        table.set("pointer", crate::lua::marshal::local_pointer_table(lua, self.pointer)?)?;
         Ok(Value::Table(table))
     }
 }

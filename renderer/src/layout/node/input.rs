@@ -162,9 +162,6 @@ pub(crate) fn array_len(name: &str, table: &mlua::Table, limit: usize) -> Result
             return Err(invalid(name, "expected a dense array with no named keys"));
         }
         count += 1;
-        if count > limit {
-            return Err(invalid(name, format!("at most {limit} entries")));
-        }
     }
     if count != len {
         return Err(invalid(name, "expected a dense array"));

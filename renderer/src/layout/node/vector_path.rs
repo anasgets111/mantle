@@ -139,8 +139,7 @@ impl PathData {
         let arc_start = |p: &[f32]| p[3].rem_euclid(360.0).to_radians();
         let commands: Vec<_> = self.iter().collect();
         let mut path = BezPath::new();
-        // Where the pen is and where its subpath began. A joining line under 0.001 px is dropped: femtovg
-        // keeps the repeated point, and anti-aliasing draws the stub's edge as a spike.
+        // Where the pen is and where its subpath began.
         let (mut pen, mut first) = (Point::ZERO, Point::ZERO);
         for (i, &(segment, p)) in commands.iter().enumerate() {
             match segment.op {

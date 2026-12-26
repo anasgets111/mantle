@@ -65,10 +65,8 @@ keywords! {
     }
 }
 
-/// The exclusion answers mapped to `set_exclusive_zone`: positive reserves space, `0`
-/// stays inside other reservations, and `-1` ignores them. A wallpaper anchored to all four edges
-/// gets `0` from [`exclusive_zone_for`](crate::wayland), making boolean true/false identical there;
-/// `Ignore` supplies the missing third answer.
+/// Maps to `set_exclusive_zone`. A wallpaper anchored to all four edges gets `0` from `true` and
+/// `false` alike ([`exclusive_zone_for`](crate::wayland)), hence `Ignore`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Exclusive {
     /// Reserve screen area along the anchored edge, using the compositor-configured size.

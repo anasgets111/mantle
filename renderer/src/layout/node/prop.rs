@@ -151,7 +151,7 @@ impl Prop for Resets {
     }
 }
 
-/// A named plain-field target. It stays raw so the handle can be matched after a click's pass.
+/// A `focus_target(name)` handle, raw so it can be matched after a click's pass.
 pub(crate) struct Focus;
 
 spelled!(Focus => "FocusHandle");
@@ -161,9 +161,7 @@ impl Prop for Focus {
     const RAW: bool = true;
     fn read(row: &Property, value: Option<&Value>) -> Result<Self::Out, LayoutError> {
         let Some(value) = value else { return Ok(None) };
-        crate::lua::focus::name(value).map(Some).ok_or_else(|| {
-            invalid(row.name, format!("expected a focus_target(name) handle, got {}", preview_for_error(value)))
-        })
+        crate::lua::focus::name(value).map(Some).ok_or_else(|| expected(row.name, "a focus_target(name) handle", value))
     }
 }
 
@@ -179,8 +177,7 @@ impl Prop for Num {
             let Absent::Number(n) = row.absent else { return Err(invalid(row.name, "has no default number")) };
             return Ok(n);
         };
-        let n = value_as_f32(row.name, value)?
-            .ok_or_else(|| invalid(row.name, format!("expected a number, got {}", preview_for_error(value))))?;
+        let n = value_as_f32(row.name, value)?.ok_or_else(|| expected(row.name, "a number", value))?;
         within_value(row, n, value)
     }
 }
@@ -198,7 +195,7 @@ impl Prop for Pixels {
         let Some(value) = value else { return Ok(None) };
         match value_as_f32(row.name, value)? {
             Some(n) => within_value(row, n, value).map(Some),
-            None => Err(invalid(row.name, format!("expected a number of pixels, got {}", preview_for_error(value)))),
+            None => Err(expected(row.name, "a number of pixels", value)),
         }
     }
 }
@@ -217,9 +214,7 @@ impl Prop for Span {
         let n = match value {
             Value::Integer(i) => *i as f64,
             Value::Number(n) if n.is_finite() && n.fract() == 0.0 => *n,
-            other => {
-                return Err(invalid(row.name, format!("expected an integer, got {}", preview_for_error(other))));
-            }
+            other => return Err(expected(row.name, "an integer", other)),
         };
         let (low, high) = row.range.unwrap_or((1.0, f32::from(u16::MAX)));
         if n < f64::from(low) || n > f64::from(high) {
@@ -261,7 +256,7 @@ impl Prop for Flag {
                 _ => Err(invalid(row.name, "has no default boolean")),
             },
             Some(Value::Boolean(b)) => Ok(*b),
-            Some(other) => Err(invalid(row.name, format!("expected a boolean, got {}", preview_for_error(other)))),
+            Some(other) => Err(expected(row.name, "a boolean", other)),
         }
     }
 }
@@ -287,7 +282,7 @@ impl Prop for Text {
         match value {
             None => Ok(literal(row).to_string()),
             Some(Value::String(s)) => checked_string(row.name, s),
-            Some(other) => Err(invalid(row.name, format!("expected a string, got {}", preview_for_error(other)))),
+            Some(other) => Err(expected(row.name, "a string", other)),
         }
     }
 }
@@ -382,7 +377,7 @@ impl Prop for Name {
                 }
                 _ => Ok(s.to_string_lossy()),
             },
-            Some(other) => Err(invalid(row.name, format!("expected a string, got {}", preview_for_error(other)))),
+            Some(other) => Err(expected(row.name, "a string", other)),
         }
     }
 }
@@ -407,7 +402,7 @@ impl Prop for Id {
                     "must be valid UTF-8 -- an id is compared for equality, so it cannot be converted lossily",
                 )
             }),
-            Some(other) => Err(invalid(row.name, format!("expected a string, got {}", preview_for_error(other)))),
+            Some(other) => Err(expected(row.name, "a string", other)),
         }
     }
 }
@@ -427,7 +422,7 @@ impl Prop for Color {
             };
         };
         let Value::String(s) = value else {
-            return Err(invalid(row.name, format!("expected a string, got {}", preview_for_error(value))));
+            return Err(expected(row.name, "a string", value));
         };
         lua_hex_color(row.name, s).map(Some)
     }
@@ -472,7 +467,7 @@ impl<E: Keyword> Prop for OneOf<E> {
             };
         };
         let Value::String(s) = value else {
-            return Err(invalid(row.name, format!("expected a string, got {}", preview_for_error(value))));
+            return Err(expected(row.name, "a string", value));
         };
         E::find(&s.as_bytes()).ok_or_else(|| {
             let got = s.to_str().ok();
@@ -497,11 +492,7 @@ macro_rules! keywords {
 
         impl $crate::lua::luacats::LuaType for $name {
             fn lua() -> String {
-                <Self as $crate::layout::node::prop::Keyword>::NAMES
-                    .iter()
-                    .map(|name| format!("\"{name}\""))
-                    .collect::<Vec<_>>()
-                    .join("|")
+                $crate::lua::luacats::union(<Self as $crate::layout::node::prop::Keyword>::NAMES)
             }
         }
     };
@@ -559,7 +550,7 @@ impl Prop for Callback {
             }
             None => Ok(None),
             Some(Value::Function(function)) => Ok(Some(function.clone())),
-            Some(other) => Err(invalid(row.name, format!("expected a function, got {}", preview_for_error(other)))),
+            Some(other) => Err(expected(row.name, "a function", other)),
         }
     }
 }

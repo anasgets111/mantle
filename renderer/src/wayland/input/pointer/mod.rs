@@ -9,7 +9,7 @@ use super::*;
 use crate::layout::node::fields::pointer;
 use crate::layout::node::prop::Keyword;
 use crate::lua::call_logged;
-use crate::lua::marshal::{modifiers_table, rect_table};
+use crate::lua::marshal::{local_pointer_table, modifiers_table, rect_table};
 
 mod callbacks;
 mod drag;
@@ -24,7 +24,7 @@ pub(in crate::wayland) use touch::Finger;
 pub(in crate::wayland) use wheel::Fingers;
 
 pub(in crate::wayland::input) use callbacks::call_on_click;
-use callbacks::{call_on_drag, call_on_press, local_pointer_table};
+use callbacks::{call_on_drag, call_on_press};
 use drag::Motion;
 pub(in crate::wayland::input) use drag_out::DragResult;
 pub(in crate::wayland) use drag_out::{ArmedDragOut, DragOut};

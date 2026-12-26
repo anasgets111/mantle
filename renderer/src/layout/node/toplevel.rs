@@ -345,10 +345,7 @@ pub struct PopupSpec {
     /// conversion the surface `id` uses on the other side of the match, so the two agree.
     pub parent: String,
     pub anchor_rect: LogicalRect,
-    /// [`SizeMode::Pixels`] for a declared number, [`SizeMode::Content`] for an omitted axis. Only
-    /// those two: [`PopupExtent`] admits nothing else. A `Content` axis carries no number
-    /// here because there is none until the tree is solved; `wayland::surface` resolves it against
-    /// the root's measured box before the positioner is built.
+    /// [`SizeMode::Pixels`] or [`SizeMode::Content`]; see [`PopupExtent`].
     pub width: SizeMode,
     pub height: SizeMode,
     pub anchor: PopupAnchor,

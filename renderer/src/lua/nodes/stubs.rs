@@ -19,7 +19,7 @@ use crate::layout::node::{
     Easing, EdgesInput, EffectKeys, ExitBlock, Gradient, GradientStop, KeyframeInput, Mask, MaskSlots, MoveSpec,
     PathCommand, PopupAnchor, Ring, SelectionKeys, ShaderKeys, ShadowLayer, SpringConstants, TextRun, TransitionInput,
 };
-use crate::lua::luacats::LuaType;
+use crate::lua::luacats::{LuaType, union};
 
 /// The input shapes [`NODES_HEADER`] names as `{Name}`, each supplied by its parser's type.
 const NODE_SHAPES: [fn(&str) -> String; 28] = [
@@ -90,10 +90,6 @@ fn page(kind: &str) -> String {
 
 fn kind_bit(kind: &str) -> u16 {
     crate::layout::node::properties::kind_bit(kind).expect("a node kind")
-}
-
-fn union(choices: &[&str]) -> String {
-    choices.iter().map(|choice| format!("\"{choice}\"")).collect::<Vec<_>>().join("|")
 }
 
 /// The row's LuaCATS type: its choices, by alias where one names them, then its field's type.

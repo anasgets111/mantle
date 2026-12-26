@@ -138,7 +138,7 @@ impl Melt {
     /// they fit within [`SDF_POINTS`] beside each loop's closing vertex and break.
     pub(super) fn sdf_loops(&self, rect: LogicalRect) -> Vec<Vec<Point>> {
         let traced = self.traced(rect);
-        let mut loops: Vec<&Vec<Point>> = traced.loops.iter().filter(|l| l.len() >= 3).collect();
+        let mut loops: Vec<&Vec<Point>> = traced.loops.iter().collect();
         if loops.len() > SDF_LOOPS {
             let area = |l: &&Vec<Point>| closed(l.iter().copied()).area().abs();
             loops.sort_by(|a, b| area(b).total_cmp(&area(a)));

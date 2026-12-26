@@ -31,7 +31,6 @@ mod style;
 mod surface;
 mod toplevel;
 
-// Paint-only value types are imported, not re-exported; `paint_style` is their sole reader (ADR-0068).
 use style::parse_radius;
 
 pub use animate::Animatable;
@@ -412,9 +411,8 @@ impl LayoutError {
         }
     }
 
-    /// Names the surface instance, added by `layout::scene::Scene::apply_admitting`: one property
-    /// name alone left a config with a dozen surfaces to grep every one. Only `InvalidProperty`
-    /// carries a [`Trail`]; the other variants already name the node kind or the whole pass.
+    /// Names the surface instance. Only `InvalidProperty` carries a [`Trail`]; the other variants
+    /// already name the node kind or the whole pass.
     pub(crate) fn on_surface(mut self, surface: &str) -> Self {
         if let Self::InvalidProperty { at, .. } = &mut self {
             at.get_or_insert_default().surface = Some(surface.to_string());
@@ -423,11 +421,10 @@ impl LayoutError {
     }
 
     /// Adds the next node up the walk that reached the failure, from `layout::scene`'s `prepare`
-    /// for each child and from the scene for the root. On 2026-09-08 a lock screen's `content`
-    /// error named only the surface, which held a dozen `text` nodes, and froze on its last good
-    /// scene. `site` names the line that built the node, which an index cannot for a node a helper
-    /// returned; `index`, a position among `children` (`None` for a lone `child`), tells apart
-    /// siblings built on one line. A `list` renumbers its rows as its source changes.
+    /// for each child and from the scene for the root. `site` names the line that built the node,
+    /// which an index cannot for a node a helper returned; `index`, a position among `children`
+    /// (`None` for a lone `child`), tells apart siblings built on one line. A `list` renumbers its
+    /// rows as its source changes.
     pub(crate) fn in_node(mut self, kind: &str, index: Option<usize>, site: Option<Site>) -> Self {
         if let Self::InvalidProperty { at, .. } = &mut self {
             at.get_or_insert_default().steps.push(Step { kind: kind.to_string(), index, site });
@@ -457,8 +454,6 @@ pub(crate) fn signal_at(properties: &PropMap, property: &str) -> Option<signal::
     signal::from_userdata(ud)
 }
 
-/// Crate-visible for `layout::scene::Scene::apply_one_instance`; all crate `InvalidProperty`
-/// values use this helper.
 pub(crate) fn invalid(property: &str, detail: impl Into<String>) -> LayoutError {
     LayoutError::InvalidProperty { property: property.to_string(), detail: detail.into(), at: None }
 }
@@ -561,13 +556,10 @@ fn parse_hex_color(property: &str, s: &str) -> Result<Rgba, LayoutError> {
     Ok(Rgba { r: channel(0..2), g: channel(2..4), b: channel(4..6), a })
 }
 
-/// Whether `property` is one [`resolve_declared`] copies through untouched on a node of this
-/// `kind`: its field's type reads it raw ([`prop::Prop::RAW`]), so
-/// [`reject_signal_in_structural_field`] still sees a signal to refuse and a [`prop::Handle`] keeps
-/// the signal it names. Resolving then rejecting is unimplementable: once read, a signal's value is
-/// indistinguishable from a literal. A panel's `layer`/`anchor`/`output`/`namespace` are structural
-/// because `get_layer_surface` fixes them at creation, a popup's `parent` because `get_popup` pins
-/// one (ADR-0051 decision 1); what a live request can change stays bound (ADR-0044 decision 1).
+/// Whether `property`'s type reads it raw on this `kind` ([`prop::Prop::RAW`]): [`resolve_declared`]
+/// copies it through, so [`reject_signal_in_structural_field`] still sees a signal to refuse, which
+/// once read looks like a literal, and a [`prop::Handle`] keeps the signal it names. A popup's
+/// `parent` is one because `get_popup` pins it (ADR-0051 decision 1).
 pub(crate) fn is_structural_property(kind: &str, property: &str) -> bool {
     properties::accepted(kind, property).is_some_and(|row| row.raw)
 }
@@ -615,13 +607,8 @@ mod tests {
     use super::*;
     use crate::lua::nodes::deserialize_lua_table;
 
-    /// A *resolved* property bag whose `property` slot held a live signal currently reading `nil`
-    /// -- exactly the state every rostered capability's global is in before its first
-    /// `StateSnapshot` (`renderer/src/client/mod.rs`'s `RendererClient::new` seeds all of
-    /// `shared::Capability::ALL` at `Value::Nil`), which is what a config binding a bare capability
-    /// signal resolves at startup. Routed through [`resolve_declared`] because that is where the
-    /// nil rule now lives: the key is omitted from the resolved map rather than each parser
-    /// checking for a `Value::Nil` of its own.
+    /// A resolved map whose `property` held a signal reading `nil`, as every capability signal does
+    /// at startup.
     fn props_with_nil_signal(lua: &mlua::Lua, kind: &str, property: &str) -> PropMap {
         crate::lua::signal::register(lua, crate::lua::signal::DirtyFlag::new()).unwrap();
         let signal = crate::lua::signal::Signal::new_live(Value::Nil, crate::lua::signal::DirtyFlag::new()).0;
@@ -686,9 +673,7 @@ mod tests {
         assert_eq!(x, Value::Integer(1));
     }
 
-    /// The pairing rule (ADR-0095). `on_hover` fires on the crossing its node's `hover` signal's
-    /// pointer record reports, so without a slot the callback is unreachable -- refused, rather than left to be a
-    /// handler a config watches never fire.
+    /// The pairing rule (ADR-0095).
     #[test]
     fn on_hover_without_a_hover_slot_is_refused() {
         let lua = signal_lua();

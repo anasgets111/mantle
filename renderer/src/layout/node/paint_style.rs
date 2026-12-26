@@ -213,7 +213,7 @@ pub enum PaintStyle {
         paint_cursor: bool,
         region: Option<LogicalRect>,
     },
-    /// `shader` (ADR-0253): a config fragment shader with no inputs but `progress` and `params`.
+    /// `shader` (ADR-0253): a config fragment shader fed `progress`, `params` and `images`.
     Shader {
         source: String,
         progress: f32,
@@ -582,8 +582,7 @@ mod tests {
     /// #209: an icon's `name` is a string or a dense list of them, with a signal in it read.
     #[test]
     fn an_icon_name_list_takes_only_strings() {
-        let lua = Lua::new();
-        crate::lua::signal::register(&lua, crate::lua::signal::DirtyFlag::new()).unwrap();
+        let lua = signal_lua();
         let read = |name: &str| {
             let props = props_from_src(&lua, format!(r#"return {{ kind = "icon", name = {name} }}"#));
             paint_style("icon", &resolve::resolve_declared(&props, "icon", false, &lua)?)

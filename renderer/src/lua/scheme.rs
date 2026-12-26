@@ -50,7 +50,7 @@ struct Options;
 
 spelled!(Options => format!(
     r#"{{ dark?: boolean, variant?: {}, contrast?: number, [string]: "no such property" }}"#,
-    VARIANTS.map(|(name, _)| format!("\"{name}\"")).join("|")
+    super::luacats::union(&VARIANTS.map(|(name, _)| name))
 ));
 
 /// The 49 roles `material_colors::scheme::Scheme` names, each a `#RRGGBB` string.
