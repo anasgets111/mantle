@@ -869,80 +869,55 @@ pub(crate) mod tests {
         width: i32,
         height: i32,
     ) -> Option<(egl::Instance<egl::Static>, egl::Display, egl::Context, egl::Surface, egl::Surface)> {
-        let instance = egl::Instance::new(egl::Static);
-
-        // SAFETY: `eglGetPlatformDisplay` with `EGL_PLATFORM_SURFACELESS_MESA` takes no native
-        // handle -- `EGL_DEFAULT_DISPLAY` is the null sentinel the extension defines -- and the
-        // attribute list is a `EGL_NONE`-terminated slice, which is the contract for this call.
-        let display = match unsafe {
-            instance.get_platform_display(PLATFORM_SURFACELESS_MESA, egl::DEFAULT_DISPLAY, &[egl::ATTRIB_NONE])
-        } {
-            Ok(d) => d,
-            Err(e) => {
-                skip(format_args!("EGL init failed, skip: eglGetPlatformDisplay(SURFACELESS_MESA): {e}"));
-                return None;
+        let init = || -> Result<_, String> {
+            let instance = egl::Instance::new(egl::Static);
+            // SAFETY: `eglGetPlatformDisplay` with `EGL_PLATFORM_SURFACELESS_MESA` takes no native
+            // handle -- `EGL_DEFAULT_DISPLAY` is the null sentinel the extension defines -- and the
+            // attribute list is a `EGL_NONE`-terminated slice, which is the contract for this call.
+            let display = unsafe {
+                instance.get_platform_display(PLATFORM_SURFACELESS_MESA, egl::DEFAULT_DISPLAY, &[egl::ATTRIB_NONE])
             }
+            .map_err(|e| format!("eglGetPlatformDisplay(SURFACELESS_MESA): {e}"))?;
+            instance.initialize(display).map_err(|e| format!("eglInitialize: {e}"))?;
+            instance.bind_api(egl::OPENGL_ES_API).map_err(|e| format!("eglBindAPI(OPENGL_ES_API): {e}"))?;
+            let attribs = [
+                egl::SURFACE_TYPE,
+                egl::PBUFFER_BIT,
+                egl::RENDERABLE_TYPE,
+                egl::OPENGL_ES3_BIT,
+                egl::RED_SIZE,
+                8,
+                egl::GREEN_SIZE,
+                8,
+                egl::BLUE_SIZE,
+                8,
+                egl::ALPHA_SIZE,
+                8,
+                egl::STENCIL_SIZE,
+                8,
+                egl::NONE,
+            ];
+            let config = instance
+                .choose_first_config(display, &attribs)
+                .map_err(|e| format!("eglChooseConfig: {e}"))?
+                .ok_or("no EGL config satisfies PBUFFER+GLES3+8-bit-RGBA")?;
+            let pbuffer_attribs = [egl::WIDTH, width, egl::HEIGHT, height, egl::NONE];
+            let pbuffer = || {
+                instance
+                    .create_pbuffer_surface(display, config, &pbuffer_attribs)
+                    .map_err(|e| format!("eglCreatePbufferSurface: {e}"))
+            };
+            let (first, second) = (pbuffer()?, pbuffer()?);
+            let context_attribs = [egl::CONTEXT_CLIENT_VERSION, 3, egl::NONE];
+            let context = instance
+                .create_context(display, config, None, &context_attribs)
+                .map_err(|e| format!("eglCreateContext: {e}"))?;
+            instance
+                .make_current(display, Some(first), Some(first), Some(context))
+                .map_err(|e| format!("eglMakeCurrent: {e}"))?;
+            Ok((instance, display, context, first, second))
         };
-        if let Err(e) = instance.initialize(display) {
-            skip(format_args!("EGL init failed, skip: eglInitialize: {e}"));
-            return None;
-        }
-        if let Err(e) = instance.bind_api(egl::OPENGL_ES_API) {
-            skip(format_args!("EGL init failed, skip: eglBindAPI(OPENGL_ES_API): {e}"));
-            return None;
-        }
-        let attribs = [
-            egl::SURFACE_TYPE,
-            egl::PBUFFER_BIT,
-            egl::RENDERABLE_TYPE,
-            egl::OPENGL_ES3_BIT,
-            egl::RED_SIZE,
-            8,
-            egl::GREEN_SIZE,
-            8,
-            egl::BLUE_SIZE,
-            8,
-            egl::ALPHA_SIZE,
-            8,
-            egl::STENCIL_SIZE,
-            8,
-            egl::NONE,
-        ];
-        let config = match instance.choose_first_config(display, &attribs) {
-            Ok(Some(c)) => c,
-            Ok(None) => {
-                skip(format_args!("EGL init failed, skip: no EGL config satisfies PBUFFER+GLES3+8-bit-RGBA"));
-                return None;
-            }
-            Err(e) => {
-                skip(format_args!("EGL init failed, skip: eglChooseConfig: {e}"));
-                return None;
-            }
-        };
-        let pbuffer_attribs = [egl::WIDTH, width, egl::HEIGHT, height, egl::NONE];
-        let mut surfaces = Vec::new();
-        for _ in 0..2 {
-            match instance.create_pbuffer_surface(display, config, &pbuffer_attribs) {
-                Ok(s) => surfaces.push(s),
-                Err(e) => {
-                    skip(format_args!("EGL init failed, skip: eglCreatePbufferSurface: {e}"));
-                    return None;
-                }
-            }
-        }
-        let context_attribs = [egl::CONTEXT_CLIENT_VERSION, 3, egl::NONE];
-        let context = match instance.create_context(display, config, None, &context_attribs) {
-            Ok(c) => c,
-            Err(e) => {
-                skip(format_args!("EGL init failed, skip: eglCreateContext: {e}"));
-                return None;
-            }
-        };
-        if let Err(e) = instance.make_current(display, Some(surfaces[0]), Some(surfaces[0]), Some(context)) {
-            skip(format_args!("EGL init failed, skip: eglMakeCurrent: {e}"));
-            return None;
-        }
-        Some((instance, display, context, surfaces[0], surfaces[1]))
+        init().map_err(|e| skip(format_args!("EGL init failed, skip: {e}"))).ok()
     }
 
     #[test]

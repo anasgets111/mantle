@@ -105,20 +105,10 @@ pub(super) fn box_path(rect: LogicalRect, radii: &Radii) -> Path {
 /// is its [`Squircle`] chain, so this is the one outline the border bands, clips and masks share.
 fn smoothed_path(rect: LogicalRect, radii: &Radii) -> Path {
     let LogicalRect { x, y, width: w, height: h } = rect;
-    let squircles = radii.fit(w, h).squircles(w, h);
     let mut outline = Outline { path: Path::new(), pen: None };
-    // Bottom left, bottom right, top right, top left: each corner's frame and the way it is walked.
-    for (i, origin, toward, reversed) in [
-        (3, (x, y + h), (1.0, -1.0), false),
-        (2, (x + w, y + h), (-1.0, -1.0), true),
-        (1, (x + w, y), (-1.0, 1.0), false),
-        (0, (x, y), (1.0, 1.0), true),
-    ] {
-        let place = |(px, py): (f32, f32)| (origin.0 + toward.0 * px, origin.1 + toward.1 * py);
-        match squircles[i] {
-            Some(squircle) => outline.chain(&squircle, place, if reversed { (1.0, 0.0) } else { (0.0, 1.0) }),
-            None => outline.to(origin),
-        }
+    // Bottom left, bottom right, top right, top left, each walked backwards.
+    for corner in corners((x, y, w, h), radii, [0.0; 4]).iter().rev() {
+        outline.arc(corner, false, 1.0, 0.0);
     }
     outline.close(Solidity::Solid);
     outline.path

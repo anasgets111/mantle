@@ -41,9 +41,6 @@ pub(super) fn draw_clipped(
         return;
     }
     let used = rect_size(clip);
-    if used.0 == 0 || used.1 == 0 {
-        return;
-    }
     let gradient_mask = matches!(mask, Some((node::Mask { source: MaskSource::Gradient(_), .. }, _)));
     let snug = !aligned(painter.canvas_mut());
     let kept = gradient_mask
@@ -205,9 +202,6 @@ pub(super) fn draw_dashed_border(
         Cut::Slices(slices) => slices,
     };
     let used = rect_size(clip);
-    if used.0 == 0 || used.1 == 0 {
-        return;
-    }
     let snug = !aligned(painter.canvas_mut());
     let (Some(mask), Some(image)) = (scratch(painter, walk, used, snug), scratch(painter, walk, used, snug)) else {
         return paint_border(painter.canvas_mut(), rect, radius, border, widths);
@@ -330,8 +324,7 @@ pub(super) fn offscreen(
 ) -> Option<ImageId> {
     let (width, height) = rect_size(clip);
     // A box with no area shows nothing, and asking for a 0xN render target leaves GL with an
-    // incomplete framebuffer that the next composite on this canvas paints as a full square. A
-    // cell tweening its width through zero hits this on its first and last frame.
+    // incomplete framebuffer that the next composite on this canvas paints as a full square.
     if width == 0 || height == 0 {
         return None;
     }
