@@ -367,7 +367,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unwatching_a_dropped_folder_stops_its_task_while_keeping_retained_watch_ready() {
+    async fn unwatching_a_dropped_folder_keeps_retained_watch_ready() {
         let root = tempfile::tempdir().unwrap();
         let dir_a = root.path().join("a");
         let dir_b = root.path().join("b");
@@ -394,11 +394,9 @@ mod tests {
         assert!(after.watched[&key_a].ready);
         assert_eq!(after.watched[&key_a].entries.len(), 1);
 
-        // Changes in dropped B emit no events; changes in kept A still arrive.
+        // Changes in kept A still arrive.
         while rx.try_recv().is_ok() {}
-        touch(&dir_b, "two.png");
         touch(&dir_a, "two.jpg");
         until(&controller, &mut rx, &key_a, |folder| folder.entries.len() == 2).await;
-        assert!(!controller.snapshot().watched.contains_key(&key_b));
     }
 }

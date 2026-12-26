@@ -2,8 +2,7 @@
 //! Plain filesystem reads and one kernel watch per folder, with no D-Bus proxy or hardware thread.
 //!
 //! The config VM has no `io` (ADR-0048); `process.run("ls")` would parse lines for a table the
-//! Supervisor can provide. The first caller was a wallpaper picker, but screenshot trays, download
-//! shelves, and file browsers need the same folder watcher.
+//! Supervisor can provide.
 
 pub mod controller;
 
