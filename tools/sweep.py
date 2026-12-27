@@ -60,9 +60,12 @@ def main():
     for profile in PROFILES:
         build = os.path.join(target, profile, "build")
         for package in os.listdir(build):
-            for name in os.listdir(os.path.join(build, package)):
-                if os.path.join(profile, "build", package, name) not in live:
-                    stale.append(os.path.join(build, package, name))
+            units = list(os.scandir(os.path.join(build, package)))
+            # Cargo's previous layout, `build/<package>-<hash>/`, holds files where this one holds units.
+            if any(entry.is_file() for entry in units):
+                stale.append(os.path.join(build, package))
+                continue
+            stale += [e.path for e in units if os.path.join(profile, "build", package, e.name) not in live]
         incremental = os.path.join(target, profile, "incremental")
         stale += [entry.path for entry in os.scandir(incremental)]
 
