@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+## 0.20.0 - 2026-12-27
+
 Adds login screens written in Lua, and makes input methods such as Chinese and Japanese work in a popup's text fields. No config needs an edit.
 
 ### Added
