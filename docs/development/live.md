@@ -5,8 +5,8 @@ Ask the user before forcing anything on the live session: a swap, a restart, inp
 ## Swap
 
 `just swap [args]` builds the `swap` profile, replaces the installed pair in `$CARGO_HOME/bin`
-(default `~/.cargo/bin`) and restarts detached. `target/swap` is disposable; before `just swap`, run
-`cargo sweep --time 2`.
+(default `~/.cargo/bin`) and restarts detached. `target/swap` is disposable. After a
+Rust or dependency update, run `just sweep`: it deletes compiled files no current build uses.
 
 ## Restart
 

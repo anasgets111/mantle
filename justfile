@@ -136,6 +136,11 @@ lint:
 rustdoc:
     RUSTDOCFLAGS="-D warnings" {{locked}} cargo doc --workspace --no-deps
 
+# Rust and dependency updates leave gigabytes behind. Builds the debug, test, clippy and swap units first.
+[doc('Delete compiled files no current build uses, once older than `days`.')]
+sweep days="2":
+    {{locked}} python3 tools/sweep.py {{days}}
+
 # The book at http://localhost:3000, rebuilt on save.
 docs:
     mdbook serve docs --open
