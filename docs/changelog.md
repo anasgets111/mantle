@@ -7,9 +7,11 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+Adds login screens written in Lua, and makes input methods such as Chinese and Japanese work in a popup's text fields. No config needs an edit.
+
 ### Added
 
-- **Login screens (`mantle.greeter`)** can be written in Lua and run under greetd: name a user, answer PAM's prompts through a secure field, list the installed sessions and start one. A password never reaches Lua. Mantle refuses to start as a greeter on a config someone but root can edit ([greeter](capabilities/greeter.md), [recipe](cookbook/login-screen.md)).
+- **Login screens (`mantle.greeter`)** can be written in Lua and run by greetd, in place of a display manager. A config picks the user, answers PAM's password, code and fingerprint prompts, lists the installed desktops and starts one, and it can share its design or theme with the lock screen. Passwords never reach Lua, and Mantle refuses to start a login screen that anyone but root can edit ([greeter](capabilities/greeter.md), [recipe and setup](cookbook/login-screen.md)).
 
 ### Fixed
 

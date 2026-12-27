@@ -168,9 +168,13 @@ Run the steps as root.
 
 5. Try the config as the greeter before relying on it:
    `runuser -u greeter -- env GREETD_SOCK=none mantle check -c /etc/greetd/mantle`.
-6. If you have a display manager, disable it, since only one can be `display-manager.service`:
+6. Log in through it once while your current login still works. Set `vt` to a console nothing else uses,
+   such as `8`, log out of your desktop, and on a text console (Ctrl+Alt+F3) run `systemctl start greetd`.
+   The screen switches to it; Ctrl+Alt and that F key bring it back. Restarting greetd later closes a
+   desktop started through it.
+7. If you have a display manager, disable it, since only one can be `display-manager.service`:
    `systemctl disable sddm`, with yours for `sddm`.
-7. Run `systemctl enable greetd` and reboot.
+8. Run `systemctl enable greetd` and reboot.
 
 ### If you cannot log in
 
@@ -260,6 +264,8 @@ from a script that runs by itself. To keep one copy, link the shell to the login
 | Change | Edit |
 | :--- | :--- |
 | Fingerprint | Call `greeter:begin()` right after `greeter:login(…)`, and put `auth sufficient pam_fprintd.so max-tries=1 timeout=10` above the `auth include` line of `/etc/pam.d/greetd`. The scan then takes at most 10 s, against 90 s with the defaults, 3 tries of 30 s. greetd does nothing else until it ends: a password typed meanwhile is held, and another user's login waits. Switching user during it counts as a failed password |
+| Unlock GNOME Keyring | In `/etc/pam.d/greetd`, add `-auth optional pam_gnome_keyring.so` after the `auth` lines and `-session optional pam_gnome_keyring.so auto_start` after the `session` lines. Without them apps ask for the keyring's password after login |
+| Cursor theme | Set it in the login compositor's config, such as niri's `cursor { xcursor-theme "…"; }`. The theme must be installed system-wide |
 | Power buttons | `process.detach("systemctl", { "poweroff" })` from an `on_click`; logind allows it while nobody else is logged in |
 | Every monitor | Make `child` a function and drop `output` ([per-output child](../surfaces/index.md#per-output-child)) |
 
