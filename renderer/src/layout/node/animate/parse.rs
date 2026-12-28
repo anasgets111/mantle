@@ -8,7 +8,9 @@ use mlua::Value;
 
 use super::super::input::{self, Input, parse_millis, required_duration};
 use super::super::prop::{Prop, keywords};
-use super::super::{LayoutError, PropMap, Property, fields, invalid, only_keys, preview_for_error, value_as_f32};
+use super::super::{
+    LayoutError, PropMap, Property, fields, invalid, only_keys, optional_table, preview_for_error, value_as_f32,
+};
 use super::easing::{BezierPoints, Steps};
 #[cfg(test)]
 use super::sequence::KeyframeInput;
@@ -191,14 +193,7 @@ impl LuaType for AnimationSpec {
 impl Prop for Animations {
     type Out = Option<mlua::Table>;
     fn read(row: &Property, value: Option<&Value>) -> Result<Option<mlua::Table>, LayoutError> {
-        match value {
-            None => Ok(None),
-            Some(Value::Table(table)) => Ok(Some(table.clone())),
-            Some(other) => Err(invalid(
-                row.name,
-                format!("expected a table of property names to durations, got {}", preview_for_error(other)),
-            )),
-        }
+        Ok(optional_table(row.name, "a table of property names to durations", value)?.cloned())
     }
 }
 
