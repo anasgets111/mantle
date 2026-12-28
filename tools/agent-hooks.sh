@@ -29,8 +29,9 @@ bash)
         s/(<<-?[ \t]*([\x27"]?)(\w+)\2)([^\n]*)\n(?:[^\n]*\n)*?[ \t]*\3(?=\n|$)/$1$4/g;
         s/(\b(?:bash|sh|zsh)\s+(?:-\w+\s+)*-\w*c\s+)\x27([^\x27]*)\x27/$1$2/g;
         s/(\b(?:bash|sh|zsh)\s+(?:-\w+\s+)*-\w*c\s+)"((?:[^"\\]|\\.)*)"/$1$2/g;
-        # One pass: a quote inside the other kind, a comment or an escape opens nothing.
-        s/(\\.)|\x27[^\x27]*\x27|"(?:[^"\\]|\\.)*"|(?<!\S)(#)[^\n]*/$1 \/\/ ($2 ? "" : "Q")/gse;
+        # One pass: a quote inside the other kind, a comment or an escape opens nothing. A backslash
+        # newline joins two lines, except at the end of a comment.
+        s/(\\\n|(?<!\S)#[^\n]*)|(\\.)|\x27[^\x27]*\x27|"(?:[^"\\]|\\.)*"/$1 ? "" : $2 \/\/ "Q"/gse;
     ' <<<"$raw")
     # One command per line, so a rule reads each command of a chain on its own.
     segments=$(sed -E 's/(&&|\|\||;|\|)/\n/g' <<<"$text")

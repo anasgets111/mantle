@@ -59,6 +59,8 @@ t deny $'# don\'t wait\ncargo test -p shared\necho \'done\''
 t deny $'git commit -m "it\'s fixed" && cargo test -p shared && echo \'done\''
 t deny $'echo it\\\'s; git stash; echo \'done\''
 t allow $'# don\'t run cargo test here\njust check'
+t allow $'"$(git config mantle.buildWrapper)" \\\n    cargo test -p shared'
+t deny $'/x/cargo.sh cargo test -p renderer \\\n    --lib'
 t deny $'# a comment never continues \\\ncargo test -p shared'
 [ "$fails" = 0 ] && echo "agent-hooks: all cases pass"
 exit "$((fails > 0))"
