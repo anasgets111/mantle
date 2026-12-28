@@ -188,6 +188,9 @@ function M.stopped(handle)
     return function() return handle.running:get() ~= true end
 end
 
+-- Set once the recorder runs, so `finish` names a video only when there is one.
+local recorded = false
+
 -- `exposure` names what of yours the stage showed: the video then holds it, so it goes.
 function M.finish(exposure)
     if run.finished then return end
@@ -212,7 +215,7 @@ function M.finish(exposure)
                 if exposure and not run.FROM then
                     session.run("rm", { "-f", run.OUT })
                     log.error("discarded", run.OUT, "as it may show", exposure)
-                elseif not run.FROM then
+                elseif recorded then
                     log.info("demo written to", run.OUT)
                 end
                 -- The restore list saves 1 s after its last write.
@@ -242,6 +245,7 @@ function M.record(next)
                 log.error("gpu-screen-recorder did not start:", session.recorder.start_error:get())
                 return M.finish()
             end
+            recorded = true
             timer(1000, next)
         end)
     end)
