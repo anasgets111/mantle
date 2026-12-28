@@ -284,7 +284,7 @@ fn shoot(
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, body).unwrap();
     }
-    let (output, specs, namespace, loader) = super::evaluate(dir.path())?;
+    let (output, specs, namespace, loader) = super::evaluate(dir.path(), OUTPUT)?;
     let lua = loader.lua();
     let origin = Instant::now();
     lua.set_app_data(crate::lua::timer::SimClock(origin));
@@ -664,7 +664,7 @@ fn every_lua_block_in_the_docs_evaluates_and_lays_out() {
 fn lay_out(block: &str, shaping: &ShapingHandle) -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("shell.lua"), shell(block)).unwrap();
-    let (output, specs, namespace, loader) = super::evaluate(dir.path())?;
+    let (output, specs, namespace, loader) = super::evaluate(dir.path(), OUTPUT)?;
     super::lay_out_passes(&output, &specs, &namespace, &loader, shaping, OUTPUT)
         .map(|_| ())
         .map_err(|failures| failures.join("\n"))

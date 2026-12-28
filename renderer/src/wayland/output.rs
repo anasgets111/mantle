@@ -143,6 +143,24 @@ pub(super) fn screens_payload(screens: &[Screen]) -> serde_json::Value {
             .collect(),
     )
 }
+
+/// The `screens` payload `mantle check` evaluates with: the one output it lays out on.
+pub(crate) fn check_screens(name: &str, size: layout::LogicalSize) -> serde_json::Value {
+    screens_payload(&[Screen {
+        name: name.to_owned(),
+        x: 0,
+        y: 0,
+        width: size.width as i32,
+        height: size.height as i32,
+        scale: 1,
+        fractional_scale: 1.0,
+        refresh: 60.0,
+        orientation: "normal",
+        model: "sample".to_owned(),
+        description: Some("sample".to_owned()),
+    }])
+}
+
 /// The same names and sizes `layout::instance` uses for `output` matching and `available`.
 pub(super) fn geometries_from(screens: &[Screen]) -> Vec<OutputGeometry> {
     screens

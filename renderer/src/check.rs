@@ -56,8 +56,8 @@ fn with_source_lines(config_dir: &Path, err: &str) -> String {
 
 fn check(config_dir: &Path) -> Result<String, String> {
     let shell_lua = config_dir.join("shell.lua");
-    let (output, specs, namespace, loader) = evaluate(config_dir)?;
     let size = LogicalSize { width: 1920.0, height: 1080.0 };
+    let (output, specs, namespace, loader) = evaluate(config_dir, size)?;
     // Measured in the declared fonts, as the shell draws: an icon font's glyphs change widths.
     let (chain, files) = crate::lua::fonts::declared_chain(loader.lua());
     let shaping = ShapingHandle::spawn();
@@ -281,8 +281,11 @@ fn shadow_cuts(scene: &Scene, instances: &[SurfaceInstance], specs: &[SurfaceSpe
     }
 }
 
+/// The output every check lays out on, by the name a screenshot shows.
+const OUTPUT_NAME: &str = "DP-1";
+
 /// Lays the evaluated scene out through the production `Scene::apply_locked` on one `size` output
-/// named `DP-1`, the name a screenshot shows, plus one per other `output` a panel names, so a
+/// named [`OUTPUT_NAME`], plus one per other `output` a panel names, so a
 /// monitor-pinned panel is laid out too.
 fn lay_out(
     output: &crate::lua::LoadOutput,
@@ -291,7 +294,7 @@ fn lay_out(
     shaping: &ShapingHandle,
     size: LogicalSize,
 ) -> Result<(Scene, Vec<SurfaceInstance>), String> {
-    let mut outputs = vec![OutputGeometry { name: "DP-1".into(), size }];
+    let mut outputs = vec![OutputGeometry { name: OUTPUT_NAME.into(), size }];
     for spec in specs {
         if let SurfaceSpec::Panel(panel) = spec
             && !matches!(panel.topology.output.as_str(), "all" | "active")
@@ -415,9 +418,9 @@ fn strict(lua: &mlua::Lua, value: &mlua::Value, shape: &serde_json::Value, path:
     Ok(())
 }
 
-/// `run`'s evaluation, returning the `Loader` last: the node tables in `LoadOutput` live in its
-/// Lua state, so it has to outlive them.
-fn evaluate(config_dir: &Path) -> Result<(LoadOutput, Vec<SurfaceSpec>, Namespace, Loader), String> {
+/// `run`'s evaluation, with `mantle.screens` holding the one `size` output [`lay_out`] uses, returning
+/// the `Loader` last: the node tables in `LoadOutput` live in its Lua state, so it has to outlive them.
+fn evaluate(config_dir: &Path, size: LogicalSize) -> Result<(LoadOutput, Vec<SurfaceSpec>, Namespace, Loader), String> {
     let shell_lua = config_dir.join("shell.lua");
     if !shell_lua.is_file() {
         return Err(format!(
@@ -440,6 +443,9 @@ fn evaluate(config_dir: &Path) -> Result<(LoadOutput, Vec<SurfaceSpec>, Namespac
     let commands = CommandSender::new(0, outbound_tx);
     loader.register_registries(&commands, crate::lua::RegistryMode::Check).map_err(|err| err.to_string())?;
     let namespace = namespace::build(&loader, &dirty, &commands, &shell_lua).map_err(|err| err.to_string())?;
+    // Before evaluating, as a start does: configs loop over it at top level.
+    let screens = crate::lua::json::to_lua(loader.lua(), &crate::wayland::check_screens(OUTPUT_NAME, size));
+    namespace.screens.hydrate(screens.map_err(|err| err.to_string())?);
 
     let (output, specs) =
         evaluate_and_specs(&loader, &shell_lua).map_err(|err| format!("{}: {err}", config_dir.display()))?;
@@ -790,6 +796,21 @@ return panel { id = "p", layer = "top", child = rect { width = "Wide", height = 
         assert!(err.contains("rect: invalid value") && err.contains("(before capability data)"), "{err}");
         assert_eq!(err.matches("shell.lua:1: handler broke").count(), 1, "one entry for the passes it fails: {err}");
         assert!(err.contains("with empty sample lists"), "{err}");
+    }
+
+    /// `mantle.screens` holds the output the check lays out on, as a start seeds it before evaluating.
+    #[test]
+    fn a_panel_declared_per_screen_is_checked() {
+        let source = |property: &str| {
+            format!(
+                "local out = {{}}\nfor _, s in ipairs(mantle.screens:get()) do\n  out[#out + 1] = panel {{ id = \"bar-\" .. \
+                 s.name, output = s.name, layer = \"top\", child = rect {{ {property} = s.width, height = 10 }} }}\nend\nreturn out\n"
+            )
+        };
+        let report = check_source(&source("width")).1.unwrap();
+        assert!(report.contains("ok, 1 surface(s)") && report.contains("bar-DP-1"), "{report}");
+        let err = check_source(&source("widht")).1.unwrap_err();
+        assert!(err.contains("widht"), "{err}");
     }
 
     /// The first set reads `muted = true` and battery `"unknown"`, and lists one entry long, so

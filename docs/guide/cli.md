@@ -216,8 +216,9 @@ its answer, so a raising handler is a warning in `mantle log`, not a refusal.
 ## What check covers
 
 `mantle check` evaluates `shell.lua` and its `require`s exactly as a start does, with no
-Wayland, no GPU, and every capability reading `nil`. Then it lays every surface out four times with the
-real layout code, on one 1920x1080 output plus one per `output` name a panel pins:
+Wayland, no GPU, and every capability reading `nil`. `mantle.screens` holds one 1920x1080 output,
+`DP-1`, so a loop that builds a panel per monitor builds one. Then it lays every surface out four times with the
+real layout code, on that output plus one per `output` name a panel pins:
 
 | Pass | Capabilities read | Catches |
 | :--- | :--- | :--- |

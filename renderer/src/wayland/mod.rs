@@ -84,6 +84,7 @@ use input::{ArmedClick, ArmedSerial, ClickedNode, LastClick};
 use surface::{TrackedSurface, log_bind_failure};
 
 pub use main_loop::run;
+pub(crate) use output::check_screens;
 
 /// `ctrl`, `shift`, `alt` and `logo` (Super) as the seat's keyboard last reported them.
 #[derive(Clone, Copy, Default)]
