@@ -25,11 +25,13 @@ pub fn outdated() -> Result<Vec<UpdateCandidate>, String> {
 }
 
 /// Fedora's `skip_if_unavailable=True` plus `--quiet` would turn an offline refresh into an empty,
-/// successful answer; a repo that fails to refresh fails the check, as in pacman's.
+/// successful answer; a repo that fails to refresh fails the check, as in pacman's. `-y` installs
+/// nothing here: it accepts the keys the repo files name for signed metadata, which the user's own
+/// cache does not have and no one can be asked about.
 fn repoquery(arguments: &[&str]) -> Result<String, String> {
     run(
         Command::new("dnf")
-            .args(["repoquery", "--quiet", "--latest-limit=1", "--setopt=skip_if_unavailable=False"])
+            .args(["repoquery", "--quiet", "-y", "--latest-limit=1", "--setopt=skip_if_unavailable=False"])
             .args(arguments),
         nonzero,
     )
