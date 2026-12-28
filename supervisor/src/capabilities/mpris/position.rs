@@ -28,7 +28,7 @@ fn monotonic_micros() -> i64 {
 /// worse than either half alone.
 ///
 /// A zero on a track we were *not* already inside is published, because that is where a new one
-/// begins.
+/// begins, and so is one after a stop, where playing starts over.
 ///
 /// A reading up to 1 s short of where the last one has got to is that position rounded down:
 /// Firefox and zen answer `Position` in whole seconds while their `Seeked` carries microseconds
@@ -48,7 +48,13 @@ pub(super) fn resolve_position(
     let now = monotonic_micros();
     let reached = previous.filter(|_| same_track).and_then(|p| reached(p, now));
     match read {
-        Ok(0) if same_track && matches!(last, Some((Some(position), _)) if position > 0) => last.unwrap_or((None, 0)),
+        Ok(0)
+            if same_track
+                && play_state != PlayState::Stopped
+                && matches!(last, Some((Some(position), _)) if position > 0) =>
+        {
+            last.unwrap_or((None, 0))
+        }
         // ponytail: a seek back under 1 s that sends no `Seeked` is ignored; MPRIS requires `Seeked`.
         Ok(position)
             if position >= 0
@@ -112,11 +118,20 @@ mod tests {
             (
                 "a zero mid-track keeps the last reading and its timestamp",
                 Ok(0),
-                Some(previous_at(340_000_000)),
+                Some(PlayerState { play_state: PlayState::Playing, ..previous_at(340_000_000) }),
                 true,
-                PlayState::Stopped,
+                PlayState::Playing,
                 Some(340_000_000),
                 Some(42),
+            ),
+            (
+                "a zero after a stop is where the track starts over",
+                Ok(0),
+                Some(PlayerState { play_state: PlayState::Playing, ..previous_at(340_000_000) }),
+                true,
+                PlayState::Stopped,
+                Some(0),
+                None,
             ),
             // A track we were not already inside legitimately begins at zero.
             (
