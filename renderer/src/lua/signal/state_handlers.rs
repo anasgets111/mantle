@@ -96,6 +96,8 @@ fn changes(lua: &Lua) -> impl Iterator<Item = Change> + '_ {
     let pending = lua.app_data_mut::<StateHandlers>().map(|mut registry| std::mem::take(&mut registry.pending));
     let derived = changed_derived(lua);
     let states = pending.unwrap_or_default().into_iter().filter_map(|(id, signal, previous)| {
+        // An earlier handler's write to it is in the value read here, so it owes no turn of its own.
+        lua.app_data_mut::<StateHandlers>()?.pending.retain(|(queued, ..)| *queued != id);
         let current = signal.get_value(lua).ok().filter(|current| !same_value(current, &previous))?;
         let handlers = lua.app_data_ref::<StateHandlers>()?.handlers.get(&id)?.clone();
         Some((format!("state({:?})", super::globals::state_name(lua, id)), handlers, current, previous))
@@ -256,6 +258,23 @@ mod tests {
             lua.load("s:set({ list = { runs + 2 } })").exec().unwrap();
             run(&lua);
             assert_eq!(count(&lua, "runs"), change);
+        }
+    }
+
+    #[test]
+    fn a_queued_state_an_earlier_handler_writes_runs_its_handler_once() {
+        for (rewrite, expected) in [(2, "0->2 "), (0, "")] {
+            let (lua, _dirty) = lua_with_state();
+            lua.load(format!(
+                r#"a, b, seen = state("a", 0), state("b", 0), ""
+                a:on_change(function() b:set({rewrite}) end)
+                b:on_change(function(now, before) seen = seen .. before .. "->" .. now .. " " end)
+                a:set(1) b:set(1)"#
+            ))
+            .exec()
+            .unwrap();
+            run(&lua);
+            assert_eq!(lua.globals().get::<String>("seen").unwrap(), expected, "b rewritten to {rewrite}");
         }
     }
 
