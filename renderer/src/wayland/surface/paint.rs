@@ -761,6 +761,68 @@ impl App {
     }
 }
 
+impl CompositorHandler for App {
+    fn scale_factor_changed(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        surface: &wl_surface::WlSurface,
+        new_factor: i32,
+    ) {
+        if let Some(index) = self.index_of_surface(surface)
+            && !self.surfaces[index].scale.fractional()
+            && surface.version() >= 3
+            && new_factor > 0
+            && self.surfaces[index].scale.set_integer(new_factor)
+        {
+            self.surfaces[index].mark_stale();
+        }
+    }
+
+    fn transform_changed(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _new_transform: wl_output::Transform,
+    ) {
+    }
+
+    /// A frame callback `App::paint_surface` requested for animation or an immediate image retry
+    /// (ADR-0145). Only this surface ticks: another output's callback would otherwise advance and
+    /// repaint it faster than its own output refreshes.
+    fn frame(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, surface: &wl_surface::WlSurface, _time: u32) {
+        let Some(index) = self.index_of_surface(surface) else { return };
+        let tracked = &mut self.surfaces[index];
+        tracked.frame_pending = false;
+        if !tracked.frame_ticks {
+            tracked.paint_deferred = true;
+            return;
+        }
+        if !self.animation_frames_due.contains(&tracked.surface_id) {
+            self.animation_frames_due.push(tracked.surface_id.clone());
+        }
+    }
+
+    fn surface_enter(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _output: &wl_output::WlOutput,
+    ) {
+    }
+
+    fn surface_leave(
+        &mut self,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+        _surface: &wl_surface::WlSurface,
+        _output: &wl_output::WlOutput,
+    ) {
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
