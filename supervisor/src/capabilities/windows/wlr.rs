@@ -229,6 +229,10 @@ fn connect_blocking(publisher: Arc<Mutex<Option<StatePublisher>>>) -> Option<Han
     let connection = Connection::connect_to_env()
         .inspect_err(|err| error!("failed to connect to the Wayland display for window reporting: {err}"))
         .ok()?;
+    connect_on(connection, publisher)
+}
+
+fn connect_on(connection: Connection, publisher: Arc<Mutex<Option<StatePublisher>>>) -> Option<Handle> {
     let (globals, mut event_queue) = registry_queue_init::<ThreadState>(&connection)
         .inspect_err(|err| error!("failed to read the Wayland registry for window reporting: {err}"))
         .ok()?;
@@ -269,6 +273,8 @@ fn connect_blocking(publisher: Arc<Mutex<Option<StatePublisher>>>) -> Option<Han
         .roundtrip(&mut thread_state)
         .inspect_err(|err| error!("the Wayland roundtrip for window reporting failed: {err}"))
         .ok()?;
+    // With no window open nothing else publishes, and `nil` means no backend.
+    thread_state.publish();
 
     let handle = Arc::new(Wlr { connection, seat, handles });
     std::thread::spawn(move || {
@@ -375,6 +381,53 @@ pub(super) mod tests {
             requests
         };
         (handle, read)
+    }
+
+    /// Answers `peer` as a compositor with a seat, the toplevel manager and no window, until it hangs up.
+    fn serve_no_windows(mut peer: UnixStream) {
+        let event = |object: u32, opcode: u32, arguments: &[u32]| -> Vec<u8> {
+            let size = 8 + 4 * arguments.len() as u32;
+            [&[object, size << 16 | opcode], arguments].concat().into_iter().flat_map(u32::to_ne_bytes).collect()
+        };
+        let mut header = [0; 8];
+        while peer.read_exact(&mut header).is_ok() {
+            let [object, word] = [0, 4].map(|at| u32::from_ne_bytes(header[at..at + 4].try_into().unwrap()));
+            let mut arguments = vec![0; (word >> 16) as usize - 8];
+            peer.read_exact(&mut arguments).unwrap();
+            let new_id = || u32::from_ne_bytes(arguments[..4].try_into().unwrap());
+            let reply = match (object, word & 0xffff) {
+                // `wl_display.sync`: the callback's `done`.
+                (1, 0) => event(new_id(), 0, &[0]),
+                // `wl_display.get_registry`: one `global` each.
+                (1, 1) => [(1, "wl_seat"), (2, "zwlr_foreign_toplevel_manager_v1")]
+                    .into_iter()
+                    .flat_map(|(name, interface)| {
+                        let mut text = interface.as_bytes().to_vec();
+                        text.resize((interface.len() / 4 + 1) * 4, 0);
+                        let text = text.as_chunks::<4>().0.iter().copied().map(u32::from_ne_bytes);
+                        let arguments: Vec<_> =
+                            [name, interface.len() as u32 + 1].into_iter().chain(text).chain([1]).collect();
+                        event(new_id(), 0, &arguments)
+                    })
+                    .collect(),
+                _ => continue,
+            };
+            std::io::Write::write_all(&mut peer, &reply).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_session_with_no_window_open_lists_none_rather_than_nothing() {
+        let (socket, peer) = UnixStream::pair().unwrap();
+        std::thread::spawn(move || serve_no_windows(peer));
+        let state = Arc::new(Mutex::new(WindowsState::default()));
+        let (events, _pushed) = tokio::sync::mpsc::unbounded_channel();
+        let publisher = StatePublisher::new(Arc::clone(&state), events, "wlr_foreign_toplevel");
+        let connection = Connection::from_socket(socket).unwrap();
+        let handle = connect_on(connection, Arc::new(Mutex::new(Some(publisher))));
+        assert!(handle.is_some());
+        let state = state.lock().unwrap();
+        assert_eq!((state.source.as_str(), state.windows.len()), ("wlr_foreign_toplevel", 0));
     }
 
     #[test]
