@@ -3,7 +3,7 @@
 
 use schemars::Schema;
 
-use super::{action_list, const_enum, enum_strings, fields, one_line, payload_class, unlink};
+use super::{action_list, const_enum, enum_strings, fields, hand_written_methods, one_line, payload_class, unlink};
 
 /// Splits `docs/capabilities/intro/<name>.md`: prose above it opens the page, prose below it
 /// (How do I…, Gotchas, See also) follows the generated tables.
@@ -55,6 +55,9 @@ pub(super) fn render_page(capability: &str, payload: &Schema, actions: Option<&S
                     render_table(body, &mut out);
                 }
             }
+        }
+        None if !hand_written_methods(capability).is_empty() => {
+            out.push_str("None. It has [methods](#methods) instead.\n");
         }
         None => out.push_str("None: read-only, so any method but `get`, `map` and `on_change` raises.\n"),
     }

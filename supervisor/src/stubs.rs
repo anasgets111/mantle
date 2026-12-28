@@ -412,4 +412,11 @@ mod tests {
         }
         shared::check_generated(&files);
     }
+
+    #[test]
+    fn a_page_whose_methods_are_hand_written_does_not_say_they_raise() {
+        let (_, payload, actions) = super::capability_schemas().into_iter().find(|(name, ..)| *name == "idle").unwrap();
+        let page = super::page::render_page("idle", &payload, actions.as_ref(), "");
+        assert!(page.contains("None. It has [methods](#methods) instead."), "{page}");
+    }
 }
