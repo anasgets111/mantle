@@ -41,6 +41,7 @@ pub(crate) use globals::{
 pub use held::{follow_unread, next_wake_deadline, take_due_wake};
 pub(crate) use scroll::ScrollRequest;
 use scroll::finite;
+pub(crate) use state_handlers::check as check_state_handlers;
 pub use state_handlers::{clear as clear_state_handlers, run as run_state_handlers};
 #[cfg(test)]
 pub(crate) use tracking::MemoTable;

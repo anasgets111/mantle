@@ -44,25 +44,21 @@ impl Watched {
     fn new(lua: &Lua, signal: AnyUserData, cell: CellId, site: Option<Site>, handler: Function) -> Self {
         let name = site.map_or_else(|| "a derived signal".to_string(), |site| format!("the signal created at {site}"));
         let mut watched = Self { signal, cell, name, stamp: None, last: None, handlers: vec![handler] };
-        watched.last = watched.read(lua);
+        watched.last = watched.read(lua).map_err(|err| watched.report(&err)).ok();
         watched
     }
 
-    /// The current value, or `None` after logging a raise; [`report_raised`] folds repeats.
-    fn read(&mut self, lua: &Lua) -> Option<Value> {
-        match super::read(lua, &self.signal) {
-            Ok(value) => {
-                // After the read, which stamps the signal's own cell when its value changed.
-                self.stamp = Some(tracking::write_clock(lua));
-                Some(value)
-            }
-            Err(err) => {
-                self.stamp = None;
-                if let Ok(func) = self.signal.nth_user_value::<Function>(FUNCTION_SLOT) {
-                    report_raised(&func, format!("{}, read for on_change,", self.name), &err);
-                }
-                None
-            }
+    fn read(&mut self, lua: &Lua) -> mlua::Result<Value> {
+        let value = super::read(lua, &self.signal);
+        // After the read, which stamps the signal's own cell when its value changed.
+        self.stamp = value.is_ok().then(|| tracking::write_clock(lua));
+        value
+    }
+
+    /// Logs a raise from [`Self::read`]; [`report_raised`] folds repeats.
+    fn report(&self, err: &mlua::Error) {
+        if let Ok(func) = self.signal.nth_user_value::<Function>(FUNCTION_SLOT) {
+            report_raised(&func, format!("{}, read for on_change,", self.name), err);
         }
     }
 }
@@ -92,9 +88,9 @@ pub(super) fn add(lua: &Lua, signal: &AnyUserData, handler: Function) -> mlua::R
 
 /// One round's changes: each queued state whose value differs from before its first write, read at
 /// its turn so it sees an earlier handler's write to it, then the watched signals that changed.
-fn changes(lua: &Lua) -> impl Iterator<Item = Change> + '_ {
+fn changes(lua: &Lua, unread: impl FnMut(&Watched, mlua::Error)) -> impl Iterator<Item = Change> {
     let pending = lua.app_data_mut::<StateHandlers>().map(|mut registry| std::mem::take(&mut registry.pending));
-    let derived = changed_derived(lua);
+    let derived = changed_derived(lua, unread);
     let states = pending.unwrap_or_default().into_iter().filter_map(|(id, signal, previous)| {
         // An earlier handler's write to it is in the value read here, so it owes no turn of its own.
         lua.app_data_mut::<StateHandlers>()?.pending.retain(|(queued, ..)| *queued != id);
@@ -106,8 +102,9 @@ fn changes(lua: &Lua) -> impl Iterator<Item = Change> + '_ {
 }
 
 /// Reads each watched signal again whose cell was written since its last read, and returns those
-/// whose value differs from the last, adopting the new value as the baseline.
-fn changed_derived(lua: &Lua) -> Vec<Change> {
+/// whose value differs from the last, adopting the new value as the baseline. One that raises goes
+/// to `unread`.
+fn changed_derived(lua: &Lua, mut unread: impl FnMut(&Watched, mlua::Error)) -> Vec<Change> {
     // Taken out: a read runs Lua, which may register another watcher.
     let Some(mut watched) =
         lua.app_data_mut::<StateHandlers>().map(|mut registry| std::mem::take(&mut registry.derived))
@@ -119,7 +116,13 @@ fn changed_derived(lua: &Lua) -> Vec<Change> {
         if watched.stamp.is_some_and(|stamp| !tracking::written_since(stamp, &[watched.cell])) {
             continue;
         }
-        let Some(current) = watched.read(lua) else { continue };
+        let current = match watched.read(lua) {
+            Ok(current) => current,
+            Err(err) => {
+                unread(watched, err);
+                continue;
+            }
+        };
         if let Some(previous) = watched.last.replace(current.clone()).filter(|previous| !same_value(&current, previous))
         {
             changed.push((watched.name.clone(), watched.handlers.clone(), current, previous));
@@ -146,29 +149,48 @@ pub(super) fn note_write(lua: &Lua, signal: &Signal, previous: Value) {
 /// each under its own CPU budget. A raising handler is logged; the value stays. Called once per
 /// turn before the layout pass, like a capability push's `on_change`.
 pub fn run(lua: &Lua) {
+    let settle = |handler: &Function, outcome, name: &str| {
+        warn_raised(handler, outcome, format_args!("{name}:on_change handler"));
+        Ok(())
+    };
+    let _ = drain(lua, settle, |watched, err| watched.report(&err));
+}
+
+/// [`run`] for `mantle check`, which fails on the first raise, a watched signal's own included,
+/// rather than log it.
+pub(crate) fn check(lua: &Lua) -> mlua::Result<()> {
+    let mut first = None;
+    drain(lua, |_, outcome, _| outcome, |_, err| _ = first.get_or_insert(err))?;
+    first.map_or(Ok(()), Err)
+}
+
+/// Runs the changes round by round, handing each handler's outcome to `settle`, whose error ends
+/// it, and each watched signal that raised to `unread`.
+fn drain(
+    lua: &Lua,
+    settle: impl Fn(&Function, mlua::Result<()>, &str) -> mlua::Result<()>,
+    mut unread: impl FnMut(&Watched, mlua::Error),
+) -> mlua::Result<()> {
     for _ in 0..MAX_ROUNDS {
-        let mut round = changes(lua).peekable();
+        let mut round = changes(lua, &mut unread).peekable();
         if round.peek().is_none() {
-            return;
+            return Ok(());
         }
         for (name, handlers, current, previous) in round {
             for handler in handlers {
-                warn_raised(
-                    &handler,
-                    CpuBudget::call(lua, &handler, (current.clone(), previous.clone())),
-                    format_args!("{name}:on_change handler"),
-                );
+                settle(&handler, CpuBudget::call(lua, &handler, (current.clone(), previous.clone())), &name)?;
             }
         }
     }
     // A change left at the cap is dropped: a state's queue empties, a derived adopts its value.
-    let left: Vec<String> = changes(lua).map(|(name, ..)| name).collect();
+    let left: Vec<String> = changes(lua, &mut unread).map(|(name, ..)| name).collect();
     if !left.is_empty() {
         error!(
             "on_change handlers were still changing signals after {MAX_ROUNDS} rounds, so the changes to {} run no handler; one handler's write probably undoes another's",
             left.join(", ")
         );
     }
+    Ok(())
 }
 
 /// Before each evaluation and after a failed one, with the capability handlers: the next

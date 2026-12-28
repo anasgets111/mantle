@@ -338,7 +338,7 @@ fn push_samples(namespace: &Namespace, loader: &Loader, set: &str, shape: &serde
         let previous = handle.hydrate(value);
         handle.check_change(loader.lua(), previous)?;
     }
-    Ok(())
+    crate::lua::signal::check_state_handlers(loader.lua())
 }
 
 /// Every sample set merged: each object holds the keys it has in any set, each array one element
@@ -807,6 +807,22 @@ return panel { id = "p", layer = "top", child = rect { width = "Wide", height = 
         );
         let err = result.unwrap_err();
         assert!(err.contains("widht") && err.contains("bar-DP-1"), "{err}");
+    }
+
+    /// Handlers on a mapped value and on a state another handler sets run after each push too.
+    #[test]
+    fn a_raising_handler_on_a_derived_signal_or_a_state_fails_the_check() {
+        for watch in [
+            "mantle.battery:map(function(b) return b ~= nil end):on_change(function() error('boom') end)",
+            "local s = state('n', 0) s:on_change(function() error('boom') end)
+             mantle.battery:on_change(function() s:set(1) end)",
+            // Only the handler reads the map, and the map is what raises.
+            "mantle.battery:map(function(b) return b and error('boom') end, false):on_change(function() end)",
+        ] {
+            let (_dir, result) = check_source(&format!("{watch}\nreturn panel {{ id = \"p\", layer = \"top\" }}\n"));
+            let err = result.expect_err(watch);
+            assert!(err.contains("boom") && err.contains("(with sample capability data"), "{watch}: {err}");
+        }
     }
 
     /// The first set reads `muted = true` and battery `"unknown"`, and lists one entry long, so
