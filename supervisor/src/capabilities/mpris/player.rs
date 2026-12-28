@@ -807,6 +807,15 @@ mod resync_tests {
         invalidate().await;
         drop(stalled);
         until(&registry, |state| state.volume == 75.0).await;
+
+        // VLC announces a queue edit only this way.
+        settle(&player).await;
+        let asked = player.asked.load(Ordering::Relaxed);
+        let track_list = zbus::names::InterfaceName::from_static_str_unchecked("org.mpris.MediaPlayer2.TrackList");
+        let (changed, invalidated) = (HashMap::<&str, Value<'_>>::new(), ["Tracks"]);
+        let invalidated = (&invalidated[..]).into();
+        zbus::fdo::Properties::properties_changed(&emitter, track_list, changed, invalidated).await.unwrap();
+        poll_until(|| (player.asked.load(Ordering::Relaxed) > asked).then_some(())).await;
     }
 
     /// A flood of `Seeked` while a resync awaits `Position`, or of `TrackAdded` while the

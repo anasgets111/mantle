@@ -154,7 +154,8 @@ impl Changes {
         if interface == TRACK_LIST || interface == PLAYLISTS {
             // The collections read their own values; only whether one of theirs moved matters.
             let mut named = Props::default();
-            if named.update(changed) || invalidated.iter().any(|name| named.forget(name)) {
+            // `Tracks` is announced without its value, and by VLC with no other signal.
+            if named.update(changed) || invalidated.iter().any(|name| *name == "Tracks" || named.forget(name)) {
                 self.collections.notify_one();
             }
             return;
