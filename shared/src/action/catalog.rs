@@ -581,7 +581,7 @@ pub enum PowerAction {
 #[serde(rename_all = "snake_case")]
 pub enum SysinfoAction {
     /// Sets poll intervals; every one starts at `0`, so nothing is read until this. The first
-    /// reading lands on the next wall-clock second (CPU: one interval after it).
+    /// reading is immediate, later ones land on the wall-clock second; CPU, network and disk rates need two.
     Configure { intervals: SysinfoConfigure },
 }
 

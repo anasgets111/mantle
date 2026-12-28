@@ -26,9 +26,9 @@ return text {
 The chips are picked when `sysinfo` starts, and again when none was found or a read fails, as
 after a driver reload; a preferred chip that loads after another was picked needs a Supervisor
 restart. A reading pushes only when it changed a field. Intervals live in the Supervisor, so they
-outlast reloads until the next `configure`. Each read runs on the wall-clock second, first at the
-next one after `configure`, so it lands with `mantle.clock.time`'s tick and the two can share one
-layout pass.
+outlast reloads until the next `configure`. The first read runs at once, and `cpu_percent` and
+the rates need a second one. Later reads run on the wall-clock second, so they land with
+`mantle.clock.time`'s tick and the two can share one layout pass.
 
 ## How do I…
 

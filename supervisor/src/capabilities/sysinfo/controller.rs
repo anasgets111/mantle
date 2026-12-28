@@ -93,8 +93,8 @@ fn replace_if_sampled<T: PartialEq>(slot: &mut T, sample: Option<T>) -> bool {
     sample.is_some_and(|sample| replace(slot, sample))
 }
 
-/// One metric's poll loop: parked while its interval is zero, otherwise `tick(fresh)` at the next
-/// wall-clock second and once per interval after. `fresh` marks the first tick after entry or a
+/// One metric's poll loop: parked while its interval is zero, otherwise `tick(fresh)` at once and
+/// then on the wall-clock second, once per interval. `fresh` marks the first tick after entry or a
 /// dormant spell; the next one comes a full interval later, so a delta never spans a few ms.
 async fn run_async_ticker<F, Fut>(mut interval_rx: tokio::sync::watch::Receiver<Duration>, mut tick: F)
 where
