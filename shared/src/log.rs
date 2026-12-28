@@ -208,11 +208,13 @@ fn subsystem(module: &str) -> &str {
 
 /// The local wall clock as `HH:MM:SS`, to be read beside `date`'s output and journalctl's.
 ///
-/// Per line rather than an offset resolved once, so a session running across a DST change keeps
-/// telling the truth.
+/// Per line rather than an offset resolved once, so a session running across a DST or timezone change
+/// keeps telling the truth.
 fn clock(buf: &mut [u8; 8]) -> &str {
     let now = std::time::SystemTime::now();
     let secs = now.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as libc::time_t;
+    // SAFETY: `tzset` takes no argument; `localtime_r` alone never notices a new system timezone.
+    unsafe { libc::tzset() };
     // SAFETY: `libc::tm` is a C struct of integers and pointers, so an all-zero value is a valid one
     // to hand `localtime_r`, which overwrites it. The reentrant form writes only there and shares no
     // static buffer, and the result is read only once the null check has passed.
