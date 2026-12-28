@@ -547,17 +547,13 @@ impl App {
         if matches!(&source.proto, Some(Proto::Ext(ext)) if ext.paint_cursor != paint_cursor) {
             destroy_proto(source.proto.take());
         }
-        let existing_session = match &mut source.proto {
-            Some(Proto::Ext(ext)) => ext.session.clone().map(|session| (session, ext.pending_done.take())),
-            _ => None,
-        };
-        let qh = self.queue_handle.clone();
-
-        match existing_session {
-            Some((_, Some(offer))) => return self.apply_ext_done(id, offer),
-            Some((session, None)) => return self.create_ext_frame(id, &session),
-            None => {}
+        if let Some(Proto::Ext(ExtProto { session: Some(_), pending_done, .. })) = &mut source.proto {
+            return match pending_done.take() {
+                Some(offer) => self.apply_ext_done(id, offer),
+                None => self.create_ext_frame(id),
+            };
         }
+        let qh = self.queue_handle.clone();
 
         match (protocol, &self.captures.backend) {
             (Protocol::Ext, Backend { ext: Some(manager), outputs, windows, .. }) => {

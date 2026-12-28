@@ -122,22 +122,11 @@ impl App {
     /// the source's dma-buf back slot when one is active, else the shm buffer (ADR-0248
     /// amendment). A frame already outstanding on this session refuses rather than issuing a
     /// second: the protocol's `duplicate_frame` error.
-    pub(super) fn create_ext_frame(
-        &mut self,
-        id: NodeId,
-        session: &ext_image_copy_capture_session_v1::ExtImageCopyCaptureSessionV1,
-    ) {
-        if self
-            .captures
-            .sources
-            .get(&id)
-            .is_some_and(|source| matches!(&source.proto, Some(Proto::Ext(ext)) if ext.frame.is_some()))
-        {
-            return;
-        }
-        let qh = self.queue_handle.clone();
-        let frame = session.create_frame(&qh, id);
-        let use_dmabuf = self.captures.ensure_dmabuf_back(&qh, id);
+    pub(super) fn create_ext_frame(&mut self, id: NodeId) {
+        let proto = self.captures.sources.get(&id).and_then(|source| source.proto.as_ref());
+        let Some(Proto::Ext(ExtProto { session: Some(session), frame: None, .. })) = proto else { return };
+        let frame = session.create_frame(&self.queue_handle, id);
+        let use_dmabuf = self.captures.ensure_dmabuf_back(&self.queue_handle, id);
         let Some(source) = self.captures.sources.get_mut(&id) else {
             frame.destroy();
             return;
@@ -192,9 +181,8 @@ impl App {
     /// parked behind a frame once that failed or was read.
     pub(super) fn apply_ext_done(&mut self, id: NodeId, offer: DoneOffer) {
         let DoneOffer { width, height, shm_format, dmabuf_formats } = offer;
-        let qh = self.queue_handle.clone();
         let negotiation = DmabufOffer { id, width, height, offered: &dmabuf_formats };
-        let used_dmabuf = self.captures.negotiate_dmabuf(self.egl.as_ref(), &qh, negotiation);
+        let used_dmabuf = self.captures.negotiate_dmabuf(self.egl.as_ref(), &self.queue_handle, negotiation);
         let Some(source) = self.captures.sources.get_mut(&id) else { return };
         let Some(Proto::Ext(ext)) = source.proto.as_mut() else { return };
         // Per batch: a dma-buf-only offer must not leave an older size's shm fallback behind.
@@ -205,9 +193,7 @@ impl App {
             let existing = ext.buffer.take();
             ext.buffer = negotiate_buffer(&self.shm, existing, width, height, stride(width, format), format);
         }
-        if let Some(session) = ext.session.clone() {
-            self.create_ext_frame(id, &session);
-        }
+        self.create_ext_frame(id);
     }
 }
 
