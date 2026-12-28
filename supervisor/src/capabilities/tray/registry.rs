@@ -245,7 +245,7 @@ async fn item_signals(item: &StatusNotifierItemProxy<'static>) -> zbus::Result<I
     let mut signals = item.inner().receive_all_signals().await?;
     let changes_icon = |signal: zbus::Message| match signal.header().member()?.as_str() {
         "NewTitle" | "NewToolTip" => Some(false),
-        "NewIcon" | "NewAttentionIcon" | "NewOverlayIcon" | "NewStatus" => Some(true),
+        "NewIcon" | "NewAttentionIcon" | "NewOverlayIcon" | "NewStatus" | "NewIconThemePath" => Some(true),
         _ => None,
     };
     let (changes, taken) = tokio::sync::mpsc::unbounded_channel();
@@ -856,14 +856,18 @@ pub(super) mod tests {
         .await;
         assert_eq!(icon.as_deref(), Some("first"), "a title signal reads only the text properties");
 
-        *title.lock().unwrap() = "away";
-        app.emit_signal(None::<BusName<'_>>, "/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewStatus", &())
-            .await
-            .unwrap();
-        crate::capabilities::test_support::poll_until(|| {
-            (ordered_items(&registry)[0].status == shared::state::tray::TrayStatus::Passive).then_some(())
-        })
-        .await;
+        // Each reads every property: the status shows it.
+        use shared::state::tray::TrayStatus;
+        for (now, signal, status) in
+            [("away", "NewStatus", TrayStatus::Passive), ("back", "NewIconThemePath", TrayStatus::Active)]
+        {
+            *title.lock().unwrap() = now;
+            app.emit_signal(None::<BusName<'_>>, "/StatusNotifierItem", "org.kde.StatusNotifierItem", signal, &())
+                .await
+                .unwrap();
+            let shown = || (ordered_items(&registry)[0].status == status).then_some(());
+            crate::capabilities::test_support::poll_until(shown).await;
+        }
     }
 
     #[test]
