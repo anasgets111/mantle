@@ -168,20 +168,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_hung_command_and_its_children_are_killed_at_the_limit() {
+    fn a_hung_command_cleans_up_and_its_children_are_killed_at_the_limit() {
         let start = std::time::Instant::now();
-        let result = run_for(Command::new("sh").args(["-c", "sleep 30 & wait"]), nonzero, Duration::from_millis(200));
-        assert!(result.unwrap_err().contains("timed out"));
-        assert!(start.elapsed() < Duration::from_secs(10));
-    }
-
-    #[test]
-    fn a_command_past_its_limit_cleans_up_before_it_is_killed() {
         let dir = tempfile::tempdir().unwrap();
         let script = format!("trap 'touch {}/cleaned; exit' TERM; sleep 30 & wait", dir.path().display());
         let result = run_for(Command::new("sh").args(["-c", &script]), nonzero, Duration::from_millis(200));
         assert!(result.unwrap_err().contains("timed out"));
         assert!(dir.path().join("cleaned").exists());
+        assert!(start.elapsed() < Duration::from_secs(10), "a surviving child holds the output pipes");
     }
 
     #[test]

@@ -461,21 +461,6 @@ mod tests {
         );
     }
 
-    /// Reads the saved file once the `spawn_blocking` save has landed. Paused time does not wait for
-    /// blocking tasks, so this polls on the real clock; `yield_now` keeps the runtime busy so the
-    /// paused clock cannot jump past the deadline.
-    async fn saved(file: &Path) -> String {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            if let Ok(text) = std::fs::read_to_string(file) {
-                return text;
-            }
-            assert!(std::time::Instant::now() < deadline, "{} was never saved", file.display());
-            std::thread::sleep(Duration::from_millis(1));
-            tokio::task::yield_now().await;
-        }
-    }
-
     #[tokio::test]
     async fn dispatch_routes_open_and_set_and_drops_the_rest() {
         let dir = tempfile::tempdir().unwrap();
@@ -513,7 +498,7 @@ mod tests {
 
         tokio::time::sleep(SAVE_DEBOUNCE * 2).await;
 
-        let written: serde_json::Value = serde_json::from_str(&saved(&file).await).unwrap();
+        let written: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(written, json!({ "scroll": 5 }));
         let leftovers: Vec<_> = std::fs::read_dir(file.parent().unwrap())
             .unwrap()
@@ -760,8 +745,7 @@ mod tests {
             controller.set(&path, "elapsed", json!(n));
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        // The paused clock stays inside the last write's delay here, so only the longest wait saves.
-        saved(&file).await;
+        assert!(file.exists(), "still inside the last write's delay, so only the longest wait saves");
     }
 
     #[tokio::test]

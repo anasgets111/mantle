@@ -239,38 +239,21 @@ pub(super) mod tests {
     use crate::capabilities::updates::backend::{CheckReport, InstallCommand, InstallStep};
 
     /// A backend whose check always fails, with no network.
-    pub(crate) struct StubBackend;
+    pub(crate) const STUB: Checks<fn() -> Result<CheckReport, String>> =
+        Checks(|| Err("this stub cannot check anything".to_string()));
 
-    impl Backend for StubBackend {
-        fn name(&self) -> &'static str {
-            "stub"
-        }
-
-        fn check(&self) -> Result<CheckReport, String> {
-            Err("this stub cannot check anything".to_string())
-        }
-
-        fn install_command(&self) -> InstallCommand {
-            InstallCommand { program: "true".to_string(), arguments: Vec::new() }
-        }
-
-        fn parse_install_step(&self, _: &mut InstallStep, _: &str) -> bool {
-            false
-        }
-    }
-
-    /// A backend whose check is the closure; it installs as [`StubBackend`] does.
-    struct Checks<F>(F);
+    /// A backend whose check is the closure.
+    pub(crate) struct Checks<F>(F);
 
     impl<F: Fn() -> Result<CheckReport, String> + Send + Sync + 'static> Backend for Checks<F> {
         fn name(&self) -> &'static str {
-            "checks"
+            "stub"
         }
         fn check(&self) -> Result<CheckReport, String> {
             self.0()
         }
         fn install_command(&self) -> InstallCommand {
-            StubBackend.install_command()
+            InstallCommand { program: "true".to_string(), arguments: Vec::new() }
         }
         fn parse_install_step(&self, _: &mut InstallStep, _: &str) -> bool {
             false
@@ -333,7 +316,7 @@ pub(super) mod tests {
     /// signal it actually caused.
     async fn failing_controller() -> (UpdatesController, tokio::sync::mpsc::UnboundedReceiver<()>) {
         let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = UpdatesController::with_backend(Some(Arc::new(StubBackend)), PathBuf::new(), events_tx);
+        let controller = UpdatesController::with_backend(Some(Arc::new(STUB)), PathBuf::new(), events_tx);
         assert_eq!(events_rx.recv().await, Some(()), "construction pushes the backend's name");
         (controller, events_rx)
     }
@@ -378,7 +361,7 @@ pub(super) mod tests {
         let failing = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let flag = failing.clone();
         let backend = Checks(move || match flag.load(std::sync::atomic::Ordering::SeqCst) {
-            true => StubBackend.check(),
+            true => STUB.check(),
             false => Ok(CheckReport { packages: vec![], aur_error: None }),
         });
         let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -478,7 +461,7 @@ pub(super) mod tests {
             "asked"
         }
         fn check(&self) -> Result<CheckReport, String> {
-            StubBackend.check()
+            STUB.check()
         }
         fn install_command(&self) -> InstallCommand {
             self.0.store(true, std::sync::atomic::Ordering::SeqCst);

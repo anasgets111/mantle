@@ -181,17 +181,13 @@ pub(super) fn clamp_seek_target(target_us: i64, length_us: Option<i64>) -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use zbus::zvariant::{Array, ObjectPath, OwnedValue, Signature, Str, Value};
+    use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
     use super::*;
     use crate::capabilities::test_support::properties;
 
     fn parse(metadata: &HashMap<String, OwnedValue>) -> ParsedMetadata {
         parse_metadata(&decoded(metadata))
-    }
-
-    fn owned(value: Value<'_>) -> OwnedValue {
-        OwnedValue::try_from(value).unwrap()
     }
 
     fn real_metadata() -> HashMap<String, OwnedValue> {
@@ -227,20 +223,19 @@ mod tests {
     #[test]
     fn parse_metadata_caps_text_and_drops_an_overlong_url_or_trackid() {
         let long = format!("{}é{}", "a".repeat(1023), "b".repeat(4096));
-        let mut artists = Array::new(&Signature::Str);
-        artists.append(Value::Str(Str::from(long.as_str()))).unwrap();
-        let mut map = HashMap::new();
-        for key in ["xesam:title", "xesam:album"] {
-            map.insert(key.to_string(), owned(Value::Str(Str::from(long.as_str()))));
-        }
-        for key in ["xesam:artist", "xesam:albumArtist", "xesam:genre"] {
-            map.insert(key.to_string(), owned(Value::Array(artists.try_clone().unwrap())));
-        }
-        let data_url = format!("data:image/png;base64,{}", "A".repeat(4096));
-        map.insert("mpris:artUrl".to_string(), owned(Value::Str(Str::from(data_url.as_str()))));
-        map.insert("xesam:url".to_string(), owned(Value::Str(Str::from(format!("file:///{}", "d".repeat(4088))))));
+        let text = || Value::from(long.clone());
+        let list = || Value::from(vec![long.clone()]);
         let trackid = format!("/{}", "t".repeat(super::super::MAX_METADATA_TEXT_BYTES));
-        map.insert("mpris:trackid".to_string(), owned(Value::ObjectPath(ObjectPath::try_from(trackid).unwrap())));
+        let map = properties(&[
+            ("xesam:title", text()),
+            ("xesam:album", text()),
+            ("xesam:artist", list()),
+            ("xesam:albumArtist", list()),
+            ("xesam:genre", list()),
+            ("mpris:artUrl", Value::from(format!("data:image/png;base64,{}", "A".repeat(4096)))),
+            ("xesam:url", Value::from(format!("file:///{}", "d".repeat(4088)))),
+            ("mpris:trackid", Value::from(ObjectPath::try_from(trackid).unwrap())),
+        ]);
 
         let parsed = parse(&map);
 
@@ -273,7 +268,7 @@ mod tests {
             (Value::I32(-1), Some(-1)),
             (Value::F64(7.0), None),
         ] {
-            let map = HashMap::from([("mpris:length".to_string(), owned(value.try_clone().unwrap()))]);
+            let map = properties(&[("mpris:length", value.clone())]);
             assert_eq!(parse(&map).length_us, expected, "{value:?}");
         }
     }

@@ -209,7 +209,7 @@ fn push_log_line(log: &mut Vec<String>, mut line: String) {
 mod tests {
     use super::*;
     use crate::capabilities::test_support::{poll_until, until_unlocked, within};
-    use crate::capabilities::updates::controller::tests::StubBackend;
+    use crate::capabilities::updates::controller::tests::STUB;
     use crate::process;
 
     /// A fake installer running `script`, logged under a fresh tempdir.
@@ -265,7 +265,7 @@ mod tests {
         );
 
         let (events_tx, _events_rx) = tokio::sync::mpsc::unbounded_channel();
-        run_install_with_child(Arc::new(StubBackend), Arc::clone(&state), events_tx, child, output, lock).await;
+        run_install_with_child(Arc::new(STUB), Arc::clone(&state), events_tx, child, output, lock).await;
 
         let log = state.lock().unwrap().install_log.clone();
         assert!(log.contains(&":: Synchronizing package databases...".to_string()), "{log:?}");
@@ -364,7 +364,7 @@ exit {exit_code}"
         let (child, output, lock) =
             installer("i=1; while [ $i -le 400 ]; do echo \"line-$i\"; i=$((i+1)); done; exit 0");
         let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-        within(run_install_with_child(Arc::new(StubBackend), Arc::clone(&state), events_tx, child, output, lock)).await;
+        within(run_install_with_child(Arc::new(STUB), Arc::clone(&state), events_tx, child, output, lock)).await;
 
         let snapshot = state.lock().unwrap().clone();
         assert!(!snapshot.installing);
@@ -384,14 +384,8 @@ exit {exit_code}"
         let state = Arc::new(Mutex::new(UpdatesState { installing: true, ..UpdatesState::default() }));
         let (child, output, lock) = installer(&script);
         let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-        let task = tokio::spawn(run_install_with_child(
-            Arc::new(StubBackend),
-            Arc::clone(&state),
-            events_tx,
-            child,
-            output,
-            lock,
-        ));
+        let task =
+            tokio::spawn(run_install_with_child(Arc::new(STUB), Arc::clone(&state), events_tx, child, output, lock));
 
         within(events_rx.recv()).await.expect("leading line wakes immediately");
         assert_eq!(state.lock().unwrap().install_log, ["first"]);
@@ -451,13 +445,13 @@ exit {exit_code}"
         let state = || Arc::new(Mutex::new(UpdatesState::default()));
         let (events_tx, _events_rx) = tokio::sync::mpsc::unbounded_channel();
         // `tail --pid` stops with the installer, so the read ends while the daemon still runs.
-        within(run_install_with_child(Arc::new(StubBackend), state(), events_tx.clone(), child, output, lock)).await;
+        within(run_install_with_child(Arc::new(STUB), state(), events_tx.clone(), child, output, lock)).await;
 
         let next = format!("echo next; {}; echo done", wait_file(&wrote));
         let (child, output, lock) = spawn_logged(&sh(next), &log).expect("the daemon kept the install lock");
         std::fs::write(&go, "").unwrap();
         let state = state();
-        within(run_install_with_child(Arc::new(StubBackend), Arc::clone(&state), events_tx, child, output, lock)).await;
+        within(run_install_with_child(Arc::new(STUB), Arc::clone(&state), events_tx, child, output, lock)).await;
         assert!(wrote.exists(), "the daemon wrote before the next install ended");
         assert_eq!(
             state.lock().unwrap().install_log,

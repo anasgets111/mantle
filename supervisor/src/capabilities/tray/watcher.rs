@@ -110,9 +110,7 @@ pub(super) async fn register_and_announce(
 
 #[cfg(test)]
 pub(super) mod tests {
-    use zbus::zvariant::OwnedObjectPath;
-
-    use super::super::{DEFAULT_ITEM_OBJECT_PATH, RawIconPixmap, RawToolTip, WATCHER_OBJECT_PATH};
+    use super::super::{DEFAULT_ITEM_OBJECT_PATH, WATCHER_OBJECT_PATH};
     use super::*;
     use crate::capabilities::test_support::{p2p_pair, p2p_pair_serving, poll_until};
 
@@ -132,44 +130,15 @@ pub(super) mod tests {
         StatusNotifierWatcher { connection, registry, events }
     }
 
-    /// Stub for the properties `register_item` reads. A bare p2p peer never replies, so the real
-    /// calls hang; without this, the accepts test hung until SIGKILL. `Menu` returns `/`, skipping
-    /// DBusMenu/GetLayout.
+    /// An item that answers only `Status`, the one property `register_item` requires. A bare p2p peer
+    /// never replies, so without this its calls would hang.
     pub(in super::super) struct StubStatusNotifierItem;
 
     #[zbus::interface(name = "org.kde.StatusNotifierItem")]
     impl StubStatusNotifierItem {
-        #[zbus(property, name = "Id")]
-        fn id(&self) -> String {
-            "stub-item".to_string()
-        }
-        #[zbus(property, name = "Title")]
-        fn title(&self) -> String {
-            "Stub Item".to_string()
-        }
-        #[zbus(property, name = "IconName")]
-        fn icon_name(&self) -> String {
-            String::new()
-        }
-        #[zbus(property, name = "IconPixmap")]
-        fn icon_pixmap(&self) -> Vec<RawIconPixmap> {
-            Vec::new()
-        }
         #[zbus(property, name = "Status")]
         fn status(&self) -> String {
             "Active".to_string()
-        }
-        #[zbus(property, name = "ItemIsMenu")]
-        fn item_is_menu(&self) -> bool {
-            false
-        }
-        #[zbus(property, name = "ToolTip")]
-        fn tool_tip(&self) -> RawToolTip {
-            (String::new(), Vec::new(), String::new(), String::new())
-        }
-        #[zbus(property, name = "Menu")]
-        fn menu(&self) -> OwnedObjectPath {
-            OwnedObjectPath::try_from("/").expect("\"/\" is a valid object path")
         }
     }
 
