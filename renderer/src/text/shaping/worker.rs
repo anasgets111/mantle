@@ -328,16 +328,12 @@ pub(super) fn shape(
                 }
             }
         }
-        let rtl = match &bidi {
-            Some(bidi) => bidi
-                .paragraphs
-                .iter()
+        let rtl = bidi.as_ref().is_some_and(|bidi| {
+            let mut paragraphs = bidi.paragraphs.iter();
+            paragraphs
                 .find(|paragraph| paragraph.range.contains(&source_range.start))
-                .map_or_else(|| layout.is_rtl(), |paragraph| paragraph.level.is_rtl()),
-            // ASCII: only the empty line after a trailing newline lies outside a paragraph, and it
-            // takes the layout's direction as the bidi arm's fallback does.
-            None => source_range.start >= request.text.len() && layout.is_rtl(),
-        };
+                .map_or_else(|| layout.is_rtl(), |paragraph| paragraph.level.is_rtl())
+        });
         shaped.push(ShapedLine {
             rtl,
             width: line_width,

@@ -462,13 +462,9 @@ impl ShapingHandle {
     /// (#133); [`ShapingHandle::set_chain`] clears the whole map
     /// rather than deciding which measurements the new faces would have changed.
     ///
-    /// `Scene::apply` re-measures every text node it resolves, and ADR-0044 decision 2's dirty
-    /// flag turned that from once per config edit into once per push. On a 500-row list, this memo
-    /// takes 6.64ms off a 10.61ms pass, and the same 6.64ms off the 12.78ms variant that also
-    /// draws an icon: the saving is measurement, not something else moving. Panics on a miss if
-    /// the worker thread has died: a bug, not a recoverable state. A hit never reaches the worker,
-    /// so it keeps answering after death, correct rather than lucky, but the next new string, not
-    /// the next call, is the first symptom.
+    /// On a 500-row list the memo takes 6.64 ms off a 10.61 ms pass. Panics on a miss if the worker
+    /// thread has died: a bug, not a recoverable state. A hit never reaches the worker, so it still
+    /// answers.
     pub fn shape(&self, request: ShapeRequest) -> ShapeResult {
         self.shape_keyed(request, false).0
     }
@@ -576,10 +572,8 @@ impl ShapingHandle {
 
     /// Replaces the font chain every reader measures and paints against, and clears the
     /// measurement cache, since every entry was measured against the faces this call replaces.
-    /// Called once, after startup evaluation, with whatever chain the config declared. Works by
-    /// ordering, not respawn: `ShapingHandle::spawn` runs before any Lua has been read
-    /// (`renderer/src/wayland/main_loop.rs`), and `TextPainter` is built lazily on a surface's first paint, after, so
-    /// femtovg picks up the new faces once the caller drops any painter it already built.
+    /// Called once, after startup evaluation, with whatever chain the config declared. A painter
+    /// already built registers the new faces at its next `TextPainter::sync`.
     ///
     /// `files` are font files to register first (`fonts::resolve_chain`). An empty chain keeps
     /// [`fonts::DEFAULT_CHAIN`], since a chain no font on the system can honour would otherwise
