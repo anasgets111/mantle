@@ -435,13 +435,16 @@ mod memo {
     }
 }
 
-/// Starts `fc-match` for `pattern`; [`read_match`] waits for it.
+/// Starts `fc-match` for `pattern`; [`read_match`] waits for it. A `-` in the family is escaped, or
+/// fontconfig reads what follows it as a size.
 fn start_match(pattern: &str) -> Option<Child> {
     let mut command = Command::new("fc-match");
     if let Some(file) = FONTCONFIG_FILE.with_borrow(Clone::clone) {
         command.env("FONTCONFIG_FILE", file);
     }
-    let command = command.args(["-f", "%{file}\t%{index}\t%{family}\n", pattern]);
+    let (family, properties) = pattern.split_at(pattern.find(':').unwrap_or(pattern.len()));
+    let pattern = family.replace('-', r"\-") + properties;
+    let command = command.args(["-f", "%{file}\t%{index}\t%{family}\n", &pattern]);
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()
 }
 
@@ -538,7 +541,7 @@ mod tests {
             return;
         }
         FONTCONFIG_FILE.set(Some(fixture("aliased/fonts.conf")));
-        for name in ["Mantle Test NF"] {
+        for name in ["Mantle Test NF", "Mantle-Test Symbols"] {
             let mut resolved = resolve_chain(&[TEST_FAMILY], &[]);
             let hit = load_chain(&mut resolved.db, &[name], &mut resolved.loaded_paths, &[]);
             assert_eq!(hit.as_deref(), Some("Mantle-Test Symbols"), "{name}");
