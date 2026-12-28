@@ -300,13 +300,14 @@ pub fn run(
         }
         phases.mark_surface_state();
         // Which surfaces this turn owes the screen; `repaint_for_turn` carries the reasoning.
-        match turn::repaint_for_turn(turn::TurnChanges {
+        let repaint = turn::repaint_for_turn(turn::TurnChanges {
             passed,
             targeted: targeted_instances.is_some(),
             ticked: !ticked.is_empty(),
             stale: app.has_stale_surfaces(),
             typed,
-        }) {
+        });
+        match repaint {
             turn::Repaint::Narrowed => app.repaint_surfaces_named(&[
                 targeted_instances.as_deref().unwrap_or_default(),
                 &ticked,
@@ -354,7 +355,7 @@ pub fn run(
                     ticked: !ticked.is_empty(),
                     typed,
                     decoded: !landed.is_empty(),
-                    painted: re_resolved || typed || !landed.is_empty(),
+                    painted: repaint != turn::Repaint::Nothing,
                     drawn: std::mem::take(&mut app.surfaces_drawn),
                 },
                 phases,
