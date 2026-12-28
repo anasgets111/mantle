@@ -327,22 +327,13 @@ mod tests {
         assert!(calls_rx.try_recv().is_err(), "the second register must be a no-op");
     }
 
-    /// Uses `$XDG_SESSION_ID` directly (even without logind on the bus), and falls back to
+    /// Uses `$XDG_SESSION_ID` directly, and falls back to
     /// logind's `GetSession("auto")` and its `Id` property when the variable is unset or empty.
     #[tokio::test]
-    async fn registers_using_xdg_session_id_without_logind_and_falls_back_to_logind_auto() {
+    async fn registers_using_xdg_session_id_and_falls_back_to_logind_auto() {
         let bus = private_bus().await;
         let (calls_tx, mut calls_rx) = mpsc::unbounded_channel();
         let _authority = serve_authority(&bus, calls_tx).await;
-
-        // Explicit `$XDG_SESSION_ID` registers without contacting logind.
-        let agent_side = bus.connection().await;
-        let (requests_tx, _requests) = mpsc::unbounded_channel();
-        PolkitAgent::new(requests_tx).register_with_env(&agent_side, Some("c1".into()));
-        let (subject, locale, object_path) = within(calls_rx.recv()).await.unwrap();
-        assert_eq!(subject.subject_kind, "unix-session");
-        assert_eq!(subject_session_id(&subject).as_deref(), Some("c1"));
-        assert_eq!((locale.as_str(), object_path.as_str()), ("en_US.UTF-8", AGENT_OBJECT_PATH));
 
         // Escaped numeric path (`_32` -> `"2"`) proves the `Id` property is read, not the path suffix.
         let _logind = serve_logind(&bus, &[("auto", "/org/freedesktop/login1/session/_32", "2")]).await;

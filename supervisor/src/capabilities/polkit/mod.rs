@@ -1,4 +1,4 @@
-//! `mantle.polkit`: polkitd's pending challenge and the dialog's one action (ADR-0114).
+//! `mantle.polkit`: polkitd's pending challenge and the dialog's actions (ADR-0114).
 //!
 //! [`agent`] owns D-Bus; this owns the config state and held reply. Like `lock`, `supervisor.rs`
 //! builds and pushes it because the bus callback, `secure_submit` frame, and PAM answer all land
