@@ -482,7 +482,7 @@ outputs_file("~/.config/mantle/outputs.json")
 
 | Trap | Fix |
 | :--- | :--- |
-| Callbacks from before a reload | `palette` callbacks run the old closures after a reload. Keep what they touch in named state |
+| A `palette` callback never runs after a save | A reload drops the callbacks of calls still in flight. Call it from the top level so each load repeats it |
 | `timer` or `action` declared only inside a callback | Every evaluation clears both, so they vanish on the next save. Declare actions at the top level; start timer chains from the top level too |
 | A `timer` re-armed every few milliseconds to move something | Each tick runs Lua and resolves again. Use `animate` ([Lua cost](animation.md#lua-cost)) |
 | Two modules declare the same action | Raises. Pick unique names |
