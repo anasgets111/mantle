@@ -187,12 +187,14 @@ impl Melt {
                 Vec2::new((p.x - clip.center().x).abs(), (p.y - clip.center().y).abs()) - clip.size().to_vec2() / 2.0;
             field(&boxes, k, p).max(outside.x.max(outside.y))
         };
-        // A fillet bridging two boxes a hair apart bulges under 0.3 k past them.
+        // The outline passes the parts most where all `n` edges coincide: there `field` is zero
+        // k (1 - 1 / sqrt n) px out.
+        let bulge = k * (1.0 - 1.0 / (boxes.len().max(1) as f64).sqrt()) + 2.0 * STEP;
         let reach = boxes.iter().fold(Rect::new(0.0, 0.0, -1.0, -1.0), |r, b| {
             let part = Rect::new(b[0] - b[2], b[1] - b[3], b[0] + b[2], b[1] + b[3]);
             if r.width() < 0.0 { part } else { r.union(part) }
         });
-        let reach = reach.inflate(0.3 * k + 2.0 * STEP, 0.3 * k + 2.0 * STEP).intersect(clip.inflate(STEP, STEP));
+        let reach = reach.inflate(bulge, bulge).intersect(clip.inflate(STEP, STEP));
         // A rectilinear grid: every STEP px, and through the middle of each thin part on its thin
         // axis, so a thin part costs its own perimeter at STEP rather than a finer grid everywhere.
         let lines = |lo: f64, hi: f64, axis: usize| {
@@ -444,6 +446,16 @@ mod tests {
         let (apart, joined) = (bubbles(12.0), bubbles(1.0));
         assert!(!hit(&apart, 46.0, 12.0) && hit(&joined, 40.5, 12.0), "the bridge takes the pointer");
         assert!(!hit(&joined, 40.5, 0.5), "above the bridge's waist");
+    }
+
+    /// The more parts share an edge, the further the melt bulges past it.
+    #[test]
+    fn stacked_parts_trace_to_one_loop_at_any_melt() {
+        let part = "{ left = 100, top = 100, right = 140, bottom = 140 }";
+        for (parts, melt) in [(2, 256), (3, 80), (4, 64), (8, 32), (8, 256)] {
+            let stacked = shape(&format!("{{ melt = {melt}, parts = {{ {} }} }}", vec![part; parts].join(", ")));
+            assert_eq!(stacked.polygon(PANEL, TOLERANCE).len(), 1, "{parts} parts at melt {melt}");
+        }
     }
 
     #[test]
