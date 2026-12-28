@@ -270,8 +270,8 @@ return column { width = 240, children = {
 ### image_status: read an image's load
 
 Bind `image_status(name)` as an [`image`](../nodes/image.md)'s `status`. Two shown images on one
-name in one surface instance fail the pass, naming both. Across instances, such as a surface
-shown on several outputs, the name follows the first shown image by instance id (`bar@DP-1`
+name in one surface instance [fail that surface](runtime.md#evaluation-reload-and-generations),
+naming both. Across instances, such as a surface shown on several outputs, the name follows the first shown image by instance id (`bar@DP-1`
 before `bar@HDMI-A-1`) whose state is known, else the first one. The value follows that image's
 current `source`:
 

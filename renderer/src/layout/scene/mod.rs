@@ -279,9 +279,16 @@ impl Scene {
         let budget = crate::lua::signal::LayoutPassBudget::enter(lua);
         let mut rollback = Vec::new();
         let mut geometry_undo = Vec::new();
-        let outcome = self
-            .apply_visiting(fresh_surfaces, instances, shaping, lua, &budget, &mut rollback, &mut geometry_undo, admit)
-            .and_then(|outcome| self.check_image_status_names(lua).map(|()| outcome));
+        let outcome = self.apply_visiting(
+            fresh_surfaces,
+            instances,
+            shaping,
+            lua,
+            &budget,
+            &mut rollback,
+            &mut geometry_undo,
+            admit,
+        );
         // An inspected pass passed every check above, and then rolls back.
         let inspected = outcome.is_ok() && inspect.map(|inspect| inspect(self)).is_some();
         if outcome.is_err() || inspected {
@@ -453,6 +460,7 @@ impl Scene {
         let fonts = (shaping, &self.field_drafts, (self.font_generation, self.restyles));
         let solved =
             solve_instance(&mut tree, prepared, available, fonts, now, Some(crate::lua::signal::write_clock(lua)))?;
+        image_status::check_names(&solved, lua)?;
         publish_geometry(&solved, 0.0, 0.0, lua, false, Some(geometry_undo))
             .map_err(|e| node::invalid("geometry", e.to_string()))?;
         if !geometry_undo.is_empty() {
@@ -1026,6 +1034,38 @@ pub(super) mod tests {
         let surfaces = declare(true, 30);
         let bar_only = [instance_at(&surfaces[0], full())];
         assert!(scene.apply_locked(&surfaces, &bar_only, &shaping, &lua, false, false).is_err(), "nothing applied");
+    }
+
+    #[test]
+    fn an_image_status_name_clash_keeps_only_its_own_surface_at_its_prior_tree() {
+        let (mut scene, shaping, lua) = (Scene::new(), ShapingHandle::spawn(), scene_lua());
+        let surfaces = surfaces_from(
+            &lua,
+            r#"pics, w = state("pics", { "a" }), state("w", 20)
+            return { panel { id = "bar", width = "fill", child = list { items = pics, each = function(name)
+                         return image { id = name, width = 4, height = 4, source = "/w.png", status = image_status("pic") }
+                     end } },
+                     panel { id = "dock", width = "fill", child = rect { width = w, height = 10 } } }"#,
+        );
+        let instances: Vec<_> = surfaces.iter().map(|surface| instance_at(surface, full())).collect();
+        let shown = |scene: &Scene| {
+            let child = |id| &scene.surface(id).unwrap().children[0];
+            (child("bar@TEST").children.len(), child("dock@TEST").rect.width)
+        };
+        for (code, atomic, clash, want) in [
+            ("", false, false, (1, 20.0)),
+            (r#"pics:set({ "a", "b" }) w:set(30)"#, true, true, (1, 20.0)),
+            ("", false, true, (1, 30.0)),
+            (r#"pics:set({ "b" })"#, false, false, (1, 30.0)),
+        ] {
+            lua.load(code).exec().unwrap();
+            let outcome = scene.apply_locked(&surfaces, &instances, &shaping, &lua, false, atomic);
+            assert_eq!(outcome.is_err(), atomic, "only an atomic apply refuses the whole pass");
+            let err = outcome.unwrap_or_else(Some).map(|err| err.to_string());
+            assert_eq!(err.is_some(), clash, "{err:?}");
+            assert!(err.is_none_or(|e| e.contains("images `a` and `b`") && e.matches("bar@TEST").count() == 1));
+            assert_eq!(shown(&scene), want, "{code}");
+        }
     }
 
     #[test]

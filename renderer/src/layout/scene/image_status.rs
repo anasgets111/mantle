@@ -13,34 +13,6 @@ use crate::lua::signal::{Signal, image_status};
 pub(super) type Loads = HashMap<NodeId, (String, Loaded)>;
 
 impl Scene {
-    /// Refuses two shown images bound to one name in one surface instance, naming both.
-    pub(crate) fn check_image_status_names(&self, lua: &Lua) -> Result<(), LayoutError> {
-        if !image_status::any_registered(lua) {
-            return Ok(());
-        }
-        for (key, tree) in &self.surfaces {
-            let (mut seen, mut clash) = (HashMap::new(), None);
-            each_bound(tree, true, &mut |node, _, shown| {
-                let Some(cell) = node::signal_at(&node.properties, "status").as_ref().and_then(image_status::cell)
-                else {
-                    return;
-                };
-                if shown {
-                    let id = node::fields::common::id.read(&node.properties).ok().flatten();
-                    let id = id.unwrap_or_else(|| "(no id)".to_string());
-                    if let Some(first) = seen.insert(cell, id.clone()) {
-                        clash.get_or_insert((first, id));
-                    }
-                }
-            });
-            if let Some((a, b)) = clash {
-                let detail = format!("{key}: images `{a}` and `{b}` share one image_status name");
-                return Err(node::invalid("status", detail));
-            }
-        }
-        Ok(())
-    }
-
     /// Writes each name from the first shown image bound to it, by instance id, whose state is
     /// known: empty, or what paint last found for its `source`. With none known, `source` reads
     /// loading, so a source change never leaves the old one's status up while paint skips the node.
@@ -102,6 +74,27 @@ impl Scene {
             self.publish_image_status(lua);
         }
     }
+}
+
+/// Refuses two shown images bound to one name in one surface instance's `tree`, naming both.
+pub(super) fn check_names(tree: &ResolvedNode, lua: &Lua) -> Result<(), LayoutError> {
+    if !image_status::any_registered(lua) {
+        return Ok(());
+    }
+    let (mut seen, mut clash) = (HashMap::new(), None);
+    each_bound(tree, false, &mut |node, _, _| {
+        let Some(cell) = node::signal_at(&node.properties, "status").as_ref().and_then(image_status::cell) else {
+            return;
+        };
+        let id = node::fields::common::id.read(&node.properties).ok().flatten();
+        let id = id.unwrap_or_else(|| "(no id)".to_string());
+        if let Some(first) = seen.insert(cell, id.clone()) {
+            clash.get_or_insert((first, id));
+        }
+    });
+    clash.map_or(Ok(()), |(a, b)| {
+        Err(node::invalid("status", format!("images `{a}` and `{b}` share one image_status name")))
+    })
 }
 
 /// One image's state for its name: the word and the size.
