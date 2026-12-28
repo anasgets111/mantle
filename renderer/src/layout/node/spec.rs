@@ -144,22 +144,20 @@ impl Prop for Children {
         let Value::Table(table) = value else {
             return Err(expected("children", "an array table", value));
         };
-        // A config controls `#children`, and a sparse table's border can be enormous, so the hint is
-        // capped at what the loop below accepts.
-        let mut children = Vec::with_capacity(table.raw_len().min(MAX_ARRAY_ELEMENTS));
-        // A misspelled child does not hide its siblings' mistakes.
+        // `#` is never under the entries before the first hole, so past this the list is not copied.
+        if table.raw_len() > MAX_ARRAY_ELEMENTS {
+            return Err(invalid("children", format!("more than {MAX_ARRAY_ELEMENTS} children in one node")));
+        }
+        let entries = marshal::list_entries(table).map_err(|e| invalid("children", e))?;
+        let mut children = Vec::with_capacity(entries.len());
+        // A misspelled child does not hide its siblings' mistakes, up to the first hole.
         let mut failed = Vec::new();
-        // By index: `sequence_values` stops at the first nil.
-        for index in 1..=table.raw_len() {
-            if index > MAX_ARRAY_ELEMENTS {
-                return Err(invalid("children", format!("more than {MAX_ARRAY_ELEMENTS} children in one node")));
-            }
-            let entry: Value = table.raw_get(index).map_err(|e| invalid("children", e.to_string()))?;
+        for (index, entry) in entries.iter().enumerate() {
             let child = match entry {
-                Value::Table(entry) => deserialize_child(&entry, "children", Some(index - 1)),
+                Value::Table(entry) => deserialize_child(entry, "children", Some(index)),
                 other => Err(invalid(
                     "children",
-                    format!("children[{}]: expected a node table, got {}", index, preview_for_error(&other)),
+                    format!("children[{}]: expected a node table, got {}", index + 1, preview_for_error(other)),
                 )),
             };
             match child {
@@ -372,5 +370,25 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.starts_with("2 nodes failed:"), "{err}");
+    }
+
+    #[test]
+    fn children_are_refused_wherever_the_length_would_hide_one() {
+        let lua = mlua::Lua::new();
+        let read = |children: &str| {
+            let src = format!("local a = {{ kind = 'rect' }} return {{ kind = 'row', children = {children} }}");
+            fields::stack::children.read(&props_from_src(&lua, src))
+        };
+        for (children, needle) in [
+            ("{ a, nil, a, nil, nil }", "children[2]: expected a node table, got nil"),
+            ("a", "key `kind` is not a list index"),
+            ("{ a, header = a }", "key `header` is not a list index"),
+        ] {
+            let err = read(children).map(|nodes| nodes.len()).unwrap_err().to_string();
+            assert!(err.contains(needle), "{children}: {err}");
+        }
+        assert_eq!(read("{ a, nil, nil }").unwrap().len(), 1, "a trailing nil leaves nothing behind");
+        let err = read("(function() local t = {} for i = 1, 10001 do t[i] = a end return t end)()").unwrap_err();
+        assert!(err.to_string().contains("more than 10000 children"), "{err}");
     }
 }

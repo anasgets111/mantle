@@ -84,7 +84,7 @@ and box properties but `margin`, `align_h`, `align_v`, `column_span` and `row_sp
 | Numbers | Finite. A value outside a property's range is an error, not a clamp |
 | Colours | `"#RRGGBB"` or `"#RRGGBBAA"` ([colours](../guide/paint.md#colours)) |
 | Strings | Capped at 64 KB |
-| Arrays | `children`, `list.items` and `text` runs take at most 10000 elements. A `nil` hole in `children` is an error; in `list.items` and runs it ends the array |
+| Arrays | `children`, `list.items` and `text` runs take at most 10000 elements. A `nil` hole or a named key in `children` is an error; in `list.items` and runs it ends the array |
 | Tables | A table property (`padding`, `anchor`, `origin`, `transition`, an `animate` entry, a run, ...) refuses a key it does not take, so `{ topp = 4 }` names `topp` |
 | Callbacks and booleans | Every `on_*` takes only a function, and every `boolean` property (`visible`, `submits_secure`, ...) only `true` or `false`. `on_click = "x"` or `submits_secure = 1` is an error. For a conditional handler write `cond and fn or nil`: `false` is refused too |
 
