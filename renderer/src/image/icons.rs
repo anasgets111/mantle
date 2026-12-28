@@ -189,14 +189,6 @@ fn memoized(
 /// One lock, so a theme switch and the memo it empties never disagree. Use `Mutex`, not
 /// `thread_local!`, because callers are not limited to the render thread; an uncontended lock is
 /// nanoseconds against the measured 1.6ms lookup.
-///
-/// Capped at [`MEMO_CAPACITY`] names per size and cleared wholesale there, because the set of names
-/// is not bounded by what is installed: a notification's `app_icon` is a bare theme name chosen by
-/// whichever application sent it, and a config drawing it (`icon { name = group.app_icon }`) hands
-/// it straight to [`resolve`].
-///
-/// Cleared rather than evicted, following `text::shaping`'s cache: an LRU maintains a recency order
-/// on every hit, which is work on the path the memo exists to make cheap.
 #[cfg(not(test))]
 fn resolved() -> &'static Mutex<Resolved> {
     static RESOLVED: OnceLock<Mutex<Resolved>> = OnceLock::new();
@@ -232,7 +224,9 @@ impl Resolved {
 }
 
 /// Names remembered per size. Sized like `text::shaping`'s cache: far past any real working set (a
-/// bar and its panels resolve tens of icons), while still bounding a stream of novel names.
+/// bar and its panels resolve tens of icons), while still bounding a stream of novel names, which
+/// applications choose (a notification's `app_icon`). Past it the size's map is cleared, not evicted:
+/// an LRU would add work to every hit.
 const MEMO_CAPACITY: usize = 4096;
 
 /// Size -> name -> path, nested so hits borrow the inner `&str` without allocating.
@@ -322,16 +316,8 @@ fn theme_index(base: &Path, theme: &str, bases: &[PathBuf]) -> Option<(PathBuf, 
 /// Parents from every copy of `theme`, in base order. The first copy's empty `Inherits` must
 /// not hide a later copy that names a parent.
 fn theme_inherits(theme: &str, bases: &[PathBuf]) -> Vec<String> {
-    let mut parents = Vec::new();
-    for base in bases {
-        let Some((_, index)) = theme_index(base, theme, bases) else { continue };
-        for parent in &index.inherits {
-            if !parents.contains(parent) {
-                parents.push(parent.clone());
-            }
-        }
-    }
-    parents
+    let copies = bases.iter().filter_map(|base| theme_index(base, theme, bases));
+    copies.flat_map(|(_, index)| index.inherits.clone()).collect()
 }
 
 /// Exact directory match in an earlier base beats a later one. A later base's exact match

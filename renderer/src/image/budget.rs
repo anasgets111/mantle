@@ -50,9 +50,8 @@ impl Budget {
 /// Where a decode's pixels are charged, and whether it may wait for room (ADR-0187).
 #[derive(Clone, Copy)]
 pub(crate) enum Charge<'a> {
-    /// Not counted. A cached thumbnail is bounded by the slot size the caller asked for rather than
-    /// by the source, so it never approaches the budget and waiting for one would be nothing but
-    /// latency.
+    /// Not counted. A cached thumbnail is bounded by its slot, so waiting would be nothing but
+    /// latency; a palette's full source is capped only by [`DECODE_POOL_BYTES`] a decode.
     Free,
     /// A background worker: waits until its pixels fit, which is what serializes four wallpapers
     /// arriving together.
@@ -100,27 +99,22 @@ impl Drop for Permit<'_> {
 mod tests {
     use super::*;
 
-    /// ADR-0187. The rule the old per-decode cap got wrong: what fits is a property of the pool,
-    /// not of one worker's quarter of it.
+    /// ADR-0187. What fits is a property of the pool, not of one worker's quarter of it.
     #[test]
     fn the_decode_budget_admits_by_what_is_in_flight_and_never_by_a_fixed_share() {
-        // A 6024x3401 wallpaper decodes to 78 MiB. Alone it fits and always did; under the old
-        // 64 MiB per-decode cap it was refused unread while three quarters of the pool sat idle.
+        // 78 MiB.
         let wallpaper = 6024 * 3401 * 4;
         assert!(admits(0, wallpaper, DECODE_POOL_BYTES), "a lone wallpaper decode fits the pool it is charged against");
         assert!(admits(wallpaper, wallpaper, DECODE_POOL_BYTES), "and so does a second, at 156 MiB of 256");
         assert!(!admits(wallpaper * 3, wallpaper, DECODE_POOL_BYTES), "a fourth does not, and waits for one to finish");
 
-        // Nothing in flight admits anything, so no decode is too big to ever run and no set of
-        // waiters can be waiting only on each other.
         assert!(admits(0, DECODE_POOL_BYTES, DECODE_POOL_BYTES), "an empty budget admits a decode at the ceiling");
         assert!(!admits(1, DECODE_POOL_BYTES, DECODE_POOL_BYTES), "and one byte of company is enough to make it wait");
         assert!(admits(5, 5, 10), "a charge landing exactly on the limit is admitted");
     }
 
-    /// ADR-0187. The permit is RAII because `decode_raster` has a dozen `?` exits; a decode that
-    /// fails after charging must still give the bytes back, or the pool shrinks by that much for
-    /// the life of the process.
+    /// ADR-0187. A failed decode that kept its bytes would shrink the pool for the life of the
+    /// process.
     #[test]
     fn a_permit_returns_its_bytes_and_wakes_a_waiter_however_the_decode_ends() {
         let budget = std::sync::Arc::new(Budget::default());

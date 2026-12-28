@@ -264,8 +264,7 @@ pub(super) fn premultiply(pixels: &mut [u8]) {
             continue;
         }
         for channel in &mut pixel[..3] {
-            let scaled = u16::from(*channel) * alpha + 127;
-            *channel = ((scaled + scaled / 255) / 256) as u8;
+            *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
         }
     }
 }
@@ -551,9 +550,7 @@ pub(super) fn take_capped(source: impl std::io::Read, cap: u64) -> std::io::Resu
 /// Refuses anything that is not a regular file, before anything tries to open it.
 ///
 /// `File::open` on a FIFO with no writer blocks until one appears, and [`Load::Inline`](super::Load::Inline) -- the
-/// default -- opens on the Wayland dispatch thread. One such path is therefore not a failed image
-/// but a shell frozen with no way back, which is a far worse outcome than any decode error this
-/// module already handles.
+/// default -- opens on the Wayland dispatch thread, so the shell would freeze.
 ///
 /// `icons::resolve` returns an absolute name as a path without looking at it, and a config may name
 /// any path at all, so the check belongs at the open rather than at one of the callers.
@@ -860,9 +857,7 @@ mod tests {
 
     #[test]
     fn a_source_wider_than_the_decode_limit_is_refused_rather_than_allocated_for() {
-        // The point of the limit: a thumbnail-sized request used to pay for the whole surface
-        // first, four workers at a time. One pixel tall keeps this test cheap while still being
-        // genuinely over the edge limit, which is what the decoder checks.
+        // One pixel tall keeps this cheap while past the edge limit.
         let dir = tempfile::tempdir().unwrap();
         let wide = dir.path().join("wide.png");
         ::image::RgbaImage::from_pixel(MAX_DECODE_EDGE + 1, 1, ::image::Rgba([1, 2, 3, 255])).save(&wide).unwrap();
@@ -871,9 +866,6 @@ mod tests {
             "a source past MAX_DECODE_EDGE must not be decoded"
         );
 
-        // The limit a caller supplies binds the same way, and this is the one that matters:
-        // `thumbnails::Slot::read_valid` validates one open of a shared cache file and decodes
-        // another, so the header it checked is not evidence about the pixels it gets.
         let swapped = dir.path().join("swapped.png");
         ::image::RgbaImage::from_pixel(200, 200, ::image::Rgba([1, 2, 3, 255])).save(&swapped).unwrap();
         assert!(
@@ -915,8 +907,6 @@ mod tests {
         );
     }
 
-    /// The failure this prevents is not a bad image but a frozen shell: `File::open` on a FIFO with
-    /// no writer blocks forever, and `Load::Inline` opens on the Wayland dispatch thread.
     #[test]
     fn a_fifo_is_refused_rather_than_opened() {
         let dir = tempfile::tempdir().unwrap();

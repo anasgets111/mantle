@@ -24,7 +24,7 @@ use limits::{MAX_SVG_DEPTH, XmlError, parse_xml, within_recursion_limits};
 const MAX_SVG_BYTES: u64 = 8 * 1024 * 1024;
 
 /// SVG `<image>` data URLs one document may nest. Each level recurses through usvg and resvg up to
-/// 1024 `<g>` deep, and two levels overflowed the main thread's 8 MiB stack in a release build.
+/// [`MAX_SVG_DEPTH`] elements deep, and two levels overflowed the main thread's 8 MiB stack in a release build.
 const MAX_SVG_NESTING: u32 = 1;
 
 /// Rasterizes for `box_px`, which `cache_box` holds to `MAX_DECODE_EDGE` since it is the config's:
