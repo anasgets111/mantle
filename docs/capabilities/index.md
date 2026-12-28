@@ -112,7 +112,7 @@ pages. On the LuaLS library path, `mantle.audio:get().` completes fields and
 | [`folders`](folders.md) | Listings of watched folders | Lists nothing until `watch` |
 | [`greeter`](greeter.md) | A greetd login: prompts, installed sessions, starting one | Inert unless greetd started Mantle |
 | [`idle`](idle.md) | Who holds the session awake; idle thresholds and inhibits | Methods, not actions |
-| [`keyboard`](keyboard.md) | Active layout, lock keys, keyboard backlight | `nil` until the compositor reports a layout or a lock key changes |
+| [`keyboard`](keyboard.md) | Active layout, lock keys, keyboard backlight | `active_layout` is empty until the compositor reports one |
 | [`lock`](lock.md) | Lock held, authentication progress, last failure | No `unlock`: only a correct password unlocks |
 | [`mpris`](mpris.md) | Media players, metadata, position | |
 | [`network`](network.md) | Connectivity, Wi-Fi scan, join progress | Secured joins take the key through `secure_submit` |
