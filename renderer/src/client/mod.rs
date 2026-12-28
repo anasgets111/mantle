@@ -96,6 +96,8 @@ pub struct RendererClient {
     /// The rescue is `applied_output`'s own apply failure, so a re-resolve that applies clears it.
     /// Any other rescue waits for the next applied evaluation.
     rescue_is_applied_output: bool,
+    /// Rescue flips since the last pass that had nothing to do, each owing another up to a cap.
+    rescue_flips: u8,
     process_registry: ProcessRegistry,
     off_thread: OffThread,
     /// Renderer-sourced `mantle.idle` threshold callbacks (ADR-0032).
@@ -110,8 +112,8 @@ pub struct RendererClient {
     /// Each shown declared surface's `reset_on_close` list, from the evaluation that showed it, so
     /// a reload that removes the surface still knows what to write back (ADR-0289).
     shown_resets: HashMap<String, Vec<lua::signal::Signal>>,
-    /// A reset or a moved layout measurement wrote after this turn's pass, so the loop owes another
-    /// before it sleeps.
+    /// A reset, a moved layout measurement or rescue wrote after this turn's pass, so the loop owes
+    /// another before it sleeps.
     owes_pass: bool,
     /// Last, load-bearing; see the struct docs.
     loader: Loader,
@@ -176,6 +178,7 @@ impl RendererClient {
             // Matches `lua::namespace::build`'s initial rescue signal.
             rescue_state: (false, String::new()),
             rescue_is_applied_output: false,
+            rescue_flips: 0,
             process_registry,
             off_thread,
             idle_registry: namespace.idle,

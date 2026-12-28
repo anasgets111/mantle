@@ -32,10 +32,11 @@ impl RendererClient {
                 log_applied_surfaces(&self.scene, &self.instances);
                 start_secure_submit_capabilities(&self.scene, &self.instances, &self.commands);
                 report_can_lock(&self.scene, &self.instances, &self.commands);
-                self.note_pass(failed.map(|err| err.to_string()));
                 // Consume `set_screens`'s pre-evaluation seed (ADR-0041 decision 2) only after
                 // success; a failed apply leaves it for the next one.
                 self.dirty.take();
+                // After the take: rescue's readers resolved before this wrote it.
+                self.note_pass(failed.map(|err| err.to_string()));
                 self.last_resolved = None;
                 self.settle_layout();
                 lua::signal::promote_states(self.loader.lua());
@@ -222,6 +223,7 @@ impl RendererClient {
                 // A request on a signal no container reads re-lays out no instance.
                 self.drop_orphan_scrolls();
                 self.layout_follow_up = false;
+                self.rescue_flips = 0;
                 return false;
             }
             crate::lua::signal::DirtyScope::All => (None, Cow::Borrowed(self.instances.as_slice())),
@@ -287,6 +289,7 @@ impl RendererClient {
     /// Sets rescue for a failure to apply `applied_output`, or clears one when it applies. Any other
     /// rescue describes a file or lock the prior scene's success says nothing about.
     fn rescue_applied_output(&mut self, failed: Option<&str>) {
+        let was_rescue = self.rescue_state.0;
         match failed {
             Some(err) => {
                 self.set_rescue_state(true, err);
@@ -294,6 +297,13 @@ impl RendererClient {
             }
             None if self.rescue_is_applied_output => self.set_rescue_state(false, ""),
             None => {}
+        }
+        // Written after this turn's pass, and a mark alone wakes nothing. Only on a flip, since a
+        // message may differ on every run. Capped, since a banner that takes the broken node's place
+        // undoes its own flip: three cover a show, a clear and one more change of mind.
+        if self.rescue_state.0 != was_rescue {
+            self.rescue_flips = self.rescue_flips.saturating_add(1);
+            self.owes_pass |= self.rescue_flips <= 3;
         }
     }
 
@@ -882,6 +892,7 @@ mod tests {
 
         client.loader.lua().load("armed:set(true)").exec().unwrap();
         assert!(!client.re_resolve_if_dirty(), "the narrowed pass held only the broken menu");
+        assert!(client.next_wake_deadline().is_some(), "the banner must not wait for an unrelated wake");
         assert!(client.re_resolve_if_dirty(), "the rescue write's pass applies the other surfaces");
         assert!(client.scene.surface("banner@TEST").unwrap().visible, "the banner shows the failure");
 
@@ -897,6 +908,10 @@ mod tests {
         assert!(client.re_resolve_if_dirty());
         assert_eq!(menu_rect(&client).width, 20.0, "fixed, it catches up");
         assert_eq!(rescue_state(&client.loader), (false, String::new()));
+        assert!(client.next_wake_deadline().is_some(), "nor may it linger until one");
+        assert!(client.re_resolve_if_dirty());
+        assert!(!client.scene.surface("banner@TEST").unwrap().visible);
+        assert!(client.next_wake_deadline().is_none());
     }
 
     /// A bad value drops for its default and the rest of its surface applies: it froze the whole
@@ -944,6 +959,70 @@ mod tests {
         assert!(client.re_resolve_if_dirty());
         assert_eq!(menu(&client).children[0].opacity, 0.25);
         assert_eq!(rescue_state(&client.loader), (false, String::new()), "fixed, rescue clears");
+    }
+
+    /// The startup pass reads rescue before it knows it failed, so the banner needs a second one.
+    #[test]
+    fn a_value_invalid_from_the_start_shows_the_banner_on_the_first_turn() {
+        let (_dir, _, mut client, _outbound_rx) = client_for(
+            r#"return {
+                panel { id = "bar", layer = "top", opacity = state("op", 2) },
+                panel { id = "banner", layer = "top", visible = mantle.rescue:map(function(r) return r.is_rescue end) },
+            }"#,
+        );
+        assert!(run_startup(&mut client));
+        assert!(client.next_wake_deadline().is_some());
+        assert!(client.re_resolve_if_dirty());
+        assert!(client.scene.surface("banner@TEST").unwrap().visible);
+        assert!(client.next_wake_deadline().is_none(), "a standing failure owes nothing more");
+    }
+
+    /// The banner replaces the node whose failure raised it, so each pass undoes the last.
+    #[test]
+    fn a_banner_that_removes_the_broken_node_lets_the_loop_sleep() {
+        let (_dir, _, mut client, _outbound_rx) = client_for(
+            r#"op = state("op", 1)
+            return panel { id = "bar", layer = "top", child = column {
+                children = mantle.rescue:map(function(r)
+                    return { r.is_rescue and text { content = r.error_log } or rect { width = 5, height = 5, opacity = op } }
+                end) } }"#,
+        );
+        assert!(run_startup(&mut client));
+        client.loader.lua().load("op:set(2)").exec().unwrap();
+        client.re_resolve_if_dirty();
+        assert!(client.next_wake_deadline().is_some(), "the banner still gets its pass");
+        let mut turns = 0;
+        while client.next_wake_deadline().is_some() {
+            client.re_resolve_if_dirty();
+            turns += 1;
+            assert!(turns < 10, "the loop never sleeps");
+        }
+    }
+
+    /// `geometry` is zero until the first layout, so the size it feeds is refused once, and the
+    /// follow-up that fixes it is also the pass that draws the banner.
+    #[test]
+    fn a_value_fixed_by_its_own_measurement_leaves_no_banner() {
+        let (_dir, _, mut client, _outbound_rx) = client_for(
+            r#"local g = geometry("box")
+            open = state("open", false)
+            return {
+                panel { id = "menu", layer = "top", visible = open, child = column { children = {
+                    rect { width = 10, height = 20, geometry = g },
+                    text { content = "m", font_size = g:map(function(r) return r.height / 2 end) },
+                } } },
+                panel { id = "banner", layer = "top", visible = mantle.rescue:map(function(r) return r.is_rescue end) },
+            }"#,
+        );
+        assert!(run_startup(&mut client));
+        client.loader.lua().load("open:set(true)").exec().unwrap();
+        client.re_resolve_if_dirty();
+        assert!(rescue_state(&client.loader).0, "refused before the first measurement");
+        while client.next_wake_deadline().is_some() {
+            client.re_resolve_if_dirty();
+        }
+        assert!(!rescue_state(&client.loader).0);
+        assert!(!client.scene.surface("banner@TEST").unwrap().visible, "nothing is wrong any more");
     }
 
     #[test]
