@@ -70,7 +70,8 @@ impl UpdatesController {
         debug!("configure: interval_secs={}", configure.interval_secs);
         let aur_error = backend.set_aur(configure.aur);
         update(&self.state, &self.events, |state| {
-            let mut changed = replace(&mut state.aur_error, aur_error);
+            // With a helper there is nothing new to say: the last check's error stands until the next.
+            let mut changed = (aur_error.is_some() || !configure.aur) && replace(&mut state.aur_error, aur_error);
             if let Some(checked_at) = configure.checked_at
                 && state.last_successful_check.is_none()
             {
@@ -406,6 +407,21 @@ pub(super) mod tests {
         // success starts the backoff over.
         assert_eq!(gaps, [300, 600, 1200, 1500, 1500, 1500, 300, 300]);
         assert_eq!(controller.snapshot().consecutive_check_failures, 2);
+    }
+
+    #[tokio::test]
+    async fn a_reload_keeps_the_last_checks_aur_error_until_aur_is_off() {
+        let failed = || Some("aur.archlinux.org is down".to_string());
+        let backend = Checks(move || Ok(CheckReport { packages: vec![], aur_error: failed() }));
+        let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
+        let controller = UpdatesController::with_backend(Some(Arc::new(backend)), PathBuf::new(), events_tx);
+        assert_eq!(events_rx.try_recv().ok(), Some(()), "construction pushes");
+        controller.check_now();
+        within(await_one_check(&mut events_rx)).await;
+        for (aur, expected) in [(true, failed()), (false, None)] {
+            controller.configure(UpdatesConfigure { interval_secs: 0, checked_at: None, packages: vec![], aur });
+            assert_eq!(controller.snapshot().aur_error, expected, "aur = {aur}");
+        }
     }
 
     #[test]
