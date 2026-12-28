@@ -224,10 +224,11 @@ impl BluetoothController {
     }
 
     /// Marks an action until its guard drops, rebuilding on both edges. Pairing owns the invite
-    /// until BlueZ answers, so other actions cannot replace its label.
+    /// until BlueZ answers, so other actions cannot replace its label. A repeat of the running action
+    /// is refused, as BlueZ would refuse it: its early end must not clear the first one's label.
     fn mark_busy(&self, mac: &str, action: DeviceAction) -> Option<DropGuard<String, impl FnOnce(String)>> {
         let mut busy = self.busy.lock().expect("mutex poisoned");
-        if busy.get(mac) == Some(&DeviceAction::Pairing) {
+        if busy.get(mac).is_some_and(|running| *running == DeviceAction::Pairing || *running == action) {
             return None;
         }
         busy.insert(mac.to_string(), action);
@@ -488,6 +489,17 @@ pub(crate) mod tests {
 
         controller.state.lock().unwrap().discoverable = true;
         assert!(controller.invited("BB"), "a visible adapter invites any device");
+    }
+
+    #[test]
+    fn a_repeated_action_leaves_the_running_one_busy() {
+        let (controller, _receiver) = controller();
+        let connecting = controller.mark_busy("AA", DeviceAction::Connecting);
+        assert!(controller.mark_busy("AA", DeviceAction::Connecting).is_none());
+        assert_eq!(controller.busy.lock().unwrap().get("AA"), Some(&DeviceAction::Connecting));
+        assert!(controller.mark_busy("AA", DeviceAction::Disconnecting).is_some(), "another action still runs");
+        drop(connecting);
+        assert!(controller.busy.lock().unwrap().is_empty());
     }
 
     /// A `Device1` that refuses its first `refusals` `Connect` calls, counting every call. `Pair`
