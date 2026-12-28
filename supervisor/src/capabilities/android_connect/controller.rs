@@ -131,19 +131,15 @@ impl AndroidConnectController {
     /// Rereads `runcommand.json` under the edit lock, so concurrent edits cannot lose one, applies
     /// `f` and, when it returns true, saves the file. A file that does not parse is never overwritten.
     fn edit_commands(&self, f: impl FnOnce(&mut Vec<AndroidCommand>) -> bool) -> io::Result<bool> {
-        let path = self
-            .config_dir
-            .as_deref()
-            .map(|dir| dir.join(COMMANDS_FILE))
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no config dir"))?;
+        let no_dir = || io::Error::new(io::ErrorKind::InvalidInput, "no config dir");
+        let dir = self.config_dir.as_deref().ok_or_else(no_dir)?;
+        let path = dir.join(COMMANDS_FILE);
         let _editing = self.edit_lock.lock().expect("mutex poisoned");
         let mut list = read_commands(&path)?;
         if !f(&mut list) {
             return Ok(false);
         }
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
+        std::fs::create_dir_all(dir)?;
         shared::write_atomic(&path, &serde_json::to_vec_pretty(&list).map_err(io::Error::other)?)?;
         self.state.lock().expect("mutex poisoned").commands = list;
         let _ = self.events.send(());
