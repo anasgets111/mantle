@@ -66,15 +66,12 @@ pub(super) fn compare(a: &Value, b: &Value) -> Option<bool> {
     }
 }
 
-/// Whether the `state` literal changed. `None` means no edit per ADR-0044's amendment. This keeps
-/// a table literal, such as a popup's anchor rect, from looking edited on every reload and snapping
+/// Whether the `state` literal changed; a scalar over a table did. `None`, when `current` is no
+/// scalar, means no edit per ADR-0044's amendment. This keeps a table literal, such as a popup's anchor rect, from looking edited on every reload and snapping
 /// the popup to the corner. `Value`'s own `PartialEq` compares an `Integer` against a `Number` the way
 /// Lua `==` does, so `0` and `0.0` match; scalar types differing do not.
 pub(super) fn literal_was_edited(current: &Value, seeded: &Value) -> Option<bool> {
-    if !is_comparable_literal(current) || !is_comparable_literal(seeded) {
-        return None;
-    }
-    Some(current != seeded)
+    is_comparable_literal(current).then(|| current != seeded)
 }
 
 #[cfg(test)]

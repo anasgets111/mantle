@@ -13,7 +13,7 @@ use crate::lua::marshal::preview_for_error;
 use crate::lua::marshal::{Num, a_type, list_entries, out_of_range, rect_table};
 
 use super::budget::install_hook;
-use super::equality::literal_was_edited;
+use super::equality::{is_comparable_literal, literal_was_edited};
 use super::tracking::Output;
 use super::{
     CellId, DirtyFlag, HELD_SLOT, Signal, SignalKind, before_slot, from_userdata, is_signal, new_derived, next_cell_id,
@@ -439,12 +439,17 @@ pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
                 // disagreeing would reseed on every reload, so that is refused. A table never compares
                 // equal, but a table against a scalar is two shapes for one name.
                 let edited = literal_was_edited(&initial, &seeded) == Some(true);
-                if repeated && (edited || matches!(initial, Value::Table(_)) != matches!(seeded, Value::Table(_))) {
-                    return Err(mlua::Error::runtime(format!(
-                        "state(\"{name}\", ...) is declared twice in this evaluation with different initial values, {} then {}; expected one seed per name",
-                        preview_for_error(&seeded),
-                        preview_for_error(&initial)
-                    )));
+                if repeated {
+                    // A callback may pass any initial to fetch the signal, so the first one stays.
+                    let two_literals = edited && is_comparable_literal(&seeded);
+                    if two_literals || matches!(initial, Value::Table(_)) != matches!(seeded, Value::Table(_)) {
+                        return Err(mlua::Error::runtime(format!(
+                            "state(\"{name}\", ...) is declared twice in this evaluation with different initial values, {} then {}; expected one seed per name",
+                            preview_for_error(&seeded),
+                            preview_for_error(&initial)
+                        )));
+                    }
+                    return Ok(StateSignal(signal));
                 }
                 if edited {
                     signal.reseed(initial.clone()).map_err(|err| {
@@ -808,6 +813,33 @@ mod tests {
         }
         let result: i64 = lua.load(r#"return state("open", 99):get()"#).eval().unwrap();
         assert_eq!(result, 7, "the second evaluation of an already-adopted literal is not another edit");
+    }
+
+    #[test]
+    fn a_table_initial_edited_to_a_scalar_re_seeds_the_signal() {
+        let (lua, _dirty) = lua_with_state();
+        lua.load(r#"state("x", {})"#).exec().unwrap();
+        begin_evaluation(&lua);
+        // Declared twice, as two modules would: the same scalar is one seed, not a conflict.
+        let value: Value = lua.load(r#"state("x", "") return state("x", ""):get()"#).eval().unwrap();
+        assert_eq!(value.as_string().expect("the scalar replaces the table").as_bytes(), b"");
+        begin_evaluation(&lua);
+        let kept: i64 = lua.load(r#"state("x", ""):set(5) return state("x", ""):get()"#).eval().unwrap();
+        assert_eq!(kept, 5, "the adopted scalar is not another edit");
+    }
+
+    #[test]
+    fn a_function_and_a_scalar_initial_in_one_evaluation_keep_the_first_in_either_order() {
+        for (first, second) in [("print", "nil"), ("print", "1"), ("nil", "print"), ("1", "print")] {
+            let (lua, _dirty) = lua_with_state();
+            let kept = format!(r#"state("x", {first}) return state("x", {second}):get() == {first}"#);
+            assert!(lua.load(&kept).eval::<bool>().unwrap(), "{first} then {second}");
+        }
+        for (first, second) in [("1", "2"), ("{}", "1"), ("1", "{}")] {
+            let (lua, _dirty) = lua_with_state();
+            let err = lua.load(format!(r#"state("x", {first}) state("x", {second})"#)).exec().unwrap_err();
+            assert!(err.to_string().contains("declared twice"), "{first} then {second}: {err}");
+        }
     }
 
     /// ADR-0112: keybind writes target config state; refuse missing names and non-boolean toggles.
