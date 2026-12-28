@@ -212,6 +212,7 @@ return {
                     end,
                     children = { text { content = "Notes", foreground = "#cdd6f4", align_v = "center" } },
                 },
+                rect { width = "fill", height = "fill" }, -- the window's content
                 grip("bottom_right", { width = GRIP, height = GRIP, align_h = "end", cursor = "se-resize" }),
             },
         },
