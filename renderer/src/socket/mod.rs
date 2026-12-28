@@ -251,23 +251,13 @@ mod tests {
     async fn pump_writes_a_secure_submit_frames_secret_to_the_wire_intact() {
         // ADR-0005/ADR-0027: wire carries the exact `SecureBuffer` secret; `pump` zeroizes its
         // plaintext frame copy immediately after write.
-        let written = pumped_to_the_wire(RendererFrame::SecureSubmit(SecureSubmit {
+        let frame = RendererFrame::SecureSubmit(SecureSubmit {
             generation_id: 4,
             target: shared::SecureAction::PolkitAuthenticate,
             name: None,
             secret: b"hunter2".to_vec(),
-        }))
-        .await;
-
-        assert_eq!(
-            written,
-            RendererFrame::SecureSubmit(SecureSubmit {
-                generation_id: 4,
-                target: shared::SecureAction::PolkitAuthenticate,
-                name: None,
-                secret: b"hunter2".to_vec(),
-            })
-        );
+        });
+        assert_eq!(pumped_to_the_wire(frame.clone()).await, frame);
     }
 
     /// Pumps raw `payloads` and then a `Reevaluate` through a closed wire, returning every frame
@@ -363,7 +353,7 @@ mod tests {
             // Consume the partial payload and block mid-`read_exact`.
             let_pump_advance(pumping.as_mut(), 20).await;
 
-            // Queue outbound while inbound is stalled mid-frame, the old `select!` race.
+            // Queue outbound while inbound is stalled mid-frame.
             outbound_tx.send(RendererFrame::StartCapability { capability: shared::Capability::Lock }).unwrap();
             let_pump_advance(pumping.as_mut(), 20).await;
 
