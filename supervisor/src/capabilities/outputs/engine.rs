@@ -841,7 +841,6 @@ impl<S: Screens> Engine<S> {
                 };
                 kept.insert(id, settings);
             }
-            Ok(())
         })?;
         self.path = Some(path);
         // Nobody can have confirmed what an unplugged screen showed.

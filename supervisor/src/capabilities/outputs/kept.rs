@@ -44,7 +44,7 @@ pub fn load(path: &Path) -> Result<Kept, String> {
 }
 
 /// Loads, edits and saves the file with no other Mantle in between.
-pub fn update(path: &Path, edit: impl FnOnce(&mut Kept) -> Result<(), String>) -> Result<(), String> {
+pub fn update(path: &Path, edit: impl FnOnce(&mut Kept)) -> Result<(), String> {
     let named = |err: io::Error| format!("{}: {err}", path.display());
     let directory = path.parent().unwrap_or(Path::new("/"));
     std::fs::create_dir_all(directory).map_err(named)?;
@@ -62,7 +62,7 @@ pub fn update(path: &Path, edit: impl FnOnce(&mut Kept) -> Result<(), String>) -
         return Err(format!("{} is locked by another program", directory.display()));
     }
     let mut kept = load(path)?;
-    edit(&mut kept)?;
+    edit(&mut kept);
     let text = serde_json::to_vec_pretty(&kept).map_err(|err| named(err.into()))?;
     // `write_atomic` keeps the old file's mode, so settle that first.
     let file = open(path, OpenOptions::new().append(true).create(true)).map_err(named)?;
@@ -81,7 +81,6 @@ mod tests {
     fn put(path: &Path, id: &str, scale: f64) -> Result<(), String> {
         update(path, |kept| {
             kept.insert(id.into(), scaled(scale));
-            Ok(())
         })
     }
 
@@ -97,8 +96,6 @@ mod tests {
         assert_eq!(load(&path), Ok(Kept::from([(hostile.into(), scaled(1.5)), ("eDP-1".into(), scaled(2.0))])));
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::read_dir(path.parent().unwrap()).unwrap().count(), 1, "a temporary was left");
-        assert!(update(&path, |_| Err("no".into())).is_err());
-        assert_eq!(load(&path).unwrap().len(), 2, "a refused edit saves nothing");
     }
 
     #[test]
