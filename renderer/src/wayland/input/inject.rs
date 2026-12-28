@@ -551,4 +551,132 @@ mod tests {
             assert_eq!(app.lua_log(), ["a:", "a:"], "{holder}");
         }
     }
+
+    /// The panel the cases below drive: a hidden node, a `Join` row that shows the prompt, a plain field and
+    /// a password field, 20 px each. `shown`, `busy` and `open` show the prompt, disable it and show the panel.
+    #[derive(Clone, Copy)]
+    struct Bar<'a> {
+        /// More properties of the panel, and of the plain field.
+        panel: &'a str,
+        plain: &'a str,
+        /// The node in the password field's place.
+        password: &'a str,
+        /// A popup beside the panel.
+        popup: &'a str,
+    }
+
+    const BAR: Bar = Bar { panel: "", plain: "", password: PROMPT, popup: "nil" };
+    const PROMPT: &str = r#"password("lock", { visible = shown, disabled = busy })"#;
+
+    #[derive(Clone, Copy)]
+    enum Step<'a> {
+        Enter,
+        /// A key pressed on the keyboard, held until the next one.
+        Key(&'a str),
+        /// The held key repeats, if it still does.
+        Repeat,
+    }
+    use Step::*;
+
+    const A: Step = Key("a");
+    const TAB: Step = Key("Tab");
+
+    /// What a case is called, its panel, what happens to it, then all that Lua logged and the password field
+    /// with the keys: its target's name, else its capability, and how many characters it holds.
+    type Case<'a> = (&'a str, Bar<'a>, &'a [Step<'a>], &'a [&'a str], &'a str);
+
+    /// Runs each case and fails with every one that ended otherwise.
+    #[track_caller]
+    fn check(cases: &[Case]) {
+        let mut wrong = String::new();
+        for (name, bar, steps, log, password) in cases {
+            let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(&bar.config());
+            let panel = app.surfaces.iter().position(|s| s.surface_id == "bar@TEST").unwrap();
+            app.set_surface_size(panel, (200, 200));
+            app.repeat_info = Some((std::time::Duration::from_secs(3600), std::time::Duration::from_secs(3600)));
+            end_turn(&mut app, panel);
+            for step in *steps {
+                run(&mut app, &mut queue, &mock, *step);
+                end_turn(&mut app, panel);
+            }
+            let ended = (app.lua_log(), armed_password(&app));
+            if ended != (log.iter().map(|line| line.to_string()).collect(), password.to_string()) {
+                wrong += &format!("\n{name}: ended with {ended:?}, not {:?}", (log, password));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong}");
+    }
+
+    impl Bar<'_> {
+        fn config(&self) -> String {
+            let Bar { panel, plain, password, popup } = self;
+            format!(
+                r#"log, label = {{}}, state("label", "mail")
+                shown, busy, open = state("shown", false), state("busy", false), state("open", true)
+                mode = state("mode", "on_demand")
+                function add(line) log[#log + 1] = line end
+                function field(props) props.width, props.height = 100, 20 return textfield(props) end
+                -- For the capability `to`, else for the stored secret of that name.
+                function password(to, props)
+                    local actions = {{ lock = "authenticate", polkit = "authenticate", network = "connect" }}
+                    props.secure_submit = actions[to] and {{ capability = to, action = actions[to] }}
+                        or {{ capability = "secrets", action = "store", name = to }}
+                    return field(props)
+                end
+                return {{ panel {{ id = "bar", layer = "top", output = "TEST", width = 200, height = 200, visible = open,
+                    keyboard_interactivity = mode, {panel} child = column {{ children = {{
+                        rect {{ width = 100, height = 20, visible = false }},
+                        rect {{ width = 100, height = 20, accessible_name = "Join",
+                            on_click = function() add("row") shown:set(true) end }},
+                        textfield {{ width = 100, height = 20, {plain}
+                            on_change = function(text) add(text) label:set(text) end }},
+                        {password} }} }} }}, {popup} }}"#
+            )
+        }
+    }
+
+    fn run(app: &mut App, queue: &mut EventQueue<App>, mock: &MockWayland, step: Step) {
+        // A code of its own, as each key of a keyboard has.
+        let key = |name| {
+            let event = parse_combo(name).unwrap().0;
+            KeyEvent { raw_code: event.keysym.raw(), ..event }
+        };
+        match step {
+            Enter => enter(app, queue, mock, "bar@TEST"),
+            Key(name) => press(app, queue, key(name)),
+            Repeat => {
+                if let Some((_, due)) = &mut app.repeating {
+                    *due = std::time::Instant::now();
+                }
+                app.fire_due_repeat();
+            }
+        }
+    }
+
+    /// What the main loop does after each event, as far as focus goes.
+    fn end_turn(app: &mut App, panel: usize) {
+        app.client.re_resolve_if_dirty();
+        app.apply_focus_request();
+        crate::wayland::main_loop::settle_focus_after_resolve(app);
+        app.apply_resolved_surface_state();
+        app.map_on_configure(panel);
+        crate::wayland::main_loop::settle_focus_after_turn(app);
+    }
+
+    fn armed_password(app: &App) -> String {
+        let Some(field) = app.focus.secure.as_ref() else { return String::new() };
+        let name = field.target.name.as_deref().unwrap_or(field.target.action.capability().as_str());
+        match app.field_focus_for(&field.surface_id) {
+            Some(layout::paint::FieldFocus::Masked { filled, .. }) => format!("{name}:{filled}"),
+            _ => format!("{name}, not drawn"),
+        }
+    }
+
+    #[test]
+    fn a_held_tab_goes_on_moving_where_nothing_hears_keys() {
+        check(&[
+            ("on to the plain field", BAR, &[Enter, TAB, Repeat, A], &["a"], ""),
+            ("and past it", BAR, &[Enter, TAB, Repeat, Repeat, A], &[], ""),
+        ]);
+    }
 }

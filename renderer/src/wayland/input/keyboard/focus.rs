@@ -625,13 +625,15 @@ impl App {
         }
     }
 
+    /// Whether `event` is a Tab, either way, and no chord.
+    pub(super) fn is_plain_tab(&self, event: &KeyEvent) -> bool {
+        !self.held.chords() && matches!(event.keysym, Keysym::Tab | Keysym::KP_Tab | Keysym::ISO_Left_Tab)
+    }
+
     /// Tab moves control focus; whether it did, else the key goes on to the field or `on_key`.
     pub(in crate::wayland) fn apply_tab_key(&mut self, event: &KeyEvent) -> bool {
-        if self.held.chords() {
-            return false;
-        }
         let backwards = event.keysym == Keysym::ISO_Left_Tab || (event.keysym == Keysym::Tab && self.held.shift);
-        if matches!(event.keysym, Keysym::Tab | Keysym::KP_Tab | Keysym::ISO_Left_Tab) {
+        if self.is_plain_tab(event) {
             let list = self.scoped_controls(&self.keyboard_focus_scope());
             let current = self
                 .focus

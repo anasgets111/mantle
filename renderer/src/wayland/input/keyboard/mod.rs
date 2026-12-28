@@ -488,7 +488,8 @@ impl App {
     /// Holds `event` for repeat when repeating it would do anything: a modifier or an Enter would
     /// only wake the loop to reach [`KeyAction::Ignore`]. A newer press takes the timer over.
     fn arm_repeat(&mut self, event: KeyEvent) {
-        let repeats = !matches!(self.field_key_action(&event, true), KeyAction::Ignore)
+        let repeats = self.is_plain_tab(&event)
+            || !matches!(self.field_key_action(&event, true), KeyAction::Ignore)
             || self.key_route(&event).is_some_and(|route| !self.route_handlers(&route, false).is_empty());
         self.repeating =
             self.repeat_info.filter(|_| repeats).map(|(delay, _)| (event, std::time::Instant::now() + delay));
