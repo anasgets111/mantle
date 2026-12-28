@@ -367,9 +367,8 @@ fn sample(field: &str, ty: &str) -> Option<String> {
             "TextRun[]" => {
                 "{ { text = \"x\", bold = true, underline = true, color = \"#112233\", href = \"https://x/\" } }"
             }
-            // No bare `Bound` row: callers wrap sibling samples, while the three bare fields
-            // are handled above. A row would shadow both and feed every property the wrong
-            // value.
+            // No bare `Bound` row: callers wrap a sibling's sample, and a field typed only `Bound`
+            // has its own row above. One here would shadow both.
             "Rect" => "{ x = 0, y = 0, width = 1, height = 1 }",
             literal if literal.starts_with('"') => literal,
             _ => return None,

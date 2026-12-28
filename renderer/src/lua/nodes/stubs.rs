@@ -309,7 +309,7 @@ const NODES_HEADER: &str = r##"---@meta
 --
 -- `Bound` in a union means the property also takes a signal, read again once it is written. It is
 -- `userdata`, not `Signal`, so table payloads are not mistaken for signals. `id` and callbacks take
--- no signal; `hover`, `focused`, `scroll`, `geometry`, `elided`, `settled` and `status` take the handle itself. `[string]: "no such property"`
+-- no signal; a property typed only `Bound` takes the handle itself. `[string]: "no such property"`
 -- makes a misspelled key a type error.
 
 ---A node table, as one of the constructors below returns it. A class, so a `Surface` is not one;
