@@ -9,7 +9,7 @@ use std::path::Path;
 use crate::layout::node::properties::closable;
 use crate::layout::{self, node::SurfaceSpec};
 use crate::lua::location::Site;
-use crate::lua::{LoadOutput, Loader, LoaderError};
+use crate::lua::{LoadOutput, Loader, LoaderError, signal};
 
 /// Parses every declared root role and returns the roster. Field type errors are
 /// [`LoaderError::Invalid`], led by the surface's `file:line`.
@@ -84,11 +84,18 @@ pub(crate) fn surface_specs(output: &LoadOutput) -> Result<Vec<SurfaceSpec>, Loa
 // slow evaluation blocks Wayland dispatch (ADR-0039), configure handling, and `app.exit`; `while
 // true do end` wedges the process. Upgrade by extending ADR-0021's hook over
 // `Loader::evaluate_file`.
+/// Evaluates `shell.lua` and parses its surfaces. A failure leaves the scene still up the named states it had.
 pub(crate) fn evaluate_and_specs(
     loader: &Loader,
     shell_lua_path: &Path,
 ) -> Result<(LoadOutput, Vec<SurfaceSpec>), LoaderError> {
-    let output = loader.evaluate_file(shell_lua_path)?;
-    let specs = surface_specs(&output)?;
-    Ok((output, specs))
+    let states = signal::save_states(loader.lua())?;
+    let evaluated = loader.evaluate_file(shell_lua_path).and_then(|output| {
+        let specs = surface_specs(&output)?;
+        Ok((output, specs))
+    });
+    if evaluated.is_err() {
+        signal::restore_states(loader.lua(), states);
+    }
+    evaluated
 }

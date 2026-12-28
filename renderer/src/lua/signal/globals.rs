@@ -13,7 +13,7 @@ use crate::lua::marshal::preview_for_error;
 use crate::lua::marshal::{Num, a_type, list_entries, out_of_range, rect_table};
 
 use super::budget::install_hook;
-use super::equality::{is_comparable_literal, literal_was_edited};
+use super::equality::{is_comparable_literal, literal_was_edited, same_value};
 use super::tracking::Output;
 use super::{
     CellId, DirtyFlag, HELD_SLOT, Signal, SignalKind, before_slot, from_userdata, is_signal, new_derived, next_cell_id,
@@ -23,7 +23,7 @@ use super::{
 /// dirty checks. Refuses missing state or non-boolean toggle values, the two keybind/config
 /// mismatches.
 pub fn write_state(lua: &Lua, set: &shared::SetState) -> Result<(), String> {
-    let (signal, initial) = lua
+    let (signal, seed) = lua
         .app_data_ref::<StateRegistry>()
         .filter(|registry| registry.2.contains(&set.name))
         .and_then(|registry| registry.0.get(&set.name).cloned())
@@ -43,7 +43,11 @@ pub fn write_state(lua: &Lua, set: &shared::SetState) -> Result<(), String> {
             let wanted = crate::lua::json::to_lua(lua, json)
                 .map_err(|err| format!("the value does not convert to Lua: {err}"))?;
             let current = signal.get_value(lua).map_err(|err| format!("its value could not be read: {err}"))?;
-            if literal_was_edited(&current, &wanted) == Some(false) { initial } else { wanted }
+            if literal_was_edited(&current, &wanted) == Some(false) {
+                seed.value(lua).map_err(|err| format!("its initial value could not be copied: {err}"))?
+            } else {
+                wanted
+            }
         }
     };
     let previous = signal.reseed(value).map_err(|err| format!("refused at the marshalling boundary: {err}"))?;
@@ -76,11 +80,13 @@ pub(crate) fn reset(lua: &Lua, signal: &Signal) {
             }
         }
         SignalKind::State { id, cell, .. } => {
-            let initial = lua.app_data_ref::<StateRegistry>().and_then(|registry| {
-                registry.0.values().find(|(held, _)| held.cell_id() == Some(*id)).map(|(_, initial)| initial.clone())
+            let seed = lua.app_data_ref::<StateRegistry>().and_then(|registry| {
+                registry.0.values().find(|(held, _)| held.cell_id() == Some(*id)).map(|(_, seed)| seed.clone())
             });
-            let Some(initial) = initial.filter(|initial| !super::same_value(&cell.borrow(), initial)) else { return };
-            if let Ok(previous) = signal.reseed(initial) {
+            let Some(seed) = seed.filter(|seed| !same_value(&cell.borrow(), &seed.copy)) else { return };
+            if let Ok(initial) = seed.value(lua)
+                && let Ok(previous) = signal.reseed(initial)
+            {
                 super::state_handlers::note_write(lua, signal, previous);
             }
         }
@@ -146,7 +152,55 @@ pub fn any_pointer_registered(lua: &Lua) -> bool {
 /// Renderer starts without it. The first set is the names declared since [`begin_evaluation`], the
 /// second the one [`promote_states`] last took, which a bare `mantle set` lists.
 #[derive(Default)]
-struct StateRegistry(HashMap<String, (Signal, Value)>, HashSet<String>, HashSet<String>);
+struct StateRegistry(HashMap<String, (Signal, Seed)>, HashSet<String>, HashSet<String>);
+
+/// A `state`'s declared initial, which its cell shares, and a copy no config can reach, since a table
+/// changed in place and `:set` again (a documented write) changes the declared one too.
+#[derive(Clone)]
+struct Seed {
+    declared: Value,
+    copy: Value,
+}
+
+impl Seed {
+    fn new(lua: &Lua, declared: Value) -> mlua::Result<Self> {
+        Ok(Self { copy: copy_plain(lua, &declared)?, declared })
+    }
+
+    /// The initial to write back: the declared table while unchanged, so a config may compare against
+    /// it, else a fresh copy.
+    fn value(&self, lua: &Lua) -> mlua::Result<Value> {
+        if same_value(&self.declared, &self.copy) { Ok(self.declared.clone()) } else { copy_plain(lua, &self.copy) }
+    }
+}
+
+/// `value` with each plain table in it copied once, so cycles end. A table with a metatable, a
+/// function, userdata and keys stay the same objects.
+fn copy_plain(lua: &Lua, value: &Value) -> mlua::Result<Value> {
+    let mut copies = HashMap::new();
+    let mut unfilled = Vec::new();
+    let mut copy = |value: Value, unfilled: &mut Vec<(Table, Table)>| match value {
+        Value::Table(table) if table.metatable().is_none() => {
+            if let Some(copy) = copies.get(&table.to_pointer()) {
+                return Ok(Value::Table(Table::clone(copy)));
+            }
+            let copy = lua.create_table()?;
+            copies.insert(table.to_pointer(), copy.clone());
+            unfilled.push((table, copy.clone()));
+            Ok(Value::Table(copy))
+        }
+        other => mlua::Result::Ok(other),
+    };
+    let root = copy(value.clone(), &mut unfilled)?;
+    // A worklist, not recursion: a deeply nested table would exhaust the Rust stack.
+    while let Some((table, into)) = unfilled.pop() {
+        for pair in table.pairs::<Value, Value>() {
+            let (key, value) = pair?;
+            into.raw_set(key, copy(value, &mut unfilled)?)?;
+        }
+    }
+    Ok(root)
+}
 
 /// Called by `Loader` before each evaluation: only a second, different seed within one evaluation
 /// is a conflict, while one differing from the last evaluation's is an edit. The evaluation may
@@ -157,6 +211,32 @@ pub fn begin_evaluation(lua: &Lua) {
     super::budget::forget_frame_warnings(lua);
     if let Some(mut registry) = lua.app_data_mut::<StateRegistry>() {
         registry.1.clear();
+    }
+}
+
+/// Every state's signal, seed and value, and the declared names, for [`restore_states`].
+pub(crate) struct SavedStates(Vec<(String, Signal, Seed, Value)>, HashSet<String>);
+
+pub(crate) fn save_states(lua: &Lua) -> mlua::Result<SavedStates> {
+    let registry = crate::lua::app_data_or_default::<StateRegistry>(lua);
+    let states = registry
+        .0
+        .iter()
+        .map(|(name, (signal, seed))| Ok((name.clone(), signal.clone(), seed.clone(), signal.get_value(lua)?)));
+    Ok(SavedStates(states.collect::<mlua::Result<_>>()?, registry.1.clone()))
+}
+
+/// The evaluation failed: the scene still up gets back the seeds, the names and each value an edited
+/// initial replaced.
+pub(crate) fn restore_states(lua: &Lua, SavedStates(states, names): SavedStates) {
+    let mut registry = crate::lua::app_data_or_default::<StateRegistry>(lua);
+    registry.1 = names;
+    for (name, signal, seed, value) in states {
+        let replaced = registry.0.insert(name, (signal.clone(), seed.clone()));
+        if replaced.is_some_and(|(_, new)| literal_was_edited(&new.declared, &seed.declared) == Some(true)) {
+            // Refused only when the config made its own table invalid in place.
+            let _ = signal.reseed(value);
+        }
     }
 }
 
@@ -438,14 +518,14 @@ pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
                 // reseeds it (ADR-0044 decision 5 amendment). Within one evaluation, two modules
                 // disagreeing would reseed on every reload, so that is refused. A table never compares
                 // equal, but a table against a scalar is two shapes for one name.
-                let edited = literal_was_edited(&initial, &seeded) == Some(true);
+                let edited = literal_was_edited(&initial, &seeded.declared) == Some(true);
                 if repeated {
                     // A callback may pass any initial to fetch the signal, so the first one stays.
-                    let two_literals = edited && is_comparable_literal(&seeded);
-                    if two_literals || matches!(initial, Value::Table(_)) != matches!(seeded, Value::Table(_)) {
+                    let two_literals = edited && is_comparable_literal(&seeded.declared);
+                    if two_literals || matches!(initial, Value::Table(_)) != matches!(seeded.declared, Value::Table(_)) {
                         return Err(mlua::Error::runtime(format!(
                             "state(\"{name}\", ...) is declared twice in this evaluation with different initial values, {} then {}; expected one seed per name",
-                            preview_for_error(&seeded),
+                            preview_for_error(&seeded.declared),
                             preview_for_error(&initial)
                         )));
                     }
@@ -459,15 +539,17 @@ pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
                     })?;
                 }
                 // Also a table, which re-seeds nothing but is what a reset or toggle returns to.
-                crate::lua::app_data_or_default::<StateRegistry>(lua).0.insert(name, (signal.clone(), initial));
+                let seed = Seed::new(lua, initial)?;
+                crate::lua::app_data_or_default::<StateRegistry>(lua).0.insert(name, (signal.clone(), seed));
                 return Ok(StateSignal(signal));
             }
-            let signal = Signal::new_state(initial.clone(), dirty.clone()).map_err(|err| {
+            let seed = Seed::new(lua, initial.clone())?;
+            let signal = Signal::new_state(initial, dirty.clone()).map_err(|err| {
                 mlua::Error::runtime(format!(
                     "state(\"{name}\", ...) refused its initial value at the marshalling boundary: {err}"
                 ))
             })?;
-            crate::lua::app_data_or_default::<StateRegistry>(lua).0.insert(name, (signal.clone(), initial));
+            crate::lua::app_data_or_default::<StateRegistry>(lua).0.insert(name, (signal.clone(), seed));
             Ok(StateSignal(signal))
         }
     )?;
@@ -858,6 +940,60 @@ mod tests {
         assert_eq!(lua.load("return n:get()").eval::<i64>().unwrap(), 0);
         reset_state(&lua, "f");
         assert_eq!(k(), "apps", "the evaluation's first initial, not a later placeholder");
+    }
+
+    #[test]
+    fn a_failed_evaluation_puts_back_the_seeds_and_values_it_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shell.lua");
+        let loader = crate::lua::Loader::new(DirtyFlag::new(), dir.path()).unwrap();
+        let evaluates = |source: &str| {
+            std::fs::write(&path, source).unwrap();
+            crate::lua::surfaces::evaluate_and_specs(&loader, &path).is_ok()
+        };
+        assert!(evaluates(r#"f = state("f", { k = "all" }) n = state("n", {}) n:set({ 7 }) return {}"#));
+        assert!(!evaluates(r#"state("n", "") error("broken")"#));
+        // As a callback of the scene still up does, with a placeholder initial.
+        loader.lua().load(r#"state("f", {}):set({ k = "apps" })"#).exec().unwrap();
+        reset_state(loader.lua(), "f");
+        let left: (Option<String>, Option<i64>) = loader.lua().load("return f:get().k, n:get()[1]").eval().unwrap();
+        assert_eq!(left, (Some("all".to_string()), Some(7)));
+    }
+
+    #[test]
+    fn a_reset_and_a_toggle_restore_a_table_initial_changed_in_place() {
+        let (lua, _dirty) = lua_with_state();
+        lua.load(
+            r#"NONE = { ids = {}, run = print }
+            NONE.me = NONE
+            p = state("p", NONE)
+            -- Declared again around the edit, as a callback fetching the state by name does.
+            function edit()
+                local t = state("p", NONE):get()
+                t[1], t.ids[1] = 1, 1
+                state("p", NONE):set(t)
+            end"#,
+        )
+        .exec()
+        .unwrap();
+        promote_states(&lua);
+        let restored = "local t = p:get() return #t == 0 and #t.ids == 0 and t.run == print and t.me == t";
+        // Twice, so what a reset hands out is not the kept initial.
+        for _ in 0..2 {
+            lua.load("edit()").exec().unwrap();
+            reset_state(&lua, "p");
+            assert!(lua.load(restored).eval::<bool>().unwrap());
+        }
+        for _ in 0..2 {
+            lua.load("edit() p:set('on')").exec().unwrap();
+            let write = shared::StateWrite::ToggleTo(serde_json::json!("on"));
+            write_state(&lua, &shared::SetState { name: "p".into(), write }).unwrap();
+            assert!(lua.load(restored).eval::<bool>().unwrap());
+        }
+        // An initial nothing changed comes back itself, so a config may compare against it.
+        lua.load("EMPTY = {} e = state('e', EMPTY) e:set('x')").exec().unwrap();
+        reset_state(&lua, "e");
+        assert!(lua.load("return e:get() == EMPTY").eval::<bool>().unwrap());
     }
 
     /// ADR-0112: keybind writes target config state; refuse missing names and non-boolean toggles.
