@@ -20,7 +20,7 @@ local function log_out()
     if compositor == "niri" then
         process.detach("niri", { "msg", "action", "quit", "--skip-confirmation" })
     elseif compositor == "hyprland" then
-        process.detach("hyprctl", { "dispatch", "exit" })
+        process.detach("hyprctl", { "dispatch", "hl.dsp.exit()" })
     elseif compositor == "sway" then
         process.detach("swaymsg", { "exit" })
     elseif compositor == "mango" then
@@ -158,6 +158,6 @@ return {
 | :--- | :--- |
 | No confirmation | Remove `confirm = true` from the entries |
 | Hibernate | Add `{ key = "hibernate", label = "Hibernate", glyph = "drive-harddisk-symbolic", confirm = true, run = function() process.detach("systemctl", { "hibernate" }) end }` |
-| Hyprland with a Lua config | `process.detach("hyprctl", { "dispatch", "hl.dsp.exit()" })` |
+| Hyprland 0.56 or older with `hyprland.conf` | `process.detach("hyprctl", { "dispatch", "exit" })` |
 | Vertical list | `column` instead of `row`, and `width = 240, height = 56` on each button with a `row` inside |
 | Open from a keybind | Bind `mantle toggle power_menu_open` |
