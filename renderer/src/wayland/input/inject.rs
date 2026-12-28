@@ -586,6 +586,7 @@ mod tests {
 
     const A: Step = Key("a");
     const TAB: Step = Key("Tab");
+    const ESCAPE: Step = Key("Escape");
 
     const SHOW: Step = Lua("shown:set(true)");
 
@@ -706,6 +707,9 @@ mod tests {
             end)()"#,
             ..BAR
         };
-        check(&[("a button's on_click", bar, &[SHOW, Enter, Click(PASSWORD), A], &["a"], "")]);
+        check(&[
+            ("a button's on_click", bar, &[SHOW, Enter, Click(PASSWORD), A], &["a"], ""),
+            ("the field's on_cancel", bar, &[SHOW, Enter, ESCAPE, A], &["a"], ""),
+        ]);
     }
 }

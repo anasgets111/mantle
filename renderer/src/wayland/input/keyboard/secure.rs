@@ -367,7 +367,9 @@ impl App {
                     && let Some(on_cancel) =
                         self.client.scene().surface(&field.surface_id).and_then(|tree| secure_on_cancel(tree, &field))
                 {
+                    crate::lua::focus::begin_callback(self.client.lua(), &field.surface_id, true);
                     call_logged(&on_cancel, cleared, format_args!("{}: on_cancel", field.surface_id));
+                    crate::lua::focus::end_callback(self.client.lua());
                 }
             }
             KeyAction::Submit => self.finish_secure_submit(),
