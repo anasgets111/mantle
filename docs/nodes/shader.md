@@ -76,7 +76,7 @@ other type, such as an `int` or a `sampler2D`, refuses the whole shader.
 | Event | Result |
 | :--- | :--- |
 | Compile or link fails | Logged once, draws nothing until the file changes |
-| A `.frag` under the config directory is saved | The config reloads, which recompiles it. A file elsewhere recompiles at the surface's next pass |
+| A `.frag` under the config directory is saved | The config reloads, which recompiles it. A file elsewhere recompiles at the surface's next pass, except under `/usr`, `/opt`, `/nix` and `/var/lib/flatpak`: those are read once, so a change or a fixed error shows after Mantle restarts |
 | `mantle check` | Passes: it has no GPU and compiles no GLSL. The first compile is in the running shell |
 | The shader hangs the GPU | The session hangs. It is config code, as trusted as `process.run` |
 
