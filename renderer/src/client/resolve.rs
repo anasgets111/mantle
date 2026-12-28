@@ -287,16 +287,16 @@ impl RendererClient {
     }
 
     /// Sets rescue for a failure to apply `applied_output`, or clears one when it applies. Any other
-    /// rescue describes a file or lock the prior scene's success says nothing about.
+    /// rescue stays: it describes a file or lock the prior scene says nothing about.
     fn rescue_applied_output(&mut self, failed: Option<&str>) {
         let was_rescue = self.rescue_state.0;
         match failed {
-            Some(err) => {
+            Some(err) if !was_rescue || self.rescue_is_applied_output => {
                 self.set_rescue_state(true, err);
                 self.rescue_is_applied_output = true;
             }
             None if self.rescue_is_applied_output => self.set_rescue_state(false, ""),
-            None => {}
+            _ => {}
         }
         // Written after this turn's pass, and a mark alone wakes nothing. Only on a flip, since a
         // message may differ on every run. Capped, since a banner that takes the broken node's place
@@ -1023,6 +1023,25 @@ mod tests {
         }
         assert!(!rescue_state(&client.loader).0);
         assert!(!client.scene.surface("banner@TEST").unwrap().visible, "nothing is wrong any more");
+    }
+
+    #[test]
+    fn a_standing_live_failure_neither_replaces_nor_clears_a_broken_saves_rescue() {
+        let (_dir, path, mut client, _outbound_rx) =
+            client_for(r#"op = state("op", 2) return panel { id = "bar", layer = "top", opacity = op }"#);
+        assert!(run_startup(&mut client));
+        client.re_resolve_if_dirty();
+        assert!(rescue_state(&client.loader).1.contains("`opacity`"));
+
+        std::fs::write(&path, "this is not lua").unwrap();
+        assert!(!client.reevaluate());
+        assert!(client.re_resolve_if_dirty());
+        let (_, error_log) = rescue_state(&client.loader);
+        assert!(error_log.contains("syntax error"), "the save's error stays up: {error_log}");
+
+        client.loader.lua().load("op:set(1)").exec().unwrap();
+        assert!(client.re_resolve_if_dirty());
+        assert!(rescue_state(&client.loader).0, "the file is still broken");
     }
 
     #[test]
