@@ -2,7 +2,7 @@
 
 pub use shared::state::mpris::{PlaylistSummary, PlaylistsState, TrackListState, TrackSummary};
 
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::UnboundedSender;
 use zbus::zvariant::{OwnedObjectPath, Type};
 
 use super::changes::Changes;
@@ -119,22 +119,17 @@ fn playlist_summary((id, name, icon): (OwnedObjectPath, String, String)) -> Opti
 }
 
 /// Rereads the collections on each change [`Changes`] takes for them and on each track change
-/// the player forwarder sends on `refresh`.
+/// the player forwarder sees.
 pub(super) async fn collections_forwarder(
     bus_name: String,
     track_list: Option<MprisTrackListProxy<'static>>,
     playlists: Option<MprisPlaylistsProxy<'static>>,
     registry: PlayerRegistry,
     events: UnboundedSender<()>,
-    mut refresh: UnboundedReceiver<()>,
     changes: std::sync::Arc<Changes>,
 ) {
     loop {
-        // Never all disabled: `notified` has no pattern to fail.
-        tokio::select! {
-            Some(()) = refresh.recv() => {}
-            () = changes.collections.notified() => {}
-        }
+        changes.collections.notified().await;
         let (track_id, old_playlists, playlist_revision) = {
             let guard = registry.lock().expect("mpris registry mutex poisoned");
             let Some(entry) = guard.get(&bus_name) else { return };

@@ -250,14 +250,12 @@ pub(super) async fn register_player(
 
     let Resynced { mut state, identity, trackid } = resync(&bus_name, &player, &root, &changes, None).await;
     state.pid = owner_pid(connection, &bus_name).await;
-    let (refresh_tx, refresh_rx) = tokio::sync::mpsc::unbounded_channel();
     let collections_forwarder = collections_forwarder(
         bus_name.clone(),
         track_list.clone(),
         playlists.clone(),
         registry.clone(),
         events.clone(),
-        refresh_rx,
         Arc::clone(&changes),
     );
     if let Some(proxy) = &track_list
@@ -302,15 +300,8 @@ pub(super) async fn register_player(
         guard.insert(bus_name.clone(), entry)
     };
 
-    let forwarder = spawn_player_forwarder(
-        bus_name.clone(),
-        player,
-        root,
-        (changes, drain),
-        registry.clone(),
-        events.clone(),
-        refresh_tx,
-    );
+    let forwarder =
+        spawn_player_forwarder(bus_name.clone(), player, root, (changes, drain), registry.clone(), events.clone());
     let forwarders = [forwarder, crate::task::spawn(collections_forwarder)].map(AbortOnDrop);
     // Dropped, which ends them, when a real NameOwnerChanged departure raced insertion.
     if let Some(entry) = registry.lock().expect("mutex poisoned").get_mut(&bus_name) {
@@ -336,7 +327,6 @@ fn spawn_player_forwarder(
     (changes, drain): (Arc<Changes>, AbortOnDrop),
     registry: PlayerRegistry,
     events: UnboundedSender<()>,
-    collections_refresh: UnboundedSender<()>,
 ) -> JoinHandle<()> {
     crate::task::spawn(async move {
         // Owned by this task, so the drain ends with it however it ends.
@@ -402,7 +392,7 @@ fn spawn_player_forwarder(
             entry.cached_trackid = trackid;
             drop(guard);
             if track_changed {
-                let _ = collections_refresh.send(());
+                changes.collections.notify_one();
             }
             if !unchanged && events.send(()).is_err() {
                 break;

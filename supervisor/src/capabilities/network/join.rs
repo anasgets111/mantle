@@ -71,18 +71,9 @@ impl JoinState {
     }
 
     pub(super) fn cancel(&mut self) -> bool {
-        let pending = self.pending.take();
         let settled = matches!(self.phase, Phase::AwaitingPassword { .. } | Phase::Failed(_));
-        if pending.is_none() && !settled {
-            return false;
-        }
-        // A running join stays in `Connecting` so abort can still stop its activation.
-        if settled {
-            self.phase = Phase::Idle;
-        }
-        self.target_id = None;
-        self.id += 1;
-        true
+        // A running join has no pending intent and stays, so abort can still stop its activation.
+        (self.pending.is_some() || settled) && self.abort().is_some()
     }
 
     /// `None` means no attempt was active; `Some(None)` means one was active but NM had not yet

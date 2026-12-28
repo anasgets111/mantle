@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use futures_util::{FutureExt, Stream, StreamExt, stream, stream_select};
+use futures_util::{Stream, StreamExt, stream, stream_select};
 use tokio::sync::mpsc::UnboundedSender;
 use zbus::names::OwnedUniqueName;
 use zbus::zvariant::OwnedObjectPath;
@@ -204,36 +204,16 @@ fn strength_forwarder(
                 return;
             }
         };
-        forward_throttled(access_point.receive_strength_changed().await, &events, STRENGTH_INTERVAL).await;
+        let mut strength = access_point.receive_strength_changed().await;
+        // The stream merges every change made during the sleep into one item, so the last value lands.
+        while strength.next().await.is_some() && events.send(NetworkSignal::Changed).is_ok() {
+            tokio::time::sleep(STRENGTH_INTERVAL).await;
+        }
     })
 }
 
 /// Longest a burst of signal-strength changes holds off a rebuild; each one costs per-device D-Bus reads.
 const STRENGTH_INTERVAL: Duration = Duration::from_secs(3);
-
-/// Sends [`NetworkSignal::Changed`] for the first item, then at most once per `interval`, with a
-/// trailing send when items arrived meanwhile, so the last value always lands.
-async fn forward_throttled<T>(
-    mut items: impl Stream<Item = T> + Unpin,
-    events: &UnboundedSender<NetworkSignal>,
-    interval: Duration,
-) {
-    while items.next().await.is_some() {
-        loop {
-            if events.send(NetworkSignal::Changed).is_err() {
-                return;
-            }
-            tokio::time::sleep(interval).await;
-            let mut more = false;
-            while items.next().now_or_never().flatten().is_some() {
-                more = true;
-            }
-            if !more {
-                break;
-            }
-        }
-    }
-}
 
 /// Forwards each device's `State` as [`NetworkSignal::Changed`]. Per-device tasks cover
 /// `ethernet_enabled` and announce Wi-Fi disconnects before `ActiveAccessPoint` catches up.
