@@ -98,6 +98,10 @@ local function exposed()
     if not output then return "no workspaces for " .. run.monitor_name() end
     local active = output.active_workspace
     if active ~= stage_ws[1] and active ~= tour_ws then return "workspace " .. active .. " is not a stage one" end
+    -- A Hyprland scratchpad lies over the stage, and its windows name no workspace.
+    for _, special in ipairs(mantle.workspaces:get().special or {}) do
+        if special.populated and special.shown_on == output.name then return special.name .. " is over the stage" end
+    end
     local windows = mantle.windows:get()
     if not windows then
         for _, w in ipairs(output.workspaces) do
