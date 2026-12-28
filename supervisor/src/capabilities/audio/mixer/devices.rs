@@ -55,9 +55,9 @@ impl Card {
     }
 }
 
-/// Builds [`super::AudioState::cards`], ordered by device id for deterministic publishes. A port
-/// is active when a route on one of its profile devices names it under the active profile; a
-/// route left from the previous profile stays in `routes` but names a port outside it.
+/// Builds [`shared::state::audio::AudioState::cards`], ordered by device id for deterministic
+/// publishes. A port is active when a route on one of its profile devices names it under the active
+/// profile; a route left from the previous profile stays in `routes` but names a port outside it.
 pub(super) fn card_list(
     cards: &HashMap<u32, Card>,
     routes: &HashMap<(u32, i32), route::ActiveRoute>,

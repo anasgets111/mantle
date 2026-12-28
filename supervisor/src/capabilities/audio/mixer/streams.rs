@@ -129,7 +129,7 @@ fn parse_stream_props(
 
 /// Applies a bound node's `info`. Gate upsert/remove on `NodeChangeMask::PROPS`: state-only events
 /// carry empty props and must not drop a live stream. `global_bind`'s first `info` has PROPS.
-/// Returns whether `apps` changed, as do the video and capture variants.
+/// Returns whether `apps` changed, as does [`apply_capture_info_event`].
 pub(super) fn apply_info_event(
     proc_root: &Path,
     apps: &mut BTreeMap<u32, AppStream>,

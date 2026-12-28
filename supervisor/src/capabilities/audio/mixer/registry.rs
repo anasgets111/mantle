@@ -228,8 +228,6 @@ fn run_inner(
     // what gives a machine with no audio hardware its empty first snapshot.
     rearm(&core_weak, &barrier, &state);
 
-    // Hold it for the loop lifetime; dropping AttachedReceiver detaches the eventfd source and
-    // every later command is silently discarded.
     null_sinks::sync(&state, &core, &declared.borrow());
     let (state_for_command, core_for_command, declared) = (Rc::clone(&state), core.clone(), Rc::clone(declared));
     let levels = Rc::clone(levels);

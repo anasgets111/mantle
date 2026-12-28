@@ -2,8 +2,6 @@
 //! volume/mute parsing and default-device resolution (ADR-0053 decision 3); `route` builds and
 //! extracts ALSA hardware `Route` pods.
 //!
-//! Write actions dispatch here; see [`dispatch`] for the two unbuilt actions.
-//!
 //! `profile` parses ALSA and BlueZ card profiles. BlueZ codecs live here too, because PipeWire, not
 //! BlueZ, picks the codec: each BlueZ device's profiles are its codecs (ADR-0030).
 
@@ -35,7 +33,7 @@ const NO_OWNER: u64 = u64::MAX;
 impl Audio {
     /// Starts the PipeWire mixer thread and the virtual devices' task.
     pub fn start(
-        updates: UnboundedSender<mixer::AudioState>,
+        updates: UnboundedSender<shared::state::audio::AudioState>,
         privacy_updates: tokio::sync::watch::Sender<mixer::PrivacySources>,
         level_updates: UnboundedSender<shared::state::audio_levels::AudioLevelsState>,
     ) -> Self {
