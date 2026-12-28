@@ -349,8 +349,11 @@ impl App {
                 sync_hover(&mut self.surfaces[index], self.client.lua(), tree, &path, true);
                 // Chosen while the tree is still borrowed, shown once that borrow has ended.
                 let shape = layout::hit::cursor_under(&path, point, &self.shaping);
-                // The real pointer's cursor is not an injected event's to set.
-                if !injected {
+                // The real pointer's cursor is not an injected event's to set, now or in
+                // `refresh_hover_after_layout`; the next real motion shows it again.
+                if injected {
+                    self.cursor_shown = None;
+                } else {
                     self.show_cursor(shape);
                 }
             }
@@ -447,7 +450,7 @@ impl App {
         self.cursor_shown = Some(shape);
     }
 
-    /// Re-run hover writes after layout moves rows under a stationary pointer, without `on_hover`
+    /// Re-run hover writes and the cursor after layout moves rows under a stationary pointer, without `on_hover`
     /// (ADR-0112 amendment): the row that slid away stops reading hovered and the row now under
     /// the pointer starts, or stale tint follows the old row off the viewport. No user crossing
     /// occurred.
@@ -464,6 +467,11 @@ impl App {
         let point = crate::geometry::LogicalPoint::from_position(*position);
         let path = tree.map(|tree| layout::hit::hit_path(tree, point)).unwrap_or_default();
         sync_hover(&mut self.surfaces[index], self.client.lua(), tree, &path, false);
+        // A cursor was shown only for a real pointer that is still here.
+        let shape = self.cursor_shown.map(|_| layout::hit::cursor_under(&path, point, &self.shaping));
+        if let Some(shape) = shape {
+            self.show_cursor(shape);
+        }
         self.sync_pointer(index);
     }
 
@@ -899,6 +907,39 @@ mod tests {
         assert!(app.client.re_resolve_if_dirty());
         step(&mut app, vec![Move { x: 450.0, y: 160.0 }, Release(Left)]);
         assert_eq!(app.lua_log(), ["start 30,30", "move 100,40", "move 350,60", "end 350,60"]);
+    }
+
+    /// The cursor follows what a pass or a scroll puts under a resting pointer; `mantle input` never sets it.
+    #[test]
+    fn a_resting_pointers_cursor_follows_what_comes_under_it() {
+        use cursor_icon::CursorIcon::{Pointer, Text, Wait};
+        let mut wire = crate::wayland::test_support::Wire::new(
+            r#"shape = state("shape", "text")
+            return panel { id = "rig", layer = "overlay", output = "TEST", width = 200, height = 100,
+                child = column { width = 200, height = 100, scroll = scroll("list"), children = {
+                    rect { width = 200, height = 100, cursor = shape },
+                    rect { width = 200, height = 300, cursor = "wait" } } } }"#,
+        );
+        wire.mock.send_seat_capabilities(&wire.app, 1);
+        wire.roundtrip();
+        let app = &mut wire.app;
+        app.set_surface_size(0, (200, 100));
+        app.client.re_resolve_if_dirty();
+        let at = (50.0, 50.0);
+        app.pointer_event(0, at, &PointerEventKind::Enter { serial: 1 }, false);
+        assert_eq!(app.cursor_shown, Some(Text));
+        app.client.lua().load(r#"shape:set("pointer")"#).exec().unwrap();
+        assert!(app.client.re_resolve_if_dirty());
+        app.refresh_hover_after_layout();
+        assert_eq!(app.cursor_shown, Some(Pointer), "the node's bound cursor changed");
+        app.scroll_at(0, at, 0.0, 0, 0.0, 360);
+        assert_eq!(app.cursor_shown, Some(Wait), "another node scrolled under it");
+
+        let steps = vec![shared::InputStep::Wheel { x: at.0, y: at.1, dy: -3.0 }];
+        app.inject_input(&shared::Inject { surface: "rig".into(), steps }).unwrap();
+        assert_ne!(app.cursor_shown, Some(Pointer), "an injected pointer leaves the real cursor alone");
+        app.pointer_event(0, at, &PointerEventKind::Motion { time: 2 }, false);
+        assert_eq!(app.cursor_shown, Some(Pointer));
     }
 
     /// A mouse unplugged mid-drag sends no release and, on some compositors, no leave.
