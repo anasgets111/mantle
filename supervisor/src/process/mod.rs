@@ -255,9 +255,11 @@ mod tests {
         })
         .join()
         .unwrap();
+        // `X` while another test's runtime reaps the orphan.
         let dead = || {
-            std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                .map_or(true, |stat| stat.rsplit(')').next().is_some_and(|rest| rest.trim_start().starts_with('Z')))
+            std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |stat| {
+                stat.rsplit(')').next().is_some_and(|rest| rest.trim_start().starts_with(['Z', 'X']))
+            })
         };
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while !dead() && std::time::Instant::now() < deadline {
