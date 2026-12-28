@@ -367,6 +367,10 @@ pub(super) fn prepare(
                 std::rc::Rc::make_mut(style).window = room;
                 let measure = measure_for(id, kind, paint, props, style)?;
                 update_solver_node(tree, taffy, kind, props, style, own_flow, measure)?;
+                // The update dropped the row's own hold.
+                if let PreparedChild::Built(c) = child {
+                    hold_leavers(tree, c.taffy, &c.style, c.allocated_axes, &c.leaving)?;
+                }
             }
         }
     }
@@ -451,6 +455,8 @@ fn keep_item(
     // changes only with that parent's properties, which already refresh it.
     let measure = measure_for(item.id, item.kind, item.paint.as_ref(), &item.properties, &item.style)?;
     update_solver_node(tree, item.taffy, item.kind, &item.properties, &item.style, parent_flow.0, measure)?;
+    // The update dropped the hold `prepare_retained` set.
+    hold_leavers(tree, item.taffy, &item.style, item.allocated_axes, &item.leaving)?;
     node.children.push(PreparedChild::Built(item));
     Ok(())
 }
@@ -1096,6 +1102,39 @@ pub(super) mod tests {
             after.children.iter().map(|c| c.id).collect::<Vec<_>>(),
             before.children.iter().map(|c| c.id).collect::<Vec<_>>()
         );
+    }
+
+    /// A list item keeps the room it holds for a leaving child through a pass over something else,
+    /// and when a windowed list writes its room onto the row holding it.
+    #[test]
+    fn a_kept_list_item_holds_its_leavers_room() {
+        let kids = r#"children = state("kids_" .. NAME, { rect { id = "card", width = 10, height = 20,
+            animate = { exit = { duration = 60000, opacity = 0 } } } })"#;
+        let item = format!("return column {{ id = name, {} }}", kids.replace("NAME", "name"));
+        let (lua, surface) = clock_beside_a_list(&item);
+        let (mut scene, shaping) = (Scene::new(), ShapingHandle::spawn());
+        for code in ["", r#"state("kids_a", {}):set({})"#, r#"clock:set("1")"#] {
+            lua.load(code).exec().unwrap();
+            apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
+            let items = &scene.surface("bar@TEST").unwrap().children[0].children[1].children;
+            assert_eq!((items[0].rect.height, items[1].rect.y), (20.0, 20.0), "after {code:?}");
+            assert_eq!(items[0].children[0].leaving, !code.is_empty());
+        }
+
+        let source =
+            windowed_source("", &format!("{},", kids.replace("NAME", "k"))).replace("height = 20, width", "width");
+        let (mut scene, lua, shaping, surface) = applied(&source);
+        let mut pass = |code: &str| {
+            lua.load(code).exec().unwrap();
+            apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
+            window_on(&scene, "bar@TEST").0.children.last().unwrap().clone()
+        };
+        pass("clock:set(2)");
+        for code in [r#"state("kids_r10", {}):set({})"#, "clock:set(3)"] {
+            let last = pass(code);
+            assert!(last.children[0].leaving && last.layout_style.window.1 > 0.0, "row 10 holds rows 11-200");
+            assert_eq!(last.rect.height, 20.0, "after {code:?}");
+        }
     }
 
     #[test]
