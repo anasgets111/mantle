@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use mlua::Value;
+use mlua::{Table, Value};
 
 use super::super::input::{self, Input, parse_millis, required_duration};
 use super::super::prop::{Prop, keywords};
@@ -35,6 +35,20 @@ pub(crate) fn animatable_name(kind: &str, property: &str, field: &str) -> Result
     Ok(name)
 }
 
+/// `table`'s entries sorted by key, each of which must be a string (`keys` says of what). Lua seeds
+/// its own string hashes, so two broken entries would otherwise name either one, run to run (ADR-0024).
+pub(super) fn sorted_entries(field: &str, keys: &str, table: &Table) -> Result<BTreeMap<String, Value>, LayoutError> {
+    let mut out = BTreeMap::new();
+    for pair in table.pairs::<Value, Value>() {
+        let (key, value) = pair.map_err(|e| invalid(field, e.to_string()))?;
+        let Value::String(key) = key else {
+            return Err(invalid(field, format!("keys are {keys}, got {}", preview_for_error(&key))));
+        };
+        out.insert(key.to_str().map_err(|e| invalid(field, e.to_string()))?.to_owned(), value);
+    }
+    Ok(out)
+}
+
 /// `animate`'s table, resolved: which properties ease and how. Absent means none. The table
 /// itself may be a signal, and a signal inside it resolves with it (`node::resolve_declared`).
 /// A name `kind` does not accept is refused, so a misspelling fails the pass instead of silently
@@ -47,21 +61,9 @@ pub(super) fn parse_animate(
     let Some(table) = fields::common::animate.read(properties)? else {
         return Ok((BTreeMap::new(), None));
     };
-    // Sorted in and sorted out: Lua seeds its own string hashes, so two broken entries -- or two
-    // that fail to retarget below -- would otherwise name either one, run to run (ADR-0024).
-    let mut raw = BTreeMap::new();
-    for pair in table.pairs::<Value, Value>() {
-        let (key, entry) = pair.map_err(|e| invalid("animate", e.to_string()))?;
-        let Value::String(key) = key else {
-            return Err(invalid("animate", format!("keys are property names, got {}", preview_for_error(&key))));
-        };
-        let property = key.to_str().map_err(|e| invalid("animate", e.to_string()))?;
-        raw.insert((*property).to_owned(), entry);
-    }
-
     let mut out = BTreeMap::new();
     let mut movement = None;
-    for (property, entry) in raw {
+    for (property, entry) in sorted_entries("animate", "property names", &table)? {
         // Not a property name (ADR-0150). Checked here rather than only when
         // the node departs, so a typo in the block is refused while the node is still in the tree.
         if property == "exit" {
@@ -371,19 +373,8 @@ pub(super) fn parse_exit(kind: &str, block: &Value) -> Result<Option<ExitBlock>,
             other => Err(invalid("animate.exit", format!("expected a table, got {}", preview_for_error(other)))),
         };
     };
-    // Sorted, as in `parse_animate`.
-    let mut raw = BTreeMap::new();
-    for pair in exit.pairs::<Value, Value>() {
-        let (key, target) = pair.map_err(|e| invalid("animate.exit", e.to_string()))?;
-        let Value::String(key) = key else {
-            return Err(invalid("animate.exit", format!("keys are property names, got {}", preview_for_error(&key))));
-        };
-        let property = key.to_str().map_err(|e| invalid("animate.exit", e.to_string()))?;
-        if !ExitBlock::TIMING.contains(&property.as_ref()) {
-            raw.insert((*property).to_owned(), target);
-        }
-    }
-
+    let mut raw = sorted_entries("animate.exit", "property names", exit)?;
+    raw.retain(|property, _| !ExitBlock::TIMING.contains(&property.as_str()));
     let mut out = Vec::new();
     for (property, target) in raw {
         let name = animatable_name(kind, &property, "animate.exit")?;

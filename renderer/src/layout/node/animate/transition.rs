@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 use mlua::Value;
 
 use super::easing::Easing;
+use super::parse::sorted_entries;
 use crate::layout::node::input::required_duration;
 use crate::layout::node::prop::Prop;
 use crate::layout::node::properties::Property;
@@ -106,25 +107,18 @@ fn parse_named<T>(
     expected: &str,
     read: impl Fn(&str, &str, &Value) -> Result<T, LayoutError>,
 ) -> Result<Vec<(String, T)>, LayoutError> {
-    let mut out = Vec::new();
     let table = match value {
-        Value::Nil => return Ok(out),
+        Value::Nil => return Ok(Vec::new()),
         Value::Table(table) => table,
         other => {
             return Err(invalid(what, format!("expected a table of {expected}, got {}", preview_for_error(other))));
         }
     };
-    for pair in table.pairs::<Value, Value>() {
-        let (key, value) = pair.map_err(|e| invalid(what, e.to_string()))?;
-        let Value::String(key) = key else {
-            return Err(invalid(what, format!("keys are names, got {}", preview_for_error(&key))));
-        };
-        let name = key.to_str().map_err(|e| invalid(what, e.to_string()))?.to_string();
+    let read = |(name, value): (String, Value)| {
         let read = read(&name, &format!("{what}.{name}"), &value)?;
-        out.push((name, read));
-    }
-    out.sort_by(|a, b| a.0.cmp(&b.0));
-    Ok(out)
+        Ok((name, read))
+    };
+    sorted_entries(what, "names", table)?.into_iter().map(read).collect()
 }
 
 /// A shader file at `path`, which must be absolute.

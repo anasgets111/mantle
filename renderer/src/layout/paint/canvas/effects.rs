@@ -506,6 +506,7 @@ const MIN_SIGMA: f32 = 0.01;
 /// `source` (covering `source_clip`) blurred by `sigma` into `target_clip`, then recoloured by
 /// `tone` in the same last pass; `None` when both are off, or the filter could not run.
 /// When `pad_slack` is set, the final pass fills the allocated target's slack with clamped edges.
+/// The scratch targets in between are returned at once, so later layers in the same frame reuse them.
 #[allow(clippy::too_many_arguments)]
 fn blurred(
     painter: &mut TextPainter,
@@ -524,8 +525,13 @@ fn blurred(
     let image = scratch(painter, walk, size, snug)?;
     // A power of two keeps the kernel within 4 to 8 texels at any sigma.
     let factor = 1 << (sigma / 4.0).log2().max(0.0) as u32;
-    gaussian(painter, walk, source, image, (source_clip, target_clip), (sigma, tone), factor, pad_slack, flush)
-        .then_some(image)
+    let held = walk.scratch.len();
+    let drew =
+        gaussian(painter, walk, source, image, (source_clip, target_clip), (sigma, tone), factor, pad_slack, flush);
+    for (id, size) in walk.scratch.split_off(held) {
+        painter.return_scratch(walk.surface, id, size);
+    }
+    drew.then_some(image)
 }
 
 /// Maps `(target_clip.x0, target_clip.y1)` (GL bottom-left, matching the halving and upsample
@@ -544,8 +550,7 @@ fn source_mapping(
 
 /// Blurs `source` (covering `source_clip`) into `target` (covering `target_clip`), at `1 / factor`
 /// of `target_clip`'s size: halved, blurred across and down, and stretched back (ADR-0262).
-/// `false` without a GL context or a target. Intermediate scratch targets are returned immediately
-/// after `stage.blur` runs (or on early bail-out) so later layers in the same frame reuse them.
+/// `false` without a GL context or a target. The caller returns the scratch targets it leaves on `walk`.
 #[allow(clippy::too_many_arguments)]
 fn gaussian(
     painter: &mut TextPainter,
@@ -564,12 +569,6 @@ fn gaussian(
     }
     let size = rect_size(target_clip);
     let source_size = rect_size(source_clip);
-    let mut temps = Vec::new();
-    let release_temps = |painter: &mut TextPainter, walk: &mut Walk<'_, '_>, temps: Vec<ImageId>| {
-        for id in temps {
-            release_scratch(painter, walk, id);
-        }
-    };
     // Each halving reads whole 2x2 blocks, the last one past an odd edge, so a low texel spans
     // exactly `factor` pixels.
     let (mut passes, mut from, mut at) = (Vec::new(), (source, source_size), 1);
@@ -589,11 +588,7 @@ fn gaussian(
     while at < factor {
         at *= 2;
         let half = (cur_size.0.div_ceil(2), cur_size.1.div_ceil(2));
-        let Some(image) = scratch(painter, walk, half, false) else {
-            release_temps(painter, walk, temps);
-            return false;
-        };
-        temps.push(image);
+        let Some(image) = scratch(painter, walk, half, false) else { return false };
         let (origin, extent) = if passes.is_empty() {
             source_mapping(source_clip, target_clip, (2 * half.0, 2 * half.1))
         } else {
@@ -609,11 +604,7 @@ fn gaussian(
         let (origin, extent) = source_mapping(source_clip, target_clip, size);
         passes.push(BlurPass { origin, extent, tone, pad_slack, ..pass(source, target, [source_size, size]) });
     } else {
-        let Some(across) = scratch(painter, walk, cur_size, false) else {
-            release_temps(painter, walk, temps);
-            return false;
-        };
-        temps.push(across);
+        let Some(across) = scratch(painter, walk, cur_size, false) else { return false };
         // The halvings add a `factor`-wide box's variance and the stretch a tent's.
         let f = factor as f32;
         let spread = if factor == 1 { 0.0 } else { (3.0 * f * f - 1.0) / 12.0 };
@@ -636,12 +627,10 @@ fn gaussian(
             passes.push(BlurPass { extent, tone, pad_slack, ..pass(down, target, [cur_size, size]) });
         }
     }
-    let drew = walk.shaders.as_mut().is_some_and(|Shaders { gl, stage }| {
+    walk.shaders.as_mut().is_some_and(|Shaders { gl, stage }| {
         // SAFETY: `Shaders` is built only with `gl` current on this thread and shared with the canvas.
         unsafe { stage.blur(gl, painter.canvas_mut(), &passes, flush) }
-    });
-    release_temps(painter, walk, temps);
-    drew
+    })
 }
 
 /// `content` (covering `source_clip`) blurred into `target_clip`, then recoloured by `SourceIn`
