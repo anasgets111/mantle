@@ -9,7 +9,11 @@ return rect {
                 if updates.checking then
                     return "…"
                 end
-                return #updates.packages > 0 and (#updates.packages .. " updates") or "up to date"
+                if #updates.packages > 0 then
+                    return #updates.packages .. " updates"
+                end
+                -- Neither before the first check, nor ever without a supported package manager.
+                return updates.check_error and "check failed" or updates.last_successful_check and "up to date" or ""
             end, "…"),
         },
     },
