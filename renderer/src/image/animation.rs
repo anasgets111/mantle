@@ -204,7 +204,7 @@ fn assemble(
     let mut deltas: Vec<Delta> = Vec::new();
     let mut delta_bytes = 0usize;
     while let Some((changed, delay)) = next(&mut canvas)? {
-        // A floor, because a 0 ms frame is one `frame_at` skips and an all-0 file is a still, which
+        // A floor, because a 0 ms frame is one `frame_at` skips and it cannot place an all-0 file, which
         // much of the web's GIFs are. 20 ms, not the 100 ms browsers substitute: a frame here costs
         // a whole surface repaint, and 50 fps is already the ceiling that buys.
         let delay = delay.max(Duration::from_millis(20));

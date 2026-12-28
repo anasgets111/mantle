@@ -85,18 +85,15 @@ impl Clock {
     }
 }
 
-/// The frame showing `elapsed` after the first, and how long until the next. A still is frame 0
-/// with nothing owed; anything else loops. A zero-delay frame is skipped rather than held, which
-/// is why `decode_gif` floors what the file asks for.
-fn frame_at(delays: &[Duration], elapsed: Duration) -> (usize, Option<Duration>) {
+/// The frame showing `elapsed` after the first, and how long until the next; it loops. A zero-delay
+/// frame is skipped rather than held and an all-zero list has no answer, which is why
+/// `assemble` floors what the file asks for.
+fn frame_at(delays: &[Duration], elapsed: Duration) -> (usize, Duration) {
     let total: Duration = delays.iter().sum();
-    if total.is_zero() {
-        return (0, None);
-    }
     let mut at = Duration::from_nanos((elapsed.as_nanos() % total.as_nanos()) as u64);
     for (index, delay) in delays.iter().enumerate() {
         if at < *delay {
-            return (index, Some(*delay - at));
+            return (index, *delay - at);
         }
         at -= *delay;
     }
@@ -271,7 +268,7 @@ impl ImageCache {
                 id
             }
         };
-        if let Some(next) = next.filter(|_| playing) {
+        if playing {
             // The soonest wins: one pass can draw a refused tile and a 10 fps GIF.
             let due = now + next;
             self.deferred = Some(self.deferred.map_or(due, |owed| owed.min(due)));
@@ -607,16 +604,14 @@ pub(in crate::image) mod tests {
     }
 
     /// ADR-0233. Each frame's own delay, the zero-delay frame skipped, and a loop rather than a
-    /// stop on the last frame. A still owes nothing, which is what keeps a PNG off the poll
-    /// loop's timeout.
+    /// stop on the last frame.
     #[test]
     fn a_frame_index_follows_each_delay_and_loops() {
         let delays = [Duration::from_millis(100), Duration::ZERO, Duration::from_millis(50)];
-        assert_eq!(frame_at(&delays, Duration::ZERO), (0, Some(Duration::from_millis(100))));
-        assert_eq!(frame_at(&delays, Duration::from_millis(99)), (0, Some(Duration::from_millis(1))));
-        assert_eq!(frame_at(&delays, Duration::from_millis(100)), (2, Some(Duration::from_millis(50))));
-        assert_eq!(frame_at(&delays, Duration::from_millis(150)), (0, Some(Duration::from_millis(100))));
-        assert_eq!(frame_at(&delays, Duration::from_millis(1_000_000)), (2, Some(Duration::from_millis(50))));
-        assert_eq!(frame_at(&[Duration::ZERO], Duration::from_secs(9)), (0, None));
+        assert_eq!(frame_at(&delays, Duration::ZERO), (0, Duration::from_millis(100)));
+        assert_eq!(frame_at(&delays, Duration::from_millis(99)), (0, Duration::from_millis(1)));
+        assert_eq!(frame_at(&delays, Duration::from_millis(100)), (2, Duration::from_millis(50)));
+        assert_eq!(frame_at(&delays, Duration::from_millis(150)), (0, Duration::from_millis(100)));
+        assert_eq!(frame_at(&delays, Duration::from_millis(1_000_000)), (2, Duration::from_millis(50)));
     }
 }

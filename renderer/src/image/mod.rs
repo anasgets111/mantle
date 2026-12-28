@@ -45,7 +45,7 @@ pub use fit::fitted_rect;
 pub(crate) use shared::log::first_failure;
 
 use budget::{Budget, Charge};
-use decode::{Refused, decode};
+use decode::decode;
 pub(crate) use decode::{is_gif, is_vector};
 use svg::packed_rgb;
 #[cfg(test)]
@@ -724,22 +724,19 @@ impl ImageCache {
         if !self.admit(key) {
             return false;
         }
-        match self.pool.try_send(Job {
+        let queued = self.pool.jobs.try_push(Job {
             fonts: self.fonts.clone(),
             key: key.clone(),
             tint: request.tint,
             wants_size: request.wants_size,
             size_only,
             animation_bytes: self.animation_bytes(),
-        }) {
-            Ok(()) => true,
-            Err(Refused::Full) => {
-                self.unwant(key);
-                self.deferred = Some(Instant::now());
-                false
-            }
-            Err(Refused::Disconnected) => unreachable!("workers outlive the cache that owns their pool"),
+        });
+        if !queued {
+            self.unwant(key);
+            self.deferred = Some(Instant::now());
         }
+        queued
     }
 
     /// What `request`'s own slot holds after a draw asked for it; `None` while it decodes. A stand-in

@@ -16,13 +16,6 @@ use super::{
 };
 use crate::layout::node::Rgba;
 
-/// Why a job was not queued.
-#[derive(Debug)]
-pub(super) enum Refused {
-    Full,
-    Disconnected,
-}
-
 /// Jobs bounded at [`MAX_INFLIGHT_DECODES`], popped newest first: after a fast scroll the tiles
 /// on screen are the last asked for, and the older ones are about to be cancelled.
 #[derive(Default)]
@@ -32,14 +25,15 @@ pub(super) struct Queue {
 }
 
 impl Queue {
-    fn try_push(&self, job: Job) -> Result<(), Refused> {
-        let Ok(mut state) = self.state.lock() else { return Err(Refused::Disconnected) };
+    /// `false` when the queue is full.
+    pub(super) fn try_push(&self, job: Job) -> bool {
+        let mut state = self.state.lock().expect("decode queue poisoned");
         if state.0.len() >= MAX_INFLIGHT_DECODES {
-            return Err(Refused::Full);
+            return false;
         }
         state.0.push_back(job);
         self.ready.notify_one();
-        Ok(())
+        true
     }
 
     /// Blocks for the newest job; `None` once the pool has dropped and the queue is empty.
@@ -83,13 +77,6 @@ impl Drop for Pool {
 pub(crate) const DECODE_STACK_BYTES: usize = 4 << 20;
 
 impl Pool {
-    pub(super) fn try_send(&self, job: Job) -> Result<(), Refused> {
-        if Arc::strong_count(&self.jobs) == 1 {
-            return Err(Refused::Disconnected);
-        }
-        self.jobs.try_push(job)
-    }
-
     /// `max_workers` threads at most; zero decodes every request inline.
     pub(super) fn spawn(waker: Option<crate::wake::Waker>, max_workers: usize) -> Self {
         let jobs = Arc::new(Queue::default());

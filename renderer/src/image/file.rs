@@ -2,7 +2,7 @@
 
 use std::os::fd::BorrowedFd;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use nix::sys::inotify::WatchDescriptor;
 use rustc_hash::FxHashMap as HashMap;
@@ -15,8 +15,7 @@ use super::watch::Watcher;
 /// decide whether to read it. Unstatable files use the default, so *missing* files retry.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct FileVersion {
-    pub(super) mtime_secs: i64,
-    pub(super) mtime_nanos: i64,
+    pub(super) modified: Option<SystemTime>,
     pub(super) len: u64,
 }
 
@@ -37,12 +36,7 @@ impl FileVersion {
         let Ok(metadata) = std::fs::metadata(path) else {
             return FileVersion::default();
         };
-        let modified = metadata.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok());
-        FileVersion {
-            mtime_secs: modified.map(|d| d.as_secs() as i64).unwrap_or(-1),
-            mtime_nanos: modified.map(|d| i64::from(d.subsec_nanos())).unwrap_or(-1),
-            len: metadata.len(),
-        }
+        FileVersion { modified: metadata.modified().ok(), len: metadata.len() }
     }
 }
 
