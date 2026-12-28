@@ -62,8 +62,9 @@ fn read(file: &Path, id: String, stem: &str, locales: &[String], path: &OsStr) -
         return None;
     }
     let (program, arguments) = tokenize_exec(entry.get("Exec")?)?;
-    // `startx` takes a first word without a `/` as an argument for the default client.
-    let wrapper = if x11 { &["startx", "/usr/bin/env"][..] } else { &[] };
+    // greetd drops the class from the environment it passes on, so the command sets it. `startx` takes a
+    // first word without a `/` as an argument for the default client.
+    let wrapper = &["startx", "/usr/bin/env", "XDG_SESSION_CLASS=user"][usize::from(!x11)..];
     let words = wrapper.iter().map(ToString::to_string).chain([program]).chain(arguments);
     let mut env = vec![
         format!("XDG_SESSION_TYPE={}", if x11 { "x11" } else { "wayland" }),
@@ -112,7 +113,11 @@ mod tests {
         write(&second, "wayland-sessions/a.desktop", "Name=Shadowed\nExec=shadowed");
         write(&second, "wayland-sessions/gone.desktop", "Name=Gone\nExec=gone");
         write(&second, "xsessions/a.desktop", "Name=A on X\nExec=a\nTryExec=present");
-        write(&second, "xsessions/b.desktop", &format!("Name=B\nExec=b\nTryExec={}", program("present", 0o755)));
+        write(
+            &second,
+            "xsessions/b.desktop",
+            &format!("Name=B\nExec=printenv XDG_SESSION_CLASS\nTryExec={}", program("present", 0o755)),
+        );
         write(&second, "xsessions/missing.desktop", "Name=Missing\nExec=missing\nTryExec=/nowhere/missing");
         write(&second, "xsessions/unlisted.desktop", "Name=Unlisted\nExec=unlisted\nNoDisplay=true");
         write(&second, "xsessions/notes.txt", "Name=Notes\nExec=notes");
@@ -144,11 +149,16 @@ mod tests {
             sessions[0].env,
             ["XDG_SESSION_TYPE=wayland", "XDG_SESSION_DESKTOP=a", "XDG_CURRENT_DESKTOP=A:wlroots"]
         );
-        assert_eq!(sessions[1].cmd, ["'startx'", "'/usr/bin/env'", "'a'"]);
+        assert_eq!(sessions[1].cmd, ["'startx'", "'/usr/bin/env'", "'XDG_SESSION_CLASS=user'", "'a'"]);
 
-        // greetd's own launch line.
-        let run =
-            std::process::Command::new("sh").args(["-c", &format!("exec {}", sessions[0].cmd.join(" "))]).output();
-        assert_eq!(String::from_utf8(run.unwrap().stdout).unwrap(), "two words|$HOME|it's|");
+        // greetd's own launch line, in an environment it has taken the class out of.
+        let run = |cmd: &[String]| {
+            let line = format!("exec {}", cmd.join(" "));
+            let run = std::process::Command::new("sh").args(["-c", &line]).env_remove("XDG_SESSION_CLASS").output();
+            String::from_utf8(run.unwrap().stdout).unwrap()
+        };
+        assert_eq!(run(&sessions[0].cmd), "two words|$HOME|it's|");
+        assert_eq!(sessions[0].cmd[..2], ["'/usr/bin/env'", "'XDG_SESSION_CLASS=user'"]);
+        assert_eq!(run(&sessions[2].cmd[1..]), "user\n", "what startx runs");
     }
 }

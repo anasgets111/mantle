@@ -7,6 +7,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+### Fixed
+
+- **Login screens (`mantle.greeter`)** start every session with `XDG_SESSION_CLASS=user`, which greetd leaves out. Sessions that pass their environment to user services, such as niri's and uwsm's, can now start the ones that need it, such as GNOME's file indexer ([start](capabilities/greeter.md#backend)).
+
 ## 0.20.0 - 2026-12-27
 
 Adds login screens written in Lua, and makes input methods such as Chinese and Japanese work in a popup's text fields. No config needs an edit.

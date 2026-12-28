@@ -282,7 +282,10 @@ mod tests {
             json!({ "type": "post_auth_message_response" }),
             "an info line is answered without a response"
         );
-        assert_eq!(sent.last().unwrap()["cmd"], json!(["'way'", "'--session'"]));
+        assert_eq!(
+            sent.last().unwrap()["cmd"],
+            json!(["'/usr/bin/env'", "'XDG_SESSION_CLASS=user'", "'way'", "'--session'"])
+        );
         let published = String::from_utf8(supervisor.last_snapshots[&Capability::Greeter].payload.to_vec()).unwrap();
         assert!(!published.contains("right"), "no answer reaches a snapshot: {published}");
         supervisor.reap().await;
