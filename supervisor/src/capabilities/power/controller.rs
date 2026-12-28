@@ -43,13 +43,9 @@ trait PowerProfiles {
 
 /// The daemon renamed `net.hadess.PowerProfiles` to `org.freedesktop.UPower.PowerProfiles` in
 /// 0.20 while keeping the old name; try both, newest first.
-const POWER_PROFILES_ENDPOINTS: [(&str, &str, &str); 2] = [
-    (
-        "org.freedesktop.UPower.PowerProfiles",
-        "/org/freedesktop/UPower/PowerProfiles",
-        "org.freedesktop.UPower.PowerProfiles",
-    ),
-    ("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles", "net.hadess.PowerProfiles"),
+const POWER_PROFILES_ENDPOINTS: [(&str, &str); 2] = [
+    ("org.freedesktop.UPower.PowerProfiles", "/org/freedesktop/UPower/PowerProfiles"),
+    ("net.hadess.PowerProfiles", "/net/hadess/PowerProfiles"),
 ];
 
 /// Extracts profile names from daemon descriptions. Missing or non-string `Profile`
@@ -110,13 +106,13 @@ impl PowerController {
 /// Tries [`POWER_PROFILES_ENDPOINTS`] in order; a proxy counts only after `active_profile()` reads
 /// successfully because zbus contacts no service while building it.
 async fn connect_power_profiles(system_bus: &zbus::Connection) -> Option<PowerProfilesProxy<'static>> {
-    for (service, path, interface) in POWER_PROFILES_ENDPOINTS {
+    for (name, path) in POWER_PROFILES_ENDPOINTS {
         let built = PowerProfilesProxy::builder(system_bus)
-            .destination(service)
+            .destination(name)
             .ok()?
             .path(path)
             .ok()?
-            .interface(interface)
+            .interface(name)
             .ok()?
             .cache_properties(CacheProperties::No)
             .build()
@@ -127,7 +123,7 @@ async fn connect_power_profiles(system_bus: &zbus::Connection) -> Option<PowerPr
                     return Some(proxy);
                 }
             }
-            Err(err) => debug!("failed to build a proxy for {service}: {err}"),
+            Err(err) => debug!("failed to build a proxy for {name}: {err}"),
         }
     }
     None
