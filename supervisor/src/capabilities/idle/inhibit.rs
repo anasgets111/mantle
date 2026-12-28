@@ -3,11 +3,6 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use zbus::message::Header;
-use zbus::object_server::SignalEmitter;
-
-use super::bus::BusInhibit;
-use super::controller::IdleController;
 use super::state::IdleInhibitor;
 
 fn total(counts: &HashMap<u32, u32>) -> u32 {
@@ -30,67 +25,6 @@ pub fn apply_release_inhibit(counts: &mut HashMap<u32, u32>, generation_id: u32)
     total_before > 0 && total_after == 0
 }
 
-/// Every D-Bus inhibit client at once, as one entry in [`InhibitState::counts`]. Generation ids
-/// are handed out from 1 upwards, so the top of the range can never be one, and
-/// [`cleanup_generation_inhibit`] can never drop a browser's hold on a config reload.
-pub(crate) const BUS_HOLDER: u32 = u32::MAX;
-
-/// ponytail: holds past these are refused with a D-Bus error. Per peer, so a client leaking a hold
-/// per play reaches its own limit first. Every sandboxed app shares the portal's peer, so one leaky
-/// app's 16 holds make the others' `Inhibit` fail. Upgrade: count per app through the portal's
-/// `app_id`.
-pub(crate) const MAX_BUS_HOLDS_PER_PEER: usize = 16;
-pub(crate) const MAX_BUS_HOLDS: usize = 64;
-
-/// Session-bus `Inhibit`: records and counts the hold, its text capped. `None` past either limit.
-pub(crate) fn apply_bus_inhibit(
-    state: &mut InhibitState,
-    service: &str,
-    peer: String,
-    hold: IdleInhibitor,
-) -> Option<u32> {
-    let hold = super::state::inhibitor(&hold.who, &hold.why);
-    let held = state.holds.values().filter(|(holder, _)| *holder == peer).count();
-    if held >= MAX_BUS_HOLDS_PER_PEER || state.holds.len() >= MAX_BUS_HOLDS {
-        // Warned once per peer: a refused video that then blanks the screen should leave a trace,
-        // and a client retrying in a loop should not flood.
-        shared::warn_first!(
-            format!("{service} limit {peer}"),
-            "refused a {service} hold from {peer} ({:?}): it holds {held}, {} in all",
-            hold.who,
-            state.holds.len()
-        );
-        return None;
-    }
-    let cookie = state.next_cookie;
-    // Never hand out 0: it is a legal cookie that clients routinely read as failure.
-    state.next_cookie = cookie.wrapping_add(1).max(1);
-    state.holds.insert(cookie, (peer, hold));
-    apply_inhibit(&mut state.counts, BUS_HOLDER);
-    Some(cookie)
-}
-
-/// Session-bus `UnInhibit`. `None` for a cookie nothing holds, which must not move the refcount:
-/// a client releasing twice would otherwise drop someone else's hold. Only `owner` releases its
-/// own cookie: cookies are small integers any session client could guess.
-pub(crate) fn apply_bus_release(state: &mut InhibitState, cookie: u32, owner: &str) -> Option<bool> {
-    if state.holds.get(&cookie)?.0 != owner {
-        return None;
-    }
-    state.holds.remove(&cookie);
-    Some(apply_release_inhibit(&mut state.counts, BUS_HOLDER))
-}
-
-/// Every cookie a departed peer held (ADR-0231). A client that crashes mid-video sends no
-/// `UnInhibit`, so without this the session never idles or suspends again.
-pub(crate) fn drop_bus_peer(state: &mut InhibitState, departed: &str) -> Option<bool> {
-    let cookies: Vec<u32> =
-        state.holds.iter().filter(|(_, (peer, _))| peer == departed).map(|(cookie, _)| *cookie).collect();
-    // Fold rather than return each: only the last release can reach zero, and the caller closes
-    // the fd once.
-    cookies.into_iter().filter_map(|cookie| apply_bus_release(state, cookie, departed)).last()
-}
-
 /// Inhibit half of `reset_registrations` (ADR-0006/ADR-0032): zero `generation_id`'s count;
 /// close the fd when the global total reaches zero, so a crashed last holder releases it.
 pub fn cleanup_generation_inhibit(counts: &mut HashMap<u32, u32>, generation_id: u32) -> bool {
@@ -106,15 +40,8 @@ pub(crate) const INHIBIT_WHAT: &str = "idle";
 pub(crate) const SLEEP_INHIBIT_WHAT: &str = "sleep";
 pub(crate) const INHIBIT_MODE: &str = "block";
 
-/// KDE's screen locker registered both object paths, and clients have expected one or the other
-/// ever since; niri and noctalia both answer on both (ADR-0231).
-pub(crate) const SCREENSAVER_BUS_NAME: &str = "org.freedesktop.ScreenSaver";
-pub(crate) const SCREENSAVER_OBJECT_PATHS: [&str; 2] = ["/org/freedesktop/ScreenSaver", "/ScreenSaver"];
-pub(crate) const POWER_MANAGEMENT_BUS_NAME: &str = "org.freedesktop.PowerManagement";
-pub(crate) const POWER_MANAGEMENT_OBJECT_PATH: &str = "/org/freedesktop/PowerManagement/Inhibit";
-
 pub(crate) struct InhibitState {
-    /// Refcount per holder: config generations (for `idle`), plus [`BUS_HOLDER`] for every session
+    /// Refcount per holder: config generations (for `idle`), plus `bus::BUS_HOLDER` for every session
     /// D-Bus client together. Only the global total decides the fd.
     pub(crate) counts: HashMap<u32, u32>,
     /// Live session-bus holds by cookie: the peer that asked, and what it said. Beside `counts`
@@ -129,77 +56,6 @@ impl Default for InhibitState {
     fn default() -> Self {
         Self { counts: HashMap::new(), holds: BTreeMap::new(), next_cookie: 1, fd: None }
     }
-}
-
-fn sender_peer(header: &Header<'_>, method: &str) -> zbus::fdo::Result<String> {
-    header.sender().map(ToString::to_string).ok_or_else(|| zbus::fdo::Error::Failed(format!("{method} without sender")))
-}
-
-/// Exported `org.freedesktop.ScreenSaver` (ADR-0231), registered on both KDE object paths.
-pub(crate) struct ScreenSaver {
-    pub(crate) controller: IdleController,
-}
-
-#[zbus::interface(name = "org.freedesktop.ScreenSaver")]
-impl ScreenSaver {
-    /// `application_name` is empty whenever the caller is xdg-desktop-portal on an application's
-    /// behalf, which is how Firefox and Chromium arrive, so `reason` is usually the only label.
-    async fn inhibit(
-        &self,
-        application_name: String,
-        reason: String,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(connection)] connection: &zbus::Connection,
-    ) -> zbus::fdo::Result<u32> {
-        let peer = sender_peer(&header, "Inhibit")?;
-        self.controller
-            .bus_inhibit(BusInhibit::ScreenSaver, peer, application_name, reason, Some(connection), None)
-            .await
-    }
-
-    async fn un_inhibit(&self, cookie: u32, #[zbus(header)] header: Header<'_>) -> zbus::fdo::Result<()> {
-        let peer = sender_peer(&header, "UnInhibit")?;
-        self.controller.bus_release(BusInhibit::ScreenSaver, cookie, &peer, None).await
-    }
-}
-
-/// Exported `org.freedesktop.PowerManagement.Inhibit` for sleep holds.
-pub(crate) struct PowerManagementInhibit {
-    pub(crate) controller: IdleController,
-}
-
-#[zbus::interface(name = "org.freedesktop.PowerManagement.Inhibit")]
-impl PowerManagementInhibit {
-    async fn inhibit(
-        &self,
-        application: String,
-        reason: String,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> zbus::fdo::Result<u32> {
-        let peer = sender_peer(&header, "Inhibit")?;
-        let connection = emitter.connection();
-        self.controller
-            .bus_inhibit(BusInhibit::PowerManagement, peer, application, reason, Some(connection), Some(&emitter))
-            .await
-    }
-
-    async fn un_inhibit(
-        &self,
-        cookie: u32,
-        #[zbus(header)] header: Header<'_>,
-        #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
-    ) -> zbus::fdo::Result<()> {
-        let peer = sender_peer(&header, "UnInhibit")?;
-        self.controller.bus_release(BusInhibit::PowerManagement, cookie, &peer, Some(&emitter)).await
-    }
-
-    async fn has_inhibit(&self) -> bool {
-        !self.controller.sleep_inhibit.state.lock().await.holds.is_empty()
-    }
-
-    #[zbus(signal)]
-    pub(crate) async fn has_inhibit_changed(emitter: &SignalEmitter<'_>, has_inhibit: bool) -> zbus::Result<()>;
 }
 
 pub(crate) struct LiveInhibit {
@@ -220,97 +76,7 @@ impl LiveInhibit {
 
 #[cfg(test)]
 pub(in crate::capabilities::idle) mod tests {
-    use super::*;
     use crate::capabilities::logind::INHIBIT_WHO;
-
-    /// What the portal sends: no application name, a reason worth drawing.
-    fn hold(why: &str) -> IdleInhibitor {
-        IdleInhibitor { who: String::new(), why: why.to_string() }
-    }
-
-    /// Refused past either limit; a refusal moves no refcount, and a release makes room again.
-    #[test]
-    fn a_bus_hold_past_the_per_peer_or_total_limit_is_refused() {
-        let mut state = InhibitState::default();
-        for _ in 0..MAX_BUS_HOLDS_PER_PEER {
-            apply_bus_inhibit(&mut state, "ScreenSaver", ":1.42".into(), hold("Playing video")).unwrap();
-        }
-        assert_eq!(apply_bus_inhibit(&mut state, "ScreenSaver", ":1.42".into(), hold("Playing video")), None);
-        assert_eq!(state.counts[&BUS_HOLDER] as usize, MAX_BUS_HOLDS_PER_PEER);
-
-        for peer in 0.. {
-            if apply_bus_inhibit(&mut state, "ScreenSaver", format!(":2.{peer}"), hold("Playing")).is_none() {
-                break;
-            }
-        }
-        assert_eq!(state.holds.len(), MAX_BUS_HOLDS);
-        let oldest = *state.holds.keys().next().unwrap();
-        apply_bus_release(&mut state, oldest, ":1.42").unwrap();
-        assert!(apply_bus_inhibit(&mut state, "ScreenSaver", ":3.0".into(), hold("Playing")).is_some());
-    }
-
-    /// Any session-bus application can call `Inhibit`, and every hold rides in the `mantle.idle` push.
-    #[test]
-    fn a_bus_holds_name_and_reason_are_capped_on_a_char_boundary() {
-        let mut state = InhibitState::default();
-        let long = format!("{}é{}", "a".repeat(255), "b".repeat(1024));
-
-        let cookie = apply_bus_inhibit(
-            &mut state,
-            "ScreenSaver",
-            ":1.42".into(),
-            IdleInhibitor { who: long.clone(), why: long },
-        )
-        .unwrap();
-
-        let (_, hold) = &state.holds[&cookie];
-        assert_eq!(hold.who, "a".repeat(255), "the two-byte é straddles byte 256, so it goes whole");
-        assert_eq!(hold.why, "a".repeat(255));
-    }
-
-    /// The whole point of one refcount: a browser's hold and a config's `idle:inhibit` are the
-    /// same fd, so neither can drop it while the other wants it.
-    #[test]
-    fn a_bus_hold_never_closes_the_fd_a_config_generation_holds() {
-        let mut state = InhibitState::default();
-        apply_inhibit(&mut state.counts, 1);
-
-        let cookie = apply_bus_inhibit(&mut state, "ScreenSaver", ":1.42".into(), hold("Playing video")).unwrap();
-
-        let transition = apply_bus_release(&mut state, cookie, ":1.42").expect("a live cookie");
-        assert!(!transition, "generation 1 still holds it");
-        assert!(apply_release_inhibit(&mut state.counts, 1), "and now the last holder is gone");
-    }
-
-    #[test]
-    fn a_departed_peer_loses_its_own_holds_and_no_one_elses() {
-        let mut state = InhibitState::default();
-        apply_bus_inhibit(&mut state, "ScreenSaver", ":1.42".into(), hold("Playing video")).unwrap();
-        apply_bus_inhibit(&mut state, "ScreenSaver", ":1.42".into(), hold("Playing audio")).unwrap();
-        let survivor = apply_bus_inhibit(&mut state, "ScreenSaver", ":1.99".into(), hold("Presenting")).unwrap();
-
-        let transition = drop_bus_peer(&mut state, ":1.42").expect("that peer held two");
-
-        assert!(!transition, ":1.99 still holds one");
-        assert_eq!(state.holds.keys().copied().collect::<Vec<u32>>(), vec![survivor]);
-        assert!(drop_bus_peer(&mut state, ":1.99").expect("the last holder"));
-        assert_eq!(drop_bus_peer(&mut state, ":1.42"), None, "a peer holding nothing releases nothing");
-    }
-
-    /// The reason [`BUS_HOLDER`] sits at the top of the range: a config reload reaps its own
-    /// generation, and a film playing through it must not lose its hold.
-    #[test]
-    fn a_config_reload_reaps_its_generation_without_touching_a_bus_hold() {
-        let mut state = InhibitState::default();
-        apply_inhibit(&mut state.counts, 1);
-        let cookie = apply_bus_inhibit(&mut state, "ScreenSaver", ":1.42".into(), hold("Playing video")).unwrap();
-
-        let transition = cleanup_generation_inhibit(&mut state.counts, 1);
-
-        assert!(!transition, "the browser still holds the session awake");
-        assert_eq!(state.holds.len(), 1);
-        assert!(apply_bus_release(&mut state, cookie, ":1.42").expect("a live cookie"));
-    }
 
     /// logind's `BlockInhibited`, its holders a foreign idle hold, this shell's own idle hold, a
     /// sleep block hold, and a sleep delay hold. Interior mutability on `blocked` lets a test emit
