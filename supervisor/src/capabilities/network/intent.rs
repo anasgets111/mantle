@@ -65,6 +65,8 @@ pub(super) struct ConnectionIntent {
     /// It does not reach the copy `zbus` makes inside the `Value` [`build_connection_dict`] builds;
     /// that allocation is the D-Bus layer's and not ours to scrub, and is shorter-lived than this.
     pub(super) psk: Option<shared::Zeroizing<String>>,
+    /// The network is Enhanced Open, which NetworkManager joins only through a profile that says so.
+    pub(super) owe: bool,
 }
 
 /// Hand-written so a password cannot reach a log line through `{:?}`, following
@@ -95,11 +97,11 @@ pub(super) fn connection_intent(ssid: &str, hidden: bool, secret: &[u8]) -> Resu
             }
         }
     };
-    Ok(ConnectionIntent { ssid: ssid.to_string(), hidden, psk })
+    Ok(ConnectionIntent { ssid: ssid.to_string(), hidden, psk, owe: false })
 }
 
 /// Builds the minimal `AddAndActivateConnection2` dict for the SSID broadcast as `ssid`: security
-/// only for a secured intent, and `hidden` only when `intent.hidden` is set.
+/// only for a secured or Enhanced Open intent, and `hidden` only when `intent.hidden` is set.
 pub(super) fn build_connection_dict<'a>(
     intent: &'a ConnectionIntent,
     ssid: &'a [u8],
@@ -119,6 +121,8 @@ pub(super) fn build_connection_dict<'a>(
     if let Some(psk) = &intent.psk {
         let security = HashMap::from([("key-mgmt", Value::new("wpa-psk")), ("psk", Value::new(psk.as_str()))]);
         dict.insert("802-11-wireless-security", security);
+    } else if intent.owe {
+        dict.insert("802-11-wireless-security", HashMap::from([("key-mgmt", Value::new("owe"))]));
     }
     dict
 }

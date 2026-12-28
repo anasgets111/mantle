@@ -164,6 +164,7 @@ impl NetworkController {
             self.pending_wifi(pending).ok_or_else(|| ConnectError::UnknownWifiDevice(pending.device_id.clone()))?;
         let ssid = pending.ssid_bytes.as_deref().map_err(|message| ConnectError::Ssid(message))?;
         let mut intent = connection_intent(&pending.ssid, pending.hidden, secret)?;
+        intent.owe = self.enhanced_open(&wifi.id, ssid);
         let result = self.activate_intent(&intent, ssid, &wifi).await;
         // Dicts borrow this plaintext PSK and are consumed now, so zeroize it explicitly
         // (ADR-0005/ADR-0014) rather than relying on Drop.
@@ -378,8 +379,10 @@ pub(super) mod tests {
         }
     }
 
-    /// NetworkManager recording the SSID bytes of each profile `AddAndActivateConnection2` creates.
-    struct CreatingNm(Arc<Mutex<Vec<Vec<u8>>>>);
+    /// NetworkManager recording the SSID bytes and `key-mgmt` of each profile `AddAndActivateConnection2` creates.
+    struct CreatingNm(Arc<Mutex<Vec<Created>>>);
+
+    type Created = (Vec<u8>, Option<String>);
 
     #[zbus::interface(name = "org.freedesktop.NetworkManager")]
     impl CreatingNm {
@@ -391,7 +394,9 @@ pub(super) mod tests {
             _options: HashMap<String, zbus::zvariant::OwnedValue>,
         ) -> (OwnedObjectPath, OwnedObjectPath, HashMap<String, zbus::zvariant::OwnedValue>) {
             let ssid = connection["802-11-wireless"]["ssid"].clone();
-            self.0.lock().unwrap().push(Vec::<u8>::try_from(ssid).unwrap());
+            let security = connection.get("802-11-wireless-security");
+            let key_mgmt = crate::capabilities::network::settings::read(security, "key-mgmt");
+            self.0.lock().unwrap().push((Vec::<u8>::try_from(ssid).unwrap(), key_mgmt));
             let path = OwnedObjectPath::try_from(ACTIVE).unwrap();
             (path.clone(), path, HashMap::new())
         }
@@ -426,7 +431,8 @@ pub(super) mod tests {
         assert_eq!(poll_until(settled).await.password_ssid.as_deref(), Some("caf\u{FFFD}"), "the unsaved one asks");
         let pending = controller.take_prompted_intent().unwrap();
         within(controller.connect(pending, shared::Zeroizing::new(b"hunter22".to_vec()))).await;
-        assert_eq!(*created.lock().unwrap(), [b"caf\xe9".to_vec()], "a new profile has its own bytes");
+        let expected = [(b"caf\xe9".to_vec(), Some("wpa-psk".to_string()))];
+        assert_eq!(*created.lock().unwrap(), expected, "a new profile has its own bytes");
 
         for (held, refusal) in
             [(&[][..], "network not found"), (&[&b"caf\xe9"[..], b"caf\xe8"][..], "several networks share this name")]
@@ -437,6 +443,16 @@ pub(super) mod tests {
             assert_eq!(failed.message, refusal);
         }
         assert_eq!(created.lock().unwrap().len(), 1, "no profile with guessed or mangled bytes");
+
+        // Enhanced Open takes no key, but NetworkManager matches it only to a profile that says so.
+        let path = OwnedObjectPath::try_from("/org/freedesktop/NetworkManager/AccessPoint/9").unwrap();
+        let open = crate::capabilities::network::scan::tests::enhanced_open(b"cafe");
+        controller.access_points.lock().unwrap().insert("wlan0".into(), HashMap::from([(path, open)]));
+        controller.stash_connect_intent("cafe".into(), false, Some("wlan0"));
+        poll_until(settled).await;
+        let pending = controller.take_prompted_intent().unwrap();
+        within(controller.connect(pending, shared::Zeroizing::new(Vec::new()))).await;
+        assert_eq!(created.lock().unwrap()[1], (b"cafe".to_vec(), Some("owe".to_string())));
     }
 
     #[tokio::test]

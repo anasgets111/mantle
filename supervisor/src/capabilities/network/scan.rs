@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use shared::{debug, warn};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
-use super::proxies::AP_FLAGS_PRIVACY;
+use super::proxies::{AP_FLAGS_PRIVACY, AP_SEC_KEY_MGMT, AP_SEC_KEY_MGMT_OWE, AP_SEC_KEY_MGMT_OWE_TM};
 use super::{AccessPointInfo, NetworkController, NetworkSignal};
 use crate::capabilities::properties_proxy;
 
@@ -57,6 +57,9 @@ pub(super) struct ApReading {
     ssid: Vec<u8>,
     strength: u8,
     secure: bool,
+    /// Encrypted without a key, by Enhanced Open. Not set for the open half of a transition pair,
+    /// which NetworkManager moves to the encrypted half itself.
+    owe: bool,
     band: &'static str,
 }
 
@@ -67,14 +70,17 @@ impl ApReading {
             all.remove(name).and_then(|value| T::try_from(value).ok())
         }
         let flag = |all: &mut HashMap<String, OwnedValue>, name| take::<u32>(all, name).unwrap_or(0);
+        let (flags, wpa, rsn) = (flag(&mut all, "Flags"), flag(&mut all, "WpaFlags"), flag(&mut all, "RsnFlags"));
+        let key_mgmt = rsn & AP_SEC_KEY_MGMT;
+        // Enhanced Open encrypts without a key, and sets Privacy all the same.
+        let keyless = wpa == 0 && key_mgmt != 0 && key_mgmt & !(AP_SEC_KEY_MGMT_OWE | AP_SEC_KEY_MGMT_OWE_TM) == 0;
         Some(Self {
             ssid: take(&mut all, "Ssid")?,
             strength: take(&mut all, "Strength")?,
             band: resolve_band(take(&mut all, "Frequency")?).unwrap_or_default(),
             // Privacy, WPA or RSN flags mark an AP as secured.
-            secure: flag(&mut all, "Flags") & AP_FLAGS_PRIVACY != 0
-                || flag(&mut all, "WpaFlags") != 0
-                || flag(&mut all, "RsnFlags") != 0,
+            secure: !keyless && (flags & AP_FLAGS_PRIVACY != 0 || wpa != 0 || rsn != 0),
+            owe: keyless && key_mgmt & AP_SEC_KEY_MGMT_OWE != 0,
         })
     }
 
@@ -124,6 +130,12 @@ impl NetworkController {
             [first, ..] if named.iter().all(|raw| *raw == first) => Ok(first.to_vec()),
             _ => Err("several networks share this name"),
         }
+    }
+
+    /// Whether an access point in range of Wi-Fi device `id` offers `ssid` as Enhanced Open only.
+    pub(super) fn enhanced_open(&self, id: &str, ssid: &[u8]) -> bool {
+        let cache = self.access_points.lock().expect("mutex poisoned");
+        cache.get(id).is_some_and(|held| held.values().any(|ap| ap.owe && ap.ssid == ssid))
     }
 
     pub async fn scan_device(&self, id: Option<&str>) {
@@ -199,7 +211,11 @@ pub(super) mod tests {
 
     /// A held reading for an open 2.4 GHz access point broadcasting `ssid`.
     pub(crate) fn reading(ssid: &[u8]) -> ApReading {
-        ApReading { ssid: ssid.to_vec(), strength: 50, secure: false, band: "2.4 GHz" }
+        ApReading { ssid: ssid.to_vec(), strength: 50, secure: false, owe: false, band: "2.4 GHz" }
+    }
+
+    pub(crate) fn enhanced_open(ssid: &[u8]) -> ApReading {
+        ApReading { owe: true, ..reading(ssid) }
     }
 
     fn ap(ssid: &str, strength: u8) -> AccessPointInfo {
@@ -231,6 +247,38 @@ pub(super) mod tests {
 
         let no_ssid = all(vec![("Strength", OwnedValue::from(62u8)), ("Frequency", OwnedValue::from(5180u32))]);
         assert_eq!(ApReading::from_properties(no_ssid), None, "skipped rather than listed nameless");
+    }
+
+    /// WEP and WPA need a key; Enhanced Open encrypts without one, and only an
+    /// access point that encrypts needs a profile that names it.
+    #[test]
+    fn enhanced_open_needs_no_key() {
+        // Privacy, WPA flags, RSN flags: (secure, owe)
+        let cases = [
+            ((0u32, 0u32, 0u32), (false, false)),
+            ((1, 0, 0), (true, false)),
+            ((1, 0x144, 0), (true, false)),
+            ((1, 0, 0x188), (true, false)),
+            ((1, 0, 0x888), (false, true)),
+            ((0, 0, 0x1000), (false, false)),
+            ((1, 0, 0x1888), (false, true)),
+            ((1, 0, 0x988), (true, false)),
+            ((1, 0, 0x4888), (true, false)),
+            ((1, 0, 0x88), (true, false)),
+        ];
+        for ((privacy, wpa, rsn), expected) in cases {
+            let properties = [
+                ("Ssid", crate::capabilities::network::tests::owned(b"cafe".to_vec())),
+                ("Strength", OwnedValue::from(62u8)),
+                ("Frequency", OwnedValue::from(5180u32)),
+                ("Flags", OwnedValue::from(privacy)),
+                ("WpaFlags", OwnedValue::from(wpa)),
+                ("RsnFlags", OwnedValue::from(rsn)),
+            ];
+            let properties = properties.into_iter().map(|(key, value)| (key.to_string(), value)).collect();
+            let reading = ApReading::from_properties(properties).unwrap();
+            assert_eq!((reading.secure, reading.owe), expected, "privacy {privacy}, WPA {wpa:#x}, RSN {rsn:#x}");
+        }
     }
 
     #[test]

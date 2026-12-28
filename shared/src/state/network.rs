@@ -10,7 +10,7 @@ pub struct AccessPointInfo {
     pub ssid: String,
     /// Signal strength, `0` to `100`.
     pub strength: u8,
-    /// Needs a key: WEP, WPA or RSN.
+    /// Needs a key: WEP or WPA. False for Enhanced Open, which encrypts without one.
     pub secure: bool,
     /// `"2.4 GHz"`, `"5 GHz"`, `"6 GHz"`, or empty for a frequency outside those bands.
     pub band: String,

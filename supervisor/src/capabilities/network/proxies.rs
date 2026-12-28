@@ -18,6 +18,10 @@ pub(super) const ACTIVE_STATE_ACTIVATED: u32 = 2;
 pub(super) const ACTIVE_STATE_DEACTIVATED: u32 = 4;
 pub(super) const ACTIVE_STATE_ACTIVATING: u32 = 1;
 pub(super) const AP_FLAGS_PRIVACY: u32 = 0x1;
+/// `NM80211ApSecurityFlags`: the key managements, above the ciphers.
+pub(super) const AP_SEC_KEY_MGMT: u32 = !0xff;
+pub(super) const AP_SEC_KEY_MGMT_OWE: u32 = 0x800;
+pub(super) const AP_SEC_KEY_MGMT_OWE_TM: u32 = 0x1000;
 pub(super) const SETTINGS_FLAG_UNSAVED: u32 = 0x1;
 pub(super) const SETTINGS_FLAG_NM_GENERATED: u32 = 0x2;
 pub(super) const UPDATE2_FLAG_TO_DISK: u32 = 0x1;
