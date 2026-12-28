@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+Fixes across the whole engine: a broken save no longer turns auto-lock off, password prompts keep their keys, and the mouse wheel scrolls a full step. A config needs an edit if it packs a scrolling feed to its end, replaces engine globals once, shares one `hover` name between rows, passes `nil` or named keys in `children`, or mixes list items and named keys in an action's table.
+
 ### Breaking
 
 - **Scrolling `row`, `column` and `list` packed `"center"` or `"end"`** with `align_h` or `align_v` reach their first items when they overflow, so a feed packed to its `"end"` opens on its oldest item ([alignment](nodes/index.md#alignment)). **Edit:** call `s:reveal(#items)` when an item is added to a feed that should stay on its newest.
@@ -22,9 +24,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ### Fixed
 
-- **`mantle.idle`** keeps the last working thresholds when a save fails to evaluate, so auto-lock set with `register_threshold` stays on and a dimmed screen still comes back ([reload](guide/runtime.md#what-survives-a-reload)).
-- **`on_change`** handlers on capabilities, states and mapped values keep running when a save fails to evaluate, so auto-lock driven by `mantle.clock:on_change` stays on until the file is fixed. `mantle.rescue:on_change` now hears that failure ([reload](guide/runtime.md#evaluation-reload-and-generations)).
-- **A save that fails to evaluate** no longer changes the named `state`s of the shell still on screen, or its globals ([reload](guide/runtime.md#what-survives-a-reload)).
+- **A save with an error in `shell.lua`** no longer turns auto-lock off: `mantle.idle` thresholds and `on_change` handlers keep running until the file is fixed, a dimmed screen still comes back, and the named `state`s and globals of the shell still on screen stay as they were. `mantle.rescue:on_change` now hears that failure ([reload](guide/runtime.md#what-survives-a-reload)).
 - **`secure_submit` fields** take the keys when they appear, even over a field being typed in, and no longer block a plain field the user picked. While a password is checked, its field keeps the keys until another prompt appears: a retyped one no longer lands in a plain field ([secure fields](guide/input.md#secure-fields)).
 - **`on_key`** no longer hears keys typed while a password field is disabled to check what was sent ([secure fields](guide/input.md#secure-fields)).
 - **`autofocus` fields** keep their draft when the user moves to a second field, and take the keys back with it once that field goes away or is left with Escape ([text fields](guide/input.md#text-fields)).
@@ -45,8 +45,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 - **`state`** starts over when its declared initial changes from a table to a plain value, and `reset_on_close` and `mantle toggle` go back to the table now declared, unchanged by later edits to it ([signals](guide/signals.md)).
 - **`pulse`** counts a change that nothing was reading when it happened, so a flash in a hidden panel no longer plays late ([signals](guide/signals.md)).
 - **`on_change`** runs once per change, also when another handler writes the same state ([signals](guide/signals.md)).
-- **`geometry`** readers keep up when a node resizes twice quickly ([geometry](guide/signals.md#geometry-read-a-nodes-laid-out-rect)).
-- **`geometry(name)`** in a panel shown on several monitors holds the rect from the first one that shows the node, where a popup opened without a click hangs, instead of the last one's. A name used in two surfaces follows the first declared, on one monitor too ([geometry](guide/signals.md#geometry-read-a-nodes-laid-out-rect)).
+- **`geometry(name)`** keeps up when a node resizes twice quickly. In a panel shown on several monitors it holds the rect from the first one that shows the node, where a popup opened without a click hangs, instead of the last one's. A name used in two surfaces follows the first declared, on one monitor too ([geometry](guide/signals.md#geometry-read-a-nodes-laid-out-rect)).
 - **`pointer(name)`** keeps working while another value is invalid ([input](guide/input.md#pointer)).
 - **`image_status`**: two shown images on one name fail only their own surface instead of freezing the whole shell ([image_status](guide/signals.md#image_status-read-an-images-load)).
 - **`persistent_table`** sees outside edits to a symlinked file, also after the link is created or pointed elsewhere while the shell runs ([scripting](guide/scripting.md#persistent_table)).
@@ -70,8 +69,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 - **A box outside the view with `shadows` or an `effect`** keeps the children that still show ([paint](guide/paint.md)).
 - **`mantle_sdf`** follows `corner_shape = "scoop"` ([shader effects](guide/paint.md#shader-effects)).
 - **`effect.shader` with `input = "desktop"`** shows the desktop behind its new place when its panel slides in or moves ([shader effects](guide/paint.md#shader-effects)).
-- **`capture`** (sway and other wlroots compositors) shows an idle output at once, and a live `region` preview no longer freezes or refreshes the wrong part. Of two live previews of one output, one can still stay a change behind until that output changes again ([capture](nodes/capture.md)).
-- **`capture` with `region`** (wlr-screencopy) takes a new picture at once when the region moves, live or not ([capture](nodes/capture.md)).
+- **`capture`** (sway and other wlroots compositors) shows an idle output at once, takes a new picture at once when its `region` moves, live or not, and no longer freezes a live `region` preview or refreshes the wrong part. Of two live previews of one output, one can still stay a change behind until that output changes again ([capture](nodes/capture.md)).
 - **`image`** turns photos upright by their EXIF orientation, follows a folder link that is pointed elsewhere, and draws an SVG sharp under `"cover"` and `"stretch"`. Thumbnails made by earlier versions are made again once ([image](nodes/image.md)).
 - **`icon`** uses a theme's 2x drawings on outputs of that scale ([icon](nodes/icon.md)).
 - **`font` and `fonts`** find a font by its short name and by a name with a hyphen, and combined symbols such as keycap emoji find a font that has them ([text](nodes/text.md)).
