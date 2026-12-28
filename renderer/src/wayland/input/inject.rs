@@ -54,6 +54,7 @@ fn parse_combo(combo: &str) -> Result<(KeyEvent, (bool, bool)), String> {
             if exact.raw() == 0 { xkb::keysym_from_name(name, xkb::KEYSYM_CASE_INSENSITIVE) } else { exact }
         }
     };
+    let keysym = if shift && keysym == Keysym::Tab { Keysym::ISO_Left_Tab } else { keysym };
     if keysym.raw() == 0 {
         return Err(format!("{combo:?}: no key named {name:?}"));
     }
@@ -252,7 +253,7 @@ mod tests {
         let (event, held) = parse_combo("shift+a").unwrap();
         assert_eq!((event.keysym, event.utf8.as_deref(), held), (Keysym::A, Some("A"), (false, true)));
         let (event, held) = parse_combo("shift+Tab").unwrap();
-        assert_eq!((event.keysym, held), (Keysym::Tab, (false, true)));
+        assert_eq!((event.keysym, held), (Keysym::ISO_Left_Tab, (false, true)), "what a layout sends for it");
         assert_eq!(parse_combo("Return").unwrap().0.keysym, Keysym::Return);
         assert_eq!(parse_combo("down").unwrap().0.keysym, Keysym::Down, "names are not case sensitive");
         assert_eq!(parse_combo("é").unwrap().0.utf8.as_deref(), Some("é"));
