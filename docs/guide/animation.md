@@ -67,7 +67,8 @@ values, so either may be a signal.
 
 - A changed target starts a tween from the value on screen. The same target resolved again does not.
 - A changed entry retimes the run under way; it starts nothing by itself. Keyframes are the
-  exception: new frames, timing, `loops` or `run` start a new run.
+  exception: new frames, timing, `loops` or `run` start a new run, and a playing run swapped for a
+  duration or a spring eases on from the value on screen.
 - An entry field read from a signal is how one property gets different timing per direction
   ([recipe](#use-different-timing-for-opening-and-closing)).
 

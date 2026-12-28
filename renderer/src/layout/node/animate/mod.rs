@@ -350,7 +350,11 @@ pub fn retarget(
         let Some(displayed) = displayed(property, running, shown)?.or(from) else { continue };
         let retained_target = running.map_or(&displayed, |tween| &tween.to);
         let tween = match running {
-            _ if *retained_target != target => {
+            // A keyframe run still playing is no eased run to retime, wherever its last frame ends.
+            _ if *retained_target != target
+                || running
+                    .is_some_and(|prior| matches!(prior.spec.motion, Motion::Sequence(_)) && !prior.done(now)) =>
+            {
                 if displayed == target {
                     continue;
                 }
@@ -818,6 +822,24 @@ mod tests {
         );
         let walking = pass(&lua, &rest, &frames, start);
         assert_eq!(pass(&lua, &walking, &frames, halfway).0[0].started, start, "nor does a keyframe run restart");
+    }
+
+    #[test]
+    fn a_playing_keyframe_run_swapped_for_another_motion_eases_from_the_value_on_screen() {
+        let lua = Lua::new();
+        let start = Instant::now();
+        let source = |entry: &str| format!("return {{ opacity = 1, animate = {{ opacity = {entry} }} }}");
+        let pulse = source(r#"{ duration = 100, easing = "linear", loops = "infinite", keyframes = { 1, 0, 1 } }"#);
+        let pulsing = pass(&lua, &(Vec::new(), PropMap::default()), &pulse, start);
+        let swap = start + Duration::from_millis(1050);
+        for entry in ["200", "{ spring = { stiffness = 200, damping = 20 } }"] {
+            let (tweens, shown) = pass(&lua, &pulsing, &source(entry), swap);
+            let opacity = Animatable::from_value("opacity", shown.get("opacity")).unwrap();
+            assert_eq!(opacity, Some(Animatable::Number(0.5)), "{entry}");
+            assert_eq!((tweens[0].started, &tweens[0].to), (swap, &Animatable::Number(1.0)), "{entry}");
+        }
+        let top = start + Duration::from_millis(1000);
+        assert!(pass(&lua, &pulsing, &source("200"), top).0.is_empty(), "already there: nothing to ease");
     }
 
     #[test]
