@@ -33,12 +33,12 @@ pub fn dispatch(controller: &ApplicationsController, envelope: &shared::CommandE
     match action {
         ApplicationsAction::Refresh => controller.refresh(),
         ApplicationsAction::Launch { id, opts } => {
-            if let Err(err) = controller.launch(&id, &opts.env) {
+            if let Err(err) = controller.launch(&id, None, &opts.env) {
                 log_launch_error("launch", &format!("{id:?}"), err);
             }
         }
         ApplicationsAction::LaunchAction { id, action, opts } => {
-            if let Err(err) = controller.launch_action(&id, &action, &opts.env) {
+            if let Err(err) = controller.launch(&id, Some(&action), &opts.env) {
                 log_launch_error("launch_action", &format!("{id:?} action {action:?}"), err);
             }
         }

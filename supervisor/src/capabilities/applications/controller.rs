@@ -3,7 +3,6 @@
 
 pub use shared::state::applications::ApplicationsState;
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -15,7 +14,7 @@ use crate::capabilities::{replace, session_bus, update};
 use crate::task::AbortOnDrop;
 
 use super::badges;
-use super::scan::{LaunchTarget, scan};
+use super::scan::{LaunchTarget, LaunchTargets, scan};
 use super::watch;
 
 /// A URL `open_url` refuses to hand to the desktop opener, with the reason (ADR-0103).
@@ -60,12 +59,6 @@ pub enum LaunchError {
     /// `Terminal=true` with no `$TERMINAL` set, see [`ApplicationsController::launch`].
     NoTerminal,
     Spawn(String),
-}
-
-#[derive(Default)]
-struct LaunchTargets {
-    entries: HashMap<String, LaunchTarget>,
-    actions: HashMap<(String, String), LaunchTarget>,
 }
 
 pub struct ApplicationsController {
@@ -128,8 +121,7 @@ impl ApplicationsController {
             Arc::new(move || {
                 let _scanning = scanning.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 let result = scan(&dirs, locale.as_deref());
-                *launch_targets.lock().expect("applications launch map mutex poisoned") =
-                    LaunchTargets { entries: result.launch, actions: result.launch_actions };
+                *launch_targets.lock().expect("applications launch map mutex poisoned") = result.launch;
                 update(&state, &events, |state| {
                     replace(&mut state.entries, result.entries) | replace(&mut state.by_app_id, result.by_app_id)
                 });
@@ -155,7 +147,7 @@ impl ApplicationsController {
         tokio::task::spawn_blocking(move || rescan());
     }
 
-    /// Runs the application named by `id`, detached.
+    /// Runs the application named by `id`, or its `action` with its `Terminal` and `Path`, detached.
     ///
     /// This is separate from config `process.run`: that action pipes stdout/stderr and holds the
     /// `Child` for its exit code (ADR-0026). For a GUI app that keeps two pipes and a child alive
@@ -164,29 +156,11 @@ impl ApplicationsController {
     /// ponytail: `Terminal=true` reads `$TERMINAL` and refuses when unset. Probing `PATH` for
     /// known emulators is the upgrade; a set variable gets exactly that terminal, while guessing
     /// wrong is worse than naming the missing variable.
-    pub fn launch(&self, id: &str, env: &[(String, Option<String>)]) -> Result<(), LaunchError> {
-        let target =
-            self.launch_targets.lock().expect("applications launch map mutex poisoned").entries.get(id).cloned();
-        Self::spawn_target(id, target.ok_or(LaunchError::Unknown)?, env)
-    }
-
-    /// Runs `action` on the application named by `id`, detached, inheriting its `Terminal` and `Path`.
-    pub fn launch_action(&self, id: &str, action: &str, env: &[(String, Option<String>)]) -> Result<(), LaunchError> {
-        let target = self
-            .launch_targets
-            .lock()
-            .expect("applications launch map mutex poisoned")
-            .actions
-            .get(&(id.to_string(), action.to_string()))
-            .cloned();
-        Self::spawn_target(&format!("{id}:{action}"), target.ok_or(LaunchError::Unknown)?, env)
-    }
-
-    fn spawn_target(
-        label: &str,
-        mut target: LaunchTarget,
-        env: &[(String, Option<String>)],
-    ) -> Result<(), LaunchError> {
+    pub fn launch(&self, id: &str, action: Option<&str>, env: &[(String, Option<String>)]) -> Result<(), LaunchError> {
+        let label = action.map_or_else(|| id.to_string(), |action| format!("{id}:{action}"));
+        let key = (id.to_string(), action.map(str::to_string));
+        let target = self.launch_targets.lock().expect("applications launch map mutex poisoned").get(&key).cloned();
+        let mut target = target.ok_or(LaunchError::Unknown)?;
         let dir = target.dir.take().filter(|dir| {
             dir.is_dir() || {
                 warn!("{label}: Path={} is not a directory; launching in the shell's own", dir.display());
@@ -285,8 +259,8 @@ mod tests {
         ])
         .await;
 
-        controller.launch("in", &[]).expect("launch");
-        controller.launch("out", &[]).expect("a missing Path must not stop the launch");
+        controller.launch("in", None, &[]).expect("launch");
+        controller.launch("out", None, &[]).expect("a missing Path must not stop the launch");
 
         // Canonical on both sides: a logical `$PWD` may name the directory through a symlink.
         let read = |out: &std::path::Path| {
@@ -370,8 +344,8 @@ mod tests {
 
         dispatch("launch_action", vec!["t".into(), "act".into()]);
         crate::capabilities::test_support::poll_until(|| acted.exists().then_some(())).await;
-        assert_eq!(controller.launch_action("t", "missing", &[]), Err(LaunchError::Unknown));
-        assert_eq!(controller.launch_action("missing", "act", &[]), Err(LaunchError::Unknown));
+        assert_eq!(controller.launch("t", Some("missing"), &[]), Err(LaunchError::Unknown));
+        assert_eq!(controller.launch("missing", Some("act"), &[]), Err(LaunchError::Unknown));
 
         std::fs::write(dir.path().join("b.desktop"), runnable("B", "/bin/true")).unwrap();
         dispatch("refresh", vec![]);

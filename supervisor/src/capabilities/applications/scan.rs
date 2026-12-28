@@ -26,15 +26,16 @@ pub struct LaunchTarget {
     pub dir: Option<PathBuf>,
 }
 
+/// Launch targets by desktop id and action key; `None` is the entry itself.
+pub type LaunchTargets = HashMap<(String, Option<String>), LaunchTarget>;
+
 pub struct ScanResult {
     /// Entries sorted by display name. Sorting in Lua would repeat work on every reload.
     pub entries: Vec<AppSummary>,
     /// `app_id` to the entry's 1-based position in `entries`, for callers holding
     /// `workspaces.active_client.app_id` or a tray item with no icon of its own rather than a desktop id.
     pub by_app_id: BTreeMap<String, usize>,
-    pub launch: HashMap<String, LaunchTarget>,
-    /// `(entry_id, action_key)` to its launch target, kept Supervisor-side beside `launch`.
-    pub launch_actions: HashMap<(String, String), LaunchTarget>,
+    pub launch: LaunchTargets,
 }
 
 /// Applications directories in XDG precedence order.
@@ -52,8 +53,7 @@ pub fn scan(dirs: &[PathBuf], locale: Option<&str>) -> ScanResult {
     let locales = locale_chain(locale);
     let mut seen: HashSet<String> = HashSet::new();
     let mut entries: Vec<AppSummary> = Vec::new();
-    let mut launch: HashMap<String, LaunchTarget> = HashMap::new();
-    let mut launch_actions: HashMap<(String, String), LaunchTarget> = HashMap::new();
+    let mut launch = LaunchTargets::new();
     // Keep beside the summary until the map is built; `StartupWMClass` is only a matching key.
     let mut wm_classes: Vec<(String, Option<String>)> = Vec::new();
 
@@ -111,8 +111,8 @@ pub fn scan(dirs: &[PathBuf], locale: Option<&str>) -> ScanResult {
                     let Some((action_command, action_args)) = tokenize_exec(action_exec) else {
                         continue;
                     };
-                    launch_actions.insert(
-                        (id.clone(), key.to_string()),
+                    launch.insert(
+                        (id.clone(), Some(key.to_string())),
                         LaunchTarget { command: action_command, args: action_args, terminal, dir: dir.clone() },
                     );
                     actions.push(AppAction {
@@ -122,7 +122,7 @@ pub fn scan(dirs: &[PathBuf], locale: Option<&str>) -> ScanResult {
                     });
                 }
             }
-            launch.insert(id.clone(), LaunchTarget { command, args, terminal, dir });
+            launch.insert((id.clone(), None), LaunchTarget { command, args, terminal, dir });
             wm_classes.push((id.clone(), group.get("StartupWMClass").cloned()));
             entries.push(AppSummary {
                 id,
@@ -140,7 +140,7 @@ pub fn scan(dirs: &[PathBuf], locale: Option<&str>) -> ScanResult {
 
     entries.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
     let by_app_id = build_app_id_map(&entries, &wm_classes);
-    ScanResult { entries, by_app_id, launch, launch_actions }
+    ScanResult { entries, by_app_id, launch }
 }
 
 /// Splits a desktop-entry `;`-delimited list, trimming whitespace and dropping empty segments.
@@ -369,14 +369,14 @@ Exec=firefox --orphan
             "declared order preserved, duplicates/missing/unlaunchable/orphan actions dropped"
         );
         let target = result
-            .launch_actions
-            .get(&("firefox".into(), "new-window".into()))
+            .launch
+            .get(&("firefox".into(), Some("new-window".into())))
             .expect("launch target stored for valid action");
         assert_eq!(target.command, "firefox");
         assert_eq!(target.args, vec!["--new-window".to_string()]);
         assert!(target.terminal, "actions inherit Terminal=true from [Desktop Entry]");
         assert_eq!(target.dir.as_deref(), Some(Path::new("/tmp")));
-        assert!(!result.launch_actions.contains_key(&("firefox".into(), "orphan".into())));
+        assert!(!result.launch.contains_key(&("firefox".into(), Some("orphan".into()))));
     }
 
     #[test]

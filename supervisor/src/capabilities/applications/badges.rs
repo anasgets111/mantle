@@ -130,6 +130,7 @@ impl DictFields for BadgeUpdate {
     }
 }
 
+#[derive(Default)]
 struct OwnedBadge {
     sender: String,
     badge: AppBadge,
@@ -148,25 +149,17 @@ impl BadgeRegistry {
         if update.is_empty() {
             return false;
         }
-        if let Some(existing) = self.entries.get_mut(desktop_id) {
-            let previous = existing.badge.clone();
-            if existing.sender != sender {
-                // A new bus sender took over this desktop id (e.g. an app restart): reset sticky
-                // state so fields from the old process cannot bleed into the new one.
-                existing.sender.clear();
-                existing.sender.push_str(sender);
-                existing.badge = AppBadge::default();
-            }
-            update.apply_to(&mut existing.badge);
-            return existing.badge != previous;
-        }
-        if self.entries.len() >= MAX_BADGES {
+        if self.entries.len() >= MAX_BADGES && !self.entries.contains_key(desktop_id) {
             debug!("dropping LauncherEntry badge for {desktop_id:?}: at cap ({MAX_BADGES})");
             return false;
         }
-        let mut badge = AppBadge::default();
-        update.apply_to(&mut badge);
-        self.entries.insert(desktop_id.to_string(), OwnedBadge { sender: sender.to_string(), badge });
+        let owned = self.entries.entry(desktop_id.to_string()).or_default();
+        if owned.sender != sender {
+            // A new bus sender took over this desktop id (e.g. an app restart): reset sticky
+            // state so fields from the old process cannot bleed into the new one.
+            *owned = OwnedBadge { sender: sender.to_string(), badge: AppBadge::default() };
+        }
+        update.apply_to(&mut owned.badge);
         true
     }
 
@@ -201,55 +194,27 @@ fn update_rule() -> zbus::Result<zbus::MatchRule<'static>> {
     Ok(zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(INTERFACE)?.member(MEMBER)?.build())
 }
 
-pub(super) struct Subscription {
-    /// Kept alive for the subscription's lifetime so the bus holds our match rules and name.
-    _bus: zbus::Connection,
-    stream: zbus::MessageStream,
-    registry: BadgeRegistry,
-}
-
-/// Drives `future` while draining `stream` in wire order so a startup burst cannot fill zbus's
-/// 64-message broadcast queue and stall `AddMatch` or `RequestName`.
-async fn drain_until<T>(
-    stream: &mut zbus::MessageStream,
-    registry: &mut BadgeRegistry,
-    state: &Mutex<ApplicationsState>,
-    events: &UnboundedSender<()>,
-    future: impl std::future::Future<Output = T>,
-) -> T {
-    let mut future = std::pin::pin!(future);
-    loop {
-        tokio::select! {
-            result = &mut future => return result,
-            message = stream.next() => {
-                let Some(message) = message else {
-                    if registry.clear() {
-                        let _ = publish_badges(state, events, registry.snapshot());
-                    }
-                    return future.await;
-                };
-                if let Ok(message) = message
-                    && handle_signal(registry, &message)
-                {
-                    let _ = publish_badges(state, events, registry.snapshot());
-                }
-            }
+/// Applies the stream's signals in wire order until it ends, which clears every badge.
+async fn listen(mut stream: zbus::MessageStream, state: &Mutex<ApplicationsState>, events: &UnboundedSender<()>) {
+    let mut registry = BadgeRegistry::default();
+    while let Some(message) = stream.next().await {
+        let Ok(message) = message else { continue };
+        if handle_signal(&mut registry, &message) && !publish_badges(state, events, registry.snapshot()) {
+            return;
         }
+    }
+    if registry.clear() {
+        let _ = publish_badges(state, events, registry.snapshot());
     }
 }
 
-/// Arms the ordered stream, then requests `com.canonical.Unity` (queued, non-replacing).
-pub(super) async fn subscribe(
-    bus: zbus::Connection,
-    state: &Mutex<ApplicationsState>,
-    events: &UnboundedSender<()>,
-) -> Option<Subscription> {
-    let mut stream = zbus::MessageStream::from(&bus);
-    let mut registry = BadgeRegistry::default();
+/// Adds the match rules, then requests `com.canonical.Unity` (queued, non-replacing). `false` when a
+/// rule failed.
+async fn arm(bus: &zbus::Connection) -> bool {
     // The step under way and what its failure disables, in the log's words.
     let mut step = format!("bind {DBUS_NAME}; launcher badges");
     let rules = async {
-        let dbus = zbus::fdo::DBusProxy::new(&bus).await?;
+        let dbus = zbus::fdo::DBusProxy::new(bus).await?;
         step = "subscribe to NameOwnerChanged; launcher badges".into();
         dbus.add_match_rule(departure_rule()?).await?;
         step = format!("subscribe to {INTERFACE}.{MEMBER}; badges");
@@ -257,16 +222,15 @@ pub(super) async fn subscribe(
         // Boxed as it is: `zbus::Error` and `fdo::Error` print one failure differently.
         Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
     };
-    if let Err(err) = drain_until(&mut stream, &mut registry, state, events, rules).await {
+    if let Err(err) = rules.await {
         error!("failed to {step} disabled for this run: {err}");
-        return None;
+        return false;
     }
-    let request = bus.request_name_with_flags(BUS_NAME, BitFlags::<RequestNameFlags>::empty());
-    match drain_until(&mut stream, &mut registry, state, events, request).await {
+    match bus.request_name_with_flags(BUS_NAME, BitFlags::<RequestNameFlags>::empty()).await {
         Ok(reply) => debug!("RequestName({BUS_NAME}) -> {reply}"),
         Err(err) => warn!("RequestName({BUS_NAME}) failed; libunity senders may stay quiet: {err}"),
     }
-    Some(Subscription { _bus: bus, stream, registry })
+    true
 }
 
 fn publish_badges(
@@ -312,24 +276,6 @@ fn handle_signal(registry: &mut BadgeRegistry, message: &zbus::Message) -> bool 
     }
 }
 
-/// Runs the listener loop on an already-armed [`Subscription`].
-pub(super) async fn run_subscription(
-    subscription: Subscription,
-    state: Arc<Mutex<ApplicationsState>>,
-    events: UnboundedSender<()>,
-) {
-    let Subscription { _bus, mut stream, mut registry } = subscription;
-    while let Some(message) = stream.next().await {
-        let Ok(message) = message else { continue };
-        if handle_signal(&mut registry, &message) && !publish_badges(&state, &events, registry.snapshot()) {
-            return;
-        }
-    }
-    if registry.clear() {
-        let _ = publish_badges(&state, &events, registry.snapshot());
-    }
-}
-
 /// Listens for `LauncherEntry` signals on `bus`, a connection of its own; without one, badges stay empty.
 pub(super) async fn run(
     bus: impl Future<Output = Option<zbus::Connection>>,
@@ -337,8 +283,21 @@ pub(super) async fn run(
     events: UnboundedSender<()>,
 ) {
     let Some(bus) = bus.await else { return };
-    let Some(subscription) = subscribe(bus, &state, &events).await else { return };
-    run_subscription(subscription, state, events).await;
+    let mut listening = std::pin::pin!(listen(zbus::MessageStream::from(&bus), &state, &events));
+    let mut arming = std::pin::pin!(arm(&bus));
+    // Together, so a startup burst cannot fill zbus's 64-message broadcast queue and stall
+    // `AddMatch` or `RequestName`.
+    let armed = tokio::select! {
+        armed = &mut arming => armed,
+        // Still awaited, to log why the setup failed.
+        () = &mut listening => {
+            arming.await;
+            return;
+        }
+    };
+    if armed {
+        listening.await;
+    }
 }
 
 #[cfg(test)]
@@ -439,8 +398,11 @@ mod tests {
         let state = Arc::new(Mutex::new(ApplicationsState::default()));
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let listener = bus.connection().await;
-        let subscription = subscribe(listener, &state, &tx).await.expect("subscribe on private bus");
-        let task = tokio::spawn(run_subscription(subscription, Arc::clone(&state), tx));
+        let task = tokio::spawn(run(std::future::ready(Some(listener)), Arc::clone(&state), tx));
+
+        // The listener claims the name only once its match rules are in place.
+        let dbus = zbus::fdo::DBusProxy::new(&bus.connection().await).await.unwrap();
+        within(async { while !dbus.name_has_owner(BUS_NAME.try_into().unwrap()).await.unwrap() {} }).await;
 
         let sender_a = bus.connection().await;
         // Oversized signal body is dropped before decoding.
@@ -547,8 +509,7 @@ mod tests {
         let state = Arc::new(Mutex::new(ApplicationsState::default()));
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let listener = bus.connection().await;
-        let subscription = subscribe(listener, &state, &tx).await.expect("subscribe on private bus");
-        let task = tokio::spawn(run_subscription(subscription, Arc::clone(&state), tx.clone()));
+        let task = tokio::spawn(run(std::future::ready(Some(listener)), Arc::clone(&state), tx));
 
         within(async {
             while !state.lock().unwrap().badges.contains_key("org.gnome.Nautilus") {
@@ -563,9 +524,7 @@ mod tests {
 
         // A second listener queues without replacing the first owner.
         let other = bus.connection().await;
-        let other_state = Mutex::new(ApplicationsState::default());
-        let (other_tx, _other_rx) = tokio::sync::mpsc::unbounded_channel();
-        let _second = subscribe(other.clone(), &other_state, &other_tx).await.expect("second subscribe succeeds");
+        assert!(arm(&other).await);
         let owner = dbus.get_name_owner(BUS_NAME.try_into().unwrap()).await.unwrap();
         assert_ne!(owner.as_str(), other.unique_name().unwrap().as_str());
 
