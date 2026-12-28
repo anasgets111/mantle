@@ -1,5 +1,6 @@
 //! `mantle.folders` keeps a config-requested folder listing current through inotify (ADR-0120).
-//! Plain filesystem reads and one kernel watch per folder, with no D-Bus proxy or hardware thread.
+//! Plain filesystem reads and kernel watches on the folder and its path's symlinks, with no D-Bus
+//! proxy or hardware thread.
 //!
 //! The config VM has no `io` (ADR-0048); `process.run("ls")` would parse lines for a table the
 //! Supervisor can provide.

@@ -19,14 +19,17 @@ return list {
 
 ## Backend
 
-One inotify watch per folder, on the folder only: subfolders are neither listed nor watched. Call
-`watch` at top level: a new generation drops every watch so the next evaluation asks again, an
-in-place reload stops watches the new evaluation does not declare, including watches added from
-handlers. Repeating `watch` with the same `extensions` keeps the listing without re-listing.
+One inotify watch on the folder, and one on the directory of each symlink in its path; subfolders are
+neither listed nor watched. A drive mounted on the path is noticed too. Call `watch` at top level: a
+new generation drops every watch so the next evaluation asks again, an in-place reload stops watches
+the new evaluation does not declare, including watches added from handlers. Repeating `watch` with the same `extensions` keeps the listing without re-listing.
 
 A missing folder is watched through its nearest existing ancestor: `ready` is `true` with `error`
 set until the folder appears, then it lists with `error` cleared. A watched folder that is deleted
 or moved away does the same, and lists again when it comes back.
+
+A symlink on the path is followed when it is pointed elsewhere, and a folder on a drive lists once the
+drive is mounted. Renaming a parent folder is not noticed: `unwatch`, then `watch` again.
 
 ## Gotchas
 

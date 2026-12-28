@@ -514,7 +514,9 @@ impl Capabilities {
             }
             // `folders:watch` starts work; nothing is listed before it.
             Capability::Folders => {
-                self.folders.get_or_insert_with(|| FoldersController::new(self.senders.folders.clone()));
+                self.folders.get_or_insert_with(|| {
+                    FoldersController::new(PathBuf::from("/proc"), self.senders.folders.clone())
+                });
             }
             // `persistent_table` opens storage on demand.
             Capability::Storage => {
