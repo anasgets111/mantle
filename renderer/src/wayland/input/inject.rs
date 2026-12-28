@@ -283,7 +283,7 @@ mod tests {
     /// The compositor's `wl_keyboard.enter` on `surface_id`, after announcing a keyboard once.
     fn enter(app: &mut App, queue: &mut EventQueue<App>, mock: &MockWayland, surface_id: &str) {
         if app.keyboard.is_none() {
-            mock.send_seat_keyboard(app, true);
+            mock.send_seat_capabilities(app, 2);
             queue.roundtrip(app).unwrap();
         }
         let (conn, qh, keyboard) = (app.conn.clone(), queue.handle(), app.keyboard.clone().unwrap());

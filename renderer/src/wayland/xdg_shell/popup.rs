@@ -791,8 +791,7 @@ mod tests {
             app.set_surface_size(panel, (800, 32));
             app.map_on_configure(panel);
             app.input_serial = Some(ArmedSerial { serial: 1, instance_id: parent.into() });
-            app.client.lua().load("open:set(true)").exec().unwrap();
-            assert!(app.client.re_resolve_if_dirty());
+            app.run_lua("open:set(true)");
             app.apply_resolved_surface_state();
 
             assert_eq!(popup_state(&app, "menu").1.as_deref(), Some(parent));
@@ -802,8 +801,7 @@ mod tests {
             };
             assert!((min_width..=max_width).contains(&placement.size.0), "{parent}: {:?}", placement.size);
             assert_eq!(placement.size.1, 120.0);
-            app.client.lua().load("open:set(false)").exec().unwrap();
-            assert!(app.client.re_resolve_if_dirty());
+            app.run_lua("open:set(false)");
             app.apply_resolved_surface_state();
         }
     }

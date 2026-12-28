@@ -881,7 +881,7 @@ mod tests {
                     textfield { width = 100, height = 60, on_change = function() end } } } }
             "#,
         );
-        mock.send_seat_pointer(&app, true);
+        mock.send_seat_capabilities(&app, 1);
         queue.roundtrip(&mut app).unwrap();
         assert!(app.pointer.is_some());
         let index = app.surfaces.iter().position(|surface| surface.surface_id == "rig@TEST").unwrap();
@@ -891,18 +891,18 @@ mod tests {
         let steps = vec![Move { x: 30.0, y: 30.0 }, Press(Left)];
         app.inject_input(&shared::Inject { surface: "rig".into(), steps }).unwrap();
         assert_eq!(app.lua_log(), ["hover true", "start"]);
-        mock.send_seat_pointer(&app, false);
+        mock.send_seat_capabilities(&app, 0);
         queue.roundtrip(&mut app).unwrap();
         assert!(app.pointer.is_none());
         assert_eq!(app.lua_log(), ["hover true", "start", "end", "hover false"]);
 
-        mock.send_seat_pointer(&app, true);
+        mock.send_seat_capabilities(&app, 1);
         queue.roundtrip(&mut app).unwrap();
         let steps = vec![Move { x: 100.0, y: 30.0 }, Press(Left)];
         app.inject_input(&shared::Inject { surface: "rig".into(), steps }).unwrap();
         let selecting = |app: &App| app.focus.text_field.as_ref().map(|field| field.selecting);
         assert_eq!(selecting(&app), Some(true));
-        mock.send_seat_pointer(&app, false);
+        mock.send_seat_capabilities(&app, 0);
         queue.roundtrip(&mut app).unwrap();
         assert_eq!(selecting(&app), Some(false), "a replacement mouse must not go on selecting");
     }

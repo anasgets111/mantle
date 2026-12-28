@@ -28,7 +28,7 @@ pub(super) struct TurnChanges {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Repaint {
     Nothing,
-    /// The ticked instances plus whatever is `stale`; see [`narrowed_repaint_covers`].
+    /// The instances this turn named, plus whatever is `stale`; see [`narrowed_repaint_covers`].
     Narrowed,
     Everything,
 }

@@ -201,8 +201,7 @@ pub struct App {
     /// `wl_shm` only for SCTK's XCursor fallback when `wp_cursor_shape_v1` is absent; all other
     /// rendering uses EGL.
     shm: Shm,
-    /// Advertised keyboard, kept alive and single-seat. Used only for `enter`/`leave`, the only
-    /// client-visible result of `keyboard_interactivity`.
+    /// Advertised keyboard, kept alive and single-seat: focus, keys, and the seat behind `keyboard_seat`.
     keyboard: Option<wl_keyboard::WlKeyboard>,
     focus: input::keyboard::Focus,
     /// Press waiting for release (ADR-0050 decision 2, [`ArmedClick`]).
@@ -242,9 +241,8 @@ pub struct App {
     repeating: Option<(KeyEvent, std::time::Instant)>,
     /// Keys pressed while Lua could hear them, held for `on_key_release`.
     pressed_keys: Vec<input::keyboard::HeldPress>,
-    /// A keystroke/focus change changed field rendering without dirtying the retained tree: masked
-    /// bytes and plain text live outside it (ADR-0005, ADR-0092), so re-resolve misses the update.
-    /// Surfaces whose text fields had caret movement or input edits this turn.
+    /// Surfaces owed a repaint for a field's text, caret, blink or focus, which live outside the retained
+    /// tree, so a re-resolve misses them (ADR-0005, ADR-0092).
     field_input_surfaces: Vec<String>,
     /// GTK's caret blink as (half a cycle, how long it blinks after input), `None` when the
     /// desktop turned it off. Read once at start.

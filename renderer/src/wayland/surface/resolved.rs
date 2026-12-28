@@ -11,9 +11,8 @@ impl App {
         }
     }
 
-    /// The same, for the instances a tween tick advanced.
-    ///
-    /// A tick re-derives only the trees it moved, saving a role spec parse per surface.
+    /// The same, for the `named` instances only: a targeted pass, tick or scroll changed no other tree, which
+    /// saves a role spec parse per surface.
     pub(in crate::wayland) fn apply_resolved_surface_state_for(&mut self, named: &[&[String]]) {
         for index in 0..self.surfaces.len() {
             if named.iter().any(|ids| ids.contains(&self.surfaces[index].surface_id)) {
@@ -281,8 +280,7 @@ mod tests {
     use super::*;
 
     fn resolve_lua(app: &mut App, code: &str) {
-        app.client.lua().load(code).exec().unwrap();
-        assert!(app.client.re_resolve_if_dirty());
+        app.run_lua(code);
         app.apply_resolved_surface_state();
     }
 

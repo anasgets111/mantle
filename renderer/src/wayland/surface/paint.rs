@@ -906,8 +906,7 @@ mod tests {
                 app.push_secure_text(typed);
                 assert!(app.frames_wanted(0), "{looping} {typed}");
             }
-            app.client.lua().load("masked:set(false)").exec().unwrap();
-            assert!(app.client.re_resolve_if_dirty());
+            app.run_lua("masked:set(false)");
             app.prune_secure_focus_after_resolve();
             assert!(!app.frames_wanted(0), "{looping} while the field shows its text");
         }

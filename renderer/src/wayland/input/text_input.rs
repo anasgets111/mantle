@@ -459,7 +459,7 @@ mod tests {
             return {{ window {{ id = "win", geometry_inset = {{ left = 7, top = 9 }}, child = fields("win") }},
                 under("outer", "win"), under("inner", "outer") }}"#
         ));
-        wire.mock.send_seat_keyboard(&wire.app, true);
+        wire.mock.send_seat_capabilities(&wire.app, 2);
         wire.roundtrip();
         for (id, at) in [("outer", [10, 20, 90, 70]), ("inner", [-3, 4, 90, 70])] {
             configure_popup(&mut wire, id, at);

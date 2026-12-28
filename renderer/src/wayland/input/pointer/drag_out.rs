@@ -724,11 +724,9 @@ mod tests {
     #[test]
     fn a_pointer_alone_brings_the_data_device_and_the_last_capability_takes_it() {
         let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(CONFIG);
-        let seat = app.seat_state.seats().next().unwrap().id().protocol_id();
-        // `wl_seat.capabilities`: 1 is a pointer, 2 a keyboard.
         for (capabilities, device) in [(1u32, true), (3, true), (2, true), (3, true), (1, true), (0, false), (2, true)]
         {
-            mock.send(seat, 0, &capabilities.to_ne_bytes());
+            mock.send_seat_capabilities(&app, capabilities);
             queue.roundtrip(&mut app).unwrap();
             assert_eq!(app.transfer.device.is_some(), device, "{capabilities}");
         }

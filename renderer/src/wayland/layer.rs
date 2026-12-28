@@ -768,8 +768,7 @@ mod tests {
         let unlogged = |refusal: &str| shared::log::first_failure(&format!("zero axis refused {refusal}"));
         assert!(!unlogged("height it stays hidden"), "logged once, whatever the pass count");
         assert!(unlogged("width it stays hidden") && unlogged("height keeping its previous size"), "others still are");
-        app.client.lua().load("height:set(32)").exec().unwrap();
-        assert!(app.client.re_resolve_if_dirty());
+        app.run_lua("height:set(32)");
         app.apply_resolved_surface_state();
         assert_eq!(layer(&app), Some(true));
     }

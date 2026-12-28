@@ -68,16 +68,10 @@ impl MockWayland {
         self.writer.lock().unwrap().write_all(&msg).unwrap();
     }
 
-    /// The seat's `wl_seat.capabilities`: a keyboard, or nothing.
-    pub(in crate::wayland) fn send_seat_keyboard(&self, app: &App, on: bool) {
+    /// The seat's `wl_seat.capabilities`: 1 is a pointer, 2 a keyboard.
+    pub(in crate::wayland) fn send_seat_capabilities(&self, app: &App, mask: u32) {
         let seat = app.seat_state.seats().next().unwrap().id().protocol_id();
-        self.send(seat, 0, &(if on { 2u32 } else { 0 }).to_ne_bytes());
-    }
-
-    /// The seat's `wl_seat.capabilities`: a pointer, or nothing.
-    pub(in crate::wayland) fn send_seat_pointer(&self, app: &App, on: bool) {
-        let seat = app.seat_state.seats().next().unwrap().id().protocol_id();
-        self.send(seat, 0, &u32::from(on).to_ne_bytes());
+        self.send(seat, 0, &mask.to_ne_bytes());
     }
 
     /// `wl_registry` drops the seat and offers another, as unplugging a dock's input does.
@@ -319,6 +313,13 @@ impl App {
     pub(in crate::wayland) fn test_app(source: &str) -> (Self, tempfile::TempDir) {
         let (app, dir, _, _) = Self::build_test_app(source, false);
         (app, dir)
+    }
+
+    /// Runs `code`, which must change something the scene reads, then the pass it causes.
+    #[track_caller]
+    pub(in crate::wayland) fn run_lua(&mut self, code: &str) {
+        self.client.lua().load(code).exec().unwrap();
+        assert!(self.client.re_resolve_if_dirty());
     }
 
     /// The config's global `log` sequence, which test handlers append to.

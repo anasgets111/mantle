@@ -308,11 +308,7 @@ pub fn run(
             typed,
         });
         match repaint {
-            turn::Repaint::Narrowed => app.repaint_surfaces_named(&[
-                targeted_instances.as_deref().unwrap_or_default(),
-                &ticked,
-                &typed_surfaces,
-            ]),
+            turn::Repaint::Narrowed => app.repaint_surfaces_named(&[targeted, &ticked, &typed_surfaces]),
             turn::Repaint::Everything => app.repaint_mapped_surfaces_where(|_| true),
             turn::Repaint::Nothing => {}
         }

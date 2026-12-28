@@ -249,7 +249,7 @@ pub fn import(
 }
 
 /// Frees a texture [`DmabufBuffer::take_texture`] handed back, once the canvas's GL context is
-/// current. The only place `wayland::dmabuf` deletes a GL object or destroys an `EGLImage`.
+/// current.
 pub fn free_texture(
     egl: &EglState,
     gl: &glow::Context,
@@ -332,7 +332,7 @@ impl DmabufSwapchain {
         self.slots[self.back_index()].as_ref().filter(|slot| slot.wl_buffer.is_some())
     }
 
-    /// The back slot just landed a frame: it becomes the front (what `image()` reads); the
+    /// The back slot just landed a frame: it becomes [`Self::front`]; the
     /// previous front becomes the back for the next request.
     pub fn advance(&mut self) {
         self.front = Some(self.back_index());

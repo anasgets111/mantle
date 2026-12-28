@@ -21,13 +21,11 @@ impl App {
             let manager = self.shortcuts_inhibit.as_ref()?;
             Some((manager, surface, self.keyboard_seat()?))
         });
-        let inhibitor = match (wanted, &tracked.shortcuts_inhibitor) {
-            (Some(_), Some(_)) | (None, None) => return,
-            (Some((manager, surface, seat)), None) => {
-                Some(manager.inhibit_shortcuts(surface, &seat, &self.queue_handle, ()))
-            }
-            (None, Some(_)) => None,
-        };
+        if wanted.is_some() == tracked.shortcuts_inhibitor.is_some() {
+            return;
+        }
+        let inhibitor =
+            wanted.map(|(manager, surface, seat)| manager.inhibit_shortcuts(surface, &seat, &self.queue_handle, ()));
         if let Some(old) = std::mem::replace(&mut self.surfaces[index].shortcuts_inhibitor, inhibitor) {
             old.destroy();
         }
@@ -51,15 +49,14 @@ mod tests {
     use wayland_client::EventQueue;
 
     fn set(app: &mut App, queue: &mut EventQueue<App>, code: &str) {
-        app.client.lua().load(code).exec().unwrap();
-        assert!(app.client.re_resolve_if_dirty());
+        app.run_lua(code);
         app.apply_resolved_surface_state();
         queue.roundtrip(app).unwrap();
     }
 
     /// The compositor's `wl_seat.capabilities`: a keyboard, or none.
     fn keyboard(app: &mut App, queue: &mut EventQueue<App>, mock: &MockWayland, on: bool) {
-        mock.send_seat_keyboard(app, on);
+        mock.send_seat_capabilities(app, if on { 2 } else { 0 });
         // Twice: the first delivers the event, the second the requests it caused.
         queue.roundtrip(app).unwrap();
         queue.roundtrip(app).unwrap();
