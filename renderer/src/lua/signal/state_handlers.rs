@@ -33,7 +33,7 @@ struct Watched {
     signal: AnyUserData,
     cell: CellId,
     name: String,
-    /// The write clock before the last read; `None` after a raise, so every drain reads again.
+    /// The write clock after the last read; `None` after a raise, so every drain reads again.
     stamp: Option<u64>,
     /// `None` until a read succeeds; the first success is the baseline and fires nothing.
     last: Option<Value>,
@@ -50,10 +50,10 @@ impl Watched {
 
     /// The current value, or `None` after logging a raise; [`report_raised`] folds repeats.
     fn read(&mut self, lua: &Lua) -> Option<Value> {
-        let stamp = tracking::write_clock(lua);
         match super::read(lua, &self.signal) {
             Ok(value) => {
-                self.stamp = Some(stamp);
+                // After the read, which stamps the signal's own cell when its value changed.
+                self.stamp = Some(tracking::write_clock(lua));
                 Some(value)
             }
             Err(err) => {
@@ -240,6 +240,22 @@ mod tests {
             assert_eq!(count(&lua, "runs"), MAX_ROUNDS as i64, "{subscribe}");
             run(&lua);
             assert_eq!(count(&lua, "runs"), MAX_ROUNDS as i64, "{subscribe}: the change left at the cap is dropped");
+        }
+    }
+
+    #[test]
+    fn a_map_answering_its_sources_own_table_runs_its_handler_once_per_change() {
+        let (lua, _dirty) = lua_with_state();
+        lua.load(
+            r#"s = state("s", { list = { 1 } }) runs = 0
+            s:map(function(v) return v.list end):on_change(function() runs = runs + 1 end)"#,
+        )
+        .exec()
+        .unwrap();
+        for change in 1..=2 {
+            lua.load("s:set({ list = { runs + 2 } })").exec().unwrap();
+            run(&lua);
+            assert_eq!(count(&lua, "runs"), change);
         }
     }
 
