@@ -7,8 +7,8 @@
 //! editors unlink/recreate files.
 //!
 //! inotify has no recursive mode, so add one watch per directory and map `WatchDescriptor` to path.
-//! Later directories get a watch on `CREATE` and are walked if non-empty (`mkdir -p a/b/c`);
-//! the `ISDIR` arm documents the remaining race.
+//! Later directories get a watch on `CREATE` and are walked if non-empty (`mkdir -p a/b/c`); one that
+//! arrives with config files in it counts as a change.
 //!
 //! A `path -> hash` map (ADR-0047 decision 3) rejects byte-identical saves, which editors often
 //! truncate/rewrite; debounce only collapses one burst. Deleted files always count.
@@ -106,6 +106,16 @@ fn forget_subtree(
     let known = hashes.len();
     hashes.retain(|path, _| !path.starts_with(dir));
     known != hashes.len()
+}
+
+/// `.frag` for a `shader` node, whose list only a pass rebuilds (ADR-0253).
+fn is_config(path: &Path) -> bool {
+    matches!(path.extension().and_then(OsStr::to_str), Some("lua" | "frag"))
+}
+
+/// Whether `dir` itself, not its subdirectories, has a config file.
+fn holds_config(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| entries.flatten().any(|entry| is_config(&entry.path())))
 }
 
 /// Hashes current contents, or `None` if delete/move won the race. `DefaultHasher` is neither
@@ -207,14 +217,16 @@ pub fn spawn_watcher(dir: &Path, debounce: Duration) -> io::Result<mpsc::Unbound
                             if linked || unlinked || event.mask.contains(EventMask::ISDIR) {
                                 if arrived {
                                     // Watch new dirs; `mkdir -p a/b/c` may be non-empty.
-                                    // ponytail: a write between CREATE and walk can slip past.
-                                    // Upgrade: recursive `notify` watcher (`RecommendedWatcher`)
-                                    // if more than a config directory justifies it.
                                     // A link is walked from the root, as at startup: one back into the tree must
                                     // not rename the directories it leads to.
                                     let from = if linked { &root } else { &path };
                                     if let Err(err) = watch_tree(&mut watches, &mut wd_to_dir, from) {
                                         warn!("cannot watch {}: {err}; changes inside it will not reload", path.display());
+                                    }
+                                    // Nothing announces the files that came with it, or that were
+                                    // written before its watch.
+                                    if wd_to_dir.values().any(|dir| dir.starts_with(&path) && holds_config(dir)) {
+                                        deadline.bump(debounce);
                                     }
                                 } else if removed
                                     && (forget_subtree(&mut watches, &mut wd_to_dir, &mut hashes, &path) || unlinked)
@@ -229,8 +241,7 @@ pub fn spawn_watcher(dir: &Path, debounce: Duration) -> io::Result<mpsc::Unbound
                                 continue; // a directory itself is never a config file.
                             }
 
-                            // `.frag` for a `shader` node, whose list only a pass rebuilds (ADR-0253).
-                            if !matches!(path.extension().and_then(OsStr::to_str), Some("lua" | "frag")) {
+                            if !is_config(&path) {
                                 continue; // not a config file: README, script, or editor swap.
                             }
 
@@ -422,6 +433,23 @@ mod tests {
 
         std::fs::write(outside.path().join("button.lua"), "return {}").unwrap();
         assert!(recv_within(&mut rx, WAIT).await.is_none(), "it is no longer part of the config");
+    }
+
+    /// One `MOVED_TO` announces the directory and nothing announces its files.
+    #[tokio::test]
+    async fn a_directory_moved_in_fires_only_when_it_holds_config_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config");
+        for made in ["config", "empty", "widgets/deep"] {
+            std::fs::create_dir_all(dir.path().join(made)).unwrap();
+        }
+        std::fs::write(dir.path().join("widgets/deep/clock.lua"), "return {}").unwrap();
+        let mut rx = spawn_watcher(&config, SHORT_DEBOUNCE).unwrap();
+
+        std::fs::rename(dir.path().join("empty"), config.join("empty")).unwrap();
+        assert!(recv_within(&mut rx, WAIT).await.is_none(), "nothing in it can change the config");
+        std::fs::rename(dir.path().join("widgets"), config.join("widgets")).unwrap();
+        assert!(recv_within(&mut rx, WAIT).await.is_some(), "the modules in it are new to the config");
     }
 
     #[tokio::test]
