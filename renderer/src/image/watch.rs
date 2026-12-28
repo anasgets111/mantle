@@ -4,6 +4,7 @@
 //! ponytail: a busy parent ($HOME, ~/Downloads) wakes the loop on unrelated events, each a read
 //! that names no path; upgrade by polling a directory's paths once its events flood.
 
+use std::ffi::OsString;
 use std::os::fd::{AsFd, BorrowedFd};
 use std::path::{Path, PathBuf};
 
@@ -34,7 +35,7 @@ pub(super) struct Watcher {
     inotify: Inotify,
     /// Each watch's paths, its refcount, each with the name its events carry there; keyed by
     /// descriptor, which two spellings of a directory share.
-    dirs: HashMap<WatchDescriptor, Vec<(PathBuf, std::ffi::OsString)>>,
+    dirs: HashMap<WatchDescriptor, Vec<(PathBuf, OsString)>>,
     warned: bool,
 }
 
@@ -55,50 +56,53 @@ impl Watcher {
     }
 
     /// Watches `path`'s directory for it, or `None` to poll it: a dangling symlink, a directory
-    /// that does not exist yet, or a refused watch. A symlink's own directory hears it re-pointed
-    /// and its target's hears the edits. Chained symlinks are polled instead.
-    /// ponytail: chains keep 500 ms polling; watch every hop to avoid it.
+    /// that does not exist yet, or a refused watch. Each link on the way, the file's own or a
+    /// directory's above it, is heard re-pointed from its own directory.
     pub(super) fn watch(&mut self, path: &Path) -> Option<WatchDescriptor> {
-        // Watch the link's own parent first so a re-point before canonicalize still queues an event.
-        let Some(first) = self.watch_at(path, path) else {
+        let Some(watches) = self.watch_hops(path) else {
             self.unwatch(path);
             return None;
-        };
-        let linked = std::fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink());
-        let second = if linked {
-            let entry = std::fs::read_link(path).ok().and_then(|target| {
-                let target = path.parent()?.join(target);
-                if std::fs::symlink_metadata(&target).ok()?.is_symlink() {
-                    return None;
-                }
-                self.watch_at(path, &std::fs::canonicalize(target).ok()?)
-            });
-            let Some(entry) = entry else {
-                self.unwatch(path);
-                return None;
-            };
-            Some(entry)
-        } else {
-            None
         };
         // Drop any stale watch entries for `path` (e.g., an old symlink target) without touching
         // the newly kept ones, so active directory watches are never briefly removed.
         self.dirs.retain(|wd, paths| {
             paths.retain(|(watched, here)| {
-                watched != path
-                    || (*wd == first.0 && *here == first.1)
-                    || second.as_ref().is_some_and(|(wd2, name2)| *wd == *wd2 && *here == *name2)
+                watched != path || watches.iter().any(|(kept, name)| kept == wd && name == here)
             });
             if paths.is_empty() {
                 let _ = self.inotify.rm_watch(*wd);
             }
             !paths.is_empty()
         });
-        Some(first.0)
+        watches.first().map(|(wd, _)| *wd)
+    }
+
+    /// `path`'s own watch, then one for each symlink its lookup follows and for a linked file's target.
+    fn watch_hops(&mut self, path: &Path) -> Option<Vec<(WatchDescriptor, OsString)>> {
+        let own = self.watch_at(path, path)?;
+        let mut links = Vec::new();
+        let mut hops = vec![path.to_path_buf()];
+        while let Some(hop) = hops.pop() {
+            for link in hop.ancestors().filter(|at| at.is_symlink()) {
+                // Watched before it is read, so a re-point between the two still queues an event.
+                let watch = self.watch_at(path, link)?;
+                // Two hops share a link, and a loop comes back to one.
+                if !links.contains(&watch) {
+                    links.push(watch);
+                    // Rebuilt from its components: a target's trailing slash would hide a link there.
+                    hops.push(link.parent()?.join(std::fs::read_link(link).ok()?).components().collect());
+                }
+            }
+        }
+        if path.is_symlink() {
+            links.push(self.watch_at(path, &std::fs::canonicalize(path).ok()?)?);
+        }
+        links.insert(0, own);
+        Some(links)
     }
 
     /// Watches `at`'s directory for `path`, whose events there carry `at`'s name.
-    fn watch_at(&mut self, path: &Path, at: &Path) -> Option<(WatchDescriptor, std::ffi::OsString)> {
+    fn watch_at(&mut self, path: &Path, at: &Path) -> Option<(WatchDescriptor, OsString)> {
         let name = at.file_name()?.to_owned();
         let dir = at.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
         let wd = match self.inotify.add_watch(dir, MASK) {
@@ -179,7 +183,7 @@ impl Watcher {
             if let Some(paths) = self.dirs.remove(&wd) {
                 let _ = self.inotify.rm_watch(wd);
                 for (path, _) in paths {
-                    // A symlink's other watch goes with this one; the caller watches both again.
+                    // A symlink's other watches go with this one; the caller watches them all again.
                     self.unwatch(&path);
                     if !out.lost.contains(&path) {
                         out.lost.push(path);

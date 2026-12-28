@@ -156,6 +156,43 @@ impl VersionCache {
 mod tests {
     use super::*;
 
+    /// A theme switcher re-points `current`, itself reached here through a second link.
+    #[test]
+    fn re_pointing_a_directory_link_above_a_file_is_the_cue_without_polling() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let at = |name: &str| root.path().join(name);
+        for (theme, text) in [("a", "one"), ("b", "three"), ("c", "fourteen")] {
+            std::fs::create_dir_all(at("themes").join(theme)).unwrap();
+            std::fs::write(at("themes").join(theme).join("wall.png"), text).unwrap();
+        }
+        symlink(at("themes/a"), at("current")).unwrap();
+        symlink("current/", at("shell")).unwrap();
+        symlink(at("shell/wall.png"), at("link.png")).unwrap();
+        let re_point = |name: &str, target: &Path| {
+            symlink(target, at("new")).unwrap();
+            std::fs::rename(at("new"), at(name)).unwrap();
+        };
+
+        let (mut cache, t0) = (VersionCache::default(), Instant::now());
+        let paths = [at("link.png"), at("shell/wall.png")];
+        paths.iter().for_each(|path| {
+            cache.read(path, t0);
+        });
+        let mut cued = || {
+            let mut changed = cache.changed(t0);
+            changed.sort();
+            (changed, cache.due())
+        };
+        assert_eq!(cued(), (vec![], None));
+        re_point("current", &at("themes/b"));
+        assert_eq!(cued(), (paths.to_vec(), None), "the inner link");
+        std::fs::write(at("themes/a/wall.png"), "ignored").unwrap();
+        assert_eq!(cued(), (vec![], None), "the old directory is no longer watched");
+        re_point("shell", &at("themes/c"));
+        assert_eq!(cued(), (paths.to_vec(), None), "the outer link");
+    }
+
     #[test]
     fn a_symlinked_file_owes_no_wake_and_its_targets_edit_is_the_cue() {
         let (link_dir, dir1, dir2) =
