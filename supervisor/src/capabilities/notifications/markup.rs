@@ -27,27 +27,6 @@ static ATTR_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
         .expect("ATTR_PATTERN is a valid, hand-checked regex literal")
 });
 
-/// [`classify_tag`]'s recognized or rejected tag forms.
-#[derive(Debug, Clone, PartialEq)]
-enum ClassifiedTag {
-    OpenBold,
-    CloseBold,
-    OpenItalic,
-    CloseItalic,
-    OpenUnderline,
-    CloseUnderline,
-    /// `<a href="URL">`; no `href` is [`ClassifiedTag::Ignored`].
-    OpenAnchor(String),
-    CloseAnchor,
-    /// `<img src="PATH">`, self-closing or not; `alt` is discarded. No `src` is ignored.
-    Image(String),
-    /// `<script>`/`<style>` opening an opaque block discarded through its matching close tag.
-    OpaqueOpen(String),
-    /// Unrecognized/malformed tags or missing required attributes. Strip only the tag; unlike
-    /// `OpaqueOpen`, preserve surrounding text. Script/style content is dropped.
-    Ignored,
-}
-
 fn extract_attr(attrs: &str, key: &str) -> Option<String> {
     let caps = ATTR_PATTERN.captures_iter(attrs).find(|caps| caps[1].eq_ignore_ascii_case(key))?;
     caps.get(2).or(caps.get(3)).map(|value| decode_entities(value.as_str()))
@@ -119,41 +98,12 @@ pub(super) fn truncate_markup(raw: &str, max_bytes: usize) -> &str {
     cut
 }
 
-/// Classifies a `TAG_PATTERN` match; malformed input falls to [`ClassifiedTag::Ignored`].
-fn classify_tag(raw: &str) -> ClassifiedTag {
+/// A `TAG_PATTERN` match as whether it closes, its lowercase name and its attributes.
+fn split_tag(raw: &str) -> (bool, String, &str) {
     let inner = &raw[1..raw.len() - 1];
-    let is_closing = inner.starts_with('/');
-    let body = if is_closing { &inner[1..] } else { inner };
-    let body = body.trim_end_matches('/').trim();
-
-    let name_end = body.find(char::is_whitespace).unwrap_or(body.len());
-    let name = body[..name_end].to_ascii_lowercase();
-    let attrs = &body[name_end..];
-
-    if is_closing {
-        return match name.as_str() {
-            "b" => ClassifiedTag::CloseBold,
-            "i" => ClassifiedTag::CloseItalic,
-            "u" => ClassifiedTag::CloseUnderline,
-            "a" => ClassifiedTag::CloseAnchor,
-            _ => ClassifiedTag::Ignored,
-        };
-    }
-
-    match name.as_str() {
-        "b" => ClassifiedTag::OpenBold,
-        "i" => ClassifiedTag::OpenItalic,
-        "u" => ClassifiedTag::OpenUnderline,
-        "a" => extract_attr(attrs, "href").map(ClassifiedTag::OpenAnchor).unwrap_or(ClassifiedTag::Ignored),
-        "img" => extract_attr(attrs, "src").map(ClassifiedTag::Image).unwrap_or(ClassifiedTag::Ignored),
-        "script" | "style" => ClassifiedTag::OpaqueOpen(name),
-        _ => ClassifiedTag::Ignored,
-    }
-}
-
-fn is_closing_tag_named(raw: &str, opaque_name: &str) -> bool {
-    let inner = raw.trim_start_matches('<').trim_end_matches('>');
-    inner.strip_prefix('/').is_some_and(|name| name.trim().eq_ignore_ascii_case(opaque_name))
+    let body = inner.strip_prefix('/').unwrap_or(inner).trim_end_matches('/').trim();
+    let (name, attrs) = body.split_at(body.find(char::is_whitespace).unwrap_or(body.len()));
+    (inner.starts_with('/'), name.to_ascii_lowercase(), attrs)
 }
 
 /// Flushes non-empty `current` into a styled [`NotificationSpan::Text`].
@@ -195,9 +145,11 @@ pub(super) fn parse_markup(input: &str) -> Vec<NotificationSpan> {
     for m in TAG_PATTERN.find_iter(input) {
         let literal = &input[last_end..m.start()];
         last_end = m.end();
+        let (closing, name, attrs) = split_tag(m.as_str());
 
         if let Some(opaque_name) = &opaque {
-            if is_closing_tag_named(m.as_str(), opaque_name) {
+            // Only a bare closing tag: `</script/>` or one with attributes leaves the block hidden.
+            if closing && name == *opaque_name && attrs.is_empty() && !m.as_str().ends_with("/>") {
                 opaque = None;
             }
             continue;
@@ -209,20 +161,23 @@ pub(super) fn parse_markup(input: &str) -> Vec<NotificationSpan> {
         let depths = (bold, italic, underline, href_stack.len());
         let href = href_stack.last().cloned();
         let mut image = None;
-        match classify_tag(m.as_str()) {
-            ClassifiedTag::OpenBold => bold += 1,
-            ClassifiedTag::CloseBold => bold = bold.saturating_sub(1),
-            ClassifiedTag::OpenItalic => italic += 1,
-            ClassifiedTag::CloseItalic => italic = italic.saturating_sub(1),
-            ClassifiedTag::OpenUnderline => underline += 1,
-            ClassifiedTag::CloseUnderline => underline = underline.saturating_sub(1),
-            ClassifiedTag::OpenAnchor(target) => href_stack.push(target),
-            ClassifiedTag::CloseAnchor => {
+        match (name.as_str(), closing) {
+            ("b", false) => bold += 1,
+            ("b", true) => bold = bold.saturating_sub(1),
+            ("i", false) => italic += 1,
+            ("i", true) => italic = italic.saturating_sub(1),
+            ("u", false) => underline += 1,
+            ("u", true) => underline = underline.saturating_sub(1),
+            ("a", false) => href_stack.extend(extract_attr(attrs, "href")),
+            ("a", true) => {
                 href_stack.pop();
             }
-            ClassifiedTag::Image(src) => image = Some(NotificationSpan::Image { image_path: src }),
-            ClassifiedTag::OpaqueOpen(name) => opaque = Some(name),
-            ClassifiedTag::Ignored => {}
+            ("img", false) => {
+                image = extract_attr(attrs, "src").map(|image_path| NotificationSpan::Image { image_path });
+            }
+            // Script and style content is dropped; any other tag loses only itself.
+            ("script" | "style", false) => opaque = Some(name),
+            _ => {}
         }
         if image.is_some() || depths != (bold, italic, underline, href_stack.len()) {
             flush_text(&mut spans, &mut current, depths.0, depths.1, depths.2, href);
@@ -272,6 +227,7 @@ mod tests {
         for (input, expected) in [
             ("before<style>.x{color:red}</style>after", "beforeafter"),
             ("before<script><b>x</b></script>after", "beforeafter"),
+            (r#"before<script>x</script/>y</script z="1">z</SCRIPT >after"#, "beforeafter"),
             (r#"before<img alt="no src">after"#, "beforeafter"),
             ("before<a>no href</a>after", "beforeno hrefafter"),
             ("before<div>middle</div>after", "beforemiddleafter"),

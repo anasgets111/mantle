@@ -48,7 +48,7 @@ impl SysinfoController {
     }
 
     /// Applies parsed `sysinfo:configure(cfg)`: present intervals wake, retime, or suspend their
-    /// task at `0`; absent ones stay unchanged. `send` errors only after task panic, logged here.
+    /// task at `0`; absent ones stay unchanged.
     pub fn configure(&self, cfg: SysinfoConfigure) {
         debug!(
             "configure: cpu={:?} ram={:?} temp={:?} disk={:?} gpu={:?} net={:?} io={:?}",
@@ -69,14 +69,10 @@ impl SysinfoController {
             cfg.net_interval,
             cfg.io_interval,
         ];
-        for ((seconds, sender), name) in
-            seconds.into_iter().zip(&self.intervals).zip(["cpu", "ram", "temp", "disk", "gpu", "net", "io"])
-        {
-            if let Some(sec) = seconds
+        for (seconds, sender) in seconds.into_iter().zip(&self.intervals) {
+            if let Some(sec) = seconds {
                 // Capped because tokio's `interval` adds it to an `Instant`, which aborts near `i64::MAX` seconds.
-                && sender.send(Duration::from_secs(sec.min(u32::MAX.into()))).is_err()
-            {
-                debug!("{name} task is gone, {name}_interval update dropped");
+                sender.send_replace(Duration::from_secs(sec.min(u32::MAX.into())));
             }
         }
     }

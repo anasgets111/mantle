@@ -1,7 +1,5 @@
 //! Parsers for the check's `apt-get -s` and `apt-cache show` output, in the C locale.
 
-use std::collections::HashMap;
-
 use shared::state::updates::UpdateCandidate;
 
 /// Upgrades from the simulation's `Inst` lines, sizes `0` until [`fill_sizes`]. A package the
@@ -35,7 +33,6 @@ fn parse_inst(line: &str) -> Option<UpdateCandidate> {
 /// Sets each package's sizes from the `apt-cache show name=version` stanza of its new version:
 /// `Size` in bytes, whether or not the `.deb` is cached, and `Installed-Size` in KiB.
 pub fn fill_sizes(packages: &mut [UpdateCandidate], stdout: &str) {
-    let mut sizes = HashMap::new();
     for stanza in stdout.split("\n\n") {
         let field = |key: &str| stanza.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix(": "));
         let (Some(name), Some(version)) = (field("Package"), field("Version")) else { continue };
@@ -43,12 +40,9 @@ pub fn fill_sizes(packages: &mut [UpdateCandidate], stdout: &str) {
         let foreign = format!("{name}:{}", field("Architecture").unwrap_or_default());
         let name = if packages.iter().any(|package| package.name == foreign) { foreign } else { name.to_string() };
         let number = |key| field(key).and_then(|value| value.trim().parse::<i64>().ok()).unwrap_or(0);
-        sizes.entry((name, version)).or_insert((number("Size"), number("Installed-Size") * 1024));
-    }
-    for package in packages {
-        if let Some(&(download, installed)) = sizes.get(&(package.name.clone(), package.new_version.as_str())) {
-            package.download_size = download;
-            package.installed_size = installed;
+        if let Some(package) = packages.iter_mut().find(|p| p.name == name && p.new_version == version) {
+            package.download_size = number("Size");
+            package.installed_size = number("Installed-Size") * 1024;
         }
     }
 }

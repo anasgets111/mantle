@@ -57,38 +57,29 @@ pub(super) fn record_at_cap(guard: &mut Registry, resolved: &ResolvedRegistratio
 pub(super) fn admit_waiting(connection: zbus::Connection, registry: ItemRegistry, events: UnboundedSender<()>) {
     crate::task::spawn(async move {
         loop {
-            loop {
-                let next = {
-                    let mut guard = registry.lock().expect("mutex poisoned");
-                    if guard.items.len() >= MAX_ITEMS {
-                        guard.admitting = false;
-                        return;
-                    }
-                    guard.waiting.pop_front()
-                };
-                let Some(resolved) = next else { break };
-                match register_and_announce(&connection, &registry, &events, resolved).await {
-                    // A deferred item is queued again; the check above sees whether a slot freed meanwhile,
-                    // under the lock a departure reads `admitting` under.
-                    (_, RegisterOutcome::Registered | RegisterOutcome::Deferred) => {}
-                    (registered_id, RegisterOutcome::Failed(err)) => {
-                        debug!("admitting waiting tray item {registered_id} failed: {err}");
-                    }
-                }
-            }
-            {
+            let next = {
                 let mut guard = registry.lock().expect("mutex poisoned");
-                if guard.items.len() < MAX_ITEMS && guard.adoption_deferred {
-                    guard.adoption_deferred = false;
-                } else if guard.items.len() < MAX_ITEMS && !guard.waiting.is_empty() {
-                    continue;
-                } else {
+                let open = guard.items.len() < MAX_ITEMS;
+                let next = if open { guard.waiting.pop_front() } else { None };
+                if next.is_none() && !(open && std::mem::take(&mut guard.adoption_deferred)) {
                     guard.admitting = false;
                     return;
                 }
-            }
-            if let Ok(dbus_proxy) = zbus::fdo::DBusProxy::new(&connection).await {
-                super::controller::adopt_existing_items(&connection, &dbus_proxy, &registry, &events).await;
+                next
+            };
+            let Some(resolved) = next else {
+                if let Ok(dbus_proxy) = zbus::fdo::DBusProxy::new(&connection).await {
+                    super::controller::adopt_existing_items(&connection, &dbus_proxy, &registry, &events).await;
+                }
+                continue;
+            };
+            match register_and_announce(&connection, &registry, &events, resolved).await {
+                // A deferred item is queued again; the check above sees whether a slot freed meanwhile,
+                // under the lock a departure reads `admitting` under.
+                (_, RegisterOutcome::Registered | RegisterOutcome::Deferred) => {}
+                (registered_id, RegisterOutcome::Failed(err)) => {
+                    debug!("admitting waiting tray item {registered_id} failed: {err}");
+                }
             }
         }
     });

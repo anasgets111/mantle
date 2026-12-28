@@ -119,15 +119,6 @@ async fn run_privacy_task(
                     // A pid that dropped out may have passed the fd to a child no open announced: walk.
                     DeviceEvent::Closed if opener_pids.is_empty() => false,
                     DeviceEvent::Closed => recheck_openers(&proc_root, watched_devices(inotify_stream.as_ref()), &mut opener_pids).await,
-                    DeviceEvent::Failed(err) => {
-                        warn!("inotify read failed: {err}");
-                        continue;
-                    }
-                    // All watched device fds closed; drop the watch but keep the task.
-                    DeviceEvent::Ended => {
-                        inotify_stream = None;
-                        continue;
-                    }
                 };
                 if rescan {
                     let (root, watched) = (proc_root.clone(), watched_devices(inotify_stream.as_ref()));
@@ -244,8 +235,6 @@ fn watched_devices(watch: Option<&VideoWatch>) -> Vec<PathBuf> {
 enum DeviceEvent {
     Opened,
     Closed,
-    Failed(std::io::Error),
-    Ended,
 }
 
 /// Classifies one inotify batch; `Q_OVERFLOW` carries an unmapped descriptor and forces a full
@@ -278,18 +267,14 @@ fn classify_batch(watch: &mut VideoWatch, events: &[std::io::Result<inotify::Eve
 async fn next_device_event(watch: &mut Option<VideoWatch>) -> DeviceEvent {
     let Some(watch) = watch.as_mut() else { return std::future::pending().await };
     loop {
-        match watch.events.next().await {
-            Some(events) if events.iter().any(Result::is_ok) => {
-                if let Some(event) = classify_batch(watch, &events) {
-                    return event;
-                }
+        // The stream ends only on an empty read, which a watched inotify fd never gives.
+        let Some(events) = watch.events.next().await else { return std::future::pending().await };
+        if events.iter().any(Result::is_ok) {
+            if let Some(event) = classify_batch(watch, &events) {
+                return event;
             }
-            Some(events) => {
-                if let Some(err) = events.into_iter().find_map(Result::err) {
-                    return DeviceEvent::Failed(err);
-                }
-            }
-            None => return DeviceEvent::Ended,
+        } else if let Some(err) = events.into_iter().find_map(Result::err) {
+            warn!("inotify read failed: {err}");
         }
     }
 }
