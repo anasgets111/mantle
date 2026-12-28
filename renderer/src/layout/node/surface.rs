@@ -99,6 +99,8 @@ impl Prop for Exclusive {
             Value::Boolean(false) => Ok(Exclusive::Respect),
             Value::String(s) if checked_string(row.name, s)? == "ignore" => Ok(Exclusive::Ignore),
             Value::Integer(n) if *n > 0 => Ok(Exclusive::Zone(i32::try_from(*n).unwrap_or(i32::MAX))),
+            // `124 / 2` is a float in Lua.
+            Value::Number(n) if *n > 0.0 && n.fract() == 0.0 => Ok(Exclusive::Zone(*n as i32)),
             other => Err(invalid(
                 row.name,
                 format!(
@@ -202,6 +204,7 @@ mod tests {
         assert_eq!(parse(r#"return { kind = "panel", exclusive_zone = false }"#).unwrap(), Exclusive::Respect);
         assert_eq!(parse(r#"return { kind = "panel", exclusive_zone = "ignore" }"#).unwrap(), Exclusive::Ignore);
         assert_eq!(parse(r#"return { kind = "panel", exclusive_zone = 32 }"#).unwrap(), Exclusive::Zone(32));
+        assert_eq!(parse(r#"return { kind = "panel", exclusive_zone = 124 / 2 }"#).unwrap(), Exclusive::Zone(62));
 
         // `0` and `-1` are the protocol's own answers, already spelled `false` and `"ignore"`.
         for bad in [
