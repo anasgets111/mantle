@@ -542,6 +542,18 @@ impl DisplayList {
         if grown == damage { damage } else { self.repaint_region(grown) }
     }
 
+    /// What to repaint of `surface` for `damage`, in at most [`MAX_REGIONS`] rects. A merge can cut a
+    /// group or a read neither rect touched, so the merged rects grow again until none merges.
+    pub fn repaint_regions(&self, mut rects: Vec<PhysicalRect>, surface: PhysicalRect) -> Vec<PhysicalRect> {
+        loop {
+            let count = rects.len();
+            rects = coalesce(rects.into_iter().map(|rect| self.repaint_region(rect).intersect(surface)).collect());
+            if rects.len() == count {
+                return rects;
+            }
+        }
+    }
+
     /// Adds every backdrop's and blended layer's read area that `damage` reaches, until none is
     /// left, so a repainted backdrop reads only pixels drawn this frame (ADR-0256).
     pub fn expand_backdrops(&self, damage: &mut Vec<PhysicalRect>) {
@@ -914,6 +926,23 @@ mod tests {
         // Past the clipped one in list order, so only a second pass reaches it.
         let touching = PhysicalRect { x0: 125, y0: 44, x1: 127, y1: 48 };
         assert_eq!(list.repaint_region(touching), inner.union(outer));
+    }
+
+    /// ADR-0258. Two changes either side of a glass merge into one region; it takes the glass's whole
+    /// read, or the glass would blur its own last frame.
+    #[test]
+    fn merged_regions_take_a_glass_between_them_whole() {
+        let list = effect_surface_src(
+            r#"return panel { id = "bar", width = 200, height = 100, child = rect { width = 10, height = 50,
+                margin = { left = 95, top = 25 }, effect = { backdrop = { blur = 1 } } } }"#,
+        );
+        let glass = find_draw(&list.commands, &|draw| matches!(draw, Draw::Backdrop { .. })).expect("a glass");
+        let read = command_bounds(glass);
+        let side = |x0, x1| PhysicalRect { x0, y0: 45, x1, y1: 55 };
+        let (left, right) = (side(10, 85), side(115, 190));
+        assert!(left.intersect(read).is_empty() && right.intersect(read).is_empty(), "neither touches it: {read:?}");
+        let regions = list.repaint_regions(vec![left, right], PhysicalRect { x0: 0, y0: 0, x1: 200, y1: 100 });
+        assert_eq!(regions, [PhysicalRect { x0: 10, y0: read.y0, x1: 190, y1: read.y1 }]);
     }
 
     /// A shadow moving repaints where it was and where it lands, not only the node's box.

@@ -383,10 +383,7 @@ impl App {
         let age = egl.query_surface(egl_surface, super::egl_ext::EGL_BUFFER_AGE_EXT).unwrap_or(0);
         let history = &self.surfaces[index].damage_history;
         let regions = match repaint_bounds(usize::try_from(age).unwrap_or(0), damage.as_deref(), history) {
-            Some(rects) => {
-                let grown = rects.into_iter().map(|rect| list.repaint_region(rect).intersect(surface_rect));
-                layout::paint::coalesce(grown.collect())
-            }
+            Some(rects) => list.repaint_regions(rects, surface_rect),
             None => vec![surface_rect],
         };
         // ponytail: a batched surface skips partial update, since nothing promises its region
