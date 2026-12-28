@@ -121,9 +121,13 @@ impl NetworkController {
         let ceiling = if settled.is_some() { std::time::Duration::ZERO } else { ACTIVATION_CEILING };
         let prompting =
             || self.vpn.lock().expect("mutex poisoned").secret.as_ref().is_some_and(|p| p.request.uuid == uuid);
+        // Counted in steps, as nothing reports the prompt going up or down here.
+        let step = std::time::Duration::from_secs(1);
+        let mut left = ceiling;
         loop {
-            match tokio::time::timeout(ceiling, changes.next()).await {
+            match tokio::time::timeout(step.min(left), changes.next()).await {
                 Ok(Some(change)) => {
+                    left = ceiling;
                     let Ok(args) = change.args() else { continue };
                     match args.state {
                         ACTIVE_STATE_ACTIVATED => return Ok(()),
@@ -134,6 +138,7 @@ impl NetworkController {
                 Ok(None) => return Err(failure_text(0)),
                 Err(_) if settled.is_some() => return Err(failure_text(0)),
                 Err(_) if prompting() => {}
+                Err(_) if left > step => left -= step,
                 Err(_) => {
                     if let Err(err) = self.nm.deactivate_connection(active).await {
                         warn!("failed to stop the timed-out VPN activation {active}: {err}");
@@ -251,5 +256,30 @@ pub(super) mod tests {
         let deactivated =
             std::iter::from_fn(|| asked.try_recv().ok()).filter(|call| call.contains("DeactivateConnection"));
         assert_eq!(deactivated.count(), 3, "the disconnect, then each ceiling");
+    }
+
+    #[tokio::test]
+    async fn the_ceiling_does_not_count_a_secret_prompt() {
+        use crate::capabilities::network::secret_agent::tests::asking;
+        let (controller, _asked, peer) = controller(FakeActive { state: 1, then: None }).await;
+        let (events, _changes) = tokio::sync::mpsc::unbounded_channel();
+        let _prompt = asking(controller.vpn.clone(), events);
+        let secret = || controller.vpn.lock().unwrap().secret.take();
+        let mut prompt = crate::capabilities::test_support::poll_until(secret).await;
+        prompt.request.uuid = "u-1".into();
+        controller.vpn.lock().unwrap().secret = Some(prompt);
+
+        tokio::time::pause();
+        let user = async {
+            let sleep = |seconds| tokio::time::sleep(std::time::Duration::from_secs(seconds));
+            sleep(85).await;
+            drop(secret());
+            sleep(15).await;
+            tokio::time::resume();
+            let active = "org.freedesktop.NetworkManager.Connection.Active";
+            peer.emit_signal(None::<&str>, ACTIVE, active, "StateChanged", &(2u32, 0u32)).await.unwrap();
+        };
+        tokio::join!(controller.connect_vpn("u-1", tokio::sync::oneshot::channel().0), user);
+        assert_eq!(vpn_error(&controller), None);
     }
 }
