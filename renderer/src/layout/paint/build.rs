@@ -910,7 +910,7 @@ mod tests {
         let mut tree = wallpaper(r#"transition = { duration = 400, easing = "linear" }"#);
         assert_eq!(image_draw(&tree), Some((None, None)), "nothing has landed, so nothing is crossing");
 
-        // What `note_landed_images` leaves behind: the source moved on, the outgoing on the run.
+        // What `note_drawn_images` leaves behind: the source moved on, the outgoing on the run.
         tree.children[0].displayed_source = Some("/tmp/new.png".to_string());
         tree.children[0].dissolve = Some(Box::new(node::Dissolve {
             from: "/tmp/old.png".to_string(),
@@ -977,27 +977,17 @@ mod tests {
     /// list equals the last one, and a change the list does not carry would never be drawn.
     #[test]
     fn changing_only_one_property_changes_the_display_list() {
-        let wide = LogicalSize { width: 200.0, height: 40.0 };
-        let align = |align: &str| {
-            format!(
-                r##"return panel {{ id = "bar", width = 200, height = 40,
-                    child = text {{ content = "hi", foreground = "#ffffffff", text_align = "{align}" }} }}"##
-            )
+        let list = |panel: &str, text: &str| {
+            let src = format!(
+                r##"return panel {{ id = "bar", width = 200, height = 40, {panel}
+                    child = text {{ content = "hi", foreground = "#ffffffff", {text} }} }}"##
+            );
+            build(&resolved_surface(&Lua::new(), &src, LogicalSize { width: 200.0, height: 40.0 }), 1.0, None)
         };
-        let opacity = |opacity: &str| {
-            format!(
-                r##"return panel {{ id = "bar", width = 200, height = 40, opacity = {opacity},
-                    child = text {{ content = "12:00", foreground = "#ffffffff" }} }}"##
-            )
-        };
-        for (what, a, b) in [
-            ("text alignment", align("start"), align("center")),
-            ("opacity: the alpha is in the list, not applied on the way to the canvas", opacity("1.0"), opacity("0.4")),
-        ] {
-            let a = build(&resolved_surface(&Lua::new(), &a, wide), 1.0, None);
-            let b = build(&resolved_surface(&Lua::new(), &b, wide), 1.0, None);
-            assert_ne!(a, b, "{what}");
-        }
+        let align = |to: &str| list("", &format!(r#"text_align = "{to}""#));
+        assert_ne!(align("start"), align("center"), "text alignment");
+        let (whole, faded) = (list("opacity = 1.0,", ""), list("opacity = 0.4,", ""));
+        assert_ne!(whole, faded, "opacity: the alpha is in the list, not applied on the way to the canvas");
     }
 
     fn box_alpha(cmd: &DrawCmd) -> f32 {
@@ -1063,10 +1053,7 @@ mod tests {
             child = rect { visible = false, background = "#ff0000ff", width = 50, height = 20,
                    children = { text { content = "hidden", foreground = "#ffffffff" } } } }"##;
         let list = build(&resolved_surface(&lua, src, LogicalSize { width: 200.0, height: 40.0 }), 1.0, None);
-        assert!(
-            !list.commands.iter().any(|c| matches!(&c.draw, Draw::Text { content, .. } if &**content == "hidden")),
-            "an invisible node's child reached the list: {list:?}"
-        );
+        assert_eq!(list.commands.len(), 1, "only the panel's own box: {list:?}");
     }
 
     /// Ink passes a tight `line_height` and the last advance (#169): the clip reaches past the box

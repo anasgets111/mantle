@@ -521,9 +521,9 @@ impl DisplayList {
         damage
     }
 
-    /// `damage` grown over every transformed group it touches (ADR-0258): their scissors follow
-    /// their matrix, so they draw whole. Rounded clips and masks draw in part, so the walk goes
-    /// into them.
+    /// `damage` grown over every transformed or node-masked group it touches (ADR-0258): the first's
+    /// scissors follow its matrix, the second's offscreens draw whole. A rounded clip and its own
+    /// mask draw in part, so the walk goes into them.
     pub fn repaint_region(&self, damage: PhysicalRect) -> PhysicalRect {
         fn grow(commands: &[DrawCmd], region: PhysicalRect) -> PhysicalRect {
             commands.iter().fold(region, |region, command| match &command.draw {
