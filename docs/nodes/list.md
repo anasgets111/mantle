@@ -91,8 +91,7 @@ closed so it freezes.
 
 The engine sees signal reads only. An `each`, `key` or item `map` that reads the clock, a mutable
 variable or an `items` table changed in place keeps what it read until a signal it read is written.
-A `delay` or `pulse` builds the items that read it again on every pass while one is pending or open. What to read
-instead: [what a node reads again](../guide/signals.md#what-a-node-reads-again).
+What to read instead: [what a node reads again](../guide/signals.md#what-a-node-reads-again).
 
 ## Long scrolling lists
 

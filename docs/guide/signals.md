@@ -311,7 +311,7 @@ dirty, and the next pass re-resolves only the instances that read it.
 | `:set`, a capability push, a hover or scroll change | Instances that read that signal in their last resolve |
 | The same, under a `map` or `computed` | Instances that read it, once its result changed |
 | A write to a signal no instance reads | Nothing |
-| A `delay` coming due or a `pulse` window closing | Every instance |
+| A `delay` coming due or a `pulse` window closing | Instances that read it |
 | A `geometry` rect moving | One follow-up pass over the instances that read it |
 | A text's `elided` result changing, or a node's `settled` flipping | One follow-up pass over the instances that read it |
 | An image's `image_status` changing | One follow-up pass over the instances that read it |
@@ -356,7 +356,6 @@ node's last resolve:
 | A local or global changed without `:set` | ✓ | Keep it in a `state` |
 | A file | ✓ | Read it in a `timer` and `:set` a `state` |
 | A table changed in place, such as a `list`'s `items` | ✓ | `:set` the table again, or build a new one |
-| A `delay` or `pulse` | | Nothing: its readers resolve on every pass while one is pending or open |
 
 A `visible = false` node's subtree is frozen. Its children keep their nodes, ids, properties and
 last geometry. None of their signals is read, no `list` item function runs and nothing re-lays
