@@ -147,10 +147,7 @@ fn sync_locks(file: &File, state: &Mutex<KeyboardState>) -> nix::Result<()> {
     let mut bits = [0u8; 2];
     // SAFETY: `file` is an open evdev fd and `bits` is the size the ioctl is encoded with.
     unsafe { eviocgled(file.as_raw_fd(), &mut bits)? };
-    let mut guard = state.lock().expect("mutex poisoned");
-    guard.caps_lock = bit_set(&bits, LED_CAPSL);
-    guard.num_lock = bit_set(&bits, LED_NUML);
-    guard.scroll_lock = bit_set(&bits, LED_SCROLLL);
+    store_leds(state, [LED_CAPSL, LED_NUML, LED_SCROLLL].map(|led| Some(bit_set(&bits, led))));
     Ok(())
 }
 
