@@ -532,8 +532,7 @@ mod tests {
             tab_to(&mut wire, "outer");
             assert!(enabled(&wire, input), "{place}: hidden secure fields keep nothing off");
             for shown in [true, false] {
-                wire.app.client.lua().load(format!("secret:set({shown})")).exec().unwrap();
-                assert!(wire.app.client.re_resolve_if_dirty());
+                wire.app.run_lua(&format!("secret:set({shown})"));
                 main_loop::settle_focus_after_resolve(&mut wire.app);
                 main_loop::settle_focus_after_turn(&mut wire.app);
                 wire.roundtrip();
@@ -544,8 +543,7 @@ mod tests {
                 }
             }
             // A prompt disabled while its answer is checked still counts.
-            wire.app.client.lua().load("secret:set(true) busy:set(true)").exec().unwrap();
-            assert!(wire.app.client.re_resolve_if_dirty());
+            wire.app.run_lua("secret:set(true) busy:set(true)");
             main_loop::settle_focus_after_resolve(&mut wire.app);
             for popup in ["inner", "outer"] {
                 tab_to(&mut wire, popup);
@@ -567,8 +565,7 @@ mod tests {
         wire.roundtrip();
         tab_to(&mut wire, "outer");
         assert!(enabled(&wire, input), "nothing secure shows");
-        wire.app.client.lua().load("secret:set(true)").exec().unwrap();
-        assert!(wire.app.client.re_resolve_if_dirty());
+        wire.app.run_lua("secret:set(true)");
         main_loop::settle_focus_after_resolve(&mut wire.app);
         tab_to(&mut wire, "outer");
         assert!(!enabled(&wire, input), "a secure field shows in the popup");

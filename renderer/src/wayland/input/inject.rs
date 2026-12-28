@@ -270,18 +270,15 @@ mod tests {
         }
     }
 
-    /// A launcher (`keyboard_interactivity = mode`, `visible = shown`) with fields `a` (shown with `open`) and `b`;
-    /// notes with `n`.
+    /// A launcher (`keyboard_interactivity = mode`) with fields `a` (shown with `open`) and `b`.
     fn launcher(mode: &str) -> (App, tempfile::TempDir) {
         let (app, dir, _queue, _mock) = App::test_app_with_wire(&format!(
-            r#"open, log, w, shown = state("open", false), {{}}, state("w", 200), state("shown", true)
+            r#"open, log, w = state("open", false), {{}}, state("w", 200)
             local function field(name) return textfield {{ width = 100, height = 20, autofocus = true, focused = focused(name),
-                on_change = function(t) log[#log + 1] = name .. ":" .. t end, on_cancel = function() w:set(200) end }} end
-            return {{ panel {{ id = "launcher", layer = "top", output = "TEST", width = 200, height = 80,
-                keyboard_interactivity = {mode}, visible = shown,
-                child = column {{ children = {{ column {{ visible = open, children = {{ field("a") }} }}, field("b") }} }} }},
-              panel {{ id = "notes", layer = "top", output = "TEST", width = w, height = 80,
-                keyboard_interactivity = "on_demand", child = field("n") }} }}"#
+                on_change = function(t) log[#log + 1] = name .. ":" .. t end }} end
+            return panel {{ id = "launcher", layer = "top", output = "TEST", width = w, height = 80,
+                keyboard_interactivity = {mode},
+                child = column {{ children = {{ column {{ visible = open, children = {{ field("a") }} }}, field("b") }} }} }}"#
         ));
         (app, dir)
     }
@@ -307,8 +304,7 @@ mod tests {
 
     /// One main-loop turn's focus upkeep and protocol state after `code`.
     fn turn(app: &mut App, code: &str) {
-        app.client.lua().load(code).exec().unwrap();
-        assert!(app.client.re_resolve_if_dirty());
+        app.run_lua(code);
         crate::wayland::main_loop::settle_focus_after_resolve(app);
         app.apply_resolved_surface_state();
         crate::wayland::main_loop::settle_focus_after_turn(app);
@@ -508,8 +504,7 @@ mod tests {
         app.focus.keyboard = Some("launcher@TEST".into());
         turn(&mut app, "open:set(true)");
         assert!(is_focused(&app, "a"));
-        app.client.lua().load("open:set(false)").exec().unwrap();
-        assert!(app.client.re_resolve_if_dirty());
+        app.run_lua("open:set(false)");
         assert!(app.focus.control.is_some(), "a resolve alone moves no focus");
         settle_focus_after_resolve(&mut app);
         assert!(app.focus.control.is_none());

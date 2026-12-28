@@ -111,8 +111,8 @@ impl SeatHandler for App {
                 }
                 self.forget_pointer();
                 let finger = self.finger_presses();
-                // A held drag has no other end: `fire_on_drag(.., "move")` asks for no button, so
-                // a replacement pointer's first Motion would keep dragging.
+                // A drag on a surface `pointer_at` no longer names: `fire_on_drag(.., "move")` asks for no
+                // button, so a replacement pointer's first Motion would keep dragging.
                 self.drag.take_if(|_| !finger);
                 // `ThemedPointer::drop` releases `wl_pointer` (`since="3"`), shape device, and
                 // cursor surface (src/seat/pointer/mod.rs:567).
