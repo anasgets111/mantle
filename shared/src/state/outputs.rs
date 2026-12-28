@@ -30,9 +30,11 @@ pub struct OutputEntry {
     pub enabled: bool,
     /// Modes the screen offers, `"2560x1440@143.998"` each, as `set` takes them. A virtual screen lists only its own and takes
     /// any other.
+    #[cfg_attr(feature = "schema", schemars(example = ["1920x1080@60.000"]))]
     pub modes: Vec<String>,
     /// The mode in use, spelled as in `modes`; `nil` while disabled.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(example = "1920x1080@60.000"))]
     pub mode: Option<String>,
     /// The scale in use; `nil` while disabled.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -63,6 +65,7 @@ pub struct OutputsPending {
 pub struct OutputSettings {
     /// `"WIDTHxHEIGHT"` or `"WIDTHxHEIGHT@HZ"`, one of the screen's `modes`. Without `@HZ`, the fastest.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(example = "1920x1080@60.000"))]
     pub mode: Option<String>,
     /// `0.25` to `10`. The compositor may round it slightly.
     #[serde(skip_serializing_if = "Option::is_none")]

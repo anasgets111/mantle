@@ -119,6 +119,10 @@ mod tests {
             }
         }
         assert_eq!(sets["first"]["appearance"]["accent"], "#3584e4", "a colour a config can paint with");
+        let output = &sets["first"]["outputs"]["outputs"][0];
+        for mode in [&output["mode"], &output["modes"][0], &output["saved"]["mode"]] {
+            assert_eq!(*mode, "1920x1080@60.000", "a mode a config can split");
+        }
         assert_eq!(sets["first"]["applications"]["by_app_id"]["sample"], 1);
     }
 }
