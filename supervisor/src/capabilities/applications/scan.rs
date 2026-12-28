@@ -40,9 +40,6 @@ pub struct ScanResult {
 /// Applications directories in XDG precedence order.
 ///
 /// `data_home` is [`shared::xdg_dir`]'s.
-///
-/// Injected, like `ClockController::new`, so precedence is testable without changing the process
-/// environment.
 pub fn application_dirs(data_home: Option<PathBuf>, data_dirs: Option<String>) -> Vec<PathBuf> {
     shared::xdg_data_dirs(data_home, data_dirs.as_deref()).into_iter().map(|dir| dir.join("applications")).collect()
 }
