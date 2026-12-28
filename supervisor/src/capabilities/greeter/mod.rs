@@ -124,6 +124,7 @@ impl GreeterController {
             return false;
         };
         self.state.error.clear();
+        self.state.messages.clear();
         self.dialogue.start(|serial| greetd.login(self.state.user.clone(), serial, self.events_tx.clone()));
         true
     }
@@ -312,6 +313,11 @@ mod tests {
         assert!(settled(&mut supervisor).await.prompt.unwrap().echo);
         submit(&mut supervisor, &id, "").await;
         assert_eq!(settled(&mut supervisor).await.error, "authentication failed", "but does answer a visible one");
+        let refusal = PamNotice { kind: shared::PamNoticeKind::Error, text: "2 attempts left".into() };
+        supervisor.greeter.state.messages.push(refusal);
+        submit(&mut supervisor, &id, "").await;
+        assert!(supervisor.greeter.snapshot().messages.is_empty(), "a new attempt starts clean");
+        settled(&mut supervisor).await;
 
         act(&mut supervisor, "login", &["broken"]);
         act(&mut supervisor, "begin", &[]);
