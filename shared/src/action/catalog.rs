@@ -776,7 +776,7 @@ pub enum WindowsAction {
         id: String,
         maximized: bool,
     },
-    /// Moves a window to a workspace.
+    /// Moves a window to a workspace; no-op on mango and wlr.
     MoveToWorkspace {
         #[serde(deserialize_with = "super::non_empty")]
         id: String,
