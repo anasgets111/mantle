@@ -22,10 +22,10 @@ impl KeyPress {
     }
 }
 
-/// Whether Lua hears this key at all. A secure field being armed silences it for the whole surface
-/// (ADR-0005), and a bare modifier is not a key worth a call.
-pub(super) fn lua_hears(secure_armed: bool, keysym: Keysym) -> bool {
-    !secure_armed && !keysym.is_modifier_key()
+/// Whether Lua hears this key at all. A secure field that is armed, or disabled while its answer is
+/// checked, silences it for the whole surface (ADR-0005), and a bare modifier is not a key worth a call.
+pub(super) fn lua_hears(secure_claims: bool, keysym: Keysym) -> bool {
+    !secure_claims && !keysym.is_modifier_key()
 }
 
 /// A press offered to `on_key` for its `on_key_release` (never one typed into an armed secure
@@ -88,7 +88,7 @@ impl App {
     /// Where a key arriving now bubbles from: the focused control, else the focused surface's root
     /// alone; `None` when Lua hears no such key or nothing holds the keyboard.
     pub(super) fn key_route(&self, event: &KeyEvent) -> Option<KeyRoute> {
-        if !lua_hears(self.focus.secure.is_some(), event.keysym) {
+        if !lua_hears(self.focus.secure_claims_keys(), event.keysym) {
             return None;
         }
         match (&self.focus.control, &self.focus.keyboard) {

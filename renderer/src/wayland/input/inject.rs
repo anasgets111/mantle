@@ -237,6 +237,7 @@ fn check_injected_text(text: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::wayland::test_support::MockWayland;
+    use smithay_client_toolkit::shell::xdg::popup::PopupHandler;
     use wayland_client::EventQueue;
 
     #[test]
@@ -534,12 +535,17 @@ mod tests {
         /// The keyboard arrives with this key right behind it, in one turn.
         EnterTyping(&'a str),
         Leave,
+        /// The compositor closes the popup.
+        Dismiss,
         /// A left click this far down the panel.
         Click(f64),
         /// A key pressed on the keyboard, held until the next one.
         Key(&'a str),
         /// The held key repeats, if it still does.
         Repeat,
+        Release(&'a str),
+        /// `mantle input key`.
+        Inject(&'a str),
         /// Text an input method commits.
         Ime(&'a str),
         Lua(&'a str),
@@ -652,6 +658,14 @@ mod tests {
                 press(app, queue, key(name));
             }
             Leave => leave(app, queue, "bar@TEST"),
+            Dismiss => {
+                let popup = app.surfaces.iter().find_map(|surface| match &surface.role {
+                    TrackedRole::Popup { popup, .. } => popup.clone(),
+                    _ => None,
+                });
+                let (conn, qh) = (app.conn.clone(), queue.handle());
+                PopupHandler::done(app, &conn, &qh, &popup.unwrap());
+            }
             Click(y) => {
                 let button = 0x110;
                 app.pointer_event(0, (10.0, y), &PointerEventKind::Press { time: 0, button, serial: 1 }, false);
@@ -664,6 +678,11 @@ mod tests {
                 }
                 app.fire_due_repeat();
             }
+            Release(name) => {
+                let (conn, qh, keyboard) = (app.conn.clone(), queue.handle(), app.keyboard.clone().unwrap());
+                KeyboardHandler::release_key(app, &conn, &qh, &keyboard, 0, key(name));
+            }
+            Inject(name) => app.inject_key("bar@TEST", &key(name), (false, false)).unwrap(),
             Ime(text) => {
                 app.apply_ime_edit((0, 0), Some(text));
             }
@@ -800,6 +819,13 @@ mod tests {
             ("interactivity turns on", AUTO, &[SHOW, Enter, CHECK, OFF, ON, Enter, Z, CHECKED, A], &[], "lock:1"),
             // Both for the same thing: Escape tells which one has the keys.
             ("two fields", both_busy, &[Enter, second, CHECK, Z, CHECKED, ESCAPE], &["", "second"], "lock:0"),
+            (
+                "two fields, a key injected while away",
+                both_busy,
+                &[Enter, second, CHECK, Leave, CHECKED, Inject("F1"), Enter, ESCAPE],
+                &["", "second"],
+                "lock:0",
+            ),
             ("two fields, one busy", one_busy, &[Enter, first, CHECK, Z, CHECKED, A], &[""], "first:1"),
             ("other pressed", one_busy, &[Enter, first, CHECK, second, CHECKED, Leave, Enter, A], &["", "", "a"], ""),
             ("rebuilt", rebuilt, &[SHOW, Enter, CHECK, Z, CHECKED, A], &[], "lock:1"),
@@ -936,6 +962,35 @@ mod tests {
             ("the next enter", bar, &[SHOW, Enter, ESCAPE, Enter, A], &["", "", "a"], ""),
             ("shown again", bar, &[SHOW, Enter, ESCAPE, HIDE, SHOW, A], &["", "", "a"], ""),
             ("its popup shown again", in_popup, &[SHOW, Enter, ESCAPE, HIDE, SHOW, A], &["", "", "a"], ""),
+        ]);
+    }
+
+    /// A password retyped while the last one is checked reaches Lua no more than one typed into the field.
+    #[test]
+    fn on_key_hears_nothing_while_a_password_is_checked() {
+        let bar = Bar {
+            panel: r#"on_escape = function() add("escape") end, on_key = function(key) add(key.name) end,
+                on_key_release = function(key) add("-" .. key.name) end,"#,
+            ..BAR
+        };
+        let popup = popup(PROMPT);
+        let in_popup = Bar { password: "nil", popup: &popup, ..bar };
+        let f1 = Key("F1");
+        check(&[
+            (
+                "only the key offered before the prompt is released",
+                bar,
+                &[Enter, f1, SHOW, CHECK, Z, Repeat, Release("z"), Release("F1"), HIDE, X],
+                &["F1", "-F1", "x"],
+                "",
+            ),
+            ("Escape and a button", bar, &[SHOW, Enter, CHECK, ESCAPE, TAB, RETURN], &["escape", "row"], ""),
+            // `mantle input key` needs no `enter`: only a check still going on keeps it from the panel.
+            ("injected", bar, &[SHOW, Enter, CHECK, Leave, Inject("F1")], &[], ""),
+            ("injected, hidden", bar, &[SHOW, Enter, CHECK, Leave, HIDE, Inject("F1")], &["F1", "-F1"], ""),
+            ("injected, checked", bar, &[SHOW, Enter, CHECK, Leave, CHECKED, Inject("F1")], &["F1", "-F1"], ""),
+            ("injected, closed", bar, &[SHOW, Enter, CHECK, CLOSE, Inject("F1")], &["F1", "-F1"], ""),
+            ("injected, dismissed", in_popup, &[SHOW, Enter, CHECK, Leave, Dismiss, Inject("F1")], &["F1", "-F1"], ""),
         ]);
     }
 }
