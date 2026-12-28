@@ -59,7 +59,8 @@ pub enum AndroidConnectAction {
 #[serde(rename_all = "snake_case")]
 pub enum ApplicationsAction {
     /// Rescans installed desktop entries. The directories are watched, so only a failed watch
-    /// (logged) needs this.
+    /// (logged) needs this, or a data directory reached through a symlink that was switched, as Nix
+    /// profiles are.
     Refresh,
     /// Launches `entries[].id`, detached; `Terminal=true` entries run in `$TERMINAL`. `opts.env`
     /// sets a variable to a string or unsets it with `false`.
