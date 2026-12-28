@@ -1,4 +1,4 @@
-//! One `index.theme`: `Inherits`, `Directories`, and each directory's size keys.
+//! One `index.theme`: `Inherits`, `Directories`, `ScaledDirectories`, and each directory's size keys.
 
 use std::collections::HashMap;
 
@@ -11,7 +11,9 @@ enum DirKind {
 
 pub(crate) struct ThemeIndex {
     pub inherits: Vec<String>,
-    pub dirs: Vec<IconDir>,
+    dirs: Vec<IconDir>,
+    /// `ScaledDirectories`, each for outputs of its own scale.
+    scaled: Vec<IconDir>,
 }
 
 #[derive(Clone)]
@@ -23,6 +25,14 @@ pub(crate) struct IconDir {
     max_size: u16,
     threshold: u16,
     kind: DirKind,
+}
+
+impl ThemeIndex {
+    /// The directories an output of `scale` draws from. A fractional or scale 1 output takes none of
+    /// the scaled ones: their small designs, enlarged, would win over a full one of nearly the size.
+    pub(crate) fn dirs_at(&self, scale: f32) -> impl Iterator<Item = &IconDir> {
+        self.dirs.iter().chain(self.scaled.iter().filter(move |dir| scale > 1.0 && f32::from(dir.scale) == scale))
+    }
 }
 
 impl IconDir {
@@ -59,6 +69,7 @@ impl IconDir {
 pub(crate) fn parse(text: &str) -> ThemeIndex {
     let mut inherits = Vec::new();
     let mut order = Vec::new();
+    let mut scaled = Vec::new();
     let mut section = String::new();
     let mut raw = RawDir::default();
     let mut parsed = Vec::new();
@@ -81,6 +92,7 @@ pub(crate) fn parse(text: &str) -> ThemeIndex {
             match key {
                 "Inherits" => inherits = comma_list(value),
                 "Directories" => order = comma_list(value),
+                "ScaledDirectories" => scaled = comma_list(value),
                 _ => {}
             }
             continue;
@@ -104,8 +116,8 @@ pub(crate) fn parse(text: &str) -> ThemeIndex {
     push_dir(&section, &raw, &mut parsed);
 
     let by_name: HashMap<String, IconDir> = parsed.into_iter().map(|dir| (dir.subdir.clone(), dir)).collect();
-    let dirs = order.into_iter().filter_map(|name| by_name.get(&name).cloned()).collect();
-    ThemeIndex { inherits, dirs }
+    let listed = |names: Vec<String>| names.iter().filter_map(|name| by_name.get(name).cloned()).collect();
+    ThemeIndex { inherits, dirs: listed(order), scaled: listed(scaled) }
 }
 
 fn push_dir(section: &str, raw: &RawDir, parsed: &mut Vec<IconDir>) {

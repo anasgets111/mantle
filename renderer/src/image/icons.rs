@@ -17,10 +17,24 @@ thread_local! {
     pub(crate) static FIXTURE_DATA_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
+/// What an icon is looked up for: its physical pixels, and the scale of the output they are on.
+#[derive(Clone, Copy)]
+struct Size {
+    px: u32,
+    scale: f32,
+}
+
+impl Size {
+    fn key(self) -> (u32, u32) {
+        (self.px, self.scale.to_bits())
+    }
+}
+
 /// Icon themes have no directory above it.
 pub(super) const MAX_THEME_EDGE: u32 = 512;
 
-/// The file for the first of `names` that resolves at `px` pixels, or `None`, warned once per theme.
+/// The file for the first of `names` that resolves at `px` pixels on an output of `scale`, or `None`,
+/// warned once per theme.
 /// A list ends in `""` ([`IconNames`](crate::layout::node::prop::IconNames)), so one of a single entry
 /// is still a list here.
 ///
@@ -33,8 +47,8 @@ pub(super) const MAX_THEME_EDGE: u32 = 512;
 ///
 /// Memoized because `ImageCache` keys on the resolved *path*, so this runs every frame for every icon,
 /// against a walk of about 1.6ms. A miss `stat`s every candidate, so `None` is memoized too.
-pub fn resolve(names: &[String], px: u32) -> Option<PathBuf> {
-    let size = px.min(MAX_THEME_EDGE);
+pub fn resolve(names: &[String], px: u32, scale: f32) -> Option<PathBuf> {
+    let size = Size { px: px.min(MAX_THEME_EDGE), scale };
     #[cfg(test)]
     if let Some(dir) = FIXTURE_ICONS.with_borrow(Clone::clone) {
         let found = first_of(names, |name| existing_icon(&dir, name));
@@ -121,7 +135,7 @@ fn switch_theme(resolved: &Mutex<Resolved>, theme: String) -> bool {
     true
 }
 
-fn lookup(name: &str, size: u32, themes: &Themes) -> Option<PathBuf> {
+fn lookup(name: &str, size: Size, themes: &Themes) -> Option<PathBuf> {
     let (bases, pixmaps) = search_dirs();
     find_icon(name, size, themes, &bases, &pixmaps)
 }
@@ -144,12 +158,12 @@ fn search_dirs() -> (Vec<PathBuf>, Vec<PathBuf>) {
 fn memoized(
     resolved: &Mutex<Resolved>,
     name: &str,
-    size: u32,
+    size: Size,
     lookup: impl FnOnce(&Themes) -> Option<PathBuf>,
 ) -> Option<PathBuf> {
     let themes = {
         let mut resolved = resolved.lock().expect("icon memo poisoned");
-        if let Some(hit) = resolved.memo.get(&size).and_then(|by_name| by_name.get(name)) {
+        if let Some(hit) = resolved.memo.get(&size.key()).and_then(|by_name| by_name.get(name)) {
             return hit.clone();
         }
         resolved.themes()
@@ -161,7 +175,7 @@ fn memoized(
     // ponytail: a `reload` during a worker's lookup keeps its answer, so an icon installed in that
     // instant stays missing until the next one; count reloads in `Resolved` if it is ever seen.
     if resolved.themes() == themes {
-        let by_name = resolved.memo.entry(size).or_default();
+        let by_name = resolved.memo.entry(size.key()).or_default();
         if by_name.len() >= MEMO_CAPACITY {
             by_name.clear();
         }
@@ -222,7 +236,7 @@ impl Resolved {
 const MEMO_CAPACITY: usize = 4096;
 
 /// Size -> name -> path, nested so hits borrow the inner `&str` without allocating.
-type Memo = HashMap<u32, HashMap<String, Option<PathBuf>>>;
+type Memo = HashMap<(u32, u32), HashMap<String, Option<PathBuf>>>;
 
 /// The theme until the settings portal names one, which the Supervisor reads (`appearance.rs`): GTK's
 /// setting, else `hicolor`, the spec's implicit fallback.
@@ -272,25 +286,25 @@ fn data_dirs() -> Vec<PathBuf> {
 
 /// Each theme and its `Inherits` chain, the shell's first, then `hicolor`, then `<base>/<name>.<ext>`
 /// directly, then `pixmaps`. `bases` are the `icons` directories in spec order.
-fn find_icon(name: &str, px: u32, themes: &Themes, bases: &[PathBuf], pixmaps: &[PathBuf]) -> Option<PathBuf> {
+fn find_icon(name: &str, size: Size, themes: &Themes, bases: &[PathBuf], pixmaps: &[PathBuf]) -> Option<PathBuf> {
     let mut seen = HashSet::new();
     let shell = themes.shell.as_deref().and_then(|shell| {
         // Most themes list `hicolor` themselves; walked here it would beat the desktop's theme.
         let mut seen = HashSet::from_iter((shell != "hicolor").then(|| "hicolor".to_string()));
-        walk_theme(name, px, shell, bases, &mut seen)
+        walk_theme(name, size, shell, bases, &mut seen)
     });
     shell
-        .or_else(|| walk_theme(name, px, &themes.desktop, bases, &mut seen))
-        .or_else(|| if seen.contains("hicolor") { None } else { search_theme(name, px, "hicolor", bases) })
+        .or_else(|| walk_theme(name, size, &themes.desktop, bases, &mut seen))
+        .or_else(|| if seen.contains("hicolor") { None } else { search_theme(name, size, "hicolor", bases) })
         .or_else(|| bases.iter().chain(pixmaps).find_map(|dir| existing_icon(dir, name)))
 }
 
-fn walk_theme(name: &str, px: u32, theme: &str, bases: &[PathBuf], seen: &mut HashSet<String>) -> Option<PathBuf> {
+fn walk_theme(name: &str, size: Size, theme: &str, bases: &[PathBuf], seen: &mut HashSet<String>) -> Option<PathBuf> {
     if !seen.insert(theme.to_string()) {
         return None;
     }
-    search_theme(name, px, theme, bases)
-        .or_else(|| theme_inherits(theme, bases).iter().find_map(|parent| walk_theme(name, px, parent, bases, seen)))
+    search_theme(name, size, theme, bases)
+        .or_else(|| theme_inherits(theme, bases).iter().find_map(|parent| walk_theme(name, size, parent, bases, seen)))
 }
 
 /// A copy of `theme` under `base` with the theme's index: its own, else the first base's. Packages
@@ -322,11 +336,11 @@ fn theme_inherits(theme: &str, bases: &[PathBuf]) -> Vec<String> {
 
 /// Exact directory match in an earlier base beats a later one. A later base's exact match
 /// beats an earlier base that only has a farther file.
-fn search_theme(name: &str, px: u32, theme: &str, bases: &[PathBuf]) -> Option<PathBuf> {
+fn search_theme(name: &str, size: Size, theme: &str, bases: &[PathBuf]) -> Option<PathBuf> {
     let mut closest: Option<(u32, PathBuf)> = None;
     for base in bases {
         let Some((theme_dir, index)) = theme_index(base, theme, bases) else { continue };
-        if let Some((distance, path)) = scan_theme_dir(&theme_dir, &index, name, px) {
+        if let Some((distance, path)) = scan_theme_dir(&theme_dir, &index, name, size) {
             if distance == 0 {
                 return Some(path);
             }
@@ -342,7 +356,7 @@ fn scan_theme_dir(
     theme_dir: &Path,
     index: &super::icon_index::ThemeIndex,
     name: &str,
-    px: u32,
+    size: Size,
 ) -> Option<(u32, PathBuf)> {
     let cached = super::icon_cache::dirs_with(theme_dir, name);
     let mut closest: Option<(u32, PathBuf)> = None;
@@ -356,8 +370,8 @@ fn scan_theme_dir(
     // Whether each first path component exists here. A per-user copy lacks most of the few dozen its
     // index's hundreds of directories sit under.
     let mut tops: HashMap<&str, bool> = HashMap::default();
-    for dir in index.dirs.iter().filter(listed) {
-        let distance = dir.distance(px);
+    for dir in index.dirs_at(size.scale).filter(listed) {
+        let distance = dir.distance(size.px);
         // A tie keeps the first, so this directory could not win: skip its `stat`s.
         if closest.as_ref().is_some_and(|(best, _)| *best <= distance) {
             continue;
@@ -426,26 +440,30 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_memo_keys_on_both_name_and_size() {
+    fn the_memo_keys_on_name_size_and_scale() {
         let state = in_theme("hicolor");
         // A collision draws the *wrong* icon, harder to notice than a missing one: a plausible bar
         // full of icons other than the requested ones.
         assert_eq!(
-            memoized(&state, "mantle-test-beta", 16, |_| Some(PathBuf::from("/memo/beta-16"))),
+            memoized(&state, "mantle-test-beta", at(16), |_| Some(PathBuf::from("/memo/beta-16"))),
             Some(PathBuf::from("/memo/beta-16"))
         );
         assert_eq!(
-            memoized(&state, "mantle-test-beta", 32, |_| Some(PathBuf::from("/memo/beta-32"))),
+            memoized(&state, "mantle-test-beta", at(32), |_| Some(PathBuf::from("/memo/beta-32"))),
             Some(PathBuf::from("/memo/beta-32"))
         );
         assert_eq!(
-            memoized(&state, "mantle-test-gamma", 16, |_| Some(PathBuf::from("/memo/gamma-16"))),
+            memoized(&state, "mantle-test-gamma", at(16), |_| Some(PathBuf::from("/memo/gamma-16"))),
             Some(PathBuf::from("/memo/gamma-16"))
         );
         assert_eq!(
-            memoized(&state, "mantle-test-beta", 16, |_| panic!("a remembered name must not be looked up again")),
+            memoized(&state, "mantle-test-beta", at(16), |_| panic!("a remembered name must not be looked up again")),
             Some(PathBuf::from("/memo/beta-16"))
         );
+    }
+
+    fn at(px: u32) -> Size {
+        Size { px, scale: 1.0 }
     }
 
     fn in_theme(theme: &str) -> Mutex<Resolved> {
@@ -468,7 +486,7 @@ pub(crate) mod tests {
         assert_eq!(resolve("only-new"), None);
 
         assert!(!switch_theme(&state, "Old".into()), "an unchanged theme is no switch");
-        assert!(memoized(&state, "both", 16, |_| panic!("an unchanged theme must keep the memo")).is_some());
+        assert!(memoized(&state, "both", at(16), |_| panic!("an unchanged theme must keep the memo")).is_some());
 
         assert!(switch_theme(&state, "New".into()));
         assert_eq!(resolve("both"), Some(root.path().join("icons/New/16x16/apps/both.png")));
@@ -477,7 +495,8 @@ pub(crate) mod tests {
 
     #[test]
     fn a_reload_forgets_misses_and_hits() {
-        let look_up = |found: Option<&str>| memoized(resolved(), "mantle-test-reload", 16, |_| found.map(Into::into));
+        let look_up =
+            |found: Option<&str>| memoized(resolved(), "mantle-test-reload", at(16), |_| found.map(Into::into));
         assert_eq!(look_up(None), None);
         reload(None);
         assert_eq!(look_up(Some("/installed.png")), Some("/installed.png".into()));
@@ -495,7 +514,7 @@ pub(crate) mod tests {
 
     /// [`resolve`] at 16 px for the themes under `root`.
     fn resolve_in(root: &Path, state: &Mutex<Resolved>, list: &[&str]) -> Option<PathBuf> {
-        first_of(&names(list), |name| memoized(state, name, 16, |themes| find_in(name, 16, themes, &[root])))
+        first_of(&names(list), |name| memoized(state, name, at(16), |themes| find_in(name, at(16), themes, &[root])))
     }
 
     /// #209: the first entry that resolves wins in each theme, a skipped one is silent, and a whole
@@ -580,13 +599,13 @@ pub(crate) mod tests {
     }
 
     fn find(name: &str, px: u32, theme: &str, roots: &[&Path]) -> Option<PathBuf> {
-        find_in(name, px, &Themes { shell: None, desktop: theme.into() }, roots)
+        find_in(name, at(px), &Themes { shell: None, desktop: theme.into() }, roots)
     }
 
-    fn find_in(name: &str, px: u32, themes: &Themes, roots: &[&Path]) -> Option<PathBuf> {
+    fn find_in(name: &str, size: Size, themes: &Themes, roots: &[&Path]) -> Option<PathBuf> {
         let bases: Vec<_> = roots.iter().map(|root| root.join("icons")).collect();
         let pixmaps: Vec<_> = roots.iter().map(|root| root.join("pixmaps")).collect();
-        find_icon(name, px, themes, &bases, &pixmaps)
+        find_icon(name, size, themes, &bases, &pixmaps)
     }
 
     fn fixed_index(inherits: Option<&str>) -> String {
@@ -624,6 +643,28 @@ pub(crate) mod tests {
         assert_eq!(find("kind", 16, "Sized", &roots), Some(root.path().join("icons/Sized/16x16/apps/kind.png")));
         assert_eq!(find("kind", 64, "Sized", &roots), Some(root.path().join("icons/Sized/scalable/apps/kind.png")));
         assert_eq!(find("kind", 34, "Sized", &roots), Some(root.path().join("icons/Sized/threshold/apps/kind.png")));
+    }
+
+    /// Enlarging the 22 px design to 44 is for a scale 2 output; at scale 1 the 48 px one is closer.
+    #[test]
+    fn scaled_directories_are_searched_only_on_an_output_of_their_scale() {
+        let root = tempfile::tempdir().unwrap();
+        write_index(
+            root.path(),
+            "HiDpi",
+            "[Icon Theme]\nScaledDirectories=22x22@2x/apps\nDirectories=48x48/apps\n\
+             \n[48x48/apps]\nSize=48\nType=Fixed\n\
+             \n[22x22@2x/apps]\nSize=22\nScale=2\nType=Fixed\n",
+        );
+        for subdir in ["48x48/apps", "22x22@2x/apps"] {
+            write_icon(root.path(), "HiDpi", subdir, "volume");
+        }
+        let state = in_theme("HiDpi");
+        for (scale, dir) in [(1.0, "48x48"), (2.0, "22x22@2x"), (1.5, "48x48"), (3.0, "48x48"), (1.0, "48x48")] {
+            let size = Size { px: 44, scale };
+            let found = memoized(&state, "volume", size, |themes| find_in("volume", size, themes, &[root.path()]));
+            assert_eq!(found, Some(root.path().join(format!("icons/HiDpi/{dir}/apps/volume.png"))), "scale {scale}");
+        }
     }
 
     #[test]

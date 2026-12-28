@@ -53,7 +53,7 @@ pub(crate) fn quantize(
     match source {
         Source::File(path) => quantize_file(path, depth, method, rescale_size, cache_root),
         Source::Icon(names) => {
-            let path = icons::resolve(names, vector_edge(rescale_size)).ok_or("no icon of that name")?;
+            let path = icons::resolve(names, vector_edge(rescale_size), 1.0).ok_or("no icon of that name")?;
             quantize_file(&path, depth, method, rescale_size, cache_root)
         }
     }

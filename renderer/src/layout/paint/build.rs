@@ -568,6 +568,7 @@ fn draw_for(node: &ResolvedNode, rect: LogicalRect, scale: f32, opacity: f32, fo
         PaintStyle::Icon { names, color } => Some(Draw::Icon {
             names: names.clone(),
             px: physical_edge(rect.width.min(rect.height), scale),
+            output_scale: scale,
             alpha: opacity,
             color: *color,
         }),

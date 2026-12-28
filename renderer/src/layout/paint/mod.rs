@@ -75,6 +75,8 @@ pub enum Draw {
     Icon {
         names: std::sync::Arc<[String]>,
         px: u32,
+        /// The output's, which picks a theme's directories.
+        output_scale: f32,
         alpha: f32,
         /// `currentColor` tint (ADR-0072); `ImageCache` keys on it.
         color: Option<Rgba>,
@@ -343,7 +345,7 @@ impl DisplayList {
             matches!(draw, Draw::Image { source, retained, .. } if files.iter().any(|file| {
                 file.as_os_str() == source.as_str()
                     || retained.as_ref().is_some_and(|cover| file.as_os_str() == cover.as_str())
-            })) || matches!(draw, Draw::Icon { names, px, .. } if image::icons::resolve(names, *px)
+            })) || matches!(draw, Draw::Icon { names, px, output_scale, .. } if image::icons::resolve(names, *px, *output_scale)
                 .is_some_and(|path| files.contains(&path))
                 // A listed path just deleted no longer resolves, and its fallback is due.
                 || names.iter().any(|name| files.iter().any(|file| file.as_os_str() == name.as_str())))

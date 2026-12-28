@@ -284,8 +284,8 @@ fn run(painter: &mut TextPainter, walk: &mut Walk<'_, '_>, commands: &[DrawCmd],
                 };
                 draw_text(painter, walk, command, draw, rect, target);
             }
-            Draw::Icon { names, px, alpha, color } => {
-                if let Some(path) = image::icons::resolve(names, *px) {
+            Draw::Icon { names, px, output_scale, alpha, color } => {
+                if let Some(path) = image::icons::resolve(names, *px, *output_scale) {
                     let request = ImageRequest {
                         path: &path,
                         box_px: (*px, *px),
