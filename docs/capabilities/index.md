@@ -91,7 +91,7 @@ A trailing `nil` counts as omitted, so an optional last argument can be passed a
 | :--- | :--- |
 | Targets | Pass the ID from the snapshot (`sinks[].id`, `feed[].id`, `players[].id`, `windows[].id`). IDs are opaque: compare them, never build them |
 | Levels | Percent, `100` for full: brightness and battery read `0` to `100`; setters cap output volume at `150` and input and app volume at `100` |
-| Indices | Zero-based |
+| Indices | Zero-based, except `move_to_index`, which counts from 1 |
 
 [`lua-meta/mantle.lua`](../../lua-meta/mantle.lua) is generated from the same Rust types as the
 pages. On the LuaLS library path, `mantle.audio:get().` completes fields and
