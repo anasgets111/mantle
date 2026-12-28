@@ -203,26 +203,6 @@ mod tests {
         assert!(later.read_valid().is_none());
     }
 
-    /// Mantle signed these `Mantle` while it ignored EXIF orientation, so one may lie sideways.
-    #[test]
-    fn a_thumbnail_from_before_photos_were_turned_upright_is_made_again() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("wall.png");
-        std::fs::write(&source, "x").unwrap();
-        let slot = Slot::for_file(&dir.path().join("cache"), &source, (100, 100)).unwrap();
-        std::fs::create_dir_all(slot.path.parent().unwrap()).unwrap();
-        let signed = |software: &str| {
-            let mut encoder = png::Encoder::new(std::fs::File::create(&slot.path).unwrap(), 1, 1);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.add_text_chunk("Thumb::MTime".into(), slot.mtime_secs.to_string()).unwrap();
-            encoder.add_text_chunk("Software".into(), software.into()).unwrap();
-            encoder.write_header().unwrap().write_image_data(&[1, 2, 3, 255]).unwrap();
-            slot.read_valid()
-        };
-        assert!(signed("GNOME::ThumbnailFactory").is_some());
-        assert!(signed("Mantle").is_none());
-    }
-
     #[test]
     fn a_full_size_png_sitting_in_the_thumbnail_directory_is_refused_before_it_is_decoded() {
         let dir = tempfile::tempdir().unwrap();

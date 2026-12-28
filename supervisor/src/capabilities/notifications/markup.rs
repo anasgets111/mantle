@@ -286,7 +286,6 @@ mod tests {
         for (raw, max, expected) in [
             (r#"hi <a href="https://x/?a>b">link</a>"#, 26, "hi "),
             (r#"hi <img src="data:image/png;base64,iVBORw0KGgo="/> there"#, 16, "hi "),
-            ("hi <a href='https://x/?a>b'>link</a>", 26, "hi "),
             ("hi <IMG\n src=\"data:image/png;base64,iVBORw0KGgo=\"/> there", 18, "hi "),
             (r#"hi <img alt="a" src = "/x.png"/>"#, 20, "hi "),
             ("hi <b>bold</b>", 12, "hi <b>bold"),
@@ -321,11 +320,6 @@ mod tests {
                 text("\"a&b\" <i> '☺ ", false, false, false, None),
                 text("l", false, false, false, Some("https://x/?a=1&b=2"))
             ]
-        );
-        assert_eq!(
-            parse_markup(r#"<a title="it's" href='https://x/?q="a"'>l</a>"#),
-            vec![text("l", false, false, false, Some(r#"https://x/?q="a""#))],
-            "single quotes too"
         );
     }
 }

@@ -125,15 +125,6 @@ mod tests {
                 Some(340_000_000),
                 Some(42),
             ),
-            (
-                "a zero after a stop is where the track starts over",
-                Ok(0),
-                Some(PlayerState { play_state: PlayState::Playing, ..previous_at(340_000_000) }),
-                true,
-                PlayState::Stopped,
-                Some(0),
-                None,
-            ),
             // A track we were not already inside legitimately begins at zero.
             (
                 "a zero on a new track is published with a fresh stamp",

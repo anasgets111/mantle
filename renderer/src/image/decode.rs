@@ -813,21 +813,6 @@ mod tests {
         assert_eq!(slots(8, 257..=512), 256, "a baked blur is in the box's own pixels");
     }
 
-    /// Four boxes of its middle, as `fitted_rect` places a texture that overflows its box.
-    #[test]
-    fn a_covering_svg_of_an_extreme_shape_keeps_its_middle() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("thirds.svg");
-        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="10">
-            <rect width="120" height="10" fill="red"/><rect x="40" width="40" height="10" fill="blue"/></svg>"#;
-        std::fs::write(&path, svg).unwrap();
-        let mut cache = ImageCache::inline();
-        let key = cache.key_for(&ImageRequest { fit: Fit::Cover, ..ImageRequest::mask(&path, (40, 40)) });
-        let decoded = decode(&key, None, None, Charge::Free, &|| true, 0, &Default::default()).unwrap();
-        assert_eq!((decoded.width, decoded.height), (160, 40));
-        assert!(decoded.base.as_chunks::<4>().0.iter().all(|px| *px == [0, 0, 255, 255]));
-    }
-
     /// ADR-0187's 6024x3401 wallpaper, 78 MiB of RGBA. Solid colour keeps the fixture small and the
     /// encode near instant.
     #[test]

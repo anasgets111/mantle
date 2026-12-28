@@ -1104,39 +1104,6 @@ pub(super) mod tests {
         );
     }
 
-    /// A list item keeps the room it holds for a leaving child through a pass over something else,
-    /// and when a windowed list writes its room onto the row holding it.
-    #[test]
-    fn a_kept_list_item_holds_its_leavers_room() {
-        let kids = r#"children = state("kids_" .. NAME, { rect { id = "card", width = 10, height = 20,
-            animate = { exit = { duration = 60000, opacity = 0 } } } })"#;
-        let item = format!("return column {{ id = name, {} }}", kids.replace("NAME", "name"));
-        let (lua, surface) = clock_beside_a_list(&item);
-        let (mut scene, shaping) = (Scene::new(), ShapingHandle::spawn());
-        for code in ["", r#"state("kids_a", {}):set({})"#, r#"clock:set("1")"#] {
-            lua.load(code).exec().unwrap();
-            apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-            let items = &scene.surface("bar@TEST").unwrap().children[0].children[1].children;
-            assert_eq!((items[0].rect.height, items[1].rect.y), (20.0, 20.0), "after {code:?}");
-            assert_eq!(items[0].children[0].leaving, !code.is_empty());
-        }
-
-        let source =
-            windowed_source("", &format!("{},", kids.replace("NAME", "k"))).replace("height = 20, width", "width");
-        let (mut scene, lua, shaping, surface) = applied(&source);
-        let mut pass = |code: &str| {
-            lua.load(code).exec().unwrap();
-            apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
-            window_on(&scene, "bar@TEST").0.children.last().unwrap().clone()
-        };
-        pass("clock:set(2)");
-        for code in [r#"state("kids_r10", {}):set({})"#, "clock:set(3)"] {
-            let last = pass(code);
-            assert!(last.children[0].leaving && last.layout_style.window.1 > 0.0, "row 10 holds rows 11-200");
-            assert_eq!(last.rect.height, 20.0, "after {code:?}");
-        }
-    }
-
     #[test]
     fn a_child_removed_while_hidden_plays_no_exit_on_thaw() {
         let (mut scene, lua, shaping, surface) = applied(

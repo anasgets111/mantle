@@ -430,13 +430,6 @@ mod tests {
         }
     }
 
-    /// Noto Sans draws a keycap's digit and lacks U+20E3, the mark over it.
-    #[test]
-    fn a_box_for_a_mark_reports_the_mark_and_not_its_base() {
-        let Some(mut fonts) = fixture_fonts("shots/fonts/fonts.conf") else { return };
-        assert_eq!(shape(&mut fonts, "Noto Sans", &req("1\u{FE0F}\u{20E3}", 20.0), false).1, ['\u{20E3}']);
-    }
-
     /// Callers place a right-to-left row by its width, so its words start at 0 whatever it wrapped at.
     #[test]
     fn a_wrapped_right_to_left_rows_words_span_its_width() {

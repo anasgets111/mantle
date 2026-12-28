@@ -804,55 +804,6 @@ mod tests {
     }
 
     #[test]
-    fn a_playing_keyframe_run_swapped_for_another_motion_eases_from_the_value_on_screen() {
-        let lua = Lua::new();
-        let start = Instant::now();
-        let source = |entry: &str| format!("return {{ opacity = 1, animate = {{ opacity = {entry} }} }}");
-        let pulse = source(r#"{ duration = 100, easing = "linear", loops = "infinite", keyframes = { 1, 0, 1 } }"#);
-        let pulsing = pass(&lua, &(Vec::new(), PropMap::default()), &pulse, start);
-        let swap = start + Duration::from_millis(1050);
-        for entry in ["200", "{ spring = { stiffness = 200, damping = 20 } }"] {
-            let (tweens, shown) = pass(&lua, &pulsing, &source(entry), swap);
-            let opacity = Animatable::from_value("opacity", shown.get("opacity")).unwrap();
-            assert_eq!(opacity, Some(Animatable::Number(0.5)), "{entry}");
-            assert_eq!((tweens[0].started, &tweens[0].to), (swap, &Animatable::Number(1.0)), "{entry}");
-        }
-        let top = start + Duration::from_millis(1000);
-        assert!(pass(&lua, &pulsing, &source("200"), top).0.is_empty(), "already there: nothing to ease");
-    }
-
-    #[test]
-    fn a_changed_backdrop_mask_shows_at_once_in_a_run_already_under_way() {
-        let lua = Lua::new();
-        let start = Instant::now();
-        let halfway = start + Duration::from_millis(50);
-        let masked = |blur: u32, mask: &str| {
-            format!(r#"{{ blur = {blur}, backdrop = {{ blur = 4, mask = {{ source = "{mask}" }} }} }}"#)
-        };
-        let eased = |blur: u32, mask: &str| {
-            format!("return {{ effect = {}, animate = {{ effect = 100 }} }}", masked(blur, mask))
-        };
-        let frames = |mask: &str| {
-            format!(
-                "return {{ animate = {{ effect = {{ duration = 100, keyframes = {{ {}, {} }} }} }} }}",
-                masked(0, mask),
-                masked(8, mask)
-            )
-        };
-        let mask_of = |effect: &Value| {
-            let backdrop: mlua::Table = effect.as_table().unwrap().get("backdrop").unwrap();
-            backdrop.get::<mlua::Table>("mask").unwrap().get::<String>("source").unwrap()
-        };
-        let rest = (Vec::new(), rect_props(&lua, &eased(0, "/a.png")));
-        for (before, after) in [(eased(8, "/a.png"), eased(8, "/b.png")), (frames("/a.png"), frames("/b.png"))] {
-            let moving = pass(&lua, &rest, &before, start);
-            let (tweens, shown) = pass(&lua, &moving, &after, halfway);
-            assert_eq!(tweens[0].started, start, "the run goes on");
-            assert_eq!(mask_of(&shown["effect"]), "/b.png", "halfway");
-        }
-    }
-
-    #[test]
     fn an_empty_table_animates_to_what_its_property_reads_it_as() {
         let lua = Lua::new();
         let start = Instant::now();

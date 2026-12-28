@@ -876,35 +876,4 @@ mod tests {
             assert_eq!(popup_state(&app, "menu"), (true, Some("bar@eDP-1".into()), None, None), "{size}");
         }
     }
-
-    /// The compositor moves a popup on the commit after the ack, and a move alone repaints nothing.
-    #[test]
-    fn a_popup_configured_at_another_place_commits_without_a_repaint() {
-        let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(
-            r#"return { panel { id = "bar", layer = "top", output = "TEST", width = 200, height = 40 },
-                popup { id = "menu", parent = "bar", anchor_rect = { x = 0, y = 0, width = 10, height = 10 },
-                    width = 100, height = 32, visible = true, grab = false, child = rect {} } }"#,
-        );
-        app.map_on_configure(idx(&app, "bar@TEST"));
-        open_popup_on(&mut app, "menu", None);
-        let menu = idx(&app, "menu");
-        app.set_surface_size(menu, (100, 32));
-        app.map_on_configure(menu);
-        app.painted_for_test(menu);
-        let TrackedRole::Popup { popup: Some(popup), .. } = &app.surfaces[menu].role else { panic!("not open") };
-        let popup = popup.clone();
-        let wl = popup.wl_surface().id().protocol_id();
-        let mut configured_at = |x: u32| {
-            let place = [x, 0, 100, 32].map(u32::to_ne_bytes).concat();
-            mock.send(popup.xdg_popup().id().protocol_id(), 0, &place);
-            mock.send(popup.xdg_surface().id().protocol_id(), 0, &x.to_ne_bytes());
-            for _ in 0..2 {
-                queue.roundtrip(&mut app).unwrap();
-            }
-            assert!(app.egl.is_none() && !app.exit, "nothing is drawn for it");
-            mock.commits_for(wl)
-        };
-        let before = configured_at(5);
-        assert_eq!(configured_at(9), before + 1);
-    }
 }

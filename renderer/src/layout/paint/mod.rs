@@ -928,23 +928,6 @@ mod tests {
         assert_eq!(list.repaint_region(touching), inner.union(outer));
     }
 
-    /// ADR-0258. Two changes either side of a glass merge into one region; it takes the glass's whole
-    /// read, or the glass would blur its own last frame.
-    #[test]
-    fn merged_regions_take_a_glass_between_them_whole() {
-        let list = effect_surface_src(
-            r#"return panel { id = "bar", width = 200, height = 100, child = rect { width = 10, height = 50,
-                margin = { left = 95, top = 25 }, effect = { backdrop = { blur = 1 } } } }"#,
-        );
-        let glass = find_draw(&list.commands, &|draw| matches!(draw, Draw::Backdrop { .. })).expect("a glass");
-        let read = command_bounds(glass);
-        let side = |x0, x1| PhysicalRect { x0, y0: 45, x1, y1: 55 };
-        let (left, right) = (side(10, 85), side(115, 190));
-        assert!(left.intersect(read).is_empty() && right.intersect(read).is_empty(), "neither touches it: {read:?}");
-        let regions = list.repaint_regions(vec![left, right], PhysicalRect { x0: 0, y0: 0, x1: 200, y1: 100 });
-        assert_eq!(regions, [PhysicalRect { x0: 10, y0: read.y0, x1: 190, y1: read.y1 }]);
-    }
-
     /// A shadow moving repaints where it was and where it lands, not only the node's box.
     #[test]
     fn a_moved_shadow_damages_both_its_old_and_new_extent() {

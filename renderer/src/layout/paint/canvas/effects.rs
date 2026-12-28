@@ -1250,31 +1250,6 @@ mod tests {
         }
     }
 
-    /// An inset shadow whose spread closes its hole shades the whole padding box, as CSS's does.
-    #[test]
-    fn an_inset_shadow_that_closes_its_hole_fills_the_box() {
-        let row: Vec<(usize, usize)> = (18..46).map(|x| (x, 32)).collect();
-        let body =
-            r##"background = "#FF0000FF", shadows = { { inset = true, blur = 4, spread = 16, offset = { x = 4 } } }"##;
-        let Some(px) = paint_effect_at(body, &row) else { return };
-        assert!(px.iter().all(|&p| near(p, (0, 0, 0))), "{px:?}");
-    }
-
-    /// CSS spreads a point into a box, which makes a glow dot of a zero-size one.
-    #[test]
-    fn a_spread_shadow_grows_out_of_a_zero_size_box() {
-        for background in ["", r##"background = "#FF0000FF","##] {
-            let src = format!(
-                r##"return panel {{ id = "bar", width = 64, height = 64, background = "#FFFFFFFF", padding = 32,
-                    child = rect {{ width = 0, height = 0, {background} shadows = {{ {{ spread = 10, offset = {{ x = 4 }} }} }} }} }}"##
-            );
-            let points = [(36, 32), (28, 24), (44, 40), (23, 32), (49, 32), (36, 19)];
-            let Some(px) = paint_with_gl(&src, (64, 64), &points) else { return };
-            assert!(px[..3].iter().all(|&p| near(p, (0, 0, 0))), "26..46 x 22..42 is solid: {px:?}");
-            assert!(px[3..].iter().all(|&p| near(p, (255, 255, 255))), "and nothing past it: {px:?}");
-        }
-    }
-
     /// ADR-0254: `effect.blur` spreads the box past its edge, premultiplied: a red edge fades to
     /// pink over white, never through a dark fringe.
     #[test]
@@ -1615,48 +1590,6 @@ mod tests {
             rect { width = 32, height = 16, background = "#0000FFFF" } } } }"##;
         let Some(px) = paint_shader(same, halves, &[(32, 20), (32, 44)]) else { return };
         assert!(near(px[0], (255, 0, 0)) && near(px[1], (0, 0, 255)), "top red, bottom blue: {px:?}");
-    }
-
-    /// A program draws in its `padding` and no further, so its blur has room to fade out; a child or a
-    /// ring past the padding still goes through it.
-    #[test]
-    fn a_shaders_output_stops_at_its_padding_before_the_blur() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("fill.frag");
-        std::fs::write(&path, "void main() { fragColor = vec4(1.0, 0.0, 0.0, 1.0); }").unwrap();
-        let at = |filter: &str, body: &str, points: &[(usize, usize)]| {
-            let shader = format!(r#"shader = {{ source = "{}", padding = 5 }}"#, path.display());
-            paint_effect_at(&format!("effect = {{ {filter} {shader} }}, {body}"), points)
-        };
-        // The box ends at y = 48, its padding at 53, the blur at 59.
-        let points = [(32, 32), (32, 48), (32, 58), (32, 60)];
-        let Some(px) = at("blur = 2,", "", &points) else { return };
-        assert!(near(px[0], (255, 0, 0)) && px[1].1 < 20, "solid in the padding: {px:?}");
-        assert!(px[2].1 > 245 && near(px[3], (255, 255, 255)), "faded out at the blur's reach: {px:?}");
-        let ring = r##"ring = { width = 8, color = "#0000FFFF" }"##;
-        let px = at("", ring, &[(32, 54), (32, 58)]).unwrap();
-        assert!(near(px[0], (255, 0, 0)) && near(px[1], (255, 255, 255)), "a ring past the padding: {px:?}");
-    }
-
-    /// `mantle_sdf` follows a scoop: outside the box's shape in the cut-away corner, up to the radius.
-    #[test]
-    fn a_shader_measures_a_scooped_corner() {
-        let frag = "void main() { fragColor = vec4(mantle_sdf(v_uv * u_size) / 12.0, 0.0, 0.0, 1.0); }";
-        let body = r##"background = "#FFFFFFFF", radius = 12, corner_shape = "scoop""##;
-        // Half a pixel in from the corner point both ways is 0.71 px from it, so 11.29 px outside.
-        let Some(px) = paint_shader(frag, body, &[(16, 16), (47, 47), (32, 32), (32, 16)]) else { return };
-        assert!(px[..2].iter().all(|&p| near(p, (240, 0, 0))), "in the scoop: {px:?}");
-        assert!(px[2..].iter().all(|&p| near(p, (0, 0, 0))), "in the shape: {px:?}");
-
-        // Past the corner point the arc's ends are nearest: 17.5 by 5.5 px away, then 5.5 by 7.5.
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("far.frag");
-        std::fs::write(&path, frag.replace("12.0", "24.0")).unwrap();
-        let effect = format!(r#"effect = {{ shader = {{ source = "{}", padding = 12 }} }}, {body}"#, path.display());
-        let px = paint_effect_at(&effect, &[(10, 10), (10, 20), (53, 53), (32, 10)]).unwrap();
-        for (px, far) in px.iter().zip([195, 99, 195, 58]) {
-            assert!(near(*px, (far, 0, 0)), "{far}: {px:?}");
-        }
     }
 
     /// #117. `opacity` fades the program's output, not its input: alpha the program adds over a

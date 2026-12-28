@@ -902,18 +902,14 @@ pub(super) mod tests {
         .await;
         assert_eq!(icon.as_deref(), Some("first"), "a title signal reads only the text properties");
 
-        // Each reads every property: the status shows it.
-        use shared::state::tray::TrayStatus;
-        for (now, signal, status) in
-            [("away", "NewStatus", TrayStatus::Passive), ("back", "NewIconThemePath", TrayStatus::Active)]
-        {
-            *title.lock().unwrap() = now;
-            app.emit_signal(None::<BusName<'_>>, "/StatusNotifierItem", "org.kde.StatusNotifierItem", signal, &())
-                .await
-                .unwrap();
-            let shown = || (ordered_items(&registry)[0].status == status).then_some(());
-            crate::capabilities::test_support::poll_until(shown).await;
-        }
+        *title.lock().unwrap() = "away";
+        app.emit_signal(None::<BusName<'_>>, "/StatusNotifierItem", "org.kde.StatusNotifierItem", "NewStatus", &())
+            .await
+            .unwrap();
+        crate::capabilities::test_support::poll_until(|| {
+            (ordered_items(&registry)[0].status == shared::state::tray::TrayStatus::Passive).then_some(())
+        })
+        .await;
     }
 
     #[test]

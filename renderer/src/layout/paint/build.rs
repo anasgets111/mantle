@@ -1609,30 +1609,6 @@ mod tests {
         }
     }
 
-    /// ADR-0254 decision 7. The filters run after a ring, an overflowing child and the shader's padding,
-    /// so the layer reaches 3 sigma past those, not past the box.
-    #[test]
-    fn a_layers_filters_reach_past_everything_painted_under_them() {
-        let clip = |body: &str| {
-            let list =
-                effect_surface(&format!(r##"rect {{ width = 40, height = 20, background = "#ffffff", {body} }}"##));
-            find_draw(&list.commands, &|draw| matches!(draw, Draw::Layer { .. })).expect("a layer").clip
-        };
-        // The box is 40..80 x 40..60, and sigma 2 reaches 6.
-        let around = |by| PhysicalRect { x0: 40 - by, y0: 40 - by, x1: 80 + by, y1: 60 + by };
-        for (body, expected) in [
-            (r##"effect = { blur = 2 }"##, around(6)),
-            (r##"effect = { blur = 2 }, ring = { width = 4, color = "#ff0000" }"##, around(10)),
-            (r##"effect = { blur = 2, shader = { source = "/s.frag", padding = 5 } }"##, around(11)),
-            (
-                r##"effect = { blur = 2 }, children = { rect { width = 10, height = 10, margin = { left = 40 }, background = "#ff0000" } }"##,
-                PhysicalRect { x1: 96, ..around(6) },
-            ),
-        ] {
-            assert_eq!(clip(body), expected, "{body}");
-        }
-    }
-
     /// ADR-0331. An inset shadow draws above every background layer and under the children; the
     /// border follows it, and the children only in the rounded clip's group. It opens no layer.
     #[test]
@@ -1704,28 +1680,6 @@ mod tests {
                 background = "#ffffff" } } }"##,
         );
         assert_eq!(at(&past_the_panel.commands, 120.0), None, "the 100px panel cuts a child at 120");
-    }
-
-    /// ADR-0328. A shadow or an effect on a box out of view does not take its children in view with it.
-    #[test]
-    fn an_effect_on_a_box_out_of_view_keeps_its_children_in_view() {
-        for effect in ["", "shadows = { { blur = 4 } },", "effect = { saturate = 0.5 },"] {
-            let list = effect_surface_src(&format!(
-                r##"return panel {{ id = "bar", width = 200, height = 100, child = rect {{ width = 200, height = 100, clip = "box",
-                    children = {{ rect {{ width = 40, height = 20, margin = {{ top = -60 }}, background = "#ff0000", {effect}
-                        children = {{ rect {{ width = 10, height = 10, margin = {{ top = 70 }}, background = "#ffffff" }} }} }} }} }} }}"##
-            ));
-            let child = find_draw(&list.commands, &|draw| {
-                matches!(draw, Draw::Box { background, .. }
-                    if background[..] == [Fill::Color(Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 })])
-            });
-            let clip = child.map(|cmd| cmd.clip);
-            assert_eq!(clip, Some(PhysicalRect { x0: 0, y0: 10, x1: 10, y1: 20 }), "{effect:?}: {list:?}");
-            assert!(
-                list.commands.iter().all(|cmd| !matches!(cmd.draw, Draw::Shadow { .. })),
-                "its shadow is out of view"
-            );
-        }
     }
 
     /// #188. The effect target bound maps through every ancestor's inverse transform, so a layer

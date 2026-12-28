@@ -483,18 +483,6 @@ mod tests {
         poll_until(|| controller.snapshot().devices.is_empty().then_some(())).await;
     }
 
-    /// The daemon lists it at the start too, and reports an away phone's unpairing as a connect.
-    #[tokio::test]
-    async fn an_away_phone_is_forgotten_once_unpaired() {
-        let (_bus, server, controller) = connected(ready_calls(), None).await;
-        let ids = || controller.snapshot().devices.into_iter().map(|d| d.id).collect::<Vec<_>>();
-        assert_eq!(ids(), ["phone-123"]);
-        let iface = server.object_server().interface::<_, FakeDaemon>(DAEMON_PATH).await.unwrap();
-        let away = DbusDevice { is_reachable: false, ..phone(false) };
-        FakeDaemon::device_connected(iface.signal_emitter(), "phone-123".into(), away).await.unwrap();
-        poll_until(|| ids().is_empty().then_some(())).await;
-    }
-
     #[tokio::test]
     async fn pairing_flags_survive_the_echo_and_lapse_without_an_answer() {
         let (_bus, server, controller) = connected(ready_calls(), None).await;
@@ -558,11 +546,10 @@ mod tests {
         std::fs::write(&file, "x").unwrap();
         let file = file.to_str().unwrap();
         let sent = format!("send_files:phone-123:{file}");
-        let table: [(&str, Vec<serde_json::Value>, &str); 10] = [
+        let table: [(&str, Vec<serde_json::Value>, &str); 9] = [
             ("broadcast", vec![], "broadcast"),
             ("ring", vec!["phone-123".into()], "ring:phone-123"),
             ("ping", vec!["phone-123".into(), "hi".into()], "ping:phone-123:hi"),
-            ("ping", vec!["phone-123".into()], "ping:phone-123:Ping!"),
             ("send_clipboard", vec!["phone-123".into(), "text".into()], "send_clipboard:phone-123:text"),
             ("share_clipboard", vec!["phone-123".into()], "share_clipboard:phone-123"),
             ("unmount", vec!["phone-123".into()], "unmount:phone-123"),

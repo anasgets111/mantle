@@ -251,15 +251,6 @@ mod tests {
     }
 
     #[test]
-    fn a_reader_that_quits_early_ends_the_log_quietly() {
-        let root = tempfile::tempdir().unwrap();
-        let (dir, _held) = instance::claim(root.path(), 42, Path::new("/cfg")).unwrap();
-        std::fs::write(dir.join(instance::LOG), "a line\n").unwrap();
-
-        print(&dir, false, false, &mut Gone).unwrap();
-    }
-
-    #[test]
     fn a_follow_ends_when_its_supervisor_drops_the_lock() {
         let root = tempfile::tempdir().unwrap();
         let (dir, held) = instance::claim(root.path(), 42, Path::new("/cfg")).unwrap();

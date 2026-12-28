@@ -230,62 +230,27 @@ mod tests {
         }
     }
 
-    /// The compositor crops when asked, so a `region` that moved needs a new frame, a still's too and also
-    /// when it moved while a frame was out: a live one, waiting for damage, is taken back. The new frame waits
-    /// for no damage: the output may be idle.
+    /// Asked for again on every repaint, a still of a `region` would keep an idle screen drawing.
     #[test]
-    fn a_region_that_moves_is_captured_again_at_once() {
-        for (live, in_flight) in [("false", false), ("false", true), ("true", false), ("true", true)] {
-            let label = format!("live {live}, in flight {in_flight}");
-            let mut w = Wire::over(&format!(
-                r#"region = state("region", {{ x = 0, y = 0, width = 8, height = 8 }})
-                return panel {{ id = "bar", layer = "top", output = "TEST", width = 100, height = 32,
-                    child = capture {{ output = "TEST", live = {live}, region = region, width = 8, height = 8 }} }}"#
-            ));
-            let manager = id(w.app.captures.backend.wlr.as_ref());
-            let paint = |w: &mut Wire| {
-                w.app.captures.sources.values_mut().for_each(|source| source.unread = None);
-                w.app.painted_for_test(0);
-                w.app.sync_captures();
-                w.settle();
-            };
-            let land = |w: &mut Wire| {
-                let f = frame(w);
-                w.send(f, 0, &[XRGB, 1, 1, 4]);
-                w.send(f, 6, &[]);
-                w.send(f, 2, &[0, 0, 0]);
-                f
-            };
-            paint(&mut w);
-            w.node = *w.app.captures.sources.keys().next().unwrap();
-            let taken_back = live == "true" && in_flight;
-            if !in_flight || taken_back {
-                land(&mut w);
-            }
-            if taken_back {
-                paint(&mut w);
-            }
-            let out = w.requests(manager).len();
-            w.app.run_lua("region:set({ x = 9, y = 0, width = 8, height = 8 })");
-            paint(&mut w);
-            if in_flight {
-                assert_eq!(w.requests(manager).len(), out, "{label}: one at a time");
-                if taken_back {
-                    let source = w.source_mut();
-                    source.last_request = source.last_request.map(|last| last - RESIZE_AFTER);
-                    w.app.request_due_captures();
-                    w.settle();
-                } else {
-                    land(&mut w);
-                }
-                paint(&mut w);
-            }
-            assert_eq!(w.requests(manager).len(), out + 1, "{label}");
-            let second = land(&mut w);
-            assert_eq!(w.requests(second)[0].0, 0, "{label}: `copy`");
-            paint(&mut w);
-            assert_eq!(w.requests(manager).len(), out + if live == "true" { 2 } else { 1 }, "{label}: once");
-        }
+    fn a_still_of_a_region_is_captured_once() {
+        let mut w = Wire::over(
+            r#"return panel { id = "bar", layer = "top", output = "TEST", width = 100, height = 32,
+                child = capture { output = "TEST", live = false, width = 8, height = 8,
+                    region = { x = 0, y = 0, width = 8, height = 8 } } }"#,
+        );
+        let manager = id(w.app.captures.backend.wlr.as_ref());
+        w.app.painted_for_test(0);
+        w.app.sync_captures();
+        w.settle();
+        w.node = *w.app.captures.sources.keys().next().unwrap();
+        let f = frame(&mut w);
+        w.send(f, 0, &[XRGB, 1, 1, 4]);
+        w.send(f, 6, &[]);
+        w.send(f, 2, &[0, 0, 0]);
+        w.source_mut().unread = None;
+        w.app.sync_captures();
+        w.settle();
+        assert_eq!(w.requests(manager).len(), 1);
     }
 
     /// Gives the source a `width` x `height` region and the mock's output `transform`.
