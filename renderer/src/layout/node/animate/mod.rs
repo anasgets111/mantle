@@ -294,12 +294,19 @@ pub fn retarget(
             let carried =
                 running.filter(|prior| matches!(&prior.spec.motion, Motion::Sequence(old) if old.same_run(sequence)));
             let mut tween = match carried {
-                // The run keeps the motion it started with: a live first frame holds its start value.
-                Some(prior) => Tween {
-                    spec: AnimationSpec { motion: prior.spec.motion.clone(), ..spec },
-                    shown: None,
-                    ..prior.clone()
-                },
+                // The run takes the equal frames fresh, for what equality skips, such as a backdrop mask.
+                // A live first frame holds its start value.
+                Some(prior) => {
+                    let sequence = match &prior.spec.motion {
+                        Motion::Sequence(old) if old.live_start => sequence.starting_at(old.frames[0].value.clone()),
+                        _ => sequence.clone(),
+                    };
+                    Tween {
+                        spec: AnimationSpec { motion: Motion::Sequence(sequence), ..spec },
+                        shown: None,
+                        ..prior.clone()
+                    }
+                }
                 None => {
                     // `"current"` starts on what is on screen, else on the resolved value; a property
                     // the node does not set has neither, so the run does not start.
@@ -413,7 +420,8 @@ pub fn retarget(
                 {
                     spec.motion = Motion::Spring(*prior);
                 }
-                Tween { spec, shown: None, ..running.clone() }
+                // The equal target taken fresh: what equality skips, such as a backdrop mask, snaps.
+                Tween { spec, to: target, shown: None, ..running.clone() }
             }
             _ => continue,
         };
@@ -840,6 +848,38 @@ mod tests {
         }
         let top = start + Duration::from_millis(1000);
         assert!(pass(&lua, &pulsing, &source("200"), top).0.is_empty(), "already there: nothing to ease");
+    }
+
+    #[test]
+    fn a_changed_backdrop_mask_shows_at_once_in_a_run_already_under_way() {
+        let lua = Lua::new();
+        let start = Instant::now();
+        let (halfway, end) = (start + Duration::from_millis(50), start + Duration::from_millis(100));
+        let masked = |blur: u32, mask: &str| {
+            format!(r#"{{ blur = {blur}, backdrop = {{ blur = 4, mask = {{ source = "{mask}" }} }} }}"#)
+        };
+        let eased = |blur: u32, mask: &str| {
+            format!("return {{ effect = {}, animate = {{ effect = 100 }} }}", masked(blur, mask))
+        };
+        let frames = |mask: &str| {
+            format!(
+                "return {{ animate = {{ effect = {{ duration = 100, keyframes = {{ {}, {} }} }} }} }}",
+                masked(0, mask),
+                masked(8, mask)
+            )
+        };
+        let mask_of = |effect: &Value| {
+            let backdrop: mlua::Table = effect.as_table().unwrap().get("backdrop").unwrap();
+            backdrop.get::<mlua::Table>("mask").unwrap().get::<String>("source").unwrap()
+        };
+        let rest = (Vec::new(), rect_props(&lua, &eased(0, "/a.png")));
+        for (before, after) in [(eased(8, "/a.png"), eased(8, "/b.png")), (frames("/a.png"), frames("/b.png"))] {
+            let moving = pass(&lua, &rest, &before, start);
+            let (tweens, shown) = pass(&lua, &moving, &after, halfway);
+            assert_eq!(tweens[0].started, start, "the run goes on");
+            assert_eq!(mask_of(&shown["effect"]), "/b.png", "halfway");
+            assert_eq!(mask_of(&tweens[0].at(end).to_value(&lua).unwrap()), "/b.png", "at the end");
+        }
     }
 
     #[test]
