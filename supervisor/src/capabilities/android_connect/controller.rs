@@ -335,7 +335,7 @@ async fn session(
 
     let mounted = proxy.mounted_devices().await?;
     let mut devices = Vec::new();
-    for d in proxy.list_devices().await? {
+    for d in proxy.list_devices().await?.into_iter().filter(|d| d.is_paired || d.is_reachable) {
         let device = AndroidDevice { mounted: mounted.contains(&d.id), ..d.into() };
         devices.push(with_settings(&proxy, dir, device).await.0);
     }
@@ -358,7 +358,14 @@ async fn session(
             Some(sig) = connected.next() => {
                 if let Ok(args) = sig.args() {
                     let (device, known) = with_settings(&proxy, dir, args.device.into()).await;
-                    change(state, events, |v| upsert(v, device, known));
+                    change(state, events, |v| {
+                        // How the daemon reports unpairing an away phone; no disconnect follows.
+                        if device.paired || device.reachable {
+                            upsert(v, device, known);
+                        } else {
+                            v.retain(|d| d.id != device.id);
+                        }
+                    });
                 }
             }
             Some(sig) = paired.next() => {

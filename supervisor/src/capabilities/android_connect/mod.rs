@@ -141,7 +141,7 @@ mod tests {
             if !self.0.ready.load(Ordering::SeqCst) {
                 return Err(zbus::fdo::Error::Failed("still starting".into()));
             }
-            Ok(vec![phone(true)])
+            Ok(vec![phone(true), DbusDevice { id: "forgotten".into(), is_reachable: false, ..phone(false) }])
         }
 
         async fn mounted_devices(&self) -> Vec<String> {
@@ -481,6 +481,18 @@ mod tests {
         // An unpaired device is forgotten on disconnect, as after a daemon restart.
         FakeDaemon::device_disconnected(emitter, "phone-123".into()).await.unwrap();
         poll_until(|| controller.snapshot().devices.is_empty().then_some(())).await;
+    }
+
+    /// The daemon lists it at the start too, and reports an away phone's unpairing as a connect.
+    #[tokio::test]
+    async fn an_away_phone_is_forgotten_once_unpaired() {
+        let (_bus, server, controller) = connected(ready_calls(), None).await;
+        let ids = || controller.snapshot().devices.into_iter().map(|d| d.id).collect::<Vec<_>>();
+        assert_eq!(ids(), ["phone-123"]);
+        let iface = server.object_server().interface::<_, FakeDaemon>(DAEMON_PATH).await.unwrap();
+        let away = DbusDevice { is_reachable: false, ..phone(false) };
+        FakeDaemon::device_connected(iface.signal_emitter(), "phone-123".into(), away).await.unwrap();
+        poll_until(|| ids().is_empty().then_some(())).await;
     }
 
     #[tokio::test]
