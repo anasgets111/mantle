@@ -6,8 +6,8 @@ use mlua::{Lua, Value};
 
 use crate::layout::node::prop::{Keyword, Prop};
 use crate::layout::node::style::{
-    BackgroundLayer, MAX_BACKGROUNDS, SHADOW_BLUR, SHADOW_REACH, ShaderInput, TONE, axis_default, parse_percent,
-    range_of,
+    BackgroundLayer, Fill, MAX_BACKGROUNDS, SHADOW_BLUR, SHADOW_REACH, ShaderInput, TONE, axis_default, fill_of,
+    parse_percent, range_of,
 };
 use crate::layout::node::{
     Axes, Blend, CornersInput, EdgeInsets, EdgesInput, EffectKeys, EffectShader, Effects, LayoutError, PathCommands,
@@ -109,11 +109,22 @@ impl PartialEq for Kept {
 }
 
 /// One `background` layer in a tween: a colour and its blend (which snaps), or a gradient carried
-/// as written (it snaps).
-#[derive(Debug, Clone, PartialEq)]
+/// as written (it snaps) beside its parsed fill and blend.
+#[derive(Debug, Clone)]
 pub enum Layer {
     Color(Rgba, Blend),
-    Snap(Value),
+    Snap(Value, Fill, Blend),
+}
+
+/// By what a layer draws: a gradient table the config builds anew each pass must not restart the tween.
+impl PartialEq for Layer {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Color(a, x), Self::Color(b, y)) => a == b && x == y,
+            (Self::Snap(_, a, x), Self::Snap(_, b, y)) => a == b && x == y,
+            _ => false,
+        }
+    }
 }
 
 /// An `effect` with every filter off: blurs `0`, colour filters `1`, `shader.progress` `0`.
@@ -212,7 +223,9 @@ impl Animatable {
                 Value::String(s) if s.as_bytes().starts_with(b"#") => {
                     Some(Layer::Color(lua_hex_color(property, s)?, Blend::Normal))
                 }
-                Value::Table(table) if !is_layer_list(table) => Some(Layer::Snap(value.clone())),
+                Value::Table(table) if !is_layer_list(table) => {
+                    Some(Layer::Snap(value.clone(), fill_of(property, value)?, Blend::Normal))
+                }
                 _ => None,
             };
             if let Some(layer) = lone {
@@ -234,7 +247,7 @@ impl Animatable {
                     Value::String(s) if s.as_bytes().starts_with(b"#") => {
                         Ok(Layer::Color(lua_hex_color(&name, s)?, blend))
                     }
-                    _ => Ok(Layer::Snap(layer)),
+                    fill => Ok(Layer::Snap(layer, fill_of(&name, fill)?, blend)),
                 }
             });
             return Ok(Some(Self::Layers(layers.collect::<Result<_, LayoutError>>()?)));
@@ -425,7 +438,7 @@ impl Animatable {
                         Layer::Color(color, blend) => Value::Table(
                             lua.create_table_from([("fill", hex_of(*color)), ("blend", blend.name().into())])?,
                         ),
-                        Layer::Snap(value) => value.clone(),
+                        Layer::Snap(value, ..) => value.clone(),
                     })?;
                 }
                 Value::Table(list)
@@ -499,7 +512,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             Animatable::from_value("background", Some(&gradient)).unwrap(),
-            Some(Animatable::Layers(vec![Layer::Snap(gradient.clone())])),
+            Some(Animatable::Layers(vec![Layer::Snap(
+                gradient.clone(),
+                fill_of("background", &gradient).unwrap(),
+                Blend::Normal
+            )])),
             "a lone gradient is one snapping layer"
         );
         assert_eq!(Animatable::from_value("border_color", Some(&gradient)).unwrap(), None, "a gradient border snaps");

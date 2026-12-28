@@ -118,7 +118,7 @@ impl GradientInput {
 spelled!(Fill => "Color|Gradient");
 
 /// A colour or gradient as `fill`, `stroke` and a `background` layer take it.
-fn fill_of(property: &str, value: &Value) -> Result<Fill, LayoutError> {
+pub(crate) fn fill_of(property: &str, value: &Value) -> Result<Fill, LayoutError> {
     match value {
         Value::String(s) => Ok(Fill::Color(lua_hex_color(property, s)?)),
         Value::Table(table) => Ok(Fill::Gradient(Gradient::read(property, table)?)),

@@ -10,7 +10,7 @@ use crate::lua::luacats::lua_shape;
 mod fill;
 #[cfg(test)]
 pub(crate) use fill::GradientStop;
-pub(crate) use fill::{Background, BackgroundLayer, MAX_BACKGROUNDS, is_layer_list, layer_fill};
+pub(crate) use fill::{Background, BackgroundLayer, MAX_BACKGROUNDS, fill_of, is_layer_list, layer_fill};
 pub use fill::{Fill, Gradient, GradientShape, Mask, MaskSource};
 
 mod effect;

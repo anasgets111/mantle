@@ -775,6 +775,51 @@ mod tests {
         assert_eq!(displayed, Some(Animatable::Number(50.0)), "halfway stays halfway");
     }
 
+    /// A node's tweens and the properties it shows.
+    type Shown = (Vec<Tween>, PropMap);
+
+    /// The pass at `now` that resolves `source` over `last`, whose tweens have ticked up to then.
+    fn pass(lua: &Lua, last: &Shown, source: &str, now: Instant) -> Shown {
+        let (running, mut shown) = last.clone();
+        for tween in &running {
+            shown.insert(tween.property, tween.at(now).to_value(lua).unwrap());
+        }
+        let mut props = rect_props(lua, source);
+        let tweens = retarget("rect", Some((&running, &shown)), &mut props, now, lua, false).unwrap().0;
+        (tweens, props)
+    }
+
+    #[test]
+    fn a_gradient_built_anew_with_the_same_content_restarts_nothing() {
+        let lua = Lua::new();
+        let start = Instant::now();
+        let layers = |end: &str, colour: &str| {
+            format!(
+                r##"{{ {{ gradient = "linear", stops = {{ {{ 0, "#000000" }}, {{ 1, "{end}" }} }} }}, "{colour}" }}"##
+            )
+        };
+        let source = |end: &str, colour: &str| {
+            format!("return {{ background = {}, animate = {{ background = 100 }} }}", layers(end, colour))
+        };
+        let rest = (Vec::new(), rect_props(&lua, &source("#ffffff", "#000000")));
+        assert!(pass(&lua, &rest, &source("#ffffff", "#000000"), start).0.is_empty(), "nothing changed at rest");
+
+        let moving = pass(&lua, &rest, &source("#ffffff", "#ff0000"), start);
+        let halfway = start + Duration::from_millis(50);
+        let same = pass(&lua, &moving, &source("#ffffff", "#ff0000"), halfway);
+        assert_eq!(same.0[0].started, start, "the running fade keeps its clock");
+        let other = pass(&lua, &moving, &source("#00ff00", "#ff0000"), halfway);
+        assert_eq!(other.0[0].started, halfway, "another gradient is another target");
+
+        let frames = format!(
+            "return {{ animate = {{ background = {{ duration = 100, keyframes = {{ {}, {} }} }} }} }}",
+            layers("#ffffff", "#000000"),
+            layers("#ffffff", "#ff0000")
+        );
+        let walking = pass(&lua, &rest, &frames, start);
+        assert_eq!(pass(&lua, &walking, &frames, halfway).0[0].started, start, "nor does a keyframe run restart");
+    }
+
     #[test]
     fn an_eased_tween_shortens_reversals_without_restarting_the_full_duration() {
         let lua = Lua::new();
