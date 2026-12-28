@@ -37,8 +37,8 @@ pub struct UpdatesState {
     pub last_successful_check: Option<i64>,
     /// Why the last check failed, or `nil` after a success. A check never modifies the system.
     pub check_error: Option<String>,
-    /// Why AUR packages are missing: the last check's AUR query failed, or `aur` is on with no
-    /// `aur_helper`; `nil` otherwise. `packages` still holds the repos' answer.
+    /// Why AUR packages are missing: the last check's AUR query failed, or on pacman `aur` is on
+    /// with no `aur_helper`; `nil` otherwise. `packages` still holds the repos' answer.
     pub aur_error: Option<String>,
     /// A check is running.
     pub checking: bool,
