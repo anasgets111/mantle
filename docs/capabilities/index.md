@@ -61,7 +61,7 @@ There is no `:set` on the state; `mantle.brightness:set` and `mantle.storage:set
 | Buses | One system-bus connection for all. `tray`, `notifications`, `mpris`, `idle` and `appearance` each open their own session bus. Every D-Bus method call times out after 25 s |
 | Pushes | On backend events. `clock`, `sysinfo`, `updates`, notification expiry, mpris's position recheck and the `brightness` fallback also run timers |
 | Renderer replaced | The departed generation's Bluetooth discovery stops, its pending Wi-Fi prompt is cancelled, its `folders` watches, idle thresholds and inhibits are dropped, and its `process.run` children are reaped ([processes](../guide/processes.md#processrun)). An in-place reload keeps the generation |
-| Missing backend | Logged; the capability goes inert or stays `nil`. Each page's Backend section says which. Only `network` retries: a failed NetworkManager connection is rebuilt on the next start, which each new generation sends |
+| Missing backend | Logged; the capability goes inert or stays `nil`. Each page's Backend section says which. `audio` keeps retrying PipeWire. `network` retries later: a failed NetworkManager connection is rebuilt on the next start, which each new generation sends |
 | Built at boot | `lock`, so the session can relock after a Renderer dies. The `polkit` controller also exists at boot, but its agent registers on the first read of `mantle.polkit` or a `secure_submit` naming it |
 | Unknown name | `mantle.audioo` is plain `nil`, so the `:get()` after it raises on that line |
 
