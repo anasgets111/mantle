@@ -63,8 +63,8 @@ pub struct RendererClient {
     /// hotplug replaces instances, so the veto reads [`Self::instances`].
     holds_session_lock: bool,
     /// Whether the last pass was the one follow-up a layout measurement earns. A changed
-    /// measurement in that pass gets no second follow-up, so a binding fed by its own
-    /// measurement settles or stops, never spins.
+    /// measurement in that pass gets no second follow-up unless a write from elsewhere joined it, so
+    /// a binding fed by its own measurement settles or stops, never spins.
     layout_follow_up: bool,
     /// Clone of `crate::wayland::App`'s `ShapingHandle`: one worker and font set per process
     /// (ADR-0023).
@@ -96,7 +96,7 @@ pub struct RendererClient {
     /// The rescue is `applied_output`'s own apply failure, so a re-resolve that applies clears it.
     /// Any other rescue waits for the next applied evaluation.
     rescue_is_applied_output: bool,
-    /// Rescue flips since the last pass that had nothing to do, each owing another up to a cap.
+    /// Rescue flips since the last pass a write joined, each owing another up to a cap.
     rescue_flips: u8,
     process_registry: ProcessRegistry,
     off_thread: OffThread,
@@ -360,6 +360,11 @@ impl RendererClient {
         self.dirty.mark_instance(instance_id);
     }
 
+    /// [`DirtyFlag::marking_from_layout`], for hover rewritten because a node moved under the pointer.
+    pub fn marking_from_layout(&self) -> impl Sized + use<> {
+        self.dirty.marking_from_layout()
+    }
+
     /// Forces a whole-scene pass, for a surface state change no signal carries.
     pub fn mark_dirty(&self) {
         self.dirty.mark();
@@ -450,6 +455,7 @@ impl RendererClient {
     /// Marks the readers of each layout measurement written since the last take. Written after
     /// this turn's pass, so their pass is owed now rather than at the next unrelated wake.
     fn mark_layout_readers(&mut self) {
+        let _layout = self.dirty.marking_from_layout();
         for id in crate::lua::signal::take_layout_changed(self.loader.lua()) {
             self.dirty.mark_cell(id);
             self.owes_pass = true;

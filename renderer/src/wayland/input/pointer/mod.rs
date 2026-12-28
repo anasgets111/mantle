@@ -452,6 +452,7 @@ impl App {
     /// the pointer starts, or stale tint follows the old row off the viewport. No user crossing
     /// occurred.
     pub(in crate::wayland) fn refresh_hover_after_layout(&mut self) {
+        let _layout = self.client.marking_from_layout();
         self.refresh_drag_after_layout();
         let Some((surface_id, position)) = &self.pointer_at else {
             return;
@@ -693,6 +694,38 @@ mod tests {
         assert_eq!(hover_rect_box(&app, "b"), (0.0, 0.0, 60.0, 40.0));
         assert_eq!(app.lua_log(), ["a:true", "a:false", "a:true", "a:false", "b:true", "b:false"]);
         assert!(app.surfaces[0].last_hover.is_empty());
+    }
+
+    /// Hover rewritten after layout is the layout feeding itself, not a new write.
+    #[test]
+    fn a_node_that_shrinks_away_from_the_pointer_lets_the_loop_sleep() {
+        let (mut app, _dir) = App::test_app(
+            r#"
+            local h, g = hover("h"), geometry("g")
+            return panel { id = "bar", layer = "top", output = "active", width = 200, height = 80, child = row { children = {
+                rect { height = 40, hover = h, geometry = g, width = h:map(function(on) return on and 20 or 40 end) },
+                rect { height = 40, width = g:map(function(r) return r and r.width or 1 end) },
+            } } }
+            "#,
+        );
+        let turn = |app: &mut App| {
+            if app.client.re_resolve_if_dirty() {
+                app.refresh_hover_after_layout();
+            }
+        };
+        for _ in 0..4 {
+            turn(&mut app);
+        }
+        app.pointer_event(0, (30.0, 10.0), &PointerEventKind::Enter { serial: 1 }, false);
+        assert!(hover_bool(&app, "h"));
+        turn(&mut app);
+        assert!(app.client.next_wake_deadline().is_some(), "the reader of the new width gets its pass");
+        let mut turns = 0;
+        while app.client.next_wake_deadline().is_some() {
+            turn(&mut app);
+            turns += 1;
+            assert!(turns < 10, "the loop never sleeps");
+        }
     }
 
     #[test]

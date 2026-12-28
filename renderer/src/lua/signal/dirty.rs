@@ -2,6 +2,7 @@
 //! write end Rust holds on a live signal.
 
 use std::cell::{Cell, RefCell};
+use std::mem::DropGuard;
 use std::rc::Rc;
 
 use mlua::{Lua, Value};
@@ -73,12 +74,20 @@ struct DirtyState {
     quiet: Vec<CellId>,
     /// Scroll signals with a request waiting, kept across takes until a pass consumes or drops it.
     requested: Vec<(CellId, Rc<Cell<Option<ScrollRequest>>>)>,
+    /// Something was marked while `from_layout` was off.
+    outside: bool,
+    from_layout: bool,
 }
 
 impl DirtyState {
     fn clear(&mut self) {
-        let requested = std::mem::take(&mut self.requested);
-        *self = DirtyState { taken_at: current_clock(), requested, ..DirtyState::default() };
+        let (requested, from_layout) = (std::mem::take(&mut self.requested), self.from_layout);
+        *self = DirtyState { taken_at: current_clock(), requested, from_layout, ..DirtyState::default() };
+    }
+
+    fn marking(&mut self) -> &mut Self {
+        self.outside |= !self.from_layout;
+        self
     }
 }
 
@@ -93,13 +102,13 @@ impl DirtyFlag {
 
     /// Every surface must re-resolve: a reload, or a change no instance can be named for.
     pub(crate) fn mark(&self) {
-        self.0.borrow_mut().all = true;
+        self.0.borrow_mut().marking().all = true;
     }
 
     /// One instance must re-resolve, for a change that is its own and written no cell: `configure`
     /// changing its size (ADR-0044 decision 2).
     pub(crate) fn mark_instance(&self, instance_id: &str) {
-        self.0.borrow_mut().instances.insert(instance_id.to_string());
+        self.0.borrow_mut().marking().instances.insert(instance_id.to_string());
     }
 
     /// The cells a scroll clamp or reveal wrote quietly since the last call.
@@ -130,9 +139,21 @@ impl DirtyFlag {
         });
     }
 
+    /// Whether anything was marked since the last call outside [`Self::marking_from_layout`].
+    pub(crate) fn take_outside(&self) -> bool {
+        std::mem::take(&mut self.0.borrow_mut().outside)
+    }
+
+    /// Until the guard drops, a mark answers a layout, so a pass it causes earns no further
+    /// follow-up. A flag, not the cells: an outside write to a cell layout marked still counts.
+    pub(crate) fn marking_from_layout(&self) -> impl Sized + use<> {
+        let was = std::mem::replace(&mut self.0.borrow_mut().from_layout, true);
+        DropGuard::new(self.clone(), move |flag| flag.0.borrow_mut().from_layout = was)
+    }
+
     pub(crate) fn mark_cell(&self, id: CellId) {
         note_write(id);
-        self.0.borrow_mut().cells.insert(id);
+        self.0.borrow_mut().marking().cells.insert(id);
     }
 
     /// Reads and clears atomically: drain inbound frames, then re-resolve once

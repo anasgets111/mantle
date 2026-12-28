@@ -36,15 +36,15 @@ impl RendererClient {
                 // success; a failed apply leaves it for the next one.
                 self.dirty.take();
                 // After the take: rescue's readers resolved before this wrote it.
-                self.note_pass(failed.map(|err| err.to_string()));
+                self.note_pass(failed.map(|err| err.to_string()), true);
                 self.last_resolved = None;
-                self.settle_layout();
+                self.settle_layout(true);
                 lua::signal::promote_states(self.loader.lua());
                 true
             }
             Err(err) => {
                 error!("startup shell.lua evaluated but failed to apply to the scene: {err}");
-                self.rescue_applied_output(Some(&err.to_string()));
+                self.rescue_applied_output(Some(&err.to_string()), true);
                 self.commands.set_can_lock(false);
                 false
             }
@@ -79,7 +79,7 @@ impl RendererClient {
                 crate::lua::signal::reset_read_tracker(self.loader.lua());
                 self.dirty.mark();
                 self.last_resolved = None;
-                self.settle_layout();
+                self.settle_layout(true);
                 lua::timer::promote(self.loader.lua());
                 lua::signal::promote_states(self.loader.lua());
                 self.commands.promote_folders_evaluation();
@@ -119,6 +119,8 @@ impl RendererClient {
     /// this turn: the clamp depends on sizes that depend on the offset.
     // ponytail: one follow-up, a second clamp waits for the next write; upgrade: a capped fixed point.
     pub fn re_resolve_if_dirty(&mut self) -> bool {
+        // A map that sets a state, a handler watching a rect and the pass's own writes all answer it.
+        let _layout = self.dirty.marking_from_layout();
         // Wheel clamps applied in place: no Lua reader by construction.
         self.dirty.take_quiet();
         let passed = self.pass_if_dirty();
@@ -164,6 +166,7 @@ impl RendererClient {
         let Some(output) = self.state.applied_output.as_ref() else {
             return false;
         };
+        let _layout = self.dirty.marking_from_layout();
         let lua = self.loader.lua();
         let memo = lua::signal::EvaluationMemo::resume(lua);
         let result = self.scene.apply_locked(
@@ -192,6 +195,7 @@ impl RendererClient {
     }
 
     fn pass_if_dirty(&mut self) -> bool {
+        let written = self.dirty.take_outside();
         // Every writer of this turn has returned, so no handler runs inside one (ADR-0288).
         lua::signal::run_state_handlers(self.loader.lua());
         self.owes_pass = false;
@@ -255,16 +259,16 @@ impl RendererClient {
         let failed = match applied {
             Ok(failed) => failed,
             Err(err) => {
-                self.note_pass(Some(err.to_string()));
+                self.note_pass(Some(err.to_string()), written);
                 return false;
             }
         };
         self.drop_orphan_scrolls();
         start_secure_submit_capabilities(&self.scene, &instances, &self.commands);
         report_can_lock(&self.scene, &self.instances, &self.commands);
-        self.note_pass(failed.map(|err| err.to_string()));
+        self.note_pass(failed.map(|err| err.to_string()), written);
         self.last_resolved = resolved_scope;
-        self.settle_layout();
+        self.settle_layout(written);
         dump_layout_if_asked(&self.scene);
         true
     }
@@ -278,9 +282,9 @@ impl RendererClient {
     /// Logs a pass's failure once per run and holds rescue, or clears both when every surface
     /// applied. Failed instances keep their prior trees; the tracker reset makes every mark retry
     /// the whole scene until one applies.
-    fn note_pass(&mut self, failure: Option<String>) {
+    fn note_pass(&mut self, failure: Option<String>, written: bool) {
         log_re_resolve(&mut self.re_resolve_failure, failure.clone());
-        self.rescue_applied_output(failure.as_deref());
+        self.rescue_applied_output(failure.as_deref(), written);
         if failure.is_some() {
             crate::lua::signal::reset_read_tracker(self.loader.lua());
         }
@@ -288,7 +292,7 @@ impl RendererClient {
 
     /// Sets rescue for a failure to apply `applied_output`, or clears one when it applies. Any other
     /// rescue stays: it describes a file or lock the prior scene says nothing about.
-    fn rescue_applied_output(&mut self, failed: Option<&str>) {
+    fn rescue_applied_output(&mut self, failed: Option<&str>, written: bool) {
         let was_rescue = self.rescue_state.0;
         match failed {
             Some(err) if !was_rescue || self.rescue_is_applied_output => {
@@ -301,6 +305,9 @@ impl RendererClient {
         // Written after this turn's pass, and a mark alone wakes nothing. Only on a flip, since a
         // message may differ on every run. Capped, since a banner that takes the broken node's place
         // undoes its own flip: three cover a show, a clear and one more change of mind.
+        if written {
+            self.rescue_flips = 0;
+        }
         if self.rescue_state.0 != was_rescue {
             self.rescue_flips = self.rescue_flips.saturating_add(1);
             self.owes_pass |= self.rescue_flips <= 3;
@@ -309,11 +316,13 @@ impl RendererClient {
 
     /// One follow-up pass over the readers of each layout measurement a pass changed, so a
     /// property bound to the measurement lays out from it before anything else happens; never two
-    /// in a row.
-    fn settle_layout(&mut self) {
+    /// in a row, unless the pass also took a write or a new evaluation (`written`), whose readers
+    /// mapped the old rect.
+    fn settle_layout(&mut self, written: bool) {
         let moved = crate::lua::signal::take_layout_changed(self.loader.lua());
-        self.layout_follow_up = !moved.is_empty() && !self.layout_follow_up;
+        self.layout_follow_up = !moved.is_empty() && (written || !self.layout_follow_up);
         if self.layout_follow_up {
+            let _layout = self.dirty.marking_from_layout();
             for id in moved {
                 self.dirty.mark_cell(id);
             }
@@ -327,6 +336,7 @@ impl RendererClient {
     /// no others. A tree that settles owes its geometry readers one pass. Changed text truncation
     /// updates its readers even while a layout tween is running.
     pub fn tick_animations(&mut self, due: &[String], now: std::time::Instant) -> Vec<String> {
+        let _layout = self.dirty.marking_from_layout();
         let instances = self.instances.iter().filter(|instance| due.contains(&instance.instance_id));
         let ticked = self.scene.tick(instances, &self.shaping, self.loader.lua(), now);
         // A windowed list the tick left short of its viewport builds again, as after a pass.
@@ -626,6 +636,83 @@ mod tests {
         let reader = client.scene.surface("reader@TEST").unwrap();
         assert_eq!(reader.children[0].rect.width, 40.0, "the reader laid out from the moved rect");
         assert!(client.next_wake_deadline().is_none(), "nothing is owed once the readers caught up");
+
+        client.loader.lua().load("w:set(50)").exec().unwrap();
+        assert!(client.re_resolve_if_dirty());
+        client.loader.lua().load("w:set(60)").exec().unwrap();
+        assert!(client.re_resolve_if_dirty(), "one pass takes the follow-up and the new write");
+        while client.next_wake_deadline().is_some() {
+            client.re_resolve_if_dirty();
+        }
+        let reader = client.scene.surface("reader@TEST").unwrap();
+        assert_eq!(reader.children[0].rect.width, 60.0, "a write landing in a follow-up earns its own");
+    }
+
+    /// A handler writing from the rect it watches is the measurement feeding itself, not a new write.
+    #[test]
+    fn a_geometry_handler_that_grows_its_own_node_stops() {
+        let (_dir, _, mut client, _outbound_rx) = client_for(
+            r#"
+            local g, w = geometry("card"), state("w", 30)
+            g:map(function(r) return r and r.width end):on_change(function(now) w:set(now + 1) end)
+            return panel { id = "bar", layer = "top", child = rect { width = w, height = 20, geometry = g } }
+            "#,
+        );
+        assert!(run_startup(&mut client));
+        let mut turns = 0;
+        while client.next_wake_deadline().is_some() {
+            client.re_resolve_if_dirty();
+            turns += 1;
+            assert!(turns < 10, "the loop never sleeps");
+        }
+    }
+
+    /// A map that sets a state runs inside the pass, so its write is the pass's own.
+    #[test]
+    fn a_geometry_map_that_sets_its_own_nodes_width_stops() {
+        let (_dir, _, mut client, _outbound_rx) = client_for(
+            r#"
+            local g = geometry("card")
+            w = state("w", 30)
+            return {
+                panel { id = "bar", layer = "top", child = rect { width = w, height = 20, geometry = g } },
+                panel { id = "reader", layer = "top", child = rect { height = 1, width = g:map(function(r)
+                    if r then w:set(r.width + 1) end
+                    return 1
+                end) } },
+            }
+            "#,
+        );
+        assert!(run_startup(&mut client));
+        client.loader.lua().load("w:set(50)").exec().unwrap();
+        client.re_resolve_if_dirty();
+        let mut turns = 0;
+        while client.next_wake_deadline().is_some() {
+            client.re_resolve_if_dirty();
+            turns += 1;
+            assert!(turns < 10, "the loop never sleeps");
+        }
+    }
+
+    /// The fix joins the pass the failure's banner owed, so clearing the banner owes another. Twice,
+    /// as each write from outside starts the count of flips again.
+    #[test]
+    fn a_fix_landing_in_the_banners_pass_still_clears_the_banner() {
+        let (_dir, _, mut client, _outbound_rx) = client_for(
+            r#"op = state("op", 1)
+            return {
+                panel { id = "bar", layer = "top", opacity = op },
+                panel { id = "banner", layer = "top", visible = mantle.rescue:map(function(r) return r.is_rescue end) },
+            }"#,
+        );
+        assert!(run_startup(&mut client));
+        for op in [2, 1, 2, 1] {
+            client.loader.lua().load(format!("op:set({op})")).exec().unwrap();
+            assert!(client.re_resolve_if_dirty());
+        }
+        assert!(client.next_wake_deadline().is_some());
+        assert!(client.re_resolve_if_dirty());
+        assert!(!client.scene.surface("banner@TEST").unwrap().visible);
     }
 
     #[test]
