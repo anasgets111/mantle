@@ -236,7 +236,9 @@ fn build_node(
     let padded_read =
         shader_padding(effect.backdrop_shader.as_deref()) > 0.0 && !parent_clip.intersect(read).is_empty();
     // A box just scrolled out still casts the shadow reaching back in, and a text its ink; one whose shadow is out still draws.
-    if parent_clip.intersect(reach).is_empty() && clip.is_empty() && !padded_read {
+    // A child overflowing the box can be in view when neither is.
+    let childless = node.clips_children() || node.children.is_empty() || parent_clip.is_empty();
+    if childless && parent_clip.intersect(reach).is_empty() && clip.is_empty() && !padded_read {
         return;
     }
 
@@ -289,7 +291,7 @@ fn build_node(
     // CSS `mix-blend-mode` blends the element's own shadows with it, never its backdrop filter.
     let group = out.len();
     // After the backdrop: CSS's backdrop is what precedes the element, and its shadow is part of it.
-    if casts {
+    if casts && !parent_clip.intersect(reach).is_empty() {
         // A blended node's shadows land in its layer.
         let alpha = if effect.blend == Blend::Normal { opacity } else { held };
         let faded = effect.shadows.iter().map(|shadow| node::Shadow { color: fade(shadow.color, alpha), ..*shadow });
@@ -1718,6 +1720,28 @@ mod tests {
                 background = "#ffffff" } } }"##,
         );
         assert_eq!(at(&past_the_panel.commands, 120.0), None, "the 100px panel cuts a child at 120");
+    }
+
+    /// ADR-0328. A shadow or an effect on a box out of view does not take its children in view with it.
+    #[test]
+    fn an_effect_on_a_box_out_of_view_keeps_its_children_in_view() {
+        for effect in ["", "shadows = { { blur = 4 } },", "effect = { saturate = 0.5 },"] {
+            let list = effect_surface_src(&format!(
+                r##"return panel {{ id = "bar", width = 200, height = 100, child = rect {{ width = 200, height = 100, clip = "box",
+                    children = {{ rect {{ width = 40, height = 20, margin = {{ top = -60 }}, background = "#ff0000", {effect}
+                        children = {{ rect {{ width = 10, height = 10, margin = {{ top = 70 }}, background = "#ffffff" }} }} }} }} }} }}"##
+            ));
+            let child = find_draw(&list.commands, &|draw| {
+                matches!(draw, Draw::Box { background, .. }
+                    if background[..] == [Fill::Color(Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 })])
+            });
+            let clip = child.map(|cmd| cmd.clip);
+            assert_eq!(clip, Some(PhysicalRect { x0: 0, y0: 10, x1: 10, y1: 20 }), "{effect:?}: {list:?}");
+            assert!(
+                list.commands.iter().all(|cmd| !matches!(cmd.draw, Draw::Shadow { .. })),
+                "its shadow is out of view"
+            );
+        }
     }
 
     /// #188. The effect target bound maps through every ancestor's inverse transform, so a layer
