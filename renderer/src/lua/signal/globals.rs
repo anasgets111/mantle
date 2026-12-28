@@ -447,7 +447,7 @@ pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
                 .collect::<mlua::Result<Vec<_>>>()?;
             let kind = SignalKind::Computed { out: Output::new(), arity: collected.len(), site: Site::of_caller(lua) };
             let arity = collected.len();
-            let ud = new_derived(lua, kind, Some(r#fn.0), collected)?;
+            let ud = new_derived(lua, kind, Some(r#fn), collected)?;
             ud.set_nth_user_value(before_slot(arity), before.unwrap_or(Value::Nil))?;
             Ok(SignalOf::new(ud))
         }

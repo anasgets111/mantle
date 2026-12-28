@@ -248,15 +248,6 @@ impl<R: IntoLua, S> IntoLua for As<R, S> {
     }
 }
 
-/// A Lua function a global takes, whose signature the declaring macro spells.
-pub(crate) struct Fun(pub Function);
-
-impl FromLua for Fun {
-    fn from_lua(value: Value, lua: &Lua) -> mlua::Result<Self> {
-        Function::from_lua(value, lua).map(Fun)
-    }
-}
-
 /// `fun(name: T, ...): R`.
 pub(crate) fn fun(params: &[(&str, Spelling)], ret: Option<(Spelling, bool)>) -> String {
     let params: Vec<String> = params.iter().map(|(name, ty)| format!("{name}: {}", ty())).collect();
@@ -380,7 +371,7 @@ pub(crate) use param;
 /// ```
 ///
 /// The first parameter binds the `&Lua`. A parameter typed `fn(name: T, ...) -> R` is a Lua
-/// function, [`Fun`] in Rust. Returns are a type, or `(name: T, ...)` for several named ones; a
+/// function, `mlua::Function` in Rust. Returns are a type, or `(name: T, ...)` for several named ones; a
 /// `///` block may precede each. `fn path(params) -> Ret = value` declares `value`, a function the
 /// Lua runtime already has, under that signature: its types are the stub's, not enforced.
 macro_rules! lua_fn {
@@ -421,7 +412,7 @@ macro_rules! lua_fn {
     (@params $ctx:tt [$($done:tt)*] $(#[doc = $doc:literal])* $name:ident: fn($($arg:ident: $arg_ty:ty),*) $(-> $ret:ty)?
         $(, $($rest:tt)*)?) => {
         $crate::lua::luacats::lua_fn!(@params $ctx [$($done)* {
-            $name; $crate::lua::luacats::Fun;
+            $name; mlua::Function;
             $crate::lua::luacats::param!(
                 stringify!($name),
                 [$($doc)*],

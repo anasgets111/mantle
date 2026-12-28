@@ -216,8 +216,8 @@ impl CommandSender {
 /// One `mantle` member: its live signal and write path. `name` is the
 /// `shared::Capability::ALL` roster name, the Lua field and every envelope's `capability` value.
 ///
-/// Only `lua::idle` clones it, wrapping `mantle.idle` so three threshold methods share userdata
-/// with `get`/`map`/`on_change` (ADR-0141). The signal and handler list remain shared.
+/// Each action method holds a clone, and `lua::idle` wraps one to put its own methods beside
+/// `get`/`map`/`on_change` (ADR-0141). The signal and handler list stay shared.
 #[derive(Clone)]
 pub struct Capability {
     name: String,

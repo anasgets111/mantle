@@ -33,7 +33,6 @@ pub(crate) mod toplevel;
 
 pub(crate) use location::{call_logged, describe, forget_raised, report_raised, warn_raised};
 pub use nodes::VirtualNode;
-use std::cell::RefCell;
 
 use mlua::{Lua, Table, Value};
 
@@ -156,10 +155,6 @@ const ENGINE_GLOBALS: &str = "mantle.engine_globals";
 /// incremental.
 pub struct Loader {
     lua: Lua,
-    /// `mantle.idle` thresholds, cleared before every evaluation. `Option` covers `Loader::new`
-    /// running before `lua::namespace::build` creates the registry (`None` in tests); `RefCell`
-    /// permits the one post-construction registration.
-    idle: RefCell<Option<idle::IdleRegistry>>,
     /// Standard-library keys in `package.loaded`, captured before config runs for
     /// [`Loader::forget_config_modules`] to subtract. Capturing tracks [`config_stdlib`] changes;
     /// hardcoding could evict a newly added standard module.
@@ -240,7 +235,7 @@ impl Loader {
         session_process::register(&lua)?;
         timer::register(&lua)?;
         let standard_modules = loaded_module_names(&lua)?;
-        Ok(Loader { lua, standard_modules, idle: RefCell::new(None), config_dir: config_dir.to_path_buf() })
+        Ok(Loader { lua, standard_modules, config_dir: config_dir.to_path_buf() })
     }
 
     /// Test-only evaluation under the generic `shell.lua` chunk name; production has a real path.
@@ -261,10 +256,6 @@ impl Loader {
     fn evaluate_named(&self, source: &str, name: &str) -> Result<LoadOutput, LoaderError> {
         self.restore_engine_globals()?;
         self.forget_config_modules()?;
-        // Callbacks belong to the tree this evaluation replaces (`lua::idle`'s module doc).
-        if let Some(idle) = self.idle.borrow().as_ref() {
-            idle.forget_thresholds();
-        }
         signal::begin_evaluation(&self.lua);
         focus::begin_evaluation(&self.lua);
         icon_theme::begin_evaluation(&self.lua);
@@ -299,13 +290,6 @@ impl Loader {
         palette::register(&self.lua, registries.palette.clone())?;
         file::register(&self.lua, registries.file.clone())?;
         Ok(registries)
-    }
-
-    /// Gives the loader the `mantle.idle` registry from `lua::namespace::build`, so
-    /// [`Self::evaluate_file`] clears thresholds before re-running `shell.lua`. The member is a
-    /// namespace field; `process` is a global.
-    pub(crate) fn register_idle(&self, registry: idle::IdleRegistry) {
-        *self.idle.borrow_mut() = Some(registry);
     }
 
     /// Copies the globals before the first evaluation and writes them back before each later one, so
@@ -511,36 +495,6 @@ pub(crate) mod tests {
             accent(&second),
             "second",
             "the re-evaluation ran against the cached module, so the edit did nothing"
-        );
-    }
-
-    /// The idle half: callbacks belong to the replaced tree, so retaining them would run the old
-    /// config's `on_idle` once more per reload forever (`lua::idle`).
-    #[test]
-    fn a_re_evaluation_drops_the_idle_thresholds_the_previous_one_registered() {
-        let dir = tempfile::tempdir().unwrap();
-        let loader = Loader::new(signal::DirtyFlag::new(), dir.path()).unwrap();
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-        let commands = capability::CommandSender::new(0, tx);
-        let (idle_state, _idle_handle) =
-            capability::Capability::new("idle", signal::DirtyFlag::new(), commands.clone());
-        let registry = idle::IdleRegistry::new(idle_state);
-        loader.lua().globals().set("idle", registry.member()).unwrap();
-        loader.register_idle(registry.clone());
-        let source = r#"
-            runs = (runs or 0)
-            idle:register_threshold(30, function() runs = runs + 1 end, function() end)
-            return panel { id = "bar", layer = "top" }
-        "#;
-
-        loader.evaluate(source).unwrap();
-        loader.evaluate(source).unwrap();
-        registry.dispatch_event(30, shared::IdleState::Idled);
-
-        assert_eq!(
-            loader.lua().load("return runs").eval::<i64>().unwrap(),
-            1,
-            "the second evaluation stacked a second copy of the callback on the same threshold"
         );
     }
 

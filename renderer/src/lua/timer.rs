@@ -147,7 +147,7 @@ pub fn register(lua: &Lua) -> mlua::Result<()> {
             /// A raise is logged as a warning.
             callback: fn(),
         ) -> TimerHandle {
-            start(lua, "timer", ms.0, callback.0, false)
+            start(lua, "timer", ms.0, callback, false)
         }
     )?;
     lua_fn!(
@@ -162,7 +162,7 @@ pub fn register(lua: &Lua) -> mlua::Result<()> {
             /// A raise is logged as a warning and the interval keeps running.
             callback: fn(),
         ) -> TimerHandle {
-            start(lua, "interval", ms.0, callback.0, true)
+            start(lua, "interval", ms.0, callback, true)
         }
     )
 }

@@ -38,10 +38,6 @@ impl ProcessRegistry {
         ProcessRegistry { pending: Rc::default(), commands }
     }
 
-    fn send(&self, action: &str, arguments: Vec<serde_json::Value>, id: u64) {
-        self.commands.send_as(id, "process", action, arguments);
-    }
-
     /// `process.capture`: the Supervisor answers a `"capture"` with at most one stdout frame carrying
     /// the whole text, so the callbacks are plain `run` ones: the line is stashed, `on_exit` delivers it.
     fn capture(&self, lua: &Lua, cmd: &str, args: &[String], on_done: Function) -> mlua::Result<ProcessHandle> {
@@ -61,7 +57,7 @@ impl ProcessRegistry {
     fn start(&self, action: &str, cmd: &str, args: &[String], on_line: Function, on_exit: Function) -> ProcessHandle {
         let id = self.commands.next_id();
         self.pending.borrow_mut().insert(id, PendingProcess { on_line, on_exit });
-        self.send(action, vec![serde_json::json!(cmd), serde_json::json!(args)], id);
+        self.commands.send_as(id, "process", action, vec![serde_json::json!(cmd), serde_json::json!(args)]);
         ProcessHandle { id, registry: self.clone() }
     }
 
@@ -75,7 +71,7 @@ impl ProcessRegistry {
     }
 
     fn kill(&self, id: u64) {
-        self.send("kill", Vec::new(), id);
+        self.commands.send_as(id, "process", "kill", Vec::new());
     }
 
     /// Kills every child the last evaluation started and runs each `on_exit(nil)` now, in start
@@ -167,7 +163,7 @@ pub fn register(lua: &Lua, registry: ProcessRegistry) -> mlua::Result<()> {
             /// `nil` when a signal ended it or it failed to spawn.
             on_exit: fn(code: Option<i32>),
         ) -> ProcessHandle {
-            Ok(registry.start("run", &cmd, &arg_list(lua, "process.run", args)?, on_line.0, on_exit.0))
+            Ok(registry.start("run", &cmd, &arg_list(lua, "process.run", args)?, on_line, on_exit))
         }
     )?;
     lua_fn!(
@@ -185,7 +181,7 @@ pub fn register(lua: &Lua, registry: ProcessRegistry) -> mlua::Result<()> {
             /// `stdout` and `code` are both `nil` when a signal ended it or it failed to spawn.
             on_done: fn(stdout: Option<String>, code: Option<i32>),
         ) -> ProcessHandle {
-            capture_registry.capture(lua, &cmd, &arg_list(lua, "process.capture", args)?, on_done.0)
+            capture_registry.capture(lua, &cmd, &arg_list(lua, "process.capture", args)?, on_done)
         }
     )?;
     lua_fn!(

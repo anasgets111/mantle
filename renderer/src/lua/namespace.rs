@@ -58,7 +58,6 @@ pub(crate) fn build(
     }
     install_capability_index(loader, &table, pending, commands.clone())?;
     let idle = idle.expect("shared::Capability::ALL must contain Idle");
-    loader.register_idle(idle.clone());
     let rescue_state = mlua::Value::Table(rescue_table(loader, false, "")?);
     // `rescue` and `screens` are not in `shared::Capability::ALL` or the Supervisor's `StateSnapshot`
     // roster: `mantle.rescue` is the engine's own state, and `smithay_client_toolkit`'s `OutputState`

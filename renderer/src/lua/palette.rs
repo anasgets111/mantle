@@ -171,22 +171,6 @@ lua_class! {
     }
 }
 
-fn method(opts: Option<&Table>) -> mlua::Result<Method> {
-    let value = match opts {
-        Some(opts) => opts.get::<Value>("method")?,
-        None => Value::Nil,
-    };
-    super::marshal::named("method", &value, Method::NAMES, Method::Celebi)
-        .map_err(|detail| mlua::Error::runtime(format!("palette.quantize: options: {detail}")))
-}
-
-fn opt(opts: Option<&Table>, key: &str, default: i64) -> mlua::Result<i64> {
-    Ok(match opts {
-        Some(opts) => opts.get::<Option<i64>>(key)?.unwrap_or(default),
-        None => default,
-    })
-}
-
 pub fn register(lua: &Lua, registry: PaletteRegistry) -> mlua::Result<()> {
     super::luacats::lua_table!(lua, palette)?;
     lua_fn!(
@@ -195,7 +179,7 @@ pub fn register(lua: &Lua, registry: PaletteRegistry) -> mlua::Result<()> {
         /// first, or `nil` on failure (logged). `on_done` runs unbudgeted.
         /// [docs](https://anasgets111.github.io/mantle/guide/scripting.html#palettequantize)
         fn palette.quantize(
-            _lua,
+            lua,
             /// A local raster or SVG file, absolute or `~/` under `$HOME`, or `{ icon = name }` with what an `icon`
             /// node's `name` takes, a list of fallbacks included; anything else raises. No URL.
             image: Image,
@@ -204,21 +188,20 @@ pub fn register(lua: &Lua, registry: PaletteRegistry) -> mlua::Result<()> {
             opts: As<Option<Table>, Option<Options>>,
             on_done: fn(swatches: Option<Vec<PaletteSwatch>>),
         ) -> PaletteHandle {
-            let (opts, on_done) = (opts.0, on_done.0);
-            if let Some(opts) = &opts {
-                super::marshal::only_keys(opts, &["depth", "method", "rescale"])
-                    .map_err(|detail| mlua::Error::runtime(format!("palette.quantize: options: {detail}")))?;
-            }
-            let depth = opt(opts.as_ref(), "depth", DEFAULT_DEPTH)?;
-            let method = method(opts.as_ref())?;
-            let rescale = opt(opts.as_ref(), "rescale", DEFAULT_RESCALE)?;
+            let opts = opts.0.map_or_else(|| lua.create_table(), Ok)?;
+            let refuse = |detail: String| mlua::Error::runtime(format!("palette.quantize: options: {detail}"));
+            super::marshal::only_keys(&opts, &["depth", "method", "rescale"]).map_err(refuse)?;
+            let depth = opts.get::<Option<i64>>("depth")?.unwrap_or(DEFAULT_DEPTH);
+            let method = super::marshal::named("method", &opts.get("method")?, Method::NAMES, Method::Celebi)
+                .map_err(refuse)?;
+            let rescale = opts.get::<Option<i64>>("rescale")?.unwrap_or(DEFAULT_RESCALE);
             let Ok(depth @ 0..=8) = u8::try_from(depth) else {
                 let range = out_of_range(0, 8, format!("integer {depth}"));
-                return Err(mlua::Error::runtime(format!("palette.quantize: options: `depth` {range}")));
+                return Err(refuse(format!("`depth` {range}")));
             };
             let Ok(rescale) = u32::try_from(rescale) else {
                 let range = out_of_range(0, u32::MAX, format!("integer {rescale}"));
-                return Err(mlua::Error::runtime(format!("palette.quantize: options: `rescale` {range}")));
+                return Err(refuse(format!("`rescale` {range}")));
             };
             Ok(registry.quantize(image.source()?, depth, method, rescale, on_done))
         }

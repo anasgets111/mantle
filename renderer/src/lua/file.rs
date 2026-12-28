@@ -157,7 +157,7 @@ pub fn register(lua: &Lua, registry: FileRegistry) -> mlua::Result<()> {
             on_done: fn(text: Option<String>, err: Option<String>),
         ) -> FileHandle {
             let path = super::marshal::absolute_path("file.read", &path)?;
-            Ok(reads.spawn(false, Some(on_done.0), move || {
+            Ok(reads.spawn(false, Some(on_done), move || {
                 Outcome::Read(read(&path))
             }))
         }

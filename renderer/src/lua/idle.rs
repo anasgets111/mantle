@@ -2,7 +2,8 @@
 //!
 //! It has readable state so a config can show whether anything holds the session awake (ADR-0141).
 //! `mantle.idle` is a `Capability`'s read half (`get`, `map`, `on_change`, hydrated by
-//! `StateSnapshot`) wrapped in userdata that adds the three callbacks that cannot cross the wire.
+//! `StateSnapshot`) wrapped in userdata that adds `register_threshold`, whose two callbacks cannot
+//! cross the wire, and the cancel and inhibit methods.
 //! No actions: `register` needs those callbacks, and `forget_thresholds` is the reload path's.
 //!
 //! The Supervisor creates one Wayland listener per duration and fans events out
@@ -14,14 +15,14 @@
 //! local: the Supervisor counts one fan-out entry per generation per duration, so `cancel` reaches
 //! it only when the last callback at that duration goes.
 //!
-//! Before each `shell.lua` evaluation, `Loader::evaluate_file` drops local
-//! thresholds; otherwise an in-place reload (ADR-0047) stacks callbacks on the same VM, so the
-//! tenth reload of a screen-dimming config dims ten times. That drop also sends
+//! Before each `shell.lua` evaluation, the client sets local thresholds aside
+//! ([`IdleRegistry::set_aside`]); otherwise an in-place reload (ADR-0047) stacks callbacks on the
+//! same VM, so the tenth reload of a screen-dimming config dims ten times. That also sends
 //! `forget_thresholds`, so the Supervisor's fan-out entries go with the callbacks they fed
-//! (ADR-0158). What remains is the new tree's registrations, sent behind it on the same socket.
-//! The listener itself stays: a reload re-registers the same durations, and a recreated one
-//! restarts its timer and fires `idled` again (ADR-0159). Only reaping the generation destroys it.
-//! The client sets the old thresholds aside first and puts them back when the evaluation fails.
+//! (ADR-0158). What remains is the new tree's registrations, sent behind it on the same socket. The
+//! listener itself stays: a reload re-registers the same durations, and a recreated one restarts
+//! its timer and fires `idled` again (ADR-0159). Only reaping the generation destroys it. When the
+//! evaluation fails, the client puts them back.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -156,10 +157,10 @@ impl IdleRegistry {
         }
     }
 
-    /// Drops local registrations before each evaluation, and tells the Supervisor to drop the
-    /// fan-out entries feeding them (ADR-0158). Silent when nothing was registered, so a config
-    /// that never asked for a threshold is not the reason `idle` starts.
-    pub fn forget_thresholds(&self) {
+    /// Drops local registrations, and tells the Supervisor to drop the fan-out entries feeding them
+    /// (ADR-0158). Silent when nothing was registered, so a config that never asked for a threshold
+    /// is not the reason `idle` starts.
+    fn forget_thresholds(&self) {
         let mut inner = self.inner.borrow_mut();
         if inner.thresholds.is_empty() {
             return;

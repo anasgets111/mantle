@@ -154,7 +154,7 @@ impl SignalKind {
 
 /// Applies `marshal.rs` checks to Lua-authored `Number`/`Integer`/`String`; other shapes pass
 /// unchanged. Shared by `new_state` and `set`; `new_live` receives Rust data.
-fn check_lua_authored(value: &Value) -> Result<(), marshal::MarshalError> {
+fn check_lua_authored(value: &Value) -> Result<(), String> {
     match value {
         Value::Number(n) => marshal::check_number(*n).map(drop),
         Value::Integer(i) => marshal::check_integer(*i).map(drop),
@@ -170,7 +170,7 @@ pub struct Signal(SignalKind);
 impl Signal {
     /// Signal behind `state(name, initial)` (ADR-0044 decision 5), writable through `set`, which
     /// marks `dirty`; `initial` is Lua-authored and marshal-checked, unlike `new_live`.
-    pub fn new_state(initial: Value, dirty: DirtyFlag) -> Result<Self, marshal::MarshalError> {
+    pub fn new_state(initial: Value, dirty: DirtyFlag) -> Result<Self, String> {
         check_lua_authored(&initial)?;
         Ok(Signal(SignalKind::State { id: next_cell_id(), cell: Rc::new(RefCell::new(initial)), dirty }))
     }
@@ -178,7 +178,7 @@ impl Signal {
     /// Replaces a state value when the config changed its literal (ADR-0044 amendment), so the file
     /// wins over prior `set`; marks the same dirty flag and returns the replaced value. Only
     /// `State` belongs to the registry; any other kind is a caller bug, not config error.
-    pub fn reseed(&self, value: Value) -> Result<Value, marshal::MarshalError> {
+    pub fn reseed(&self, value: Value) -> Result<Value, String> {
         check_lua_authored(&value)?;
         let SignalKind::State { id, cell, dirty } = &self.0 else {
             debug_assert!(false, "reseed on {} signal, which the state registry cannot hold", self.0.describe());
@@ -559,7 +559,7 @@ pub fn from_userdata(ud: &mlua::AnyUserData) -> Option<Signal> {
     if let Ok(capability) = ud.borrow::<crate::lua::capability::Capability>() {
         return Some(capability.signal());
     }
-    // `IdleMember` wraps a capability beside its three threshold methods (ADR-0141); without this
+    // `IdleMember` wraps a capability beside its own methods (ADR-0141); without this
     // arm `visible = mantle.idle` is the one unbindable capability.
     Some(ud.borrow::<crate::lua::idle::IdleMember>().ok()?.signal())
 }

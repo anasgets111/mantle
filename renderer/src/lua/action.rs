@@ -63,7 +63,7 @@ pub fn register(lua: &Lua) -> mlua::Result<()> {
                     "action({name:?}) was already declared this evaluation; two of them cannot share a name"
                 )));
             }
-            registry.0.insert(name, handler.0);
+            registry.0.insert(name, handler);
             Ok(())
         }
     )

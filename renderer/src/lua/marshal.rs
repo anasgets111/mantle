@@ -84,30 +84,24 @@ pub(crate) fn modifiers_table(lua: &mlua::Lua, held: [bool; 4]) -> mlua::Result<
     Ok(table)
 }
 
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-pub enum MarshalError {
-    #[error("number must be finite, got NaN or Inf")]
-    NotFinite,
-    #[error("integer outside [{MIN_SAFE_INTEGER}, {MAX_SAFE_INTEGER}]")]
-    IntegerOutOfRange,
-    #[error("string is {len} bytes, over the {MAX_STRING_BYTES}-byte cap")]
-    StringTooLong { len: usize },
+pub fn check_number(value: f64) -> Result<f64, String> {
+    if value.is_finite() { Ok(value) } else { Err("number must be finite, got NaN or Inf".into()) }
 }
 
-pub fn check_number(value: f64) -> Result<f64, MarshalError> {
-    if value.is_finite() { Ok(value) } else { Err(MarshalError::NotFinite) }
-}
-
-pub fn check_integer(value: i64) -> Result<i64, MarshalError> {
+pub fn check_integer(value: i64) -> Result<i64, String> {
     if (MIN_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&value) {
         Ok(value)
     } else {
-        Err(MarshalError::IntegerOutOfRange)
+        Err(format!("integer outside [{MIN_SAFE_INTEGER}, {MAX_SAFE_INTEGER}]"))
     }
 }
 
-pub fn check_string_len(len: usize) -> Result<(), MarshalError> {
-    if len <= MAX_STRING_BYTES { Ok(()) } else { Err(MarshalError::StringTooLong { len }) }
+pub fn check_string_len(len: usize) -> Result<(), String> {
+    if len <= MAX_STRING_BYTES {
+        Ok(())
+    } else {
+        Err(format!("string is {len} bytes, over the {MAX_STRING_BYTES}-byte cap"))
+    }
 }
 
 /// Refuses a key of a config sub-table (`padding`, `anchor`, a `session_process` spec, ...) that
