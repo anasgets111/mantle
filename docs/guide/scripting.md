@@ -243,7 +243,7 @@ return panel {
     child = column {
         width = 320, padding = 12, spacing = 6, background = "#1E1E2E",
         children = {
-            textfield { autofocus = true, placeholder = "Search", on_change = function(text) query:set(text) end },
+            textfield { width = "fill", autofocus = true, placeholder = "Search", on_change = function(text) query:set(text) end },
             list { items = results, each = function(name) return text { content = name } end },
         },
     },
