@@ -6,12 +6,6 @@
 # screens, and the 6 runs per checkpoint cost about 1 s each.
 set -uo pipefail
 cd "$(dirname "$0")/../../.."
-MAX_COLS=108
-
-columns() {
-    awk -v max="$MAX_COLS" 'length($0) > max { print FILENAME ":" FNR ": " length($0) " columns" }' \
-        demo/director/stages/*
-}
 
 lua=$(command -v lua5.4 || command -v lua) || { echo "demo-check needs lua or lua5.4" >&2; exit 2; }
 command -v rsvg-convert >/dev/null || { echo "demo-check needs rsvg-convert (librsvg)" >&2; exit 2; }
@@ -52,9 +46,6 @@ echo "check: $fail failure(s) so far"
 
 "$lua" demo/director/tools/layout_fit.lua || fail=$((fail + 1))
 "$lua" demo/director/tools/timing.lua || fail=$((fail + 1))
-long_lines=$(columns)
-[ -n "$long_lines" ] && echo "$long_lines" >&2
-long=$(printf "%s" "$long_lines" | grep -c .)
-echo "lines over $MAX_COLS columns: $long"
-[ "$long" -eq 0 ] || fail=$((fail + 1))
+awk -v max=108 'length($0) > max { print FILENAME ":" FNR ": " length($0) " columns" > "/dev/stderr"; n++ }
+    END { print "lines over " max " columns: " n + 0; exit n > 0 }' demo/director/stages/* || fail=$((fail + 1))
 exit $((fail > 0))

@@ -56,7 +56,6 @@ def module_files():
             for name in sorted(filenames):
                 if name.endswith(".rs"):
                     files.append(os.path.join(dirpath, name))
-    production = set()
     for path in files:
         lines = open(path, encoding="utf-8").read().split("\n")
         base = os.path.dirname(path) if os.path.basename(path) in ("mod.rs", "lib.rs", "main.rs") else path[:-3]
@@ -67,10 +66,9 @@ def module_files():
                     if not prev.strip().startswith("#"):
                         break
                     attrs.append(prev)
-                # A `cfg(test)` declaration paired with a `cfg(not(test))` one is still production code.
-                bucket = test_only if any(CFG_TEST.match(a) for a in attrs) else production
-                bucket.add(os.path.join(base, m.group(1)))
-    test_only -= production
+                # A module declared under both `cfg(test)` and `cfg(not(test))` would leave the map.
+                if any(CFG_TEST.match(a) for a in attrs):
+                    test_only.add(os.path.join(base, m.group(1)))
     keep = []
     for path in files:
         stem = path[:-3] if not path.endswith("/mod.rs") else os.path.dirname(path)

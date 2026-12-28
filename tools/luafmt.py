@@ -54,10 +54,7 @@ def find_server():
         os.path.expanduser("~/.local/share/zed/extensions/work/lua/lua-language-server-*/bin/lua-language-server")
     )
     # By number, so 3.10.0 beats 3.9.0.
-    versions = re.compile(r"lua-language-server-(\d+(?:\.\d+)*)/")
-    return max(editor_copies, default=None, key=lambda path: [
-        int(part) for part in (versions.search(path) or [None, "0"])[1].split(".")
-    ])
+    return max(editor_copies, default=None, key=lambda path: [int(n) for n in re.findall(r"\d+", path)])
 
 
 class Server:

@@ -48,12 +48,7 @@ def main():
             if fence:
                 if not fenced and line.strip() == "```lua,shot":
                     # A frame directive may sit between the alt and the code fence.
-                    alt = None
-                    for prior in reversed(out[-2:]):
-                        match = SHOT_ALT.fullmatch(prior.strip())
-                        if match:
-                            alt = match.group(1)
-                            break
+                    alt = next((m[1] for prior in reversed(out[-2:]) if (m := SHOT_ALT.fullmatch(prior.strip()))), None)
                 fenced = not fenced
                 shot = shot or line.strip() == "```lua,shot"
             out.append(line if fenced or fence else LINK.sub(replace, line))
