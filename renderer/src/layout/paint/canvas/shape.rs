@@ -11,6 +11,7 @@ use crate::geometry::{LogicalRect, snap_border_band};
 use crate::layout::node::corner::Squircle;
 use crate::layout::node::shape::{boolean, inset, inset_loops};
 use crate::layout::node::{BorderColor, BorderPaint, EdgeInsets, Fill, Gradient, GradientShape, Radii, Rgba};
+use crate::layout::paint::grow;
 use kurbo::{BezPath, PathEl, Shape as _};
 use linesweeper::BinaryOp;
 
@@ -183,8 +184,9 @@ pub(super) fn gradient_paint(gradient: &Gradient, rect: LogicalRect) -> Paint {
 /// edges same width and colour) with `radius` above 0 get one `stroke_path` over the rounded rect,
 /// inset by half the stroke width: femtovg strokes centred on the path, so drawing on `rect`'s own
 /// edge would straddle it, half inside and half outside. With radius 0, each edge that declares
-/// both a non-zero width and a colour fills its own rectangle. Every other border, per-edge on a
-/// rounded box or any on a scoop, fills the band between the box's outline and one inset by each
+/// both a non-zero width and a colour is a rectangle snapped on its own: one path where they share a
+/// paint, else a fill each, the left and right ones over the corners. Every other border, per-edge
+/// on a rounded box or any on a scoop, fills the band between the box's outline and one inset by each
 /// edge's width ([`shaped_border`]). A gradient is one paint over the node's whole box, so it
 /// counts as a uniform colour and every edge takes it.
 pub(super) fn paint_border(
@@ -225,7 +227,7 @@ pub(super) fn paint_border(
         return;
     }
 
-    if let Some(mut paint) = uniform_paint
+    if let Some(mut paint) = uniform_paint.clone()
         && uniform_width
         && widths.top > 0.0
         && !radius.is_zero()
@@ -259,34 +261,73 @@ pub(super) fn paint_border(
         return;
     }
 
-    // Corners overlap here rather than mitre: each edge is its own filled rect spanning the node's
-    // full width or height, so two adjacent non-zero edges both cover the corner they share.
     let LogicalRect { x, y, width: w, height: h } = rect;
-    let edge_paint = |color: Option<Rgba>| match border {
-        BorderPaint::Gradient(gradient) => Some(gradient_paint(gradient, rect)),
-        BorderPaint::Edges(_) => color.map(|color| Paint::color(color.into())),
-    };
     let colors = match border {
         BorderPaint::Edges(colors) => *colors,
-        BorderPaint::Gradient(_) => BorderColor::default(),
+        // Its paint is the gradient, so any colour that shows does.
+        BorderPaint::Gradient(_) => {
+            let any = Some(Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 });
+            BorderColor { top: any, right: any, bottom: any, left: any }
+        }
     };
-    for (color, thickness, edge_rect, axis) in [
-        (colors.top, widths.top, LogicalRect { x, y, width: w, height: widths.top }, EdgeAxis::Horizontal),
-        (
-            colors.bottom,
-            widths.bottom,
-            LogicalRect { x, y: y + h - widths.bottom, width: w, height: widths.bottom },
-            EdgeAxis::Horizontal,
-        ),
-        (colors.left, widths.left, LogicalRect { x, y, width: widths.left, height: h }, EdgeAxis::Vertical),
-        (
-            colors.right,
-            widths.right,
-            LogicalRect { x: x + w - widths.right, y, width: widths.right, height: h },
-            EdgeAxis::Vertical,
-        ),
+    let band = |color: Option<Rgba>, start: f32, width: f32| {
+        color.filter(|color| color.a > 0.0 && width > 0.0).map(|_| snap_border_band(start, width))
+    };
+    let (top, bottom) = (band(colors.top, y, widths.top), band(colors.bottom, y + h - widths.bottom, widths.bottom));
+    let (left, right) = (band(colors.left, x, widths.left), band(colors.right, x + w - widths.right, widths.right));
+    let opaque = |color: Option<Rgba>| match border {
+        BorderPaint::Gradient(gradient) => gradient.stops.iter().all(|(_, color)| color.a >= 1.0),
+        BorderPaint::Edges(_) => color.is_some_and(|color| color.a >= 1.0),
+    };
+    if let (Some(mut paint), Some(top), Some(right), Some(bottom), Some(left)) =
+        (uniform_paint, top, right, bottom, left)
+    {
+        let between = |x: f32, y: f32, x1: f32, y1: f32| LogicalRect { x, y, width: x1 - x, height: y1 - y };
+        let outer = between(left.0, top.0, right.0 + right.1, bottom.0 + bottom.1);
+        let inner = between(left.0 + left.1, top.0 + top.1, right.0, bottom.0);
+        let widths = [top.1, right.1, bottom.1, left.1];
+        let mut path = Path::new();
+        let scale = canvas.transform().average_scale();
+        // Under a device px femtovg fades a stroke by its width squared; the edges' fills below do not,
+        // but see-through ones show a seam.
+        let strokes = top.1 * scale >= 1.0 || !opaque(colors.top);
+        if strokes && !inner.is_empty() && widths.iter().all(|width| *width == top.1) {
+            let centre = grow(inner, top.1 / 2.0);
+            path.rect(centre.x, centre.y, centre.width, centre.height);
+            paint.set_line_width(top.1);
+            return canvas.stroke_path(&path, &paint);
+        }
+        // The fringes of a hole and its outline cross in a band under 2 device px and would paint it twice.
+        if inner.is_empty() || widths.iter().all(|width| *width * scale >= 2.0) {
+            path.rect(outer.x, outer.y, outer.width, outer.height);
+            if !inner.is_empty() {
+                path.rect(inner.x, inner.y, inner.width, inner.height);
+                path.solidity(Solidity::Hole);
+            }
+            return canvas.fill_path(&path, &paint);
+        }
+    }
+    // Two fills that only touch show the ground between them under a transform, so the top and bottom
+    // run on under an opaque side, and stop beside a see-through one, which would blend with them.
+    let x0 = left.map_or(x, |(at, by)| if opaque(colors.left) { at } else { at + by });
+    let x1 = right.map_or(x + w, |(at, by)| if opaque(colors.right) { at + by } else { at });
+    let (y0, y1) = (top.map_or(y, |(at, _)| at), bottom.map_or(y + h, |(at, by)| at + by));
+    let across = |(y, height)| LogicalRect { x: x0, y, width: x1 - x0, height };
+    let down = |(x, width)| LogicalRect { x, y: y0, width, height: y1 - y0 };
+    for (color, edge) in [
+        (colors.top, top.map(across)),
+        (colors.bottom, bottom.map(across)),
+        (colors.left, left.map(down)),
+        (colors.right, right.map(down)),
     ] {
-        paint_border_edge(canvas, edge_paint(color), thickness, edge_rect, axis);
+        let (Some(color), Some(edge)) = (color, edge.filter(|edge| !edge.is_empty())) else { continue };
+        let paint = match border {
+            BorderPaint::Gradient(gradient) => gradient_paint(gradient, rect),
+            BorderPaint::Edges(_) => Paint::color(color.into()),
+        };
+        let mut path = Path::new();
+        path.rect(edge.x, edge.y, edge.width, edge.height);
+        canvas.fill_path(&path, &paint);
     }
 }
 
@@ -590,7 +631,7 @@ pub(super) fn border_stations(
         return Vec::new();
     }
     let [top, right, bottom, left] = if radius.is_zero() {
-        // Each painted edge's own rect, snapped on its thin axis as `paint_border_edge` snaps it; an
+        // Each painted edge's own rect, snapped on its thin axis as `paint_border` snaps it; an
         // unpainted edge has no depth.
         let depth = |i: usize, start: f32, near: bool, edge: f32| {
             if !paints[i] || raw[i] <= 0.0 {
@@ -661,45 +702,6 @@ fn square((o_a, i_a): Station, (o_b, i_b): Station) -> Option<[Station; 2]> {
     let (from, to) = (along(i_a), along(i_b));
     let foot = |by: f32| (o_a.0 + d.0 * by, o_a.1 + d.1 * by);
     (0.0 <= from && from < to && to <= span).then(|| [(foot(from), i_a), (foot(to), i_b)])
-}
-
-/// Which dimension of an edge rect is the thin one: top/bottom are thin in y, left/right in x.
-/// `paint_border_edge` needs this to know which axis to hand `snap_border_band`; inferring it from
-/// the rect's own width/height would be ambiguous whenever a node's height equals its border width.
-enum EdgeAxis {
-    Horizontal,
-    Vertical,
-}
-
-/// One border edge: paints only where both a colour and a non-zero width say so
-/// (`node::BorderColor`'s doc comment: `border_width` alone is documented behaviour,
-/// not a bug). Snaps the edge's thin axis with `snap_border_band` first, the same whole-physical-
-/// pixel treatment as the uniform-radius stroke above; the long axis is left alone, since only the
-/// thin axis can straddle a pixel boundary and blur.
-fn paint_border_edge(
-    canvas: &mut Canvas<OpenGl>,
-    paint: Option<Paint>,
-    width: f32,
-    edge_rect: LogicalRect,
-    axis: EdgeAxis,
-) {
-    let Some(paint) = paint else { return };
-    if width <= 0.0 {
-        return;
-    }
-    let edge_rect = match axis {
-        EdgeAxis::Horizontal => {
-            let (y, height) = snap_border_band(edge_rect.y, edge_rect.height);
-            LogicalRect { y, height, ..edge_rect }
-        }
-        EdgeAxis::Vertical => {
-            let (x, width) = snap_border_band(edge_rect.x, edge_rect.width);
-            LogicalRect { x, width, ..edge_rect }
-        }
-    };
-    let mut path = Path::new();
-    path.rect(edge_rect.x, edge_rect.y, edge_rect.width, edge_rect.height);
-    canvas.fill_path(&path, &paint);
 }
 
 /// A voided `outline` at `rect` cut by `op` with the band `by` px in from every edge: the band
@@ -1105,6 +1107,72 @@ mod tests {
             (0, 0, 0, 255),
             "column 14 should be the rect's own black fill, past the border"
         );
+    }
+
+    /// A square box's edges share its corners without painting them twice; the sides own them.
+    #[test]
+    fn a_square_borders_corner_paints_once() {
+        let at = |place: &str, body: &str, points: &[(usize, usize)]| {
+            let src = format!(
+                r##"return panel {{ id = "bar", width = 64, height = 64, {place} child = rect {{ width = 40, height = 40, {body} }} }}"##
+            );
+            super::super::tests::paint_with_gl(&src, (64, 64), points)
+        };
+        let half = r##"border_width = 4, border_color = "#FFFFFF80""##;
+        let Some(px) = at("", half, &[(20, 1), (1, 20), (1, 1), (3, 3), (38, 1), (38, 38), (1, 38)]) else { return };
+        assert!(px.iter().all(|p| *p == px[0]) && (126..=130).contains(&px[0].3), "every edge pixel alike: {px:?}");
+        let mixed = r##"border_width = { top = 4, left = 4 }, border_color = { top = "#FF0000", left = "#0000FF" }"##;
+        let (red, blue) = ((255, 0, 0, 255), (0, 0, 255, 255));
+        assert_eq!(at("", mixed, &[(1, 1), (20, 1), (39, 1), (1, 39)]).unwrap(), [blue, red, red, blue]);
+        let clear = mixed.replace("0000FF", "0000FF00");
+        assert_eq!(at("", &clear, &[(1, 1), (20, 1)]).unwrap(), [red, red], "a clear side leaves the corner");
+        // Between pixels the corner still covers its whole pixels, as the edges do.
+        let white = r##"border_width = 4, border_color = "#FFFFFF""##;
+        let px = at("padding = 10.3,", white, &[(10, 10), (13, 10), (49, 10), (49, 49), (10, 49), (30, 10)]).unwrap();
+        assert!(px.iter().all(|p| p.3 == 255), "{px:?}");
+    }
+
+    /// A transform puts the edges' shared lines between pixels, where two fills that only touch let the
+    /// ground through: the band stays whole, and a see-through one blends once.
+    #[test]
+    fn a_transformed_square_border_has_no_seam_at_its_corners() {
+        let all = r##"border_width = 4, border_color = "#FFFFFFFF""##;
+        let half = r##"border_width = 4, border_color = "#FFFFFF80""##;
+        let uneven = r##"border_width = { top = 4, right = 6, bottom = 4, left = 6 }, border_color = "#FFFFFF80""##;
+        let gradient = r##"border_width = 4,
+            border_color = { gradient = "linear", stops = { { 0, "#FF0000" }, { 1, "#0000FF" } } }"##;
+        let mixed = r##"border_width = 4,
+            border_color = { top = "#FF0000", right = "#00FF00", bottom = "#0000FF", left = "#FFFFFF" }"##;
+        for (body, alpha) in [(all, 255), (half, 128), (uneven, 128), (gradient, 255), (mixed, 255)] {
+            for (transform, turn, scale) in [("scale = 1.05", 0.0_f32, 1.05), ("rotate = 20", 20.0, 1.0)] {
+                let src = format!(
+                    r##"return panel {{ id = "bar", width = 64, height = 64, padding = 12,
+                        child = rect {{ width = 40, height = 40, {transform}, {body} }} }}"##
+                );
+                let (sin, cos) = turn.to_radians().sin_cos();
+                // Pixels at least 1 px inside the 4 px band, by where the box's own frame has them.
+                let band = |x: usize, y: usize| {
+                    let (x, y) = (x as f32 - 31.5, y as f32 - 31.5);
+                    let (x, y) = ((x * cos + y * sin) / scale, (y * cos - x * sin) / scale);
+                    (17.0..19.0).contains(&x.abs().max(y.abs()))
+                };
+                let points: Vec<_> = (0..64 * 64).map(|i| (i % 64, i / 64)).filter(|&(x, y)| band(x, y)).collect();
+                let Some(px) = super::super::tests::paint_with_gl(&src, (64, 64), &points) else { return };
+                let off: Vec<_> = points.iter().zip(&px).filter(|(_, p)| p.3.abs_diff(alpha) > 2).collect();
+                assert!(off.is_empty(), "{transform}, {body}: {off:?}");
+            }
+        }
+        // A 1 px band is all antialiasing to femtovg, which must not cross itself.
+        let thin = r##"rect { width = 40, height = 40, border_width = 1, border_color = "#FFFFFF80" }"##;
+        let px = paint_points(thin, &[(20, 0), (0, 20), (0, 0), (39, 39), (39, 20), (1, 1)]).unwrap();
+        assert!(px[..5].iter().all(|p| p.3 == 128) && px[5].3 == 0, "{px:?}");
+        // Half a device px wide, an opaque band keeps at least its half coverage, which a stroke squares.
+        let small = r##"return panel { id = "bar", width = 64, height = 64, padding = 12, child = rect {
+            width = 40, height = 40, scale = 0.5, border_width = 1, border_color = "#FFFFFFFF" } }"##;
+        let across = [(32, 20), (32, 21), (32, 22), (32, 23)];
+        let px = super::super::tests::paint_with_gl(small, (64, 64), &across).unwrap();
+        let ink: u32 = px.iter().map(|p| u32::from(p.3)).sum();
+        assert!(ink >= 128, "{px:?}");
     }
 
     /// A lone bottom border on a rounded box tapers to zero width where the side corners start; its
