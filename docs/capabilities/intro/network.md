@@ -5,9 +5,11 @@ text {
             return "offline"
         elseif network.ssid == "Ethernet" then
             return "wired"
+        elseif not network.ssid then
+            return "connected" -- mobile broadband, a bridge or a VPN
         end
         local wifi = network.wifi_devices[1] -- the primary interface
-        return string.format("%s %d%%", network.ssid or "", wifi and wifi.strength or 0)
+        return string.format("%s %d%%", network.ssid, wifi and wifi.strength or 0)
     end, ""),
 }
 ```
