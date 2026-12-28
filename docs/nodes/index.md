@@ -247,10 +247,10 @@ The compositor draws the shape from its cursor theme.
 
 ## Box properties
 
-`rect`, `row`, `column` and the four surface roles also take `background`, `radius`,
-`corner_shape`, `corner_smoothing`, `border_color`, `border_width`, `clip`, `mask`, `compositor_blur` and
-`shadow_mode`, and `effect.backdrop`. They are documented on [paint](../guide/paint.md#box-properties). Leaves and `list`
-take none of them: wrap one in a `rect` for a background, border or rounded clip.
+`rect`, `row`, `column` and the four surface roles also take the
+[box properties](../guide/paint.md#box-properties) and `effect.backdrop`. Leaves and `list` take
+none of them, except `radius` and `corner_smoothing` on `image`: wrap one in a `rect` for a
+background, border or rounded clip.
 
 ## Identity and reconciliation
 

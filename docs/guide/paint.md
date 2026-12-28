@@ -64,10 +64,10 @@ or, with none close, listing them all.
 | Properties | Taken by |
 | :--- | :--- |
 | `shadows`, `effect`, `opacity` | Every node, including `text`, `icon`, `image`, `list`, `textfield` |
-| `background`, `radius`, `corner_shape`, `shape`, `border_color`, `border_width`, `border_dash`, `border_dash_offset`, `ring`, `clip`, `mask`, `shadow_mode`, `compositor_blur` | Box kinds only |
+| `background`, `radius`, `corner_shape`, `corner_smoothing`, `shape`, `border_color`, `border_width`, `border_dash`, `border_dash_offset`, `ring`, `clip`, `mask`, `shadow_mode`, `compositor_blur` | Box kinds only |
 | `effect.backdrop` | Box kinds only; the key is refused elsewhere, naming it |
 | `source_blur` | `image` only |
-| `radius` | Box kinds and `image` |
+| `radius`, `corner_smoothing` | Box kinds and `image` |
 | `foreground` (`text`, `icon`, `textfield`), `z`, `scale`, `rotate`, `translate`, `origin`, `visible` | Also affect paint; documented on [Nodes](../nodes/index.md) |
 
 Every property can be a [signal](signals.md), and so can a value inside a property table, such as a
