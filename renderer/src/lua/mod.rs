@@ -308,19 +308,6 @@ impl Loader {
         from.for_each(|name: Value, value: Value| to.raw_set(name, value))
     }
 
-    /// What [`Self::restore_engine_globals`] is about to overwrite, `nil` included; nothing before the
-    /// first evaluation.
-    fn save_engine_globals(&self) -> mlua::Result<Vec<(Value, Value)>> {
-        let Some(engine) = self.lua.named_registry_value::<Option<Table>>(ENGINE_GLOBALS)? else {
-            return Ok(Vec::new());
-        };
-        let globals = self.lua.globals();
-        engine
-            .pairs::<Value, Value>()
-            .map(|pair| pair.and_then(|(name, _)| Ok((name.clone(), globals.raw_get(name)?))))
-            .collect()
-    }
-
     /// Drops config-owned `package.loaded` modules, preserving the standard library (ADR-0047
     /// decision 2). One VM per generation (ADR-0044 decision 4) and name-based `require` caching
     /// would otherwise make an edited `widgets/clock.lua` silently stale. Collect names before
@@ -515,7 +502,7 @@ pub(crate) mod tests {
         let path = dir.path().join("shell.lua");
         for broken in ["text = 1 error('broken')", "return { lock { id = 'a' }, lock { id = 'b' } }"] {
             std::fs::write(&path, broken).unwrap();
-            assert!(surfaces::evaluate_and_specs(&loader, &path).is_err());
+            assert!(surfaces::evaluate_and_specs(&loader, &path, || ()).is_err());
             assert!(loader.lua().load("return text == wrapper and print == nil").eval::<bool>().unwrap(), "{broken}");
         }
     }

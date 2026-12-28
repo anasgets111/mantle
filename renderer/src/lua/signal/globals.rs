@@ -226,17 +226,17 @@ pub(crate) fn save_states(lua: &Lua) -> mlua::Result<SavedStates> {
     Ok(SavedStates(states.collect::<mlua::Result<_>>()?, registry.1.clone()))
 }
 
-/// The evaluation failed: the scene still up gets back the seeds, the names and each value an edited
-/// initial replaced.
+/// The evaluation failed: the scene still up gets back the seeds, the names and the values, with no
+/// `on_change` for either way.
 pub(crate) fn restore_states(lua: &Lua, SavedStates(states, names): SavedStates) {
     let mut registry = crate::lua::app_data_or_default::<StateRegistry>(lua);
     registry.1 = names;
+    // A state only the failed run declared starts over when a good save declares it.
+    registry.0.clear();
     for (name, signal, seed, value) in states {
-        let replaced = registry.0.insert(name, (signal.clone(), seed.clone()));
-        if replaced.is_some_and(|(_, new)| literal_was_edited(&new.declared, &seed.declared) == Some(true)) {
-            // Refused only when the config made its own table invalid in place.
-            let _ = signal.reseed(value);
-        }
+        // Refused only when the config made its own table invalid in place.
+        let _ = signal.reseed(value);
+        registry.0.insert(name, (signal, seed));
     }
 }
 
@@ -690,7 +690,7 @@ impl LuaType for StateSignal {
             r#"---@class StateSignal<T>: Signal<T>, userdata
 ---What `state` returns: the only signal Lua writes.
 ---@field set fun(self: StateSignal<T>, value: T) Stores `value` and re-resolves its readers. Raises on NaN, infinity, an integer past ±(2^53−1) or a string over 64 KiB; tables are not checked. Types are checked by LuaLS only.
----@field on_change fun(self: StateSignal<T>, fn: fun(current: T, previous: T)) Runs `fn` after a write that changes the value, from Lua or `mantle set`/`toggle`, before the next layout pass; not on declaration or reload (ADR-0288). `fn` may act and write state; a write it makes runs handlers in turn, up to 8 rounds. Each runs under the CPU budget; a raise is logged and the value kept. Cleared before each evaluation.
+---@field on_change fun(self: StateSignal<T>, fn: fun(current: T, previous: T)) Runs `fn` after a write that changes the value, from Lua or `mantle set`/`toggle`, before the next layout pass; not on declaration or reload (ADR-0288). `fn` may act and write state; a write it makes runs handlers in turn, up to 8 rounds. Each runs under the CPU budget; a raise is logged and the value kept. Cleared before each evaluation, and put back when it fails.
 "#
             .to_string(),
         );
@@ -921,7 +921,7 @@ mod tests {
         let loader = crate::lua::Loader::new(DirtyFlag::new(), dir.path()).unwrap();
         let evaluates = |source: &str| {
             std::fs::write(&path, source).unwrap();
-            crate::lua::surfaces::evaluate_and_specs(&loader, &path).is_ok()
+            crate::lua::surfaces::evaluate_and_specs(&loader, &path, || ()).is_ok()
         };
         assert!(evaluates(r#"f = state("f", { k = "all" }) n = state("n", {}) n:set({ 7 }) return {}"#));
         assert!(!evaluates(r#"state("n", "") error("broken")"#));

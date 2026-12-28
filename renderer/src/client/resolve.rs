@@ -568,7 +568,7 @@ mod tests {
     #[test]
     fn handle_apply_pending_reconciles_the_pending_evaluation_into_the_scene() {
         let (_dir, path, mut client, _outbound_rx) = client_for(r#"return panel { id = "bar", layer = "top" }"#);
-        let (output, specs) = evaluate_and_specs(&client.loader, &path).unwrap();
+        let (output, specs) = evaluate_and_specs(&client.loader, &path, || ()).unwrap();
         client.set_instances(instances_for(&["bar"]));
         client.state.pending = Some((output, specs));
 

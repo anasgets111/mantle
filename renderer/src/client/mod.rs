@@ -43,6 +43,12 @@ struct ReloadState {
     pending: Option<(lua::LoadOutput, Vec<SurfaceSpec>)>,
 }
 
+/// Every `on_change` handler registered, held while the next evaluation runs.
+struct ChangeHandlers {
+    pushed: Vec<(CapabilityHandle, Vec<mlua::Function>)>,
+    states: lua::signal::StateHandlers,
+}
+
 /// One generation's Lua side: VM, retained scene, live signals, and reload state. Deliberately
 /// `!Send`; `crate::wayland::App` owns it directly (ADR-0039), so closures, reconcile, and EGL
 /// need no channel hop. **Field order is load-bearing: `loader` must stay last**. Most fields hold
@@ -225,37 +231,47 @@ impl RendererClient {
 
     /// Before each `shell.lua` evaluation, clear what the last one registered: `process.run` children,
     /// whose `on_exit(nil)` runs first so anything it arms is cleared too, `palette.quantize`
-    /// callbacks, `on_change` handlers (ADR-0115, ADR-0288) and `action` exports (ADR-0197).
-    /// Evaluation registers them afresh; retaining them
-    /// doubles side effects after a config save, and all are closures over locals that evaluation
-    /// is about to replace.
+    /// callbacks, timers, `action` exports (ADR-0197) and `on_change` handlers (ADR-0115, ADR-0288),
+    /// which are returned. Evaluation registers them afresh; retaining them doubles side effects after
+    /// a config save.
     ///
-    /// Run again when an evaluation *fails*, because clearing first is not enough: `shell.lua` may
-    /// register several before it raises, and those belong to a config that was rejected. Half a
-    /// config answering `mantle call` is worse than none, and the scene still on screen is the
-    /// previous evaluation's, whose registrations this already dropped. Idle thresholds alone come
-    /// back then ([`crate::lua::idle::IdleRegistry::set_aside`]): a broken save must not turn auto-lock off.
-    fn clear_change_handlers(&self) {
-        self.process_registry.kill_all();
+    /// Run again when an evaluation *fails*: `shell.lua` may register several before it raises, and
+    /// half a config answering `mantle call` is worse than none. Then the first call's handlers go
+    /// back ([`Self::restore_change_handlers`]), as idle thresholds do
+    /// ([`crate::lua::idle::IdleRegistry::set_aside`]): a broken save must not turn auto-lock off.
+    ///
+    /// `first_child` is the first `process.run` id to kill: 0, or for a failed run where its own begin,
+    /// since a child the last evaluation's `on_exit` just started is not the failed run's.
+    fn clear_registrations(&self, first_child: u64) -> ChangeHandlers {
+        self.process_registry.kill_from(first_child);
         self.off_thread.palette.clear();
         self.off_thread.file.clear();
-        for handle in self.capabilities.values().chain([&self.rescue_handle, &self.screens_handle]) {
-            handle.clear_handlers();
-        }
-        lua::signal::clear_state_handlers(self.loader.lua());
+        let handles = self.capabilities.values().chain([&self.rescue_handle, &self.screens_handle]);
+        let pushed = handles.map(|handle| (handle.clone(), handle.take_handlers())).collect();
+        let states = lua::signal::take_state_handlers(self.loader.lua());
         lua::action::clear(self.loader.lua());
         lua::timer::begin_evaluation(self.loader.lua());
         self.commands.restart_folders_evaluation(true);
         lua::forget_raised();
+        ChangeHandlers { pushed, states }
+    }
+
+    /// The evaluation failed, so the scene still up keeps its `on_change` handlers (ADR-0441).
+    fn restore_change_handlers(&self, kept: ChangeHandlers) {
+        for (handle, handlers) in kept.pushed {
+            handle.restore_handlers(handlers);
+        }
+        lua::signal::restore_state_handlers(self.loader.lua(), kept.states);
     }
 
     /// Evaluates `shell.lua` once at startup. `applied_specs` stays empty only on *evaluation*
     /// failure; a failed *apply* keeps it because surfaces are already bound. Split so the caller expands returned specs via
     /// [`Self::apply_instances`].
     pub fn run_startup_evaluation(&mut self) -> Option<Vec<SurfaceSpec>> {
-        self.clear_change_handlers();
+        self.clear_registrations(0);
+        let own = self.commands.next_id();
         self.idle_registry.set_aside();
-        match evaluate_and_specs(&self.loader, &self.shell_lua_path) {
+        match evaluate_and_specs(&self.loader, &self.shell_lua_path, || drop(self.clear_registrations(own))) {
             Ok((output, specs)) => {
                 self.state.applied_specs = specs.clone();
                 // ADR-0044 decision 2 target: later pushes skip `shell.lua`.
@@ -267,7 +283,6 @@ impl RendererClient {
             }
             Err(err) => {
                 error!("startup shell.lua evaluation failed: {err}");
-                self.clear_change_handlers();
                 self.idle_registry.restore_aside();
                 self.discard_pending();
                 self.set_rescue_state(true, &err.to_string());
@@ -489,12 +504,14 @@ impl RendererClient {
     /// Evaluates `shell.lua` into `pending`, or sets rescue. `true` means there is something to
     /// apply; [`Self::pending_surfaces`] names what it rebuilds (ADR-0216).
     pub fn reevaluate(&mut self) -> bool {
-        self.clear_change_handlers();
+        let kept = self.clear_registrations(0);
+        let own = self.commands.next_id();
         self.idle_registry.set_aside();
-        match evaluate_and_specs(&self.loader, &self.shell_lua_path) {
+        match evaluate_and_specs(&self.loader, &self.shell_lua_path, || drop(self.clear_registrations(own))) {
             Ok((output, specs)) => {
                 debug!("shell.lua evaluated; applying it");
                 self.idle_registry.drop_aside();
+                drop(kept);
                 // Finish the collector's cycle here, outside every budget: otherwise the apply's
                 // getters pay for sweeping the old evaluation's garbage (ADR-0290).
                 let _ = self.loader.lua().gc_collect();
@@ -502,9 +519,10 @@ impl RendererClient {
                 true
             }
             Err(err) => {
-                self.clear_change_handlers();
                 self.idle_registry.restore_aside();
                 self.discard_pending();
+                // Before the rescue push, which the kept `mantle.rescue:on_change` hears.
+                self.restore_change_handlers(kept);
                 error!("shell.lua re-evaluation failed: {err}");
                 self.set_rescue_state(true, &err.to_string());
                 false
@@ -1340,18 +1358,34 @@ pub(crate) mod tests {
         assert!(!client.dirty.take(), "and must not mark the scene dirty");
     }
 
-    /// ADR-0288: a `mantle set` runs the state's handler before the pass that paints it, and a
-    /// re-evaluation, applied or failed, drops what the last one registered.
+    /// ADR-0288: a `mantle set` runs the state's handler before the pass that paints it. ADR-0441: only
+    /// an evaluation that succeeds replaces the handlers, and a failed one is no change of its own.
     #[test]
-    fn a_state_write_over_the_socket_runs_on_change_before_the_pass_and_a_re_evaluation_drops_it() {
-        let (_dir, path, mut client, _outbound_rx) = client_for(
-            r#"
-            local open = state("open", false)
-            local hint = state("hint", "idle")
-            open:on_change(function(now) hint:set(now and "open" or "closed") end)
-            return panel { id = "bar", layer = "top", child = text { content = hint } }
-            "#,
-        );
+    fn on_change_runs_before_the_pass_and_only_an_evaluation_that_succeeds_replaces_it() {
+        let config = |tag: &str, rest: &str| {
+            format!(
+                r#"heard, held = heard or {{}}, held or {{}}
+                local function note(what) return function() heard[#heard + 1] = "{tag} " .. what end end
+                local open = state("open", false)
+                local hint = state("hint", "idle")
+                open:on_change(function(now) hint:set(now and "open" or "closed") end)
+                open:on_change(note("state"))
+                open:map(function() return held end):on_change(note("map"))
+                require("part")
+                mode = "{tag}"
+                mantle.clock:on_change(function() note("clock " .. mode .. tostring(extra) .. require("part"))() end)
+                mantle.rescue:on_change(note("rescue"))
+                {rest}
+                return panel {{ id = "bar", layer = "top", child = text {{ content = hint }} }}"#
+            )
+        };
+        let (_dir, path, mut client, _outbound_rx) = client_for(&config(
+            "old",
+            r#"local function run(on_exit) process.run("job", {}, function() end, on_exit) end
+            run(function() run(note("job")) end)"#,
+        ));
+        let part = |source: &str| std::fs::write(path.with_file_name("part.lua"), source).unwrap();
+        part("return 'one'");
         assert!(run_startup(&mut client));
         let content = |client: &RendererClient| {
             client.scene.surface("bar@TEST").unwrap().children[0]
@@ -1366,16 +1400,39 @@ pub(crate) mod tests {
             let set = shared::SetState { name: "open".into(), write: shared::StateWrite::Toggle };
             assert_eq!(client.handle_frame(SupervisorFrame::SetState { id: 1, set }), FrameOutcome::Handled);
         };
+        let ran = |client: &mut RendererClient| {
+            client.re_resolve_if_dirty();
+            client.lua().load("local all = table.concat(heard, ',') heard = {} return all").eval::<String>().unwrap()
+        };
+        let tick = |client: &RendererClient, at: u32| push(client, "clock", at, serde_json::json!({ "seconds": at }));
 
         toggle(&mut client);
-        assert!(client.re_resolve_if_dirty());
+        assert_eq!(ran(&mut client), "old state,old map");
         assert_eq!(content(&client), "open", "the handler's write lands in the same pass");
 
-        std::fs::write(&path, r#"error("half a config") state("open", false):on_change(function() end)"#).unwrap();
-        assert!(!client.reevaluate());
+        // Written before the save and not yet heard: the change is the old handlers', whatever the
+        // failed run and its killed child write.
+        let failing = r#"process.run("sleep", { "9" }, function() end, function() open:set(true) end)
+            open:set(true) state("fresh", 1):set(2) extra = 1 error("after the handlers")"#;
         toggle(&mut client);
-        client.re_resolve_if_dirty();
-        assert_eq!(content(&client), "open", "neither the old handler nor the failed one ran");
+        std::fs::write(&path, config("broken", failing)).unwrap();
+        assert!(!client.reevaluate());
+        assert_eq!(ran(&mut client), "old rescue,old state,old map");
+        assert_eq!(content(&client), "closed");
+
+        part("error('again')");
+        assert!(!client.reevaluate());
+        assert_eq!(ran(&mut client), "old job,old rescue", "the old child's own child outlived the first failure");
+        tick(&client, 1);
+        toggle(&mut client);
+        assert_eq!(ran(&mut client), "old clock oldnilone,old state,old map", "each once after two failures");
+
+        part("return 'two'");
+        assert!(reload(&mut client, &path, &config("new", "heard[#heard + 1] = state('fresh', 1):get()")));
+        assert_eq!(ran(&mut client), "1,new rescue", "a state only the failed run declared starts over");
+        tick(&client, 2);
+        toggle(&mut client);
+        assert_eq!(ran(&mut client), "new clock newniltwo,new state,new map", "a good save drops the old ones");
     }
 
     /// A reload kills what the last evaluation started and runs each `on_exit(nil)` once, before the

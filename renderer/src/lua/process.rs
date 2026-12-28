@@ -74,12 +74,12 @@ impl ProcessRegistry {
         self.commands.send_as(id, "process", "kill", Vec::new());
     }
 
-    /// Kills every child the last evaluation started and runs each `on_exit(nil)` now, in start
-    /// order, so a guard an exit resets is clear before the next evaluation's top level reads it.
+    /// Kills every child with an id from `first` on and runs each `on_exit(nil)` now, in start order,
+    /// so a guard an exit resets is clear before the next evaluation's top level reads it.
     /// Forgetting the ids drops the output still in flight and the Supervisor's later exit frames.
     /// One pass: a child an `on_exit` starts here outlives this reload, so a retry chain cannot spin.
-    pub fn kill_all(&self) {
-        let ids: Vec<u64> = self.pending.borrow().keys().copied().collect();
+    pub fn kill_from(&self, first: u64) {
+        let ids: Vec<u64> = self.pending.borrow().range(first..).map(|(id, _)| *id).collect();
         for id in ids {
             self.kill(id);
             self.dispatch_exit(id, None);
@@ -377,7 +377,7 @@ mod tests {
             .exec()
             .unwrap();
         registry.dispatch_output(1, ProcessStream::Stdout, "partial".to_string());
-        registry.kill_all();
+        registry.kill_from(0);
         assert!(probe_table(&lua).get::<bool>("n").unwrap(), "a killed capture hands over nil, nil");
 
         lua.load(r#"process.capture("cmd", nil, function(out, code) probe = { out = out } end)"#).exec().unwrap();

@@ -104,7 +104,7 @@ pub fn names(lua: &Lua) -> serde_json::Value {
 }
 
 /// Drops every registration before an evaluation re-adds them, the counterpart to
-/// `capability::CapabilityHandle::clear_handlers`. Also correct after a *failed* evaluation: half a
+/// `capability::CapabilityHandle::take_handlers`. Also correct after a *failed* evaluation: half a
 /// config's actions answering is worse than none, and the scene still on screen belongs to the
 /// evaluation before it.
 pub fn clear(lua: &Lua) {

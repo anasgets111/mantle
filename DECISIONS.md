@@ -2283,6 +2283,8 @@ config can prune per-output state when a monitor leaves. They reuse the capabili
 `invoke` reaches the Supervisor as an unknown name, which it drops. A screen change runs the old
 evaluation's handlers before the re-evaluation it triggers clears them.
 
+Amendment, ADR-0441: a failed evaluation puts the handlers decision 3 cleared back.
+
 ## 0116. Pointer drags and wheels on a button, and the microphone's volume
 
 1. Buttons receive left-drag start/move/end with local unclamped pointer coordinates. Hold through
@@ -7326,6 +7328,8 @@ it closes is ADR-0289's `reset_on_close`, not this hook.
 Consequences: a handler sees the value at drain time, not per write. A candidate evaluation that
 applies no scene keeps its handlers, as its capability handlers and actions do.
 
+Amendment, ADR-0441: a failed evaluation puts the handlers and queue decision 5 cleared back.
+
 ## 0289. A surface resets the state it lists when it closes: `reset_on_close`
 
 Named state keeps its value while its surface is hidden, so a reopened menu showed its last query
@@ -9980,3 +9984,26 @@ take the lock's secure path, bound to the login they were typed for (ADR-0420).
 Rejected: commands from Lua, as Quickshell allows; checking only that the greeter's own account cannot
 edit the config, which lets another user fake the screen; the `greetd_ipc` crate, which leaves the
 password in heap nothing scrubs.
+
+## 0441. A failed evaluation keeps the last `on_change` handlers
+
+ADR-0115 cleared handlers before an evaluation so they never pile up, and after a failed one so half a
+config never runs. That also silenced the shell still on screen: a config that locks from
+`mantle.clock:on_change` lost auto-lock until the file was fixed. Idle thresholds already came back.
+
+1. Handlers are set aside before the evaluation. If it fails, its own are dropped and the old ones return,
+   with the state writes they had not heard yet. If it succeeds, the old ones go, even when it then fails
+   to apply.
+2. The failed evaluation is no change of its own. It counts as writing every cell, so a derived signal
+   unwritten before it is read again on return, or a map that answers the same table would fire.
+3. What they read returns with them: every named state's value, after the failed run's children are killed
+   and had their `on_exit`; every global; and the loaded modules, so `require` of a module loaded before the
+   save neither raises on the broken file nor loads a second copy. One first required later reads the file
+   as it is. States, globals and modules only the failed run made are forgotten.
+4. They return before the rescue push, so a kept `mantle.rescue:on_change` hears the failure.
+
+Not kept: timers, actions and `process.run` children. The children are killed before the evaluation and
+cannot come back. So a kept handler can be worse than a dropped one: an idle count that an interval or a
+child resets loses its reset, and the screen can lock during use. Accepted, because the other way it never
+locks; `mantle.idle:register_threshold` has neither fault, since both its callbacks survive. Tables the
+failed run edited in place and its `mantle.clock:configure` calls persist.

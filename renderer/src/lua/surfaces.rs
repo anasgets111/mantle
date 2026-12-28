@@ -6,6 +6,8 @@
 
 use std::path::Path;
 
+use mlua::{Table, Value};
+
 use crate::layout::node::properties::closable;
 use crate::layout::{self, node::SurfaceSpec};
 use crate::lua::location::Site;
@@ -85,21 +87,31 @@ pub(crate) fn surface_specs(output: &LoadOutput) -> Result<Vec<SurfaceSpec>, Loa
 // true do end` wedges the process. Upgrade by extending ADR-0021's hook over
 // `Loader::evaluate_file`.
 /// Evaluates `shell.lua` and parses its surfaces. A failure leaves the scene still up the named
-/// states and the globals it had.
+/// states, globals and config modules it had. `on_failure` runs before they return: it drops what
+/// the failed run registered, and a killed child's `on_exit` may write them once more.
 pub(crate) fn evaluate_and_specs(
     loader: &Loader,
     shell_lua_path: &Path,
+    on_failure: impl FnOnce(),
 ) -> Result<(LoadOutput, Vec<SurfaceSpec>), LoaderError> {
     let states = signal::save_states(loader.lua())?;
-    let globals = loader.save_engine_globals()?;
+    // `_LOADED` is what `require` reads, `package.loaded` until a config assigns over it. A kept handler
+    // calling `require` then gets the module it had, not the failed run's copy (ADR-0441).
+    let save = |table: Table| {
+        let entries = table.pairs::<Value, Value>().collect::<mlua::Result<Vec<_>>>()?;
+        mlua::Result::Ok((table, entries))
+    };
+    let saved = [save(loader.lua().globals())?, save(loader.lua().named_registry_value("_LOADED")?)?];
     let evaluated = loader.evaluate_file(shell_lua_path).and_then(|output| {
         let specs = surface_specs(&output)?;
         Ok((output, specs))
     });
     if evaluated.is_err() {
+        on_failure();
         signal::restore_states(loader.lua(), states);
-        for (name, value) in globals {
-            loader.lua().globals().raw_set(name, value)?;
+        for (table, entries) in saved {
+            table.clear()?;
+            entries.into_iter().try_for_each(|(name, value)| table.raw_set(name, value))?;
         }
     }
     evaluated

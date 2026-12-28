@@ -153,15 +153,21 @@ How each failure ends:
 
 An error from an engine function, a method on an engine object (`signal:reveal`, `mantle.idle:register_threshold`) or a capability action keeps its leading `file:line:` through `pcall`. Only an unknown capability field omits it there; the logged and `mantle check` forms carry it.
 
-A failed reload keeps the old scene, but not the old evaluation's actions, timers or `on_change`
-handlers ([what survives](#what-survives-a-reload)):
+A failed reload keeps the old scene, but not everything the old evaluation registered
+([what survives](#what-survives-a-reload)):
 
 | Failure | Registered afterwards |
 | :--- | :--- |
-| Evaluation (a Lua error, or an unreadable `shell.lua`) | Only the idle thresholds of the last save that evaluated, so auto-lock from one keeps working and a dimmed screen still gets its `on_resume` |
+| Evaluation (a Lua error, or an unreadable `shell.lua`) | The `on_change` handlers and idle thresholds of the last save that evaluated, so auto-lock from either keeps working and a dimmed screen still gets its `on_resume`. No actions, timers or `process.run` children; a kept handler can start new ones |
 | Apply | The new evaluation's actions, handlers and thresholds; no timers |
 
-Fix and save to get them back.
+Fix and save to get the rest back.
+
+After a failed evaluation, a kept handler can be worse than none: if it counts idle seconds and an
+`interval` or a `process.run` child resets the count, the reset is gone and the screen can lock while
+you use it. Use [`mantle.idle:register_threshold`](../capabilities/idle.md) for idle locking: both of its
+callbacks survive. Named `state` values, globals and loaded modules go back to what they were; tables the
+failed run edited in place and its `mantle.clock:configure` calls persist.
 
 `mantle.rescue` clears when a reload applies. A rescue from a failed live update or startup apply
 also clears when a later pass over the same scene applies. A config can draw its own error banner:
@@ -188,15 +194,15 @@ return panel {
 | Thing | In-place reload | New generation (crash) | Shell stops |
 | :--- | :--- | :--- | :--- |
 | `state`, `hover`, `hover_rect`, `scroll`, `geometry` values (by name) | Kept. A changed scalar `state` seed re-seeds once the evaluation succeeds ([named state](signals.md#named-state)). A `hover`, `scroll` or `geometry` name that no node binds and no Lua value holds may be dropped, which resets it; that includes a node removed rather than hidden, and one only an unplugged output's tree held. List a `scroll` in [`reset_on_close`](../surfaces/index.md#reset-on-close) for a reset you can rely on | Lost | Lost |
-| Plain Lua globals the config assigns | Kept: same VM. One that replaced a global of Lua or the engine, such as `text` or `print`, is put back before each evaluation | Lost | Lost |
-| Config modules in `package.loaded` | Dropped, re-required | Lost | Lost |
+| Plain Lua globals the config assigns | Kept: same VM. One that replaced a global of Lua or the engine, such as `text` or `print`, is put back before each evaluation. All go back to what they were when the evaluation fails | Lost | Lost |
+| Config modules in `package.loaded` | Dropped, re-required. Put back when the evaluation fails | Lost | Lost |
 | Derived signals (`:map`, `computed`, `delay`, `pulse`) | Rebuilt. A pending `delay` or open `pulse` resets | Rebuilt | Lost |
 | `persistent_table` (by file) | Same table | Same file, new table | On disk |
 | `session_process` (by name) | Keeps running, same table | Keeps running (the Supervisor holds it) | Stopped |
 | `process.run` child | Killed with its process group, failed reloads included. Its `on_exit(nil)` runs before the new evaluation; no `on_line` follows | Killed with its process group | Killed |
 | `process.detach` program | Unaffected | Unaffected | Unaffected |
 | `timer`, `interval` | Cleared. The new evaluation's timers start when its result is applied | Cleared | Gone |
-| `action`, `mantle.<cap>:on_change`, `state:on_change`, a derived `:on_change` | Cleared, re-registered by the new evaluation | Cleared | Gone |
+| `action`, `mantle.<cap>:on_change`, `state:on_change`, a derived `:on_change` | Cleared, re-registered by the new evaluation. The `on_change` handlers are kept when the evaluation fails | Cleared | Gone |
 | `mantle.idle` thresholds | Cleared, re-registered. Kept when the evaluation fails | Cleared | Gone |
 | `fonts { ... }` chain | Not re-read | Re-read | Gone |
 | `icon_theme` | Re-read; back to the desktop's theme when the call is gone | Re-read | Gone |
@@ -327,7 +333,7 @@ return panel {
 ### Run something once, not on every reload
 
 Globals survive a reload, so a global guard runs
-once per Renderer start:
+once per Renderer start. One set by an evaluation that fails is undone, so it runs again at the next:
 
 ```lua
 -- A global lives in the VM: it survives reloads and resets when the Renderer restarts.
@@ -359,7 +365,7 @@ must also be assigned on every evaluation, because each one starts by putting th
 | The log warns that an evaluation went over the 2.5 ms frame target | The named signal is slow but still works. Index and format inside it, and move the rest out |
 | `dofile` or `loadfile` is nil | Use `require` for Lua modules; read other files with [`file.read`](scripting.md#file) |
 | A global counter keeps growing across reloads | Globals live in the VM, and a reload reuses the VM. Use `local`, or `state` when it should persist on purpose |
-| After a broken save, `mantle call` says no action exists | A failed evaluation clears actions, timers and handlers; a failed apply keeps the new actions. Fix the error and save again |
+| After a broken save, `mantle call` says no action exists | A failed evaluation clears actions and timers, and keeps `on_change` handlers and idle thresholds; a failed apply keeps the new actions. Fix the error and save again |
 | A config edit to `fonts { ... }` does nothing | The font chain is read when the Renderer starts. Restart the shell |
 | Saving a `.json` or an image beside `shell.lua` does not reload | Only `.lua` and `.frag` changes trigger a reload |
 

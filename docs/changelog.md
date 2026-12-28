@@ -18,7 +18,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 ### Fixed
 
 - **`mantle.idle`** keeps the last working thresholds when a save fails to evaluate, so auto-lock set with `register_threshold` stays on and a dimmed screen still comes back ([reload](guide/runtime.md#what-survives-a-reload)).
-- **A save that fails to evaluate** no longer changes the named `state`s of the shell still on screen, or the globals its config replaced ([reload](guide/runtime.md#what-survives-a-reload)).
+- **`on_change`** handlers on capabilities, states and mapped values keep running when a save fails to evaluate, so auto-lock driven by `mantle.clock:on_change` stays on until the file is fixed. `mantle.rescue:on_change` now hears that failure ([reload](guide/runtime.md#evaluation-reload-and-generations)).
+- **A save that fails to evaluate** no longer changes the named `state`s of the shell still on screen, or its globals ([reload](guide/runtime.md#what-survives-a-reload)).
 - **`secure_submit` fields** take the keys when they appear, even over a field being typed in, and no longer block a plain field the user picked. While a password is checked, its field keeps the keys until another prompt appears: a retyped one no longer lands in a plain field ([secure fields](guide/input.md#secure-fields)).
 - **`on_key`** no longer hears keys typed while a password field is disabled to check what was sent ([secure fields](guide/input.md#secure-fields)).
 - **`autofocus` fields** keep their draft when the user moves to a second field, and take the keys back with it once that field goes away or is left with Escape ([text fields](guide/input.md#text-fields)).

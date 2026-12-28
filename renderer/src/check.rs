@@ -448,7 +448,7 @@ fn evaluate(config_dir: &Path, size: LogicalSize) -> Result<(LoadOutput, Vec<Sur
     namespace.screens.hydrate(screens.map_err(|err| err.to_string())?);
 
     let (output, specs) =
-        evaluate_and_specs(&loader, &shell_lua).map_err(|err| format!("{}: {err}", config_dir.display()))?;
+        evaluate_and_specs(&loader, &shell_lua, || ()).map_err(|err| format!("{}: {err}", config_dir.display()))?;
     Ok((output, specs, namespace, loader))
 }
 

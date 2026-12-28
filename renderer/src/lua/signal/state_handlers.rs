@@ -18,7 +18,7 @@ const MAX_ROUNDS: usize = 8;
 /// Handlers by state cell, and the writes since the last [`run`]: each written cell once, with
 /// the value it held before its first write.
 #[derive(Default)]
-struct StateHandlers {
+pub struct StateHandlers {
     handlers: FxHashMap<CellId, Vec<Function>>,
     pending: Vec<(CellId, Signal, Value)>,
     derived: Vec<Watched>,
@@ -33,7 +33,8 @@ struct Watched {
     signal: AnyUserData,
     cell: CellId,
     name: String,
-    /// The write clock after the last read; `None` after a raise, so every drain reads again.
+    /// The write clock after the last read; `None` when the next drain must read again: after a raise,
+    /// or when [`take`] found it written since.
     stamp: Option<u64>,
     /// `None` until a read succeeds; the first success is the baseline and fires nothing.
     last: Option<Value>,
@@ -64,7 +65,7 @@ impl Watched {
 }
 
 /// `s:on_change(f)` on a state or, reading its baseline and firing nothing, a `:map` or `computed`.
-/// ponytail: none can be removed, so a call inside a callback adds one per run until [`clear`];
+/// ponytail: none can be removed, so a call inside a callback adds one per run until [`take`];
 /// upgrade path: skip a handler already registered.
 pub(super) fn add(lua: &Lua, signal: &AnyUserData, handler: Function) -> mlua::Result<()> {
     let (cell, site) = match &signal.borrow::<Signal>()?.0 {
@@ -193,14 +194,25 @@ fn drain(
     Ok(())
 }
 
-/// Before each evaluation and after a failed one, with the capability handlers: the next
-/// evaluation registers its own, and a queued write belongs to the handlers it drops.
-pub fn clear(lua: &Lua) {
-    if let Some(mut registry) = lua.app_data_mut::<StateHandlers>() {
-        registry.handlers.clear();
-        registry.pending.clear();
-        registry.derived.clear();
+/// Takes the handlers and their queued writes out before each evaluation, which registers its own,
+/// and after a failed one, whose own are dropped before [`restore`].
+pub fn take(lua: &Lua) -> StateHandlers {
+    let mut taken = std::mem::take(&mut *crate::lua::app_data_or_default::<StateHandlers>(lua));
+    // Told apart now: an evaluation counts as writing every cell.
+    for watched in &mut taken.derived {
+        watched.stamp = watched.stamp.filter(|stamp| !tracking::written_since(*stamp, &[watched.cell]));
     }
+    taken
+}
+
+/// Puts back what [`take`] took before an evaluation that failed. A derived signal unwritten until
+/// then is read here, so the evaluation itself is no change to it.
+pub fn restore(lua: &Lua, mut taken: StateHandlers) {
+    for watched in taken.derived.iter_mut().filter(|watched| watched.stamp.is_some()) {
+        // A raise clears the stamp, so the next drain reads again and logs it.
+        let _ = watched.read(lua);
+    }
+    *crate::lua::app_data_or_default::<StateHandlers>(lua) = taken;
 }
 
 #[cfg(test)]
@@ -320,12 +332,12 @@ mod tests {
     }
 
     #[test]
-    fn clear_forgets_the_handlers_and_the_queued_writes() {
+    fn take_removes_the_handlers_and_the_queued_writes() {
         let (lua, _dirty) = lua_with_state();
         lua.load(r#"s = state("count", 0) runs = 0 s:on_change(function() runs = runs + 1 end) s:set(1)"#)
             .exec()
             .unwrap();
-        clear(&lua);
+        take(&lua);
         run(&lua);
         lua.load("s:set(2)").exec().unwrap();
         run(&lua);
@@ -333,7 +345,7 @@ mod tests {
     }
 
     #[test]
-    fn a_derived_signal_runs_its_handlers_once_per_change_until_clear() {
+    fn a_derived_signal_runs_its_handlers_once_per_change_until_taken() {
         let (lua, _dirty) = lua_with_state();
         lua.load(
             r#"
@@ -357,11 +369,11 @@ mod tests {
         lua.load("n:set(4)").exec().unwrap();
         run(&lua);
         run(&lua);
-        clear(&lua);
+        take(&lua);
         lua.load("n:set(5)").exec().unwrap();
         run(&lua);
 
         let seen: Vec<String> = lua.load("return seen").eval().unwrap();
-        assert_eq!(seen, ["x30", "1->0", "second", "x40"], "an unchanged result fires nothing; clear drops all");
+        assert_eq!(seen, ["x30", "1->0", "second", "x40"], "an unchanged result fires nothing; take drops all");
     }
 }

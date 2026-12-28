@@ -308,10 +308,15 @@ impl CapabilityHandle {
         Ok(())
     }
 
-    /// Clears handlers before the client re-evaluates `shell.lua`; re-registering without this
-    /// would double every reload side effect.
-    pub fn clear_handlers(&self) {
-        self.handlers.borrow_mut().clear();
+    /// Takes the handlers out before the client re-evaluates `shell.lua`; re-registering without
+    /// this would double every reload side effect.
+    pub fn take_handlers(&self) -> Vec<Function> {
+        self.handlers.take()
+    }
+
+    /// Puts back what [`Self::take_handlers`] took, when the evaluation failed (ADR-0441).
+    pub fn restore_handlers(&self, handlers: Vec<Function>) {
+        self.handlers.replace(handlers);
     }
 }
 
