@@ -392,8 +392,9 @@ builds fresh. Give each view its own `id`: [switching views with ids](../nodes/i
 | `image_status(name)` | `{ state, width?, height? }` signal | Bind it as an image's `status`. Its `source`'s load: `"empty"`, `"loading"`, `"ready"` with the file's size, or `"failed"` ([details](#image_status-read-an-images-load)) |
 
 `delay` and `pulse` take `ms` in `[1, 60000]` rounded to whole milliseconds, and raise outside that
-range. Both compare values with `==`, so a table value (every capability payload, for example)
-counts as a new value on every push.
+range. An equal plain table is no change. A table with a metatable (any list in a capability payload),
+past 256 entries or holding a table the last value also held counts as a change each time it is
+written or rebuilt.
 
 ### Who writes each kind
 
@@ -511,7 +512,7 @@ compositor syntax: [cli](cli.md#cli). For a keybind that runs Lua code, use
 | `layer`, `anchor`, `output`, `namespace`, `parent` or an `id` bound to a signal is refused | These are structural and take plain values only ([surfaces](../surfaces/index.md)) |
 | A named state resets on every reload | Its scalar seed changed between evaluations. Keep it stable |
 | `state("x", ...) is declared twice in this evaluation` | Two `state` calls give one name different seeds, or a table and a scalar. Often a component's `name` (a `slider`'s held drag) shares it. Declare it in one module and require that, or rename one |
-| `delay` on a capability never updates, or `pulse` fires on every push | Payloads are tables, which never compare `==`. Delay or pulse a scalar derived with `:map` |
+| `delay` on a busy capability lags, or `pulse` fires on every push | A payload holding a list counts as a change on every push, which restarts the hold or window. Delay or pulse a scalar derived with `:map` |
 | Hiding a view with `visible = false` keeps its whole subtree | Switch views through `children = sig:map(...)` |
 | A `:set` inside a map or computed | Maps must be side-effect free; write state from `on_click`, `on_change` or a `timer` |
 | A clock from `os.date()` alone stops updating | Nothing it read is a signal, so its node keeps the first answer. Derive it from `mantle.clock`'s `time` ([what a node reads again](#what-a-node-reads-again)) |

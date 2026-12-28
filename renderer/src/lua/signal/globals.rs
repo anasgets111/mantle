@@ -396,8 +396,8 @@ pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
     lua_fn!(
         lua,
         /// `true` for `ms` after `source` changes value, else `false`; a change inside the window restarts it
-        /// (ADR-0153). Fires one-shot animations: `animate = pulse(clicks, 400):map(...)` (ADR-0152). Values
-        /// compare with `==`, so a table-valued source changes on every push.
+        /// (ADR-0153). Fires one-shot animations: `animate = pulse(clicks, 400):map(...)` (ADR-0152). An
+        /// equal plain table is no change; a payload holding a list changes on every push.
         /// [docs](https://anasgets111.github.io/mantle/guide/signals.html#pulse-mark-a-change)
         fn pulse(
             lua,
