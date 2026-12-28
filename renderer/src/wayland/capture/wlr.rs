@@ -70,7 +70,14 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, NodeId> for App {
     ) {
         use zwlr_screencopy_frame_v1::Event;
         let source = state.captures.sources.get_mut(id).filter(|source| source.owns(proxy));
-        let Some(CaptureSource { proto: Some(Proto::Wlr(wlr)), .. }) = source else { return };
+        let Some(CaptureSource { proto: Some(Proto::Wlr(wlr)), captured, live, .. }) = source else { return };
+        // The compositor answers `copy_with_damage` once the output changes since its last frame for this
+        // client, which may be never: only a live source that has its picture can wait.
+        let copy = if *captured && live.is_some() {
+            zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1::copy_with_damage
+        } else {
+            zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1::copy
+        };
         match event {
             Event::Buffer { format: WEnum::Value(format), width, height, stride } => {
                 let valid = wlr_buffer_valid(format, width, stride);
@@ -114,7 +121,7 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, NodeId> for App {
                         fail_source(&mut state.captures, id);
                         return;
                     };
-                    proxy.copy_with_damage(buffer.wl_buffer());
+                    copy(proxy, buffer.wl_buffer());
                     return;
                 }
 
@@ -138,7 +145,7 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, NodeId> for App {
                     fail_source(&mut state.captures, id);
                     return;
                 };
-                proxy.copy_with_damage(negotiated.buffer.wl_buffer());
+                copy(proxy, negotiated.buffer.wl_buffer());
             }
             Event::Damage { x, y, width, height } => {
                 wlr.damage.push(DamageRect { x, y, width, height });
@@ -175,7 +182,7 @@ mod tests {
     use super::*;
 
     // Frame events: `buffer` 0, `flags` 1, `ready` 2, `failed` 3, `damage` 4, `linux_dmabuf` 5,
-    // `buffer_done` 6; requests: `destroy` 1, `copy_with_damage` 2. Manager: `capture_output` 0.
+    // `buffer_done` 6; requests: `copy` 0, `destroy` 1, `copy_with_damage` 2. Manager: `capture_output` 0.
 
     fn frame(w: &mut Wire) -> u32 {
         id(w.wlr().frame.as_ref())
@@ -197,26 +204,24 @@ mod tests {
             w.send(f, 0, &[XRGB, 1, 3, 4]);
             w.send(f, 6, &[]);
             let b = shm_buffer(&mut w);
-            assert_eq!(w.requests(f), [(2, b)], "copy_with_damage into the shm buffer");
+            assert_eq!(w.requests(f), [(0, b)], "an idle output has no damage to wait for");
             let rows = [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3];
             w.wlr().buffer.as_mut().unwrap().canvas_for_test()[..12].copy_from_slice(&rows);
-            w.send(f, 4, &[0, 0, 1, 1]);
             w.send(f, 1, &[u32::from(y_invert)]);
-            assert_eq!(w.wlr().damage, [DamageRect { x: 0, y: 0, width: 1, height: 1 }]);
             w.send(f, 2, &[0, 0, 0]);
             assert_eq!(w.requests(f).last(), Some(&(1, 0)), "the landed frame is destroyed");
             let landed = w.wlr().buffer.as_mut().unwrap().rows().unwrap().0[..12].to_vec();
             let upright = if y_invert { [3, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1] } else { rows };
             assert_eq!(landed, upright, "y_invert {y_invert}");
             assert_eq!(w.app.capture_cache.poll(), [ID]);
-            assert!(w.source().captured && w.wlr().damage.is_empty());
+            assert!(w.source().captured);
 
             w.read();
             let next = frame(&mut w);
             assert_eq!(w.requests(manager), [(0, f), (0, next)], "an uncapped source asks again");
             w.send(next, 0, &[XRGB, 1, 3, 4]);
             w.send(next, 6, &[]);
-            assert_eq!(w.requests(next), [(2, b)], "the negotiated buffer is reused");
+            assert_eq!(w.requests(next), [(2, b)], "the negotiated buffer is reused, once something changed");
         }
     }
 
@@ -340,7 +345,7 @@ mod tests {
             w.send(f, 0, &[XRGB, 4, 2, 16]);
             w.send(f, 6, &[]);
             let into = if into_slot { 0xff00_0000 } else { shm_buffer(&mut w) };
-            assert_eq!(w.requests(f), [(2, into)], "{label}");
+            assert_eq!(w.requests(f), [(0, into)], "{label}");
             assert_eq!(w.wlr().dmabuf_active, into_slot, "{label}");
             w.send(f, 2, &[0, 0, 0]);
             assert_eq!(!w.source().shm, into_slot, "{label}");
