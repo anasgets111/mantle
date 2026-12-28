@@ -120,6 +120,10 @@ fn pump(
         true => paint(&mut { bytes }, original, pending),
         false => original.write_all(bytes),
     };
+    if shown.is_err() {
+        // `paint` keeps what it could not write, and a closed terminal never takes it.
+        pending.clear();
+    }
     logged.or(shown)
 }
 
@@ -208,6 +212,18 @@ mod tests {
 
         assert_eq!(String::from_utf8(log).unwrap(), format!("{head}{tail}"));
         assert_eq!(String::from_utf8(terminal).unwrap(), shared::log::colourise(&format!("{head}{tail}")));
+    }
+
+    #[test]
+    fn a_closed_terminal_keeps_the_log_and_holds_nothing_back() {
+        let (mut log, mut pending) = (Vec::new(), Vec::new());
+
+        for line in [&b"one\n"[..], b"two\n"] {
+            pump(line, &mut log, &mut Gone, true, &mut pending).unwrap();
+        }
+
+        assert_eq!(log, b"one\ntwo\n");
+        assert!(pending.is_empty(), "every later line would pile up: {pending:?}");
     }
 
     #[test]
