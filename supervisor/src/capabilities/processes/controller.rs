@@ -206,7 +206,8 @@ async fn supervise(
                 // `None` means the controller is gone and nothing can ask again; leaving the
                 // program orphaned would be worse than stopping it.
                 Some(Request::Stop) | None => {
-                    let stop_signal = declared_stop_signal(&entries, &name);
+                    // Read now, not at the start: a reload may have redeclared it.
+                    let stop_signal = entries.lock().expect("processes entries mutex poisoned")[&name].stop_signal;
                     break crate::process::stop_process_group(&mut child, stop_signal, STOP_GRACE).await;
                 }
             },
@@ -230,15 +231,6 @@ async fn supervise(
         }
     }
     let _ = signal_tx.send(());
-}
-
-/// The signal `name`'s declaration names *now*, read here rather than captured when [`supervise`]
-/// started: a reload redeclares under a program already up, and `start` is long past. Names are
-/// only ever added to the map, so the fallback is unreachable and `SIGTERM` merely has to stop a
-/// program nothing can describe any more.
-fn declared_stop_signal(entries: &Entries, name: &str) -> Signal {
-    let guard = entries.lock().expect("processes entries mutex poisoned");
-    guard.get(name).map_or(Signal::SIGTERM, |entry| entry.stop_signal)
 }
 
 #[cfg(test)]
