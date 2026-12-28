@@ -206,4 +206,4 @@ Source: [namespace](../../renderer/src/lua/namespace.rs), [capability](../../ren
 [idle](../../renderer/src/lua/idle.rs), [screens](../../renderer/src/wayland/output.rs),
 [lazy start and dispatch](../../supervisor/src/capabilities/lifecycle.rs),
 [argument decoding](../../shared/src/action/mod.rs), [action types](../../shared/src/action/catalog.rs),
-payload types under [`supervisor/src/capabilities/`](../../supervisor/src/capabilities/).
+payload types under [`shared/src/state/`](../../shared/src/state/).
