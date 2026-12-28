@@ -20,8 +20,8 @@ use super::{
 use crate::capabilities::RETRY_FIRST;
 use crate::capabilities::keyboard::controller::LayoutSink;
 use crate::capabilities::outputs::{Change, Head, Outcome};
-use crate::capabilities::windows::controller::{StatePublisher as WindowsPublisher, WindowEntry};
-use crate::capabilities::workspaces::controller::{StatePublisher, WorkspaceRow};
+use crate::capabilities::windows::controller::WindowEntry;
+use crate::capabilities::workspaces::controller::WorkspaceRow;
 
 const EVENT_WORKSPACE: u32 = 1 << 31;
 const EVENT_INPUT: u32 = (1 << 31) | 21;
@@ -154,18 +154,14 @@ fn workspace_rows(workspaces: &[SwayWorkspace], windows: &[WindowEntry]) -> Vec<
 }
 
 /// Re-reads workspaces and the tree on fresh connections and publishes. `false` once nobody listens.
-fn refresh(
-    path: &Path,
-    publisher: &mut StatePublisher,
-    windows_publisher: &mut WindowsPublisher,
-) -> std::io::Result<bool> {
+fn refresh(path: &Path, sinks: &mut Sinks) -> std::io::Result<bool> {
     let workspaces: Vec<SwayWorkspace> =
         serde_json::from_slice(&again(|| sway_request(path, SWAY_GET_WORKSPACES, ""))?)
             .map_err(std::io::Error::other)?;
     let windows = parse_windows(&again(|| sway_request(path, SWAY_GET_TREE, ""))?).map_err(std::io::Error::other)?;
     let rows = workspace_rows(&workspaces, &windows);
-    let workspaces_alive = publisher.publish(&rows, focused_window(&windows).as_ref(), None, None);
-    let windows_alive = windows_publisher.publish(windows);
+    let workspaces_alive = sinks.workspaces.publish(&rows, focused_window(&windows).as_ref(), None, None);
+    let windows_alive = sinks.windows.publish(windows);
     Ok(workspaces_alive || windows_alive)
 }
 
@@ -221,7 +217,7 @@ fn follow(stream: UnixStream, path: &Path, sinks: &mut Sinks) -> End {
     let mut burst = Burst { rows: true, layout: false, reload: false };
     let err = loop {
         if burst.rows {
-            match refresh(path, &mut sinks.workspaces, &mut sinks.windows) {
+            match refresh(path, sinks) {
                 Ok(true) => {}
                 Ok(false) => return End::Unwanted,
                 Err(err) => break err,
@@ -788,7 +784,7 @@ mod tests {
             }
         });
         let (mut sinks, _states, _receivers) = sinks(CompositorKind::Sway, FIXTURE);
-        assert!(refresh(&path, &mut sinks.workspaces, &mut sinks.windows).unwrap());
+        assert!(refresh(&path, &mut sinks).unwrap());
         sinks.keyboard.read_sway(&path);
         assert_eq!(sinks.keyboard.state.lock().unwrap().active_layout, "English (US)");
     }
