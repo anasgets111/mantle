@@ -24,6 +24,9 @@ struct NvtopDevice {
     mem_total: Option<serde_json::Value>,
     #[serde(default)]
     integrated_graphics: bool,
+    /// nvtop 4: `mem_used` and `mem_total` are system memory. An AMD APU is integrated without it.
+    #[serde(default)]
+    memory_shared_with_host: bool,
 }
 
 /// `nvtop -s` output: 4.0 wraps the device list in an object and reports `temp` in millikelvin.
@@ -82,7 +85,7 @@ pub fn parse_nvtop(json_text: &str) -> Option<GpuTelemetry> {
     let temp = parse_json_i64(first.temp.as_ref())
         .map(|t| if millikelvin { (t as f64 / 1000.0 - 273.15).round() as i64 } else { t })
         .filter(|t| *t > 0);
-    let mem_used = parse_json_u64(first.mem_used.as_ref()).filter(|b| *b > 0);
+    let mem_used = parse_json_u64(first.mem_used.as_ref()).filter(|b| *b > 0 && !first.memory_shared_with_host);
     let mem_total = mem_used.and_then(|_| parse_json_u64(first.mem_total.as_ref()).filter(|b| *b > 0));
 
     Some(GpuTelemetry { name, util_percent, temp, mem_used, mem_total })
@@ -209,13 +212,17 @@ mod tests {
     #[test]
     fn parse_nvtop_4_reads_the_device_object_in_millikelvin_and_prefers_the_discrete_card() {
         let intel = r#"{"device_name":"Raptor Lake-P (Iris Xe Graphics)","integrated_graphics":true,
-            "gpu_util":24,"mem_total":21990440960,"mem_used":293261312}"#;
+            "memory_shared_with_host":true,"gpu_util":24,"mem_total":21990440960,"mem_used":293261312}"#;
         let nvidia = r#"{"device_name":"NVIDIA GeForce RTX 3080","integrated_graphics":false,
             "temp":305150,"gpu_util":6,"mem_total":10737418240,"mem_used":2111569920}"#;
         let snapshot = |devices: &str| format!(r#"{{"nvtop_snapshot_format_version":1,"devices":[{devices}]}}"#);
 
         let gpu = parse_nvtop(&snapshot(intel)).unwrap();
-        assert_eq!((gpu.util_percent, gpu.temp, gpu.mem_used), (Some(24), None, Some(293261312)));
+        assert_eq!((gpu.util_percent, gpu.temp), (Some(24), None));
+        assert_eq!((gpu.mem_used, gpu.mem_total), (None, None), "system memory is not VRAM");
+        let apu = intel.replace(r#""memory_shared_with_host":true"#, r#""memory_shared_with_host":false"#);
+        let gpu = parse_nvtop(&snapshot(&apu)).unwrap();
+        assert_eq!((gpu.mem_used, gpu.mem_total), (Some(293261312), Some(21990440960)), "an APU's own memory is");
 
         let gpu = parse_nvtop(&snapshot(&format!("{intel},{nvidia}"))).unwrap();
         assert_eq!(gpu.name, "NVIDIA GeForce RTX 3080", "an iGPU's shared memory does not make it the main card");
