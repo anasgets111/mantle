@@ -341,8 +341,10 @@ fn collect_input_regions(
             if radius.2.is_some() || tilted(matrix) {
                 let before = out.len();
                 push_shape(rect, radius.clone(), matrix, bounds, out);
-                // A bar thinner than a pixel rasterises to nothing but still takes input.
-                if out.len() == before && !bounds.is_empty() {
+                // A bar thinner than a pixel rasterises to nothing but still takes input; a shape its
+                // holes cover has no outline and takes none.
+                let outlined = || radius.2.as_ref().is_none_or(|shape| !shape.polygon(rect, 0.5).is_empty());
+                if out.len() == before && !bounds.is_empty() && outlined() {
                     out.push(bounds);
                 }
             } else if !bounds.is_empty() {
@@ -566,6 +568,28 @@ mod tests {
             .unwrap();
         let paint = node::paint_style("path", &node::props_from_table(&table)).unwrap();
         assert!(takes_input_as_a_box(&region_node(3, "path", (0.0, 0.0, 20.0, 20.0), paint, Vec::new()), true));
+    }
+
+    /// A `shape` whose hole outgrew its box draws nothing, so it claims nothing, tilted or not.
+    #[test]
+    fn a_shape_its_hole_covers_claims_no_input() {
+        let shape = crate::layout::node::shape::parse(
+            r#"{ commands = {
+                { op = "M", points = { 0, 0 } }, { op = "L", points = { "100%", 0 } },
+                { op = "L", points = { "100%", "100%" } }, { op = "L", points = { 0, "100%" } }, { op = "Z", points = {} },
+                { op = "M", points = { -4, -4 }, hole = true }, { op = "L", points = { 40, -4 } },
+                { op = "L", points = { 40, 40 } }, { op = "L", points = { -4, 40 } }, { op = "Z", points = {} },
+            } }"#,
+        );
+        let mut iris = region_node(1, "rect", (0.0, 0.0, 32.0, 32.0), solid_paint(), Vec::new());
+        if let Some(PaintStyle::Box { radius, .. }) = &mut iris.paint {
+            radius.2 = shape.unwrap();
+        }
+        for rotate in [0.0, 20.0] {
+            iris.transform.rotate = rotate;
+            let root = region_node(2, "panel", (0.0, 0.0, 64.0, 64.0), None, vec![iris.clone()]);
+            assert_eq!(overlay_input_regions(&root), [], "rotated {rotate}");
+        }
     }
 
     /// Hit testing cuts a child at a clipping ancestor, so a card scrolled out of a transparent
