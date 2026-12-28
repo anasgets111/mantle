@@ -23,6 +23,9 @@ ok wt/issue-1
 is 'main moved, worktree and branch gone' '[ -e one ] && [ ! -e ../issue-1 ] && ! git show-ref -q refs/heads/wt/issue-1'
 is 'untracked note saved' '[ "$(cat .git/landed/wt/issue-1/.rig/n.md)" = note ]'
 
+for n in 1 2; do wt again; c again "again $n"; echo "note $n" >../again/n.md; ok wt/again; done
+is 'a reused branch name keeps the earlier note' '[ "$(sort -u .git/landed/wt/again/n.md* | tr "\n" ,)" = "note 1,note 2," ] && [ "$(cat .git/landed/wt/again/n.md)" = "note 2" ]'
+
 wt issue-2; c issue-2 two; touch ../issue-2/fail; no 'checks failed' wt/issue-2; rm ../issue-2/fail
 touch ../issue-2/regen; no 'uncommitted\|changed while' wt/issue-2; git -C ../issue-2 checkout -q log; rm ../issue-2/regen
 wt other; c other other; ok wt/other; no 'behind main' wt/issue-2

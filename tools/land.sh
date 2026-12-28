@@ -43,7 +43,8 @@ for b in "$@"; do
     if [ -n "$w" ]; then
         (cd "$w" && git ls-files -z --others --exclude-standard) | while IFS= read -r -d '' f; do
             mkdir -p "$common/landed/$b/$(dirname "$f")"
-            mv "$w/$f" "$common/landed/$b/$f"
+            # A branch name is reused: the note an earlier landing saved becomes `NAME.~1~`.
+            mv --backup=numbered "$w/$f" "$common/landed/$b/$f"
             echo "saved $common/landed/$b/$f"
         done
         git worktree remove "$w"
