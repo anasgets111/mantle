@@ -14,7 +14,7 @@ pub(super) fn extract_profile(value: &Value) -> Option<CardProfile> {
     let mut name = String::new();
     let mut description = None;
     let mut available = true;
-    let (mut outputs, mut inputs) = (0, 0);
+    let (mut outputs, mut inputs) = (0u32, 0u32);
     for property in &object.properties {
         match (property.key, &property.value) {
             (spa_sys::SPA_PARAM_PROFILE_index, Value::Int(value)) => index = Some(*value),
@@ -30,8 +30,8 @@ pub(super) fn extract_profile(value: &Value) -> Option<CardProfile> {
                     let [Value::String(class), Value::Int(nodes), ..] = class.as_slice() else { continue };
                     let nodes = u32::try_from(*nodes).unwrap_or(0);
                     match class.as_str() {
-                        "Audio/Sink" => outputs += nodes,
-                        "Audio/Source" => inputs += nodes,
+                        "Audio/Sink" => outputs = outputs.saturating_add(nodes),
+                        "Audio/Source" => inputs = inputs.saturating_add(nodes),
                         _ => {}
                     }
                 }
@@ -151,5 +151,17 @@ mod tests {
         assert_eq!(codec("a2dp-sink", "High Fidelity Playback (A2DP Sink, codec SBC)").as_deref(), Some("SBC"));
         assert_eq!(codec("off", "Off"), None);
         assert_eq!(codec("output:analog-stereo", "Analog Stereo Output"), None);
+    }
+
+    /// Any PipeWire client chooses these counts.
+    #[test]
+    fn node_counts_too_large_to_add_up_are_capped() {
+        let class = |name: &str| Value::Struct(vec![Value::String(name.to_string()), Value::Int(i32::MAX)]);
+        let classes = [vec![Value::Int(6)], vec![class("Audio/Sink"); 3], vec![class("Audio/Source"); 3]].concat();
+        let mut value = enum_profile(1, "huge", "Huge", spa_sys::SPA_PARAM_AVAILABILITY_yes);
+        let Value::Object(object) = &mut value else { unreachable!() };
+        object.properties.push(Property::new(spa_sys::SPA_PARAM_PROFILE_classes, Value::Struct(classes)));
+        let profile = extract_profile(&value).unwrap();
+        assert_eq!((profile.outputs, profile.inputs), (u32::MAX, u32::MAX));
     }
 }
