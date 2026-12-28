@@ -192,13 +192,58 @@ impl NetworkController {
         }
     }
 
-    /// ponytail: reads every profile the device lists before picking the first autoconnect one; a
-    /// wired port lists one or two.
+    /// ponytail: reads every profile the device lists before picking; a wired port lists one or two.
+    /// NetworkManager's own pick: the highest priority, then the latest used.
     async fn find_autoconnect_profile(&self, device: &DeviceProxy<'_>) -> zbus::Result<Option<OwnedObjectPath>> {
         let profiles = self.read_profiles(device.available_connections().await?, "autoconnect").await;
         Ok(profiles
             .into_iter()
-            .find(|profile| connection_wants_autoconnect(&profile.settings))
+            .filter(|profile| connection_wants_autoconnect(&profile.settings))
+            .min_by_key(|profile| {
+                let connection = profile.settings.get("connection");
+                let priority = settings::read::<i32>(connection, "autoconnect-priority").unwrap_or(0);
+                std::cmp::Reverse((priority, settings::read::<u64>(connection, "timestamp").unwrap_or(0)))
+            })
             .map(|profile| profile.path))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::capabilities::network::connect::tests::{AvailableProfiles, attempting};
+    use crate::capabilities::network::devices::EthernetDevice;
+    use crate::capabilities::network::tests::{Nm, SavedProfile, owned};
+    use crate::capabilities::test_support::within;
+
+    /// NetworkManager lists a device's profiles by path, so the order says nothing.
+    #[tokio::test]
+    async fn turning_ethernet_on_takes_the_highest_priority_then_the_latest_used_profile() {
+        const ETH0: &str = "/org/freedesktop/NetworkManager/Devices/3";
+        let path = |path: String| OwnedObjectPath::try_from(path).unwrap();
+        // Autoconnect, priority, timestamp.
+        let profiles = [(true, Some(-999), 90u64), (true, None, 10), (true, Some(0), 20), (false, Some(5), 99)];
+        let paths: Vec<_> =
+            (1..=profiles.len()).map(|n| path(format!("/org/freedesktop/NetworkManager/Settings/{n}"))).collect();
+        let (calls, mut asked) = tokio::sync::mpsc::unbounded_channel();
+        let (controller, _events, _peer) = attempting(|mut peer| {
+            for (path, (autoconnect, priority, timestamp)) in paths.iter().zip(profiles) {
+                let mut connection =
+                    HashMap::from([("autoconnect".into(), owned(autoconnect)), ("timestamp".into(), owned(timestamp))]);
+                connection.extend(priority.map(|priority: i32| ("autoconnect-priority".into(), owned(priority))));
+                let settings = HashMap::from([("connection".into(), connection)]);
+                peer = peer.serve_at(path.clone(), SavedProfile(calls.clone(), settings, 0, Vec::new()))?;
+            }
+            peer.serve_at("/org/freedesktop/NetworkManager", Nm(calls, None))?
+                .serve_at(ETH0, AvailableProfiles(paths.clone()))
+        })
+        .await;
+        let eth0 = path(ETH0.into());
+        let device = bind(&controller.connection, eth0.clone()).await.unwrap();
+        let wired = bind(&controller.connection, eth0.clone()).await.unwrap();
+        controller.devices.lock().unwrap().ethernet.push(EthernetDevice { device, wired, path: eth0 });
+        within(controller.set_ethernet_enabled(true)).await;
+        let expected = format!("/org/freedesktop/NetworkManager ActivateConnection({}, {ETH0}, /)", paths[2]);
+        assert_eq!(asked.try_recv().ok(), Some(expected));
     }
 }

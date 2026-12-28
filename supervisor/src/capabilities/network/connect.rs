@@ -272,13 +272,13 @@ pub(super) mod tests {
         }
     }
 
-    struct AvailableProfile(OwnedObjectPath);
+    pub(crate) struct AvailableProfiles(pub(crate) Vec<OwnedObjectPath>);
 
     #[zbus::interface(name = "org.freedesktop.NetworkManager.Device")]
-    impl AvailableProfile {
+    impl AvailableProfiles {
         #[zbus(property)]
         fn available_connections(&self) -> Vec<OwnedObjectPath> {
-            vec![self.0.clone()]
+            self.0.clone()
         }
     }
 
@@ -405,7 +405,7 @@ pub(super) mod tests {
         let (controller, _receiver, _peer) = attempting(|peer| {
             peer.serve_at("/org/freedesktop/NetworkManager", nm)?
                 .serve_at(OTHER, FakeProfile(b"caf\xe8", Arc::default()))?
-                .serve_at(DEVICE, AvailableProfile(OwnedObjectPath::try_from(OTHER).unwrap()))
+                .serve_at(DEVICE, AvailableProfiles(vec![OwnedObjectPath::try_from(OTHER).unwrap()]))
         })
         .await;
         let device = wifi(&controller, "wlan0", OwnedObjectPath::try_from(DEVICE).unwrap()).await;
@@ -482,7 +482,7 @@ pub(super) mod tests {
                         OwnedObjectPath::try_from(CHOSEN).unwrap(),
                     ]),
                 )?
-                .serve_at(DEVICE, AvailableProfile(OwnedObjectPath::try_from(CHOSEN).unwrap()))
+                .serve_at(DEVICE, AvailableProfiles(vec![OwnedObjectPath::try_from(CHOSEN).unwrap()]))
         })
         .await;
         let path = OwnedObjectPath::try_from(DEVICE).unwrap();
