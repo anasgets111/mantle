@@ -5462,6 +5462,8 @@ rejected by ADR-0222.
 ponytail: two Supervisors sharing a pid within one millisecond, from separate pid namespaces, now
 fail with a bare `AlreadyExists` instead of a named refusal. Dead runs still stay until logout.
 
+Amendment: item 4 keeps a future start while its lock is held, since the clock can step back under a running shell.
+
 ## 0228. Every Renderer is told its instance dir, config and profile, rather than inheriting them
 
 All four `unsafe { std::env::set_var }` are gone.

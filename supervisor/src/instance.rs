@@ -89,14 +89,16 @@ pub fn list(root: &Path) -> Vec<Instance> {
             let name = entry.file_name();
             let (pid, start) = name.to_str()?.split_once('-')?;
             let dir = entry.path();
+            let live = is_live(&dir);
             Some(Instance {
                 pid: pid.parse().ok()?,
-                // A name claiming a future start would outrank every real run, so it is not one.
+                // A name claiming a future start would outrank every real run, so it is not one, unless
+                // its lock is held: the clock stepped back after that shell started.
                 started: SystemTime::UNIX_EPOCH
                     .checked_add(Duration::from_millis(start.parse().ok()?))
-                    .filter(|started| *started <= SystemTime::now())?,
+                    .filter(|started| live || *started <= SystemTime::now())?,
                 config: PathBuf::from(OsString::from_vec(std::fs::read(dir.join("config")).ok()?)),
-                live: is_live(&dir),
+                live,
                 has_log: dir.join(LOG).exists(),
                 dir,
             })
@@ -227,6 +229,22 @@ pub(crate) mod tests {
         }
         assert_eq!(std::fs::read(dir.join("config")).unwrap(), b"/cfg");
         assert!(is_live(&dir), "the lock is seen from a second descriptor");
+    }
+
+    #[test]
+    fn a_live_run_from_before_the_clock_stepped_back_is_listed_and_a_dead_future_name_is_not() {
+        let root = tempfile::tempdir().unwrap();
+        let ahead = SystemTime::now() + Duration::from_secs(3600);
+        let ahead = ahead.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_millis();
+        let locks = [42, 43].map(|pid| {
+            let dir = root.path().join(format!("{pid}-{ahead}"));
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("config"), "/cfg").unwrap();
+            File::create(dir.join(LOCK)).unwrap()
+        });
+        take_lock(&locks[0]).unwrap();
+
+        assert_eq!(list(root.path()).iter().map(|run| (run.pid, run.live)).collect::<Vec<_>>(), [(42, true)]);
     }
 
     fn at(pid: u32, config: &str, age: u64, live: bool, has_log: bool) -> Instance {
