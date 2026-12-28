@@ -15,7 +15,7 @@ use super::prop::Prop;
 use super::vector_path::{COORD_MAX, PathCommand, PathData, PathOp, Segment, Tweened, push};
 use super::{LayoutError, Property, input, invalid, preview_for_error, style::parse_percent};
 use crate::geometry::LogicalRect;
-use crate::lua::luacats::{LuaType, lua_shape, spelled};
+use crate::lua::luacats::{lua_shape, spelled};
 
 lua_shape! {
     /// A point `px` from an edge or the centre of the box, or from `"NN%"` of its width or height.
@@ -454,16 +454,7 @@ pub fn inset_loops(loops: &[Vec<Point>], by: f64) -> Vec<Vec<Point>> {
     loops.iter().map(one).collect()
 }
 
-/// `shape = { commands = { .. } }`.
-impl LuaType for Shape {
-    fn lua() -> String {
-        "Shape".into()
-    }
-    #[cfg(test)]
-    fn classes(out: &mut Vec<String>) {
-        ShapeInput::classes(out);
-    }
-}
+spelled!(Shape = ShapeInput);
 
 // ponytail: 256 commands; more needs a measured `mantle_sdf` budget.
 const MAX_COMMANDS: usize = 256;

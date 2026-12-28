@@ -7,7 +7,7 @@ use crate::layout::node::prop::{Prop, keywords};
 use crate::layout::node::{
     LayoutError, Property, Rgba, expected, input, invalid, lua_hex_color, only_keys, optional_table,
 };
-use crate::lua::luacats::{LuaType, lua_shape, spelled};
+use crate::lua::luacats::{lua_shape, spelled};
 use crate::lua::marshal::{number_word, out_of_range};
 
 /// A box's fill: one colour, or a gradient across its box (ADR-0255).
@@ -182,25 +182,9 @@ impl Prop for Background {
     }
 }
 
-impl LuaType for Gradient {
-    fn lua() -> String {
-        "Gradient".into()
-    }
-    #[cfg(test)]
-    fn classes(out: &mut Vec<String>) {
-        GradientInput::classes(out);
-    }
-}
+spelled!(Gradient = GradientInput);
 
-impl LuaType for Mask {
-    fn lua() -> String {
-        "Mask".into()
-    }
-    #[cfg(test)]
-    fn classes(out: &mut Vec<String>) {
-        MaskInput::classes(out);
-    }
-}
+spelled!(Mask = MaskInput);
 
 /// `mask = { gradient = ..., stops = ... }` or `mask = { source = path }`, either with `invert`.
 impl Prop for Mask {
@@ -250,46 +234,25 @@ impl Mask {
 mod tests {
     use crate::layout::node::{LayoutError, fields, props_from_src};
 
-    fn rejects<T: std::fmt::Debug>(result: Result<T, LayoutError>, name: &str, needle: &str) {
-        let err = result.unwrap_err();
-        assert!(
-            matches!(&err, LayoutError::InvalidProperty { property, detail, .. } if property == name && detail.contains(needle)),
-            "expected `{name}` naming {needle:?}, got {err:?}"
-        );
-    }
-
     /// femtovg's stop texture stops walking at the first stop past `1`, and paints nothing between
     /// two stops that run backwards, so both are refused rather than drawn wrong.
     #[test]
     fn gradient_stops_must_be_two_or_more_ascending_positions_in_the_unit_range() {
         let lua = mlua::Lua::new();
-        let with = |stops: &str| {
-            props_from_src(
-                &lua,
-                format!(r#"return {{ kind = "rect", background = {{ gradient = "linear", stops = {stops} }} }}"#),
-            )
-        };
-        rejects(fields::paint::background.read(&with(r##"{ { 0, "#ffffff" } }"##)), "background", "at least two");
-        rejects(
-            fields::paint::background.read(&with(r##"{ { 0, "#ffffff" }, { 1.5, "#ffffff" } }"##)),
-            "background",
-            "[0, 1]",
-        );
-        rejects(
-            fields::paint::background.read(&with(r##"{ { 0.6, "#ffffff" }, { 0.4, "#ffffff" } }"##)),
-            "background",
-            "ascending",
-        );
-        rejects(
-            fields::paint::background.read(&with(r##"{ { 0, "white" }, { 1, "#ffffff" } }"##)),
-            "background",
-            "`#`",
-        );
-        rejects(
-            fields::paint::background.read(&with(r##"{ "#ffffff", "#000000" }"##)),
-            "background",
-            "`stops[1]` must be [number, Color]",
-        );
-        rejects(fields::paint::background.read(&with("nil")), "background", "`stops`");
+        for (stops, needle) in [
+            (r##"{ { 0, "#ffffff" } }"##, "at least two"),
+            (r##"{ { 0, "#ffffff" }, { 1.5, "#ffffff" } }"##, "[0, 1]"),
+            (r##"{ { 0.6, "#ffffff" }, { 0.4, "#ffffff" } }"##, "ascending"),
+            (r##"{ { 0, "white" }, { 1, "#ffffff" } }"##, "`#`"),
+            (r##"{ "#ffffff", "#000000" }"##, "`stops[1]` must be [number, Color]"),
+            ("nil", "`stops`"),
+        ] {
+            let src = format!(r#"return {{ kind = "rect", background = {{ gradient = "linear", stops = {stops} }} }}"#);
+            let err = fields::paint::background.read(&props_from_src(&lua, src)).unwrap_err();
+            assert!(
+                matches!(&err, LayoutError::InvalidProperty { property, detail, .. } if property == "background" && detail.contains(needle)),
+                "{stops}: {err:?}"
+            );
+        }
     }
 }

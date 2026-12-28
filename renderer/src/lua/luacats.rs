@@ -87,8 +87,19 @@ pub(crate) trait LuaType {
     fn classes(_out: &mut Vec<String>) {}
 }
 
-/// Implements [`LuaType`] for each type as `lua`, a spelling.
+/// Implements [`LuaType`] for each type as `lua`, a spelling, or for one type as its `= Input` shape.
 macro_rules! spelled {
+    ($ty:ty = $input:ty) => {
+        impl $crate::lua::luacats::LuaType for $ty {
+            fn lua() -> String {
+                <$input as $crate::lua::luacats::LuaType>::lua()
+            }
+            #[cfg(test)]
+            fn classes(out: &mut Vec<String>) {
+                <$input as $crate::lua::luacats::LuaType>::classes(out);
+            }
+        }
+    };
     ($($ty:ty),+ => $lua:expr) => {
         $(impl $crate::lua::luacats::LuaType for $ty {
             fn lua() -> String {

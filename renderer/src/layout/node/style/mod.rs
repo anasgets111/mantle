@@ -75,6 +75,24 @@ impl Prop for SizeMode {
     }
 }
 
+/// A number for all four slots, or a table `slots` reads with an absent one 0, each in the row's range.
+fn four(
+    row: &Property,
+    value: Option<&Value>,
+    slots: impl FnOnce(&mlua::Table) -> Result<[Option<f32>; 4], LayoutError>,
+) -> Result<[f32; 4], LayoutError> {
+    let Some(value) = value else { return Ok([0.0; 4]) };
+    let all = match (value_as_f32(row.name, value)?, value) {
+        (Some(n), _) => [n; 4],
+        (None, Value::Table(table)) => slots(table)?.map(|n| n.unwrap_or(0.0)),
+        (None, _) => return Err(expected(row.name, "a number or a table", value)),
+    };
+    for n in all {
+        row_within(row, n)?;
+    }
+    Ok(all)
+}
+
 /// `margin`/`padding`/`border_width`: a number sets all four edges, a table each; an absent edge is
 /// 0, and a row with a range bounds every edge. Parsed once per node per pass: `table.get` is
 /// metamethod-aware, so every consumer reading it again would re-run `__index`, and two reads could
@@ -87,22 +105,11 @@ spelled!(NumberOrEdges => format!("{}|{}", f32::lua(), EdgeInsets::lua()));
 impl Prop for NumberOrEdges {
     type Out = EdgeInsets;
     fn read(row: &Property, value: Option<&Value>) -> Result<EdgeInsets, LayoutError> {
-        let property = row.name;
-        let Some(value) = value else {
-            return Ok(EdgeInsets::default());
-        };
-        let insets = if let Some(n) = value_as_f32(property, value)? {
-            EdgeInsets { top: n, right: n, bottom: n, left: n }
-        } else {
-            let Value::Table(table) = value else {
-                return Err(expected(property, "a number or a table", value));
-            };
-            EdgesInput::read(property, table)?.into_edges()
-        };
-        for n in [insets.top, insets.right, insets.bottom, insets.left] {
-            row_within(row, n)?;
-        }
-        Ok(insets)
+        let [top, right, bottom, left] = four(row, value, |table| {
+            let e = EdgesInput::read(row.name, table)?;
+            Ok([e.top, e.right, e.bottom, e.left])
+        })?;
+        Ok(EdgeInsets { top, right, bottom, left })
     }
 }
 
@@ -125,22 +132,10 @@ spelled!(NumberOrCorners => format!("{}|{}", f32::lua(), CornersInput::lua()));
 impl Prop for NumberOrCorners {
     type Out = Radii;
     fn read(row: &Property, value: Option<&Value>) -> Result<Radii, LayoutError> {
-        let property = row.name;
-        let Some(value) = value else {
-            return Ok(Radii::default());
-        };
-        let radii = if let Some(n) = value_as_f32(property, value)? {
-            [n; 4]
-        } else {
-            let Value::Table(table) = value else {
-                return Err(expected(property, "a number or a table", value));
-            };
-            let c = CornersInput::read(property, table)?;
-            [c.top_left, c.top_right, c.bottom_right, c.bottom_left].map(|r| r.unwrap_or(0.0))
-        };
-        for n in radii {
-            row_within(row, n)?;
-        }
+        let radii = four(row, value, |table| {
+            let c = CornersInput::read(row.name, table)?;
+            Ok([c.top_left, c.top_right, c.bottom_right, c.bottom_left])
+        })?;
         Ok(Radii(radii, 0.0, None))
     }
 }
@@ -370,15 +365,7 @@ pub struct Ring {
     pub offset: f32,
 }
 
-impl LuaType for Ring {
-    fn lua() -> String {
-        "Ring".into()
-    }
-    #[cfg(test)]
-    fn classes(out: &mut Vec<String>) {
-        RingInput::classes(out);
-    }
-}
+spelled!(Ring = RingInput);
 
 /// `ring`: `None` when absent.
 impl Prop for Ring {

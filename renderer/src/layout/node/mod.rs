@@ -106,17 +106,6 @@ crate::lua::luacats::lua_shape! {
     }
 }
 
-impl EdgesInput {
-    fn into_edges(self) -> EdgeInsets {
-        EdgeInsets {
-            top: self.top.unwrap_or(0.0),
-            right: self.right.unwrap_or(0.0),
-            bottom: self.bottom.unwrap_or(0.0),
-            left: self.left.unwrap_or(0.0),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct EdgeInsets {
     pub top: f32,
