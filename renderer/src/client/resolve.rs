@@ -1022,6 +1022,54 @@ mod tests {
         assert!((400.0..4000.0).contains(&built(&client)), "windowed, and built to {}", built(&client));
     }
 
+    /// Rows hidden or shown again past the window: one turn shows what a list of every row would.
+    #[test]
+    fn a_windowed_list_whose_rows_hide_or_show_again_matches_a_whole_build_in_the_same_turn() {
+        let (_dir, _, mut client, _rx) = client_for(
+            r#"
+            h = state("h", 100)
+            s = scroll("s")
+            shows = {
+                all = function() return true end,
+                one = function(i) return i == 150 end,
+                third = function(i) return i % 3 == 0 end,
+                closed = function(i) return i % 4 == 1 end,
+                open = function(i) return i % 4 == 1 or i > 97 and i < 101 end,
+            }
+            mode = state("mode", "all")
+            local rows = {}
+            for i = 1, 200 do rows[i] = i end
+            return panel { id = "bar", layer = "top", child = column { children = {
+                list { width = 50, height = h, scroll = s, items = rows, key = function(i) return "r" .. i end,
+                    each = function(i)
+                        return rect { height = 20, visible = mode:map(function(m) return shows[m](i) end) }
+                    end },
+            } } }
+            "#,
+        );
+        assert!(run_startup(&mut client));
+        for (code, offset, first) in [
+            ("h:set(101)", 0.0, "r1"),
+            ("mode:set('one')", 0.0, "r150"),
+            ("mode:set('all')", 0.0, "r1"),
+            ("mode:set('third')", 0.0, "r3"),
+            ("mode:set('all')", 0.0, "r1"),
+            ("s:reveal(150)", 2899.0, "r145"),
+            ("s:scroll_to(1e6)", 3899.0, "r195"),
+            ("mode:set('closed') s:scroll_to(450)", 450.0, "r89"),
+            ("h:set(100)", 450.0, "r89"),
+            ("mode:set('open')", 450.0, "r89"),
+            ("s:scroll_to(1e6)", 960.0, "r181"),
+        ] {
+            client.loader.lua().load(code).exec().unwrap();
+            assert!(client.re_resolve_if_dirty());
+            let list = &client.scene.surface("bar@TEST").unwrap().children[0].children[0];
+            let shown = list.children.iter().find(|row| row.visible && row.rect.y + row.rect.height > 0.0);
+            let id = shown.and_then(|row| crate::layout::node::fields::common::id.read(&row.properties).unwrap());
+            assert_eq!((list.scrolled, id.as_deref()), (offset, Some(first)), "{code}");
+        }
+    }
+
     /// The same hint when a tween, not a pass, grows the viewport: the next pass builds the rows.
     #[test]
     fn a_windowed_list_a_tween_outgrew_builds_again_on_the_next_pass() {

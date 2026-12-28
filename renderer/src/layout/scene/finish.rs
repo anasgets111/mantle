@@ -220,10 +220,16 @@ pub(super) fn finish(
     if node.visible
         && node.list_memo.as_ref().is_some_and(|memo| memo.window.is_some())
         && let Some(axis) = main_axis_of(kind, &node.properties)?
-        && outruns_window(&node, axis)
-        && let Some(handle) = node::signal_at(&node.properties, "scroll").and_then(|scroll| scroll.scroll_handle())
     {
-        handle.set_quiet(Value::Number(f64::from(node.scrolled)));
+        let short = outruns_window(&node, axis);
+        if let Some(memo) = node.list_memo.as_deref_mut() {
+            memo.hid &= short;
+        }
+        if short
+            && let Some(handle) = node::signal_at(&node.properties, "scroll").and_then(|scroll| scroll.scroll_handle())
+        {
+            handle.set_quiet(Value::Number(f64::from(node.scrolled)));
+        }
     }
     Ok((node, boxed))
 }

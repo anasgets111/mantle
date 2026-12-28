@@ -76,6 +76,7 @@ pub fn list_children(
         boxed: Vec::new(),
         fonts: old.map_or((0, 0), |old| old.fonts),
         voided: false,
+        hid: old.is_some_and(|old| old.hid),
         placed: false,
         resized: false,
         typical: old.map_or(f32::NAN, |old| old.typical),
@@ -133,6 +134,9 @@ pub struct ListMemo {
     /// Whether the last [`Self::measured`] voided a size past the window, or moved the room after
     /// this pass placed it, so that room is stale.
     pub voided: bool,
+    /// Whether the next build is whole: rows of the last window hid and `finish` found it short, or one
+    /// showed again while others outside it are hidden. The rows not built may have changed as well.
+    pub hid: bool,
     /// Whether a pass placed the room since the last [`Self::measured`].
     pub placed: bool,
     /// Whether a new cross length moved the room since a pass last placed it (#150).
@@ -280,7 +284,7 @@ impl ListMemo {
     /// ponytail: an unbuilt item is estimated at the mean solved length, so rows of very different
     /// lengths move the extent as they are first built. Upgrade: an author-given item length.
     fn plan(&self, view: &View, overscan: f32) -> Option<Range<usize>> {
-        if self.catalog.is_none() || view.length <= 0.0 || !self.typical.is_finite() {
+        if self.hid || self.catalog.is_none() || view.length <= 0.0 || !self.typical.is_finite() {
             return None;
         }
         let total = self.room_of(0..self.sizes.len()) - self.spacing;
@@ -362,7 +366,11 @@ impl ListMemo {
         let past = self.sizes[end..].iter_mut().zip(&mut self.boxed[end..]);
         let stale = past.filter(|(_, flags)| **flags == STALE);
         let voided = stale.map(|(size, flags)| (*size, *flags) = (f32::NAN, 0)).count() > 0;
+        let mut unhid = false;
+        self.hid = false;
         for (item, (length, boxed)) in self.range().zip(lengths) {
+            self.hid |= self.window.is_some() && length.is_none() && self.sizes[item] != HIDDEN;
+            unhid |= length.is_some() && self.sizes[item] == HIDDEN;
             (self.sizes[item], self.boxed[item]) = (length.unwrap_or(HIDDEN), u8::from(boxed && length.is_some()));
         }
         let known = self.sizes.iter().filter(|size| size.is_finite());
@@ -377,6 +385,11 @@ impl ListMemo {
         // ponytail: a `reveal` placed this pass, from the old room, is clamped away by the pass this
         // owes, so its row is lost that turn (base loses it at the next layout). Upgrade: replay it.
         self.voided = voided || placed && self.resized;
+        // Voided too, so the window counts as short and the whole build is owed this turn.
+        let range = self.range();
+        if unhid && self.sizes[..range.start].iter().chain(&self.sizes[range.end..]).any(|size| *size == HIDDEN) {
+            (self.hid, self.voided) = (true, true);
+        }
     }
 
     /// Catalog item `item` built through `each` under its key, and its fresh memo.
