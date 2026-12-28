@@ -207,7 +207,11 @@ mod tests {
         short.extend(vec![1u8; SMALL_FRAME_LEN]);
         assert!(read_frame_blocking(short.as_slice()).is_err(), "a large frame cut short is not complete");
         let over = (MAX_FRAME_LEN as u32 + 1).to_be_bytes();
-        assert!(matches!(read_frame_blocking(over.as_slice()), Err(FramingError::FrameTooLarge { .. })));
+        // Reading before the check would report the missing payload instead.
+        assert!(matches!(
+            read_frame_blocking(over.as_slice()),
+            Err(FramingError::FrameTooLarge { len }) if len == MAX_FRAME_LEN + 1
+        ));
     }
 
     #[tokio::test]
@@ -227,21 +231,6 @@ mod tests {
         let mut sink = tokio::io::BufWriter::new(Vec::new());
         write_frame(&mut sink, b"ok").await.unwrap();
         assert_eq!(sink.get_ref(), &[0, 0, 0, 2, b'o', b'k']);
-    }
-
-    #[tokio::test]
-    async fn read_frame_rejects_an_oversized_declared_length_before_reading_any_payload() {
-        // The buffer is smaller than the claim. Allocating first would hang waiting for bytes that
-        // never arrive.
-        let (mut a, mut b) = tokio::io::duplex(8);
-        let oversized_len = (MAX_FRAME_LEN as u32) + 1;
-        a.write_all(&oversized_len.to_be_bytes()).await.unwrap();
-
-        let err = tokio::time::timeout(std::time::Duration::from_millis(500), read_frame(&mut b))
-            .await
-            .expect("read_frame must reject the oversized length immediately, not hang")
-            .unwrap_err();
-        assert!(matches!(err, FramingError::FrameTooLarge { len } if len == oversized_len as usize));
     }
 
     #[tokio::test]

@@ -24,16 +24,15 @@ macro_rules! roster {
     ($($variant:ident => $name:literal, $($state:ident)::+, $($enum:ident,)? $blurb:literal),+ $(,)?) => {
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
         #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-        #[serde(rename_all = "snake_case")]
         pub enum Capability {
-            $($variant),+
+            $(#[serde(rename = $name)] $variant),+
         }
 
         impl Capability {
             /// Every variant, in the order the roster has always listed them.
             pub const ALL: &'static [Capability] = &[$(Capability::$variant),+];
 
-            /// The shared wire/Lua spelling. It matches serde's `snake_case` rename.
+            /// The shared wire/Lua spelling.
             pub const fn as_str(self) -> &'static str {
                 match self {
                     $(Capability::$variant => $name),+
@@ -114,20 +113,5 @@ impl Capability {
 impl std::fmt::Display for Capability {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
-    }
-}
-
-#[cfg(test)]
-mod capability_tests {
-    use super::*;
-
-    #[test]
-    fn the_serde_spelling_is_the_same_string_as_as_str() {
-        // `StateSnapshot::capability` is written from `as_str` and read by configs; if serde
-        // ever disagreed, a payload would arrive under a name nothing is listening on.
-        for capability in Capability::ALL {
-            let json = serde_json::to_string(capability).unwrap();
-            assert_eq!(json, format!("\"{}\"", capability.as_str()));
-        }
     }
 }
