@@ -216,7 +216,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             // Every runtime diagnostic from here on, and every Renderer that inherits these
             // descriptors (ADR-0199). Argument parsing has already had its say above, so a
             // detached run still loses a `-c` substitution notice.
-            log::capture(&dir)?;
+            let tees = log::capture(&dir)?;
+            let log = dir.join(instance::LOG);
             // After `capture`, never before: the colour rule asks whether stderr is a terminal, and
             // by now it is the log or a pipe onto it, so the macros write the plain bytes the file
             // wants and `log::tee` paints the terminal's copy. Untagged: the Supervisor is most of
@@ -230,19 +231,27 @@ fn main() -> Result<(), Box<dyn Error>> {
             // socket/D-Bus/inotify/timer waits; the blocking pool is separate. A twenty-core laptop
             // otherwise used twenty bar-serving threads.
             let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
-            let code = runtime.block_on(run_supervisor(dir, config_dir, args.profile, args.verbose, detached))?;
+            let run = run_supervisor(dir, config_dir, args.profile, args.verbose, detached);
+            let code = runtime.block_on(run).unwrap_or_else(|err| {
+                error!("{err}");
+                1
+            });
             // ponytail: a SIGTERM during the teardown is swallowed, so `mantle stop` then sees a new
             // Supervisor; watch signals past the loop if that bites.
             let argv = std::env::args_os();
-            if let Some(mut command) = reexec_command(code, exe.as_deref(), argv, reexec_from, detached, stdio) {
-                let log = std::io::stderr().as_fd().try_clone_to_owned();
+            let command = reexec_command(code, exe.as_deref(), argv, reexec_from, detached, stdio);
+            tees.finish();
+            if let Some(mut command) = command {
                 let err = std::os::unix::process::CommandExt::exec(&mut command);
-                // The exec swapped stdio back before failing; the log is where this belongs. Best
-                // effort: the exit status, 76, matters more than the line.
-                if let Ok(log) = log {
-                    let _ = nix::unistd::dup2_stderr(&log);
+                let report = || error!("could not re-execute mantle: {err}; start it again to run the installed pair");
+                report();
+                // stderr is the start's own again, so the log needs its own copy. Best effort: the exit
+                // status, 76, matters more than the line.
+                if let Ok(log) = std::fs::File::options().append(true).open(log)
+                    && nix::unistd::dup2_stderr(&log).is_ok()
+                {
+                    report();
                 }
-                error!("could not re-execute mantle: {err}; start it again to run the installed pair");
             }
             std::process::exit(code);
         }
@@ -314,7 +323,8 @@ async fn run_supervisor(
     let (pam_events_tx, mut pam_events) = tokio::sync::mpsc::unbounded_channel::<(u64, shared::PamMessage)>();
     let (process_done_tx, mut process_done) = tokio::sync::mpsc::unbounded_channel::<(u32, u64)>();
 
-    let mut reload_events = watcher::spawn_watcher(&config_dir, RELOAD_DEBOUNCE)?;
+    let mut reload_events = watcher::spawn_watcher(&config_dir, RELOAD_DEBOUNCE)
+        .map_err(|err| format!("cannot watch {}: {err}", config_dir.display()))?;
 
     // A user's own glvnd choice wins.
     let egl_vendor = ["__EGL_VENDOR_LIBRARY_DIRS", generation::EGL_VENDOR_ENV]

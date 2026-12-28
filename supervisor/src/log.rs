@@ -8,9 +8,10 @@
 
 use std::fs::File;
 use std::io::{self, IsTerminal, Read, Write};
-use std::os::fd::{AsFd, BorrowedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::sync::mpsc;
 use std::time::Duration;
 
 use nix::sys::stat::fstat;
@@ -28,18 +29,44 @@ const POLL: Duration = Duration::from_millis(200);
 /// the only destination with nothing to lose and is replaced; a terminal, redirect or pipe is one
 /// someone chose and is copied to. Per descriptor, or `mantle >mine.log 2>/dev/null` would send
 /// half of it to one place.
-pub fn capture(dir: &Path) -> io::Result<()> {
+pub fn capture(dir: &Path) -> io::Result<Tees> {
     let file = File::create(dir.join(instance::LOG))?;
     let (stdout, stderr) = (io::stdout(), io::stderr());
     let streams: [(BorrowedFd, Redirect); 2] =
         [(stdout.as_fd(), |to| dup2_stdout(to)), (stderr.as_fd(), |to| dup2_stderr(to))];
+    let (running, drained) = mpsc::channel();
+    let mut originals = Vec::new();
     for (target, redirect) in streams {
-        match goes_to_dev_null(target) {
-            true => redirect(file.as_fd())?,
-            false => tee(&file, target, redirect)?,
+        if goes_to_dev_null(target) {
+            redirect(file.as_fd())?;
+        } else {
+            originals.push((target.try_clone_to_owned()?, redirect));
+            tee(&file, target, redirect, running.clone())?;
         }
     }
-    Ok(())
+    Ok(Tees { originals, drained })
+}
+
+/// How long an exit waits for the [`tee`]s: a child that outlives the shell can hold a pipe open.
+const DRAIN: Duration = Duration::from_millis(500);
+
+/// [`capture`]'s running [`tee`]s, whose threads an exit or exec ends with whatever they still hold.
+#[must_use = "an exit without `finish` can lose the last lines"]
+pub struct Tees {
+    originals: Vec<(OwnedFd, Redirect)>,
+    /// Disconnects once every tee has ended.
+    drained: mpsc::Receiver<()>,
+}
+
+impl Tees {
+    /// Puts back the streams that were teed, which ends their pipes, and waits for the tees to pass on
+    /// what was in them. What those streams get afterwards misses the log.
+    pub fn finish(self) {
+        for (original, redirect) in &self.originals {
+            let _ = redirect(original.as_fd());
+        }
+        let _ = self.drained.recv_timeout(DRAIN);
+    }
 }
 
 /// Makes one standard stream a second name for its argument.
@@ -50,7 +77,7 @@ type Redirect = fn(BorrowedFd) -> nix::Result<()>;
 /// ponytail: bytes still in the pipe when the process aborts reach neither, so a panic under a
 /// terminal lands on screen but not in the file. Draining from a process that outlives the writer
 /// would fix it, the way `MANTLE_PAM_WORKER` is already a second process.
-fn tee(file: &File, target: BorrowedFd, redirect: Redirect) -> io::Result<()> {
+fn tee(file: &File, target: BorrowedFd, redirect: Redirect, running: mpsc::Sender<()>) -> io::Result<()> {
     let mut original = File::from(target.try_clone_to_owned()?);
     // Asked before the pipe takes the descriptor's place, which is the last moment it is the truth.
     // `shared::log::init` asks the same question afterwards and gets `false`, which is what keeps
@@ -61,6 +88,7 @@ fn tee(file: &File, target: BorrowedFd, redirect: Redirect) -> io::Result<()> {
     drop(writer);
     let mut file = file.try_clone()?;
     std::thread::Builder::new().name("mantle-log-tee".into()).spawn(move || {
+        let _running = running;
         let mut chunk = [0; 8192];
         let mut pending = Vec::new();
         loop {
@@ -206,5 +234,36 @@ mod tests {
         let mut rest = String::new();
         printed.read_to_string(&mut rest).unwrap();
         assert_eq!(rest, "last words\n");
+    }
+
+    const CHILD_ENV: &str = "MANTLE_TEST_LOG_CHILD";
+
+    #[test]
+    #[ignore = "run by the_last_line_before_an_exit_reaches_the_terminal_and_the_log"]
+    fn last_words_child() {
+        let Some(dir) = std::env::var_os(CHILD_ENV) else { return };
+        let tees = capture(Path::new(&dir)).unwrap();
+        eprintln!("last words");
+        tees.finish();
+        std::process::exit(1);
+    }
+
+    /// The exit used to race the tee thread, so one run could pass by luck.
+    #[test]
+    fn the_last_line_before_an_exit_reaches_the_terminal_and_the_log() {
+        for _ in 0..20 {
+            let dir = tempfile::tempdir().unwrap();
+            let shown = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["log::tests::last_words_child", "--exact", "--ignored", "--nocapture", "--test-threads=1"])
+                .env(CHILD_ENV, dir.path())
+                .output()
+                .unwrap();
+
+            assert_eq!(shown.status.code(), Some(1));
+            let logged = std::fs::read_to_string(dir.path().join(instance::LOG)).unwrap();
+            assert!(logged.contains("last words"), "missing from the log: {logged:?}");
+            let shown = String::from_utf8_lossy(&shown.stderr);
+            assert!(shown.contains("last words"), "missing from the terminal: {shown:?}");
+        }
     }
 }
