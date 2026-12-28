@@ -457,8 +457,9 @@ pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
                             "state(\"{name}\", ...) refused its new initial value at the marshalling boundary: {err}"
                         ))
                     })?;
-                    crate::lua::app_data_or_default::<StateRegistry>(lua).0.insert(name, (signal.clone(), initial));
                 }
+                // Also a table, which re-seeds nothing but is what a reset or toggle returns to.
+                crate::lua::app_data_or_default::<StateRegistry>(lua).0.insert(name, (signal.clone(), initial));
                 return Ok(StateSignal(signal));
             }
             let signal = Signal::new_state(initial.clone(), dirty.clone()).map_err(|err| {
@@ -840,6 +841,23 @@ mod tests {
             let err = lua.load(format!(r#"state("x", {first}) state("x", {second})"#)).exec().unwrap_err();
             assert!(err.to_string().contains("declared twice"), "{first} then {second}: {err}");
         }
+    }
+
+    fn reset_state(lua: &Lua, global: &str) {
+        reset(lua, &reset_target(&lua.globals().get(global).unwrap()).unwrap());
+    }
+
+    #[test]
+    fn a_reset_returns_to_the_latest_table_initial_while_the_live_value_stays() {
+        let (lua, _dirty) = lua_with_state();
+        lua.load(r#"state("f", { k = "all" }) state("n", 0)"#).exec().unwrap();
+        begin_evaluation(&lua);
+        lua.load(r#"f = state("f", { k = "apps" }) state("f", {}) n = state("n", {}) state("n", {})"#).exec().unwrap();
+        let k = || lua.load("return f:get().k").eval::<String>().unwrap();
+        assert_eq!(k(), "all", "a table initial never re-seeds");
+        assert_eq!(lua.load("return n:get()").eval::<i64>().unwrap(), 0);
+        reset_state(&lua, "f");
+        assert_eq!(k(), "apps", "the evaluation's first initial, not a later placeholder");
     }
 
     /// ADR-0112: keybind writes target config state; refuse missing names and non-boolean toggles.
