@@ -5,8 +5,8 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use futures_util::StreamExt;
 use futures_util::stream::BoxStream;
+use futures_util::{Stream, StreamExt};
 use shared::debug;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::task::JoinHandle;
@@ -21,7 +21,7 @@ use super::admission::{admit_waiting, enforce_menu_budget, record_at_cap, remain
 use super::icon::{SPOOL_SUBDIR, icon_filename_stem};
 use super::item::{TrayItem, fetch_tray_item_base};
 use super::menu::{MenuItem, fetch_menu_via};
-use super::proxies::{DBusMenuProxy, NewMenuStream, StatusNotifierItemProxy, bind_dbusmenu, bind_item};
+use super::proxies::{DBusMenuProxy, StatusNotifierItemProxy, bind_dbusmenu, bind_item};
 use super::registration::{ResolvedRegistration, item_id};
 
 /// Process-wide sequence for [`ItemEntry::registered`]. It only needs to increase; each registry
@@ -132,6 +132,7 @@ pub(super) async fn register_item(
 
     // Subscribed before each first read, so a change signalled during registration is refetched.
     let (signals, new_menu) = (item_signals(&item).await, item.receive_new_menu().await);
+    let new_menu = new_menu.map(|signals| drained(signals.map(|_| true)));
     let mut tray_item = fetch_tray_item_base(&item, &unique_name, &object_path, &TrayItem::default(), false).await;
 
     let menu = bind_item_menu(&item).await.inspect_err(|err| debug!("no DBusMenu for {unique_name}: {err}"));
@@ -346,11 +347,28 @@ async fn bind_item_menu(item: &StatusNotifierItemProxy<'static>) -> zbus::Result
     bind_dbusmenu(item.inner().connection(), &destination, &path).await.map(Some)
 }
 
+/// `signals`, taken off the bus by a task of its own from now on, for the reason [`item_signals`] gives.
+fn drained(signals: impl Stream<Item = bool> + Send + 'static) -> BoxStream<'static, bool> {
+    let (changes, mut taken) = tokio::sync::mpsc::unbounded_channel();
+    let drain = AbortOnDrop(crate::task::spawn(signals.for_each(move |change| {
+        let _ = changes.send(change);
+        std::future::ready(())
+    })));
+    futures_util::stream::poll_fn(move |context| {
+        let _running = &drain;
+        taken.poll_recv(context)
+    })
+    .boxed()
+}
+
 /// `LayoutUpdated` and `ItemsPropertiesUpdated` from `menu`; none without one.
 async fn menu_updates(menu: Option<&DBusMenuProxy<'static>>) -> BoxStream<'static, bool> {
     let Some(menu) = menu else { return futures_util::stream::pending().boxed() };
-    match (menu.receive_layout_updated().await, menu.receive_items_properties_updated().await) {
-        (Ok(layout), Ok(props)) => futures_util::stream::select(layout.map(|_| false), props.map(|_| false)).boxed(),
+    // Each before the next await, whose reply an unread stream could hold back.
+    let layout = menu.receive_layout_updated().await.map(|signals| drained(signals.map(|_| false)));
+    let props = menu.receive_items_properties_updated().await.map(|signals| drained(signals.map(|_| false)));
+    match (layout, props) {
+        (Ok(layout), Ok(props)) => futures_util::stream::select(layout, props).boxed(),
         _ => futures_util::stream::pending().boxed(),
     }
 }
@@ -360,7 +378,7 @@ async fn menu_updates(menu: Option<&DBusMenuProxy<'static>>) -> BoxStream<'stati
 /// aborted with the item task on unregistration.
 fn spawn_menu_signal_forwarder(
     item: &StatusNotifierItemProxy<'static>,
-    new_menu: zbus::Result<NewMenuStream>,
+    new_menu: zbus::Result<BoxStream<'static, bool>>,
     mut menu: Option<DBusMenuProxy<'static>>,
     mut updates: BoxStream<'static, bool>,
     key: ItemKey,
@@ -372,7 +390,7 @@ fn spawn_menu_signal_forwarder(
         let Ok(mut new_menu) = new_menu else { return };
         let item_stem = icon_filename_stem(&item_id(key.0.as_str(), key.1.as_str()));
         loop {
-            let mut changes = futures_util::stream::select(new_menu.by_ref().map(|_| true), updates.by_ref());
+            let mut changes = futures_util::stream::select(new_menu.by_ref(), updates.by_ref());
             let Some(mut rebind) = changes.next().await else { break };
             while let Ok(Some(next)) = tokio::time::timeout(MENU_SETTLE, changes.next()).await {
                 rebind |= next;
@@ -790,6 +808,34 @@ pub(super) mod tests {
         // The forwarder outlives a cleared menu: one set again shows.
         *menu_path.lock().unwrap() = "/MenuBar";
         until(&|| ordered_items(&registry)[0].menu.as_ref().is_some_and(|menu| !menu.is_empty())).await;
+    }
+
+    /// More signals than zbus queues before it stops reading, all sent ahead of the `GetLayout` reply.
+    #[tokio::test]
+    async fn a_menu_signalling_while_it_is_read_does_not_hold_back_its_own_reply() {
+        use crate::capabilities::test_support::{poll_until, private_bus, within};
+        let bus = private_bus().await;
+        let (fetches, gate) =
+            (Arc::new(std::sync::atomic::AtomicUsize::new(0)), Arc::new(tokio::sync::Semaphore::new(0)));
+        let app = bus.builder().serve_at("/MenuBar", CountingMenu { fetches: fetches.clone(), gate: gate.clone() });
+        let item = LateMenuItem { menu: Arc::new(Mutex::new("/MenuBar")) };
+        let app = app.unwrap().serve_at("/StatusNotifierItem", item).unwrap().build().await.unwrap();
+        let connection = bus.connection().await;
+        let resolved = resolved(app.unique_name().unwrap().as_str(), "/StatusNotifierItem");
+        let registry = ItemRegistry::default();
+        let (events, _pushed) = tokio::sync::mpsc::unbounded_channel();
+        let flood = async {
+            poll_until(|| (fetches.load(Ordering::Relaxed) == 1).then_some(())).await;
+            let emitter = SignalEmitter::new(&app, "/MenuBar").unwrap();
+            for revision in 0..100 {
+                CountingMenu::layout_updated(&emitter, revision, 0).await.unwrap();
+            }
+            gate.add_permits(100);
+        };
+        let registered = register_item(&connection, &registry, &events, resolved, true);
+        let (outcome, ()) = within(async { tokio::join!(registered, flood) }).await;
+        assert_eq!(outcome, RegisterOutcome::Registered);
+        assert!(ordered_items(&registry)[0].menu.is_some(), "the reply arrived");
     }
 
     /// Renames itself while the host registers it: `Menu` is read after the properties. It announces that more times
