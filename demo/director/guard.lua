@@ -237,6 +237,7 @@ function M.record(next)
     local monitor = run.monitor_name()
     local folder = run.OUT:match("^(.*)/[^/]*$") or "."
     session.run("mkdir", { "-p", folder }, function()
+        if run.finished then return end
         session.recorder:start("gpu-screen-recorder", {
             "-w", monitor, "-f", "60", "-cursor", "no", "-q", "very_high", "-o", run.OUT,
         })
