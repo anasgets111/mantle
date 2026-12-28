@@ -14,7 +14,8 @@ use zbus::zvariant::OwnedObjectPath;
 use super::devices::forward_nm_signal;
 use super::intent::connect_error_text;
 use super::proxies::{
-    ACTIVE_STATE_ACTIVATED, ACTIVE_STATE_DEACTIVATED, ActiveConnectionProxy, REASON_NO_SECRETS, StateChangedStream,
+    ACTIVE_STATE_ACTIVATED, ACTIVE_STATE_DEACTIVATED, ActiveConnectionProxy, REASON_NEW_ACTIVATION, REASON_NO_SECRETS,
+    StateChangedStream,
 };
 use super::{NetworkController, NetworkSignal};
 use crate::capabilities::{bind_uncached, get_property};
@@ -46,7 +47,8 @@ pub(super) fn reasons_on(
 pub(super) fn activation_verdict(outcome: Option<Result<(), Option<u32>>>) -> (Option<String>, bool) {
     match outcome {
         None => (Some("connection timed out".to_string()), false),
-        Some(Ok(())) => (None, false),
+        // Another activation took the device: replaced, not failed.
+        Some(Ok(()) | Err(Some(REASON_NEW_ACTIVATION))) => (None, false),
         Some(Err(reason)) => (
             Some(reason.map_or("connection failed", connect_error_text).to_string()),
             reason == Some(REASON_NO_SECRETS),

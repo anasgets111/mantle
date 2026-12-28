@@ -505,7 +505,7 @@ pub(crate) mod tests {
     }
 
     /// A missing key sends a Wi-Fi profile to `connect`; other kinds get the plain verdict, and a
-    /// deactivation meanwhile is none. A stuck activation is stopped at the ceiling. Only a
+    /// deactivation or another activation meanwhile is none. A stuck activation is stopped at the ceiling. Only a
     /// profile's own activations stop, and only where it is applied does it reapply.
     #[tokio::test]
     async fn an_activation_says_why_it_failed_and_stops_what_it_started() {
@@ -521,8 +521,10 @@ pub(crate) mod tests {
         assert_eq!(activate().await, Err(password.into()));
         controller.profiles.lock().unwrap().list[0].1.kind = ProfileKind::Ethernet;
         assert_eq!(activate().await, Err("wrong password".into()));
-        nm.get_mut().await.1 = Some(proxies::REASON_USER_REQUESTED);
-        assert_eq!(activate().await, Ok(()));
+        for replaced in [proxies::REASON_USER_REQUESTED, proxies::REASON_NEW_ACTIVATION] {
+            nm.get_mut().await.1 = Some(replaced);
+            assert_eq!(activate().await, Ok(()), "device reason {replaced}");
+        }
         assert_eq!(controller.deactivate_profile("h-1").await, Ok(()));
         let reapplied = controller.reapply_profile("u-1", Some("wlan0")).await;
         assert_eq!(reapplied, Err("the profile is not active on wlan0".into()));
@@ -530,7 +532,7 @@ pub(crate) mod tests {
         assert_eq!(controller.reapply_profile("h-1", None).await, Err("the profile is not active".into()));
         assert_eq!(controller.reapply_profile("u-1", None).await, Err("the profile is not active".into()));
         let calls: Vec<_> = std::iter::from_fn(|| asked.try_recv().ok()).collect();
-        assert_eq!(calls, vec![format!("{NM} ActivateConnection({HOME}, /, /)"); 3], "u-1 alone is active");
+        assert_eq!(calls, vec![format!("{NM} ActivateConnection({HOME}, /, /)"); 4], "u-1 alone is active");
         peer.object_server().interface::<_, Device>(WLAN0).await.unwrap().get_mut().await.1 = "u-1";
         assert_eq!(controller.reapply_profile("u-1", None).await, Ok(()));
         assert_eq!(asked.try_recv().ok(), Some(format!("{WLAN0} Reapply(0, 7)")));

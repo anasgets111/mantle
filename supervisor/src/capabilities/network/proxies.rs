@@ -13,6 +13,7 @@ pub(super) const REASON_NO_SECRETS: u32 = 7;
 pub(super) const REASON_SUPPLICANT_TIMEOUT: u32 = 11;
 pub(super) const REASON_USER_REQUESTED: u32 = 39;
 pub(super) const REASON_SSID_NOT_FOUND: u32 = 53;
+pub(super) const REASON_NEW_ACTIVATION: u32 = 60;
 pub(super) const ACTIVE_STATE_ACTIVATED: u32 = 2;
 pub(super) const ACTIVE_STATE_DEACTIVATED: u32 = 4;
 pub(super) const ACTIVE_STATE_ACTIVATING: u32 = 1;
