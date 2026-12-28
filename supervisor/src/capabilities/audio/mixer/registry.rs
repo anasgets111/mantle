@@ -913,6 +913,32 @@ mod tests {
         }
     }
 
+    /// Writes `pins` on stream `app` as another mixer would, and waits until the metadata holds them.
+    fn preset_pins(dir: &std::path::Path, app: u32, pins: &[(&str, &str)]) {
+        for (key, value) in pins {
+            let mut set = Command::new("pw-metadata");
+            set.args([&app.to_string(), *key, *value]);
+            set.env("PIPEWIRE_RUNTIME_DIR", dir).envs(NO_BUS).stdout(Stdio::null());
+            assert!(set.status().expect("pw-metadata runs").success());
+        }
+        until_pins(dir, pins);
+    }
+
+    /// WirePlumber saves a choice for the app from the last of the two keys, and only from an id. An
+    /// id already there must be written again: a key set to its own value reports no change.
+    #[test]
+    fn a_moved_stream_is_pinned_by_name_and_then_by_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let _pipewire = daemon(dir.path());
+        let mut mixer = mixer(dir.path());
+        let (_player, app, sink) = stream(dir.path(), &mut mixer);
+        let sink_id = sink.to_string();
+        preset_pins(dir.path(), app, &[("target.node", &sink_id), ("target.object", "elsewhere")]);
+        mixer.commands.send(AudioCommand::SetAppTarget { id: app, device: Some(sink) }).unwrap();
+        until_pins(dir.path(), &[("target.object", "test-sink"), ("target.node", &sink_id)]);
+        until(&mut mixer.published, |audio| audio.apps.first().is_some_and(|app| app.pinned_to == Some(sink)));
+    }
+
     /// A PulseAudio mixer such as pavucontrol sets both keys, and WirePlumber falls back to `target.node`.
     #[test]
     fn returning_a_stream_to_the_default_clears_both_of_its_pins() {
@@ -920,13 +946,8 @@ mod tests {
         let _pipewire = daemon(dir.path());
         let mut mixer = mixer(dir.path());
         let (_player, app, sink) = stream(dir.path(), &mut mixer);
-        let (app_id, sink_id) = (app.to_string(), sink.to_string());
-        for (key, value) in [("target.node", sink_id.as_str()), ("target.object", "test-sink")] {
-            let mut set = Command::new("pw-metadata");
-            set.args([&app_id, key, value]).env("PIPEWIRE_RUNTIME_DIR", dir.path()).envs(NO_BUS).stdout(Stdio::null());
-            assert!(set.status().expect("pw-metadata runs").success());
-        }
-        until_pins(dir.path(), &[("target.node", &sink_id), ("target.object", "test-sink")]);
+        let sink_id = sink.to_string();
+        preset_pins(dir.path(), app, &[("target.node", &sink_id), ("target.object", "test-sink")]);
         mixer.commands.send(AudioCommand::SetAppTarget { id: app, device: None }).unwrap();
         until_pins(dir.path(), &[]);
     }

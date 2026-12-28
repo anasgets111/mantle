@@ -257,9 +257,14 @@ fn with_pod(object: &pw::spa::pod::Value, what: std::fmt::Arguments, send: impl 
     send(pod)
 }
 
-/// Writes `target.object` for stream `id` in the `default` metadata, how WirePlumber moves a
-/// stream; `None` deletes it and `target.node`, which another mixer may have set, and the stream follows the default again. Named by `node.name`, which
-/// WirePlumber matches as it does `object.serial`.
+/// Pins stream `id` to `device` in the `default` metadata, how WirePlumber moves a stream; `None`
+/// deletes both keys and the stream follows the default again.
+///
+/// `target.object` holds the `node.name`, so a re-plugged device gets its running stream back, which
+/// a serial would not. WirePlumber 0.5 saves the app's choice on each write of either key, but looks
+/// a `target.object` up only by serial, so a name saves "no choice". `target.node`, written last,
+/// saves the device. It is deleted first because another mixer may have left the same id there, and
+/// PipeWire reports no change for a key set to its own value.
 fn write_app_target(state: &Rc<RefCell<MixerState>>, id: u32, device: Option<u32>) {
     let state = state.borrow();
     let Some(app) = state.apps.get(&id) else {
@@ -279,9 +284,10 @@ fn write_app_target(state: &Rc<RefCell<MixerState>>, id: u32, device: Option<u32
         debug!("the `default` metadata object is not bound; cannot move stream {id}");
         return;
     };
+    metadata.set_property(id, TARGET_NODE_KEY, None, None);
     metadata.set_property(id, TARGET_OBJECT_KEY, None, name);
-    if name.is_none() {
-        metadata.set_property(id, TARGET_NODE_KEY, None, None);
+    if let Some(device) = device {
+        metadata.set_property(id, TARGET_NODE_KEY, Some("Spa:Id"), Some(&device.to_string()));
     }
 }
 
