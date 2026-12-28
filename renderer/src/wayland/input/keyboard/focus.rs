@@ -39,8 +39,8 @@ pub(in crate::wayland) struct Focus {
     /// picks a field. Its target is the one it was disarmed with, which finds it again when it is rebuilt or
     /// the keyboard moves to its copy ([`App::follow_held_secure`]).
     pub(in crate::wayland) held_secure: Option<FocusedField>,
-    /// Focused plain `textfield` and its draft, the unmasked half (ADR-0092). Focused by a press or
-    /// otherwise; sole-field `enter` fallback cannot serve multiple reply boxes.
+    /// Focused plain `textfield` and its draft, the unmasked half (ADR-0092).
+    /// Sole-field `enter` fallback cannot serve multiple reply boxes.
     ///
     /// Mutually exclusive with `secure`; the innermost textfield is one kind.
     pub(in crate::wayland) text_field: Option<FocusedTextField>,
@@ -299,28 +299,6 @@ fn retained_typing_control(
     })
 }
 
-/// The node the engine outlines: control focus that Tab or an AT action moved, never focus from a
-/// press, `autofocus` or a `focus_target(name)` request from a click.
-fn outline(
-    focused: Option<&FocusedControl>,
-    visible: bool,
-    surface_id: &str,
-    in_scope: bool,
-) -> Option<layout::scene::NodeId> {
-    focused.filter(|focused| visible && in_scope && focused.surface_id == surface_id).map(|focused| focused.id)
-}
-
-/// Whether an `autofocus` control takes focus now: only the first time it is seen since `armed` was
-/// cleared, and only with no control focused, so one the user left is never pulled back.
-pub(super) fn should_arm_control(
-    armed: &mut Option<(String, layout::scene::NodeId)>,
-    control: &FocusedControl,
-    nothing_focused: bool,
-) -> bool {
-    let key = (control.surface_id.clone(), control.id);
-    armed.replace(key.clone()) != Some(key) && nothing_focused
-}
-
 /// First `autofocus = true` control in scope document order (ADR-0112); duplicate search boxes are a
 /// config mistake, so deterministic order beats refusing both. A hidden subtree is skipped whole (ADR-0124).
 pub(super) fn autofocus_in_scope(scope: &[(&str, &layout::ResolvedNode)]) -> Option<FocusedControl> {
@@ -364,8 +342,8 @@ impl App {
         }
         if control.kind != ControlKind::Plain {
             // Once per appearance or keyboard enter: a control the user left must not pull focus back.
-            let nothing_focused = self.focus.control.is_none();
-            if should_arm_control(&mut self.focus.armed_control, &control, nothing_focused) {
+            let seen = self.focus.armed_control.replace((control.surface_id.clone(), control.id)) == candidate;
+            if !seen && self.focus.control.is_none() {
                 self.focus_control(Some(control));
             }
             return;
@@ -441,9 +419,12 @@ impl App {
         true
     }
 
+    /// The node the engine outlines: control focus that Tab or an AT action moved, never focus from a
+    /// press, `autofocus` or a `focus_target(name)` request from a click.
     pub(in crate::wayland) fn outline_control(&self, surface_id: &str) -> Option<layout::scene::NodeId> {
+        let focused = self.focus.control.as_ref()?;
         let in_scope = self.keyboard_focus_scope().iter().any(|scoped| scoped == surface_id);
-        outline(self.focus.control.as_ref(), self.focus.visible, surface_id, in_scope)
+        (self.focus.visible && in_scope && focused.surface_id == surface_id).then_some(focused.id)
     }
 
     pub(in crate::wayland::input) fn secure_field_takes_keys(&self) -> bool {

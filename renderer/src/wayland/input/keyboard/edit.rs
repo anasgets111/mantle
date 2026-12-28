@@ -66,9 +66,9 @@ pub(super) struct PlainEdit {
     pub(super) changed: bool,
     /// Enter submits the text and empties the buffer.
     pub(super) submitted: bool,
-    /// Escape with `on_cancel` drops focus and fires it.
+    /// Escape left the field: focus drops, and `on_cancel` fires if set.
     pub(super) cancelled: bool,
-    /// An arrow or Home/End the caret cannot take: the key is not the field's and goes up to `on_key`.
+    /// The key goes up to `on_key`: a caret key that cannot move, or Escape in `pass` mode.
     pub(super) passed: bool,
     /// Caret or selection moved with the text unchanged: repaint, tell the config nothing.
     pub(super) moved: bool,

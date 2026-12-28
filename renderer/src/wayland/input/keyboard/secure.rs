@@ -832,8 +832,7 @@ mod tests {
         let revealed = |app: &App| app.focus.secure.as_ref().unwrap().revealed;
         assert!(!revealed(&app));
 
-        app.client.lua().load("masked:set(false)").exec().unwrap();
-        assert!(app.client.re_resolve_if_dirty());
+        app.run_lua("masked:set(false)");
         let edits = app.field_edits;
         app.prune_secure_focus_after_resolve();
         assert!(revealed(&app));
@@ -843,8 +842,7 @@ mod tests {
         arm(&mut app);
         assert!(revealed(&app), "arming an unmasked field reveals it");
         press(&mut app, Keysym::a, "b");
-        app.client.lua().load("masked:set(true)").exec().unwrap();
-        assert!(app.client.re_resolve_if_dirty());
+        app.run_lua("masked:set(true)");
         app.prune_secure_focus_after_resolve();
         assert!(!revealed(&app));
     }
@@ -888,8 +886,7 @@ mod tests {
         assert!(app.lua_log().is_empty(), "an armed secure field silences on_key");
 
         // Remove the secure_submit node while keeping the panel surface alive.
-        app.client.lua().load("show:set(false)").exec().unwrap();
-        assert!(app.client.re_resolve_if_dirty());
+        app.run_lua("show:set(false)");
         app.prune_secure_focus_after_resolve();
 
         assert!(app.surface_is_live("prompt"), "the surface stayed alive");
@@ -1234,8 +1231,7 @@ mod tests {
         let (mut app, _dir) = slots_app("nil");
         type_text(&mut app, "aa");
         assert_eq!(shows(&mut app, Instant::now()).0.len(), 2, "no `fade` lights a slot at once");
-        app.client.lua().load("masked:set(false)").exec().unwrap();
-        assert!(app.client.re_resolve_if_dirty());
+        app.run_lua("masked:set(false)");
         app.prune_secure_focus_after_resolve();
         type_text(&mut app, "aaa");
         assert_eq!(shows(&mut app, Instant::now()), (vec![("aaa".into(), 1.0)], None));

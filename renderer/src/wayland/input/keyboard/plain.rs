@@ -157,9 +157,8 @@ fn refresh_callbacks(field: &mut FocusedTextField, tree: Option<&layout::Resolve
 }
 
 /// Whether a plain field takes the keys arriving now. A masked field armed anywhere in scope takes
-/// them all: `apply_key` offers a key to both focuses, so a password prompt revealed over a typing
-/// field would otherwise send every character through its `on_change` into Lua (ADR-0005). The
-/// draft survives, as when the surface loses the keyboard (ADR-0108).
+/// them all; asked here too, it hides this field's caret and keeps input-method text out of its
+/// `on_change` (ADR-0005). The draft survives, as when the surface loses the keyboard (ADR-0108).
 fn plain_field_takes_keys(typing: bool, its_surface_is_in_scope: bool, a_masked_field_is_armed: bool) -> bool {
     typing && its_surface_is_in_scope && !a_masked_field_is_armed
 }
@@ -626,7 +625,7 @@ mod tests {
         assert_eq!(caret_phase(None, ms(700)), (true, None));
     }
 
-    /// W3: a rebuild or reload hands the focused node new closures; the field must run those,
+    /// A rebuild or reload hands the focused node new closures; the field must run those,
     /// not the ones copied when it took focus.
     #[test]
     fn a_focused_field_takes_its_callbacks_from_the_node_as_it_is_now() {
@@ -721,9 +720,7 @@ mod tests {
 
     #[test]
     fn an_armed_password_prompt_takes_the_keys_away_from_a_plain_field_that_was_typing() {
-        // The two focuses are independent and `apply_key` offers a key to both. A password prompt
-        // can appear while a plain reply field is already typing, so without this every character
-        // of that password would also arrive at the reply field's `on_change`.
+        // A password prompt can appear while a plain reply field is already typing.
         assert!(plain_field_takes_keys(true, true, false));
         assert!(!plain_field_takes_keys(true, true, true), "the password is not also typed into the reply box");
         // Unchanged either way: a field no press chose, and one on a surface the keyboard left.

@@ -79,8 +79,8 @@ fn field_target(path: &[&layout::ResolvedNode], disabled_too: bool) -> Option<Fi
 }
 
 /// Focused plain `textfield`, its Lua callbacks, and readable draft (ADR-0092).
-/// The `String` outlives keyboard focus while the node exists (ADR-0108); `typing` records whether
-/// it was focused, by a press or otherwise, while `focus.keyboard` controls current keys and caret drawing.
+/// The `String` outlives keyboard focus while the node exists (ADR-0108); `focus.keyboard`
+/// controls current keys and caret drawing.
 #[derive(Debug, Clone)]
 pub(in crate::wayland) struct FocusedTextField {
     pub(in crate::wayland) surface_id: String,
@@ -90,7 +90,7 @@ pub(in crate::wayland) struct FocusedTextField {
     /// the draft rather than in the resolved tree, for the reason the draft is (ADR-0236).
     pub(super) selection: (usize, usize),
     pub(in crate::wayland::input) history: EditHistory,
-    /// It was focused, by a press or otherwise; off keeps text without a caret and sends keys nowhere.
+    /// Still typed into; off after a press elsewhere or focus on another control: text kept, no caret, no keys.
     pub(super) typing: bool,
     /// The pointer is down inside it, so motion extends the selection (ADR-0236).
     pub(super) selecting: bool,
@@ -684,7 +684,7 @@ pub(in crate::wayland) mod tests {
         let plain = with_property(plain_textfield(&lua), "disabled", Value::Boolean(true));
         assert!(focused_field(&[&root, &plain]).is_none());
         let secure = textfield(&lua, Some(secure_submit_table(&lua, "lock", "authenticate")));
-        let (id, target) = (secure.id, masked_target(&[&secure]).unwrap());
+        let (id, target) = (secure.id, target("lock", "authenticate"));
         let secure = with_property(secure, "disabled", Value::Boolean(true));
         assert!(focused_field(&[&root, &secure]).is_none());
         let tree = tree_with(&lua, vec![secure]);
@@ -700,21 +700,10 @@ pub(in crate::wayland) mod tests {
         Value::Table(table)
     }
 
-    /// The masked destination [`focused_field`] found, or `None` for anything else. Most of these
-    /// tests only care about that half.
-    fn masked_target(path: &[&layout::ResolvedNode]) -> Option<node::SecureSubmitTarget> {
-        match focused_field(path)? {
-            FieldTarget::Masked { target, .. } => Some(target),
-            FieldTarget::Plain { .. } => None,
-        }
-    }
-
     /// A `textfield` carrying `on_submit`, the plain half's minimum for being worth focusing.
     pub(in crate::wayland) fn plain_textfield(lua: &Lua) -> layout::ResolvedNode {
-        let mut node = textfield(lua, None);
         let on_submit = lua.create_function(|_, _text: String| Ok(())).unwrap();
-        std::rc::Rc::make_mut(&mut node.properties).insert("on_submit", Value::Function(on_submit));
-        node
+        with_property(textfield(lua, None), "on_submit", Value::Function(on_submit))
     }
 
     pub(in crate::wayland) fn draft(id: u64, buffer: &str) -> FocusedTextField {
@@ -741,9 +730,8 @@ pub(in crate::wayland) mod tests {
     #[test]
     fn a_field_declaring_both_a_destination_and_a_callback_stays_masked() {
         let lua = Lua::new();
-        let mut field = textfield(&lua, Some(secure_submit_table(&lua, "lock", "authenticate")));
-        let on_submit = lua.create_function(|_, _text: String| Ok(())).unwrap();
-        std::rc::Rc::make_mut(&mut field.properties).insert("on_submit", Value::Function(on_submit));
+        let secure_submit = secure_submit_table(&lua, "lock", "authenticate");
+        let field = with_property(plain_textfield(&lua), "secure_submit", secure_submit);
         let root = hit_node(&lua, "panel", (0.0, 0.0, 100.0, 32.0), false);
         assert!(matches!(focused_field(&[&root, &field]), Some(FieldTarget::Masked { .. })));
     }
