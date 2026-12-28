@@ -20,6 +20,7 @@ pub(crate) use vector_path::{
 };
 pub(crate) mod prop;
 mod resolve;
+mod shader_inputs;
 mod spec;
 mod style;
 mod surface;
@@ -28,10 +29,10 @@ mod toplevel;
 use style::parse_radius;
 
 pub use animate::Animatable;
-pub(crate) use animate::{AnimationSpec, Animations, Easing, Images, Motion, MoveTween, Params, byte};
+pub(crate) use animate::{AnimationSpec, Animations, Easing, Motion, MoveTween, byte};
 pub use animate::{
-    Dissolve, MoveSpec, ShaderImage, ShaderParam, TYPED, TransitionSpec, Tween, advance, commit, depart, is_paint_only,
-    retarget, retarget_measured, retarget_scroll, scroll_spec, scroll_target, step, sync,
+    Dissolve, MoveSpec, TYPED, TransitionSpec, Tween, advance, commit, depart, is_paint_only, retarget,
+    retarget_measured, retarget_scroll, scroll_spec, scroll_target, step, sync,
 };
 pub(crate) use content::{Caret, Content, Font, FontVariations, Live, MaxLines, Region, Selection};
 pub use content::{Elide, StyleRun, TextAlign, Wrap, font_runs};
@@ -42,6 +43,8 @@ pub use mask_slots::{SlotLevel, SlotLevels, SlotStyle};
 pub use paint_style::{CaptureTarget, CaretStyle, Multiline, PaintStyle, Typeface, paint_style, paint_style_with};
 use resolve::{reject_signal_in_structural_field, resolve_signal};
 pub(crate) use resolve::{resolve_declared, settle_property_signals, tables_plain};
+pub(crate) use shader_inputs::{Images, Params};
+pub use shader_inputs::{ShaderImage, ShaderParam};
 pub(crate) use spec::{Children, Root};
 pub use spec::{SecureSubmitTarget, SurfaceSpec, lock_spec};
 pub use style::{

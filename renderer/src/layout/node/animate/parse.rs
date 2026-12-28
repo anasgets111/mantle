@@ -37,7 +37,11 @@ pub(crate) fn animatable_name(kind: &str, property: &str, field: &str) -> Result
 
 /// `table`'s entries sorted by key, each of which must be a string (`keys` says of what). Lua seeds
 /// its own string hashes, so two broken entries would otherwise name either one, run to run (ADR-0024).
-pub(super) fn sorted_entries(field: &str, keys: &str, table: &Table) -> Result<BTreeMap<String, Value>, LayoutError> {
+pub(in crate::layout::node) fn sorted_entries(
+    field: &str,
+    keys: &str,
+    table: &Table,
+) -> Result<BTreeMap<String, Value>, LayoutError> {
     let mut out = BTreeMap::new();
     for pair in table.pairs::<Value, Value>() {
         let (key, value) = pair.map_err(|e| invalid(field, e.to_string()))?;

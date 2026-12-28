@@ -4,12 +4,12 @@ use mlua::Value;
 
 use super::fill::{Mask, MaskSource};
 use super::range_of;
+use crate::layout::node::prop::{keywords, within_range};
 #[cfg(test)]
-use crate::layout::node::animate::{Images, Params};
-use crate::layout::node::animate::{
+use crate::layout::node::shader_inputs::{Images, Params};
+use crate::layout::node::shader_inputs::{
     ShaderImage, ShaderParam, absolute_shader, parse_shader_images, parse_shader_params,
 };
-use crate::layout::node::prop::{keywords, within_range};
 use crate::layout::node::{Axes, LayoutError, Prop, PropMap, Property, Rgba, fields, input, invalid, optional_table};
 use crate::lua::luacats::{lua_shape, spelled};
 

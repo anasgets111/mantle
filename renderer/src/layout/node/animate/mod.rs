@@ -43,16 +43,14 @@ pub use typed::{TYPED, commit, step, sync};
 pub(crate) fn easing_names() -> impl Iterator<Item = &'static str> {
     Easing::NAMES.iter().map(|(name, _)| *name)
 }
-pub(super) use parse::parse_move;
+pub(super) use parse::{parse_move, sorted_entries};
 use sequence::Sequence;
 use spring::Spring;
 #[cfg(test)]
 pub(crate) use spring::SpringConstants;
 #[cfg(test)]
 pub(crate) use transition::TransitionInput;
-pub use transition::{Dissolve, ShaderImage, ShaderParam, TransitionSpec};
-pub(crate) use transition::{Images, Params};
-pub(super) use transition::{absolute_shader, parse_shader_images, parse_shader_params};
+pub use transition::{Dissolve, TransitionSpec};
 
 /// How one property eases: `animate = { width = 200 }` or
 /// `animate = { width = { duration = 200, easing = "out_cubic", from = 0 } }`.
