@@ -328,9 +328,8 @@ pub(super) fn prepare_retained(
     // A tick keeps the size its running tween pins; a pass measures again.
     let injected =
         move_on_solve && node.resolve_memo.as_ref().is_some_and(|memo| drop_injected_sizes(&mut node.properties, memo));
-    let relayout = injected || (changed && !paint_only);
+    let relayout = injected || !paint_only;
     let refit = node.paint.as_ref().is_some_and(PaintStyle::text_was_fitted);
-    let changed = changed || injected;
     let geometry = geometry && !injected;
     let style = if relayout {
         // The parse reads the map, which a typed sample has to reach first.

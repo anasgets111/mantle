@@ -278,16 +278,13 @@ mod tests {
 
     #[test]
     fn a_mixed_child_list_keeps_identified_node_ids_across_applies_and_the_rest_only_by_position() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (_lua1, surface_v1) = surface_from(
+        let (mut scene, _lua1, shaping, _) = applied(
             r#"panel { id = "bar", child = row { children = {
                 rect { width = 1, height = 1 },
                 rect { id = "anchor", width = 2, height = 2 },
                 rect { width = 3, height = 3 },
             } } }"#,
         );
-        apply_at(&mut scene, &[surface_v1], full(), &shaping, &_lua1).unwrap();
         let (b_id_before, anchor_id_before, c_id_before) = {
             let root = scene.surfaces.get("bar@TEST").unwrap();
             let row = &root.children[0].children;
@@ -352,16 +349,13 @@ mod tests {
 
     #[test]
     fn a_fresh_id_gets_a_new_node_id() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (_lua1, surface_v1) = surface_from(
+        let (mut scene, _lua1, shaping, _) = applied(
             r#"panel { id = "bar", child = row { children = {
                 rect { id = "a", width = 1, height = 1 },
                 rect { id = "b", width = 2, height = 2 },
                 rect { id = "c", width = 3, height = 3 },
             } } }"#,
         );
-        apply_at(&mut scene, &[surface_v1], full(), &shaping, &_lua1).unwrap();
         let (a_id, b_id, c_id) = {
             let row = &scene.surfaces.get("bar@TEST").unwrap().children[0].children;
             (row[0].id, row[1].id, row[2].id)

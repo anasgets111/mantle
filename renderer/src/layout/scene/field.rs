@@ -146,7 +146,7 @@ fn find_mut(node: &mut ResolvedNode, id: NodeId) -> Option<&mut ResolvedNode> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{apply_at, full, surface_from};
+    use super::super::tests::{applied, apply_at, full, surface_from};
     use super::*;
     use crate::text::shaping::tests::gated_shots_fixture;
 
@@ -155,11 +155,8 @@ mod tests {
 
     #[test]
     fn a_multiline_field_grows_with_its_draft_to_max_lines_and_keeps_its_scroll_across_passes() {
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(FIELD);
-        let mut scene = Scene::new();
+        let (mut scene, lua, shaping, surface) = applied(FIELD);
         let surfaces = std::slice::from_ref(&surface);
-        apply_at(&mut scene, surfaces, full(), &shaping, &lua).unwrap();
         let field = |scene: &Scene| scene.surface("bar@TEST").unwrap().children[0].children[0].clone();
         let id = field(&scene).id;
         assert_eq!(field(&scene).rect.height, 10.0, "one row empty");
@@ -227,12 +224,9 @@ mod tests {
 
     #[test]
     fn a_rebuilt_or_reshown_field_still_measures_its_draft() {
-        let shaping = ShapingHandle::spawn();
         let source = FIELD.replace("textfield {", "textfield { visible = shown,");
-        let (lua, surface) = surface_from(&format!("shown = state(\"shown\", true)\n{source}"));
-        let mut scene = Scene::new();
+        let (mut scene, lua, shaping, surface) = applied(&format!("shown = state(\"shown\", true)\n{source}"));
         let surfaces = std::slice::from_ref(&surface);
-        apply_at(&mut scene, surfaces, full(), &shaping, &lua).unwrap();
         let field = |scene: &Scene| scene.surface("bar@TEST").unwrap().children[0].children[0].clone();
         assert!(scene.set_field_draft("bar@TEST", field(&scene).id, "a\nb", &shaping));
         // As a failed pass leaves it: the next pass builds every solver node again.
