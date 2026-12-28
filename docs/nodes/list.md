@@ -102,6 +102,9 @@ measure. An item scrolled further away loses its node: no `animate.exit` plays, 
 keyboard focus and text field draft are dropped; when it comes back, `each` runs again but
 `animate.from` does not replay. Keep state that must survive in a named `state`.
 
+To filter such a list, pass fewer `items` instead of hiding rows with `visible`. Rows that hide or show
+again can make the next pass build every item to measure it, which shows as a stutter with thousands.
+
 ## How do I…
 
 | Task | Answer |

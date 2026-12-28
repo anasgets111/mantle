@@ -7,6 +7,85 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+### Breaking
+
+- **Scrolling `row`, `column` and `list` packed `"center"` or `"end"`** with `align_h` or `align_v` reach their first items when they overflow, so a feed packed to its `"end"` opens on its oldest item ([alignment](nodes/index.md#alignment)). **Edit:** call `s:reveal(#items)` when an item is added to a feed that should stay on its newest.
+- **Globals** of Lua or the engine that a config replaces, such as `text` or `print`, are put back before each reload ([reload](guide/runtime.md#what-survives-a-reload)). **Edit:** replace them on every evaluation, not once behind a guard.
+
+### Fixed
+
+- **`mantle.idle`** keeps the last working thresholds when a save fails to evaluate, so auto-lock set with `register_threshold` stays on and a dimmed screen still comes back ([reload](guide/runtime.md#what-survives-a-reload)).
+- **`secure_submit` fields** take the keys when they appear, even over a field being typed in, and no longer block a plain field the user picked. While a password is checked, its field keeps the keys until another prompt appears: a retyped one no longer lands in a plain field ([secure fields](guide/input.md#secure-fields)).
+- **`on_key`** no longer hears keys typed while a password field is disabled to check what was sent ([secure fields](guide/input.md#secure-fields)).
+- **`autofocus` fields** keep their draft when the user moves to a second field, and take the keys back with it once that field goes away or is left with Escape ([text fields](guide/input.md#text-fields)).
+- **`focus_target(name):request()`** works from a password field's `on_cancel` and from a click, when the same callback hides the prompt ([text fields](guide/input.md#text-fields)).
+- **`set_text`** while a panel first opens is no longer replaced by `initial_text` ([text fields](guide/input.md#text-fields)).
+- **Multiline undo** no longer joins text typed before and after Up or Down at the edge row ([text fields](guide/input.md#text-fields)).
+- **Holding Tab** keeps moving focus in panels without an `on_key`, up to a password field ([input](guide/input.md)).
+- **`mantle input key shift+Tab`** reaches `on_key` as `ISO_Left_Tab`, as the real keys do ([CLI](guide/cli.md)).
+- **The mouse cursor** changes shape when what is under a still pointer changes or scrolls ([pointer](guide/input.md#pointer)).
+- **Pressing in a nested scroll row** stops the list gliding around it ([input](guide/input.md)).
+- **Reload** follows a library folder that is linked in or unlinked, and a folder of `.lua` or `.frag` files that is moved in ([reload](guide/runtime.md#evaluation-reload-and-generations)).
+- **`mantle.rescue`** shows and clears at once, and keeps a broken save's error until it is fixed ([rescue](capabilities/index.md#renderer-members)).
+- **A monitor plugged in while `shell.lua` has an error** gets working panels ([panel](surfaces/panel.md)).
+- **`mantle check`** lists one output in `mantle.screens`, so per-monitor panels are checked, and its sample modes read like real ones, such as `1920x1080@60.000` ([coverage](guide/cli.md#what-check-covers)).
+- **The `mantle` command** says why a start failed, takes `-c shell.lua` from the config's own folder, ignores an empty `MANTLE_CONFIG_DIR`, and keeps answering after the clock is set back ([CLI](guide/cli.md)).
+- **`mantle log`** shows times in the current time zone and ends quietly when its pager or terminal closes ([logging](guide/runtime.md#output-and-logging)).
+- **`log`** prints text cut inside a character instead of raising ([log](guide/scripting.md#log)).
+- **`state`** starts over when its declared initial changes from a table to a plain value, and `reset_on_close` and `mantle toggle` go back to the table now declared, unchanged by later edits to it ([signals](guide/signals.md)).
+- **`pulse`** counts a change that nothing was reading when it happened, so a flash in a hidden panel no longer plays late ([signals](guide/signals.md)).
+- **`on_change`** runs once per change, also when another handler writes the same state ([signals](guide/signals.md)).
+- **`geometry`** readers keep up when a node resizes twice quickly ([geometry](guide/signals.md#geometry-read-a-nodes-laid-out-rect)).
+- **`pointer(name)`** keeps working while another value is invalid ([input](guide/input.md#pointer)).
+- **`image_status`**: two shown images on one name fail only their own surface instead of freezing the whole shell ([image_status](guide/signals.md#image_status-read-an-images-load)).
+- **`persistent_table`** sees outside edits to a symlinked file, also after the link is created or pointed elsewhere while the shell runs ([scripting](guide/scripting.md#persistent_table)).
+- **`animate.background`** no longer restarts its fade when a computed gradient is rebuilt with the same content ([details](guide/animation.md#how-a-tween-starts)).
+- **`animate` with keyframes** eases from the value on screen when a playing run is swapped for a timed entry or a spring, and no longer jumps back when its `delay` changes ([details](guide/animation.md#how-a-tween-starts)).
+- **`animate.effect`** shows a changed `backdrop.mask` at once, even mid-animation ([details](guide/animation.md#what-can-animate)).
+- **`animate` on `radius`, `scale`, `translate`, `origin`, `shift`, `offset` or `border_color`** accepts `{}` instead of failing the update ([details](guide/animation.md#what-can-animate)).
+- **`animate.width` and `animate.height`** no longer rerun after finishing on a fractional percent such as `"33.3333%"` ([details](guide/animation.md#what-can-animate)).
+- **Exit animations in a `list`**: a group inside an item keeps its room until the leaving child is gone, even when something else updates ([animation](guide/animation.md)).
+- **`max_height` and `max_width`** hold while children play their exit, and the container keeps its scroll offset ([list](nodes/list.md)).
+- **`list`** with `key` and `scroll` no longer goes blank when `visible` hides the rows in view and a later row still shows ([long lists](nodes/list.md#long-scrolling-lists)).
+- **`shape`** with several stacked `parts` and a large `melt` no longer disappears or stops taking clicks, and one whose holes cover all of it takes none ([input region](surfaces/index.md#input-region)).
+- **`autofocus` and `submits_secure`** given a non-boolean by a signal use their default, and the rest of the surface keeps updating ([runtime](guide/runtime.md)).
+- **`exclusive_zone`** takes a whole number computed as a float, such as `124 / 2` ([panel](surfaces/panel.md)).
+- **`panel`** refused for its size appears once the size is corrected, without a restart ([panel](surfaces/panel.md)).
+- **`hittable`, window `min_size` and `max_size`, and popup moves** take effect at once, not at the next redraw ([surfaces](surfaces/index.md)).
+- **`effect.blur` and content shadows** fade out fully around a ring, an overflowing child or shader padding instead of ending in a hard edge ([blurs](guide/paint.md#blurs)).
+- **`shadows`** draw nothing for a box closed on either side, though a positive `spread` still gives one of zero width and height a dot, and an inset shadow whose spread closes its hole fills the box ([paint](guide/paint.md)).
+- **`border_color`** with transparency paints a square box's corners once, and a border at least twice as thick as the `radius` keeps its round corners ([paint](guide/paint.md)).
+- **`effect.backdrop`** no longer leaves a smeared strip when areas next to it repaint ([paint](guide/paint.md)).
+- **A box outside the view with `shadows` or an `effect`** keeps the children that still show ([paint](guide/paint.md)).
+- **`mantle_sdf`** follows `corner_shape = "scoop"` ([shader effects](guide/paint.md#shader-effects)).
+- **`effect.shader` with `input = "desktop"`** shows the desktop behind its new place when its panel slides in or moves ([shader effects](guide/paint.md#shader-effects)).
+- **`capture`** (sway and other wlroots compositors) shows an idle output at once, and a live `region` preview no longer freezes or refreshes the wrong part. Of two live previews of one output, one can still stay a change behind until that output changes again ([capture](nodes/capture.md)).
+- **`capture` with `region`** (wlr-screencopy) takes a new picture at once when the region moves, live or not ([capture](nodes/capture.md)).
+- **`image`** turns photos upright by their EXIF orientation, follows a folder link that is pointed elsewhere, and draws an SVG sharp under `"cover"` and `"stretch"`. Thumbnails made by earlier versions are made again once ([image](nodes/image.md)).
+- **`icon`** uses a theme's 2x drawings on outputs of that scale ([icon](nodes/icon.md)).
+- **`font` and `fonts`** find a font by its short name and by a name with a hyphen, and combined symbols such as keycap emoji find a font that has them ([text](nodes/text.md)).
+- **Multiline `textfield`** starts Arabic and Hebrew rows at the field's right edge ([textfield](nodes/textfield.md)).
+- **`mantle.workspaces` and `mantle.windows`** (Hyprland 0.57) follow named workspaces, whose ids are now `"name:<name>"`, and no longer mix up two of the same name on different monitors. Windows on them are grouped after the numbered ones ([workspaces](capabilities/workspaces.md)).
+- **`set_fullscreen` and `set_maximized`** (Hyprland, mango) called twice quickly end in the state last asked for ([windows](capabilities/windows.md)).
+- **`mantle.windows`** (labwc, river, Wayfire) is an empty list, not `nil`, before the first window opens ([windows](capabilities/windows.md)).
+- **`mantle.outputs`** applies a scale close to the one still counting down, or to the last one of a screen being turned on ([outputs](capabilities/outputs.md)).
+- **`mantle.audio:set_app_target`** keeps an app's device the next time it plays, and `nil` also releases an app moved in pavucontrol ([audio](capabilities/audio.md#backend)).
+- **`mantle.audio`** volume, balance and mute work on a card's Pro Audio profile ([audio](capabilities/audio.md#backend)).
+- **`mantle.bluetooth`** uses the same adapter on every start, also for the switch, visibility and scanning when there are two, keeps `busy` when an action is repeated, and shows the next pairing code after a mistyped one ([bluetooth](capabilities/bluetooth.md)).
+- **`mantle.network`** joins Enhanced Open Wi-Fi without asking for a password, turns ethernet back on with the highest-priority profile, shows no error for a connection you replaced, and no longer counts the secret prompt in a VPN's time limit ([network](capabilities/network.md)).
+- **`mantle.folders`** lists a folder on a drive mounted after the shell started, USB drives opened from a file manager included, and follows a symlink that is pointed elsewhere ([folders](capabilities/folders.md)).
+- **`mantle.mpris`** updates the queue when songs are added or removed in VLC, keeps the position right when the speed changes, and returns to zero after a stop ([mpris](capabilities/mpris.md)).
+- **Notification bodies** accept single-quoted link and image attributes ([notifications](capabilities/notifications.md)).
+- **`mantle.tray`** follows icon folder changes and no longer stalls on menus that signal heavily ([tray](capabilities/tray.md)).
+- **`mantle.updates`** keeps `aur_error` across a reload. On dnf it accepts the metadata keys a repo's own file names, and dnf and apt get ten minutes for list downloads ([updates](capabilities/updates.md)).
+- **`mantle.sysinfo`** leaves `gpu.mem_used` and `gpu.mem_total` `nil` when nvtop 4 reports system memory, and its readings stay on the clock's second after suspend ([sysinfo](capabilities/sysinfo.md)).
+- **`mantle.clock`** keeps working after the machine sleeps or its time is corrected while the clock is paused ([clock](capabilities/clock.md)).
+- **`mantle.privacy`** sees apps that directly open a camera plugged in after start ([privacy](capabilities/privacy.md)).
+- **`mantle.greeter`** clears the last attempt's messages when a login is retried ([greeter](capabilities/greeter.md)).
+- **`mantle.android_connect`** drops a phone unpaired while away from `devices`, and `ping` without a message shows "Ping!" ([android_connect](capabilities/android_connect.md)).
+- **`mantle.applications`** starts Wine programs whose launcher escapes spaces without quotes ([applications](capabilities/applications.md)).
+- **Power menu recipe** logs out of current Hyprland, which refuses the old `dispatch exit` ([power menu](cookbook/power-menu.md)).
+
 ## 0.20.1 - 2026-12-28
 
 Fixes desktops started from a Mantle login screen missing their session class, which kept some background services from starting. No config needs an edit.
