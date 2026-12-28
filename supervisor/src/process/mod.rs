@@ -132,9 +132,9 @@ pub fn spawn_group_leader_piped(cmd: &str, args: &[String]) -> io::Result<Child>
         .spawn()
 }
 
-/// [`spawn_group_leader`] with piped stdin/stdout for the PAM worker (ADR-0381); stderr stays
-/// inherited. The child is SIGKILLed when the spawning thread dies: a worker blocked inside a PAM
-/// module never sees its stdin close.
+/// [`spawn_group_leader`] with piped stdin/stdout for the PAM worker (ADR-0381) and the virtual
+/// devices' `pipewire`; stderr stays inherited. The child is SIGKILLed when the spawning thread dies: a
+/// worker blocked inside a PAM module never sees its stdin close.
 ///
 /// The parent-death signal follows the *thread* that forked, not the process. Callers spawn from
 /// tokio tasks, whose worker threads live as long as the runtime; a `spawn_blocking` thread idles
