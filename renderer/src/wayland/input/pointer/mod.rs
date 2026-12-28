@@ -265,14 +265,9 @@ impl App {
                 let submits = hit.field.is_none();
                 // `on_double_click` has its own target, armed by its own press: a node and button, not a rect.
                 let hit_double = hit.double;
-                let completed = self.armed_double.clone().filter(|armed| {
-                    armed.button == button
-                        && armed.instance_id == instance_id
-                        && hit_double.as_ref().is_some_and(|target| target.id == armed.id)
+                let completed = self.armed_double.take_if(|armed| armed.button == button).filter(|armed| {
+                    armed.instance_id == instance_id && hit_double.as_ref().is_some_and(|target| target.id == armed.id)
                 });
-                if self.armed_double.as_ref().is_some_and(|armed| armed.button == button) {
-                    self.armed_double = None;
-                }
                 let (doubles, last) = match completed {
                     Some(clicked) => double_click(self.last_click.as_ref(), (clicked, self.click_at(position))),
                     None => (false, None),
@@ -663,8 +658,7 @@ mod tests {
         assert_eq!(app.lua_log(), ["a:true"]);
 
         // Layout removes node `a`: signal clears, last rect stays, no `on_hover` on layout change.
-        app.client.lua().load(r#"mode:set("none")"#).exec().unwrap();
-        assert!(app.client.re_resolve_if_dirty());
+        app.run_lua(r#"mode:set("none")"#);
         app.refresh_hover_after_layout();
         assert!(!hover_bool(&app, "a"));
         assert_eq!(hover_rect_box(&app, "a"), (0.0, 0.0, 60.0, 40.0));
@@ -676,8 +670,7 @@ mod tests {
         assert!(app.surfaces[0].last_hover.is_empty());
 
         // Re-adding `a` under the pointer restores `true` silently, and next motion fires `a:true`.
-        app.client.lua().load(r#"mode:set("a")"#).exec().unwrap();
-        assert!(app.client.re_resolve_if_dirty());
+        app.run_lua(r#"mode:set("a")"#);
         app.refresh_hover_after_layout();
         assert!(hover_bool(&app, "a"));
         assert_eq!(app.lua_log(), ["a:true", "a:false"]);
@@ -685,8 +678,7 @@ mod tests {
         assert_eq!(app.lua_log(), ["a:true", "a:false", "a:true"]);
 
         // Replacing `hover("a")` with `hover("b")` on the retained node clears `a` and sets `b`.
-        app.client.lua().load(r#"mode:set("b")"#).exec().unwrap();
-        assert!(app.client.re_resolve_if_dirty());
+        app.run_lua(r#"mode:set("b")"#);
         app.refresh_hover_after_layout();
         assert!(!hover_bool(&app, "a"));
         assert!(hover_bool(&app, "b"));
@@ -903,8 +895,7 @@ mod tests {
         let step = |app: &mut App, steps| app.inject_input(&shared::Inject { surface: "rig".into(), steps }).unwrap();
         use shared::{InputButton::Left, InputStep::*};
         step(&mut app, vec![Move { x: 130.0, y: 130.0 }, Press(Left), Move { x: 200.0, y: 140.0 }]);
-        app.client.lua().load("hide:set(true)").exec().unwrap();
-        assert!(app.client.re_resolve_if_dirty());
+        app.run_lua("hide:set(true)");
         step(&mut app, vec![Move { x: 450.0, y: 160.0 }, Release(Left)]);
         assert_eq!(app.lua_log(), ["start 30,30", "move 100,40", "move 350,60", "end 350,60"]);
     }
@@ -928,8 +919,7 @@ mod tests {
         let at = (50.0, 50.0);
         app.pointer_event(0, at, &PointerEventKind::Enter { serial: 1 }, false);
         assert_eq!(app.cursor_shown, Some(Text));
-        app.client.lua().load(r#"shape:set("pointer")"#).exec().unwrap();
-        assert!(app.client.re_resolve_if_dirty());
+        app.run_lua(r#"shape:set("pointer")"#);
         app.refresh_hover_after_layout();
         assert_eq!(app.cursor_shown, Some(Pointer), "the node's bound cursor changed");
         app.scroll_at(0, at, 0.0, 0, 0.0, 360);

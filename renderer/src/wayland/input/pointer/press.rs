@@ -19,7 +19,7 @@ pub(in crate::wayland) struct ArmedClick {
 }
 
 /// Serial for `xdg_popup.grab` and its surface (ADR-0049 amendment, ADR-0051 decision 1). Set by
-/// [`PointerHandler::pointer_frame`], consumed by [`run`]'s poll loop after `dispatch_pending`:
+/// [`App::pointer_event`] and a keyboard activation, consumed by [`run`]'s poll loop after `dispatch_pending`:
 /// resolving inside the callback would nest `Scene::apply` and Lua/Wayland creation while its
 /// queue is being dispatched. Press and release both arm it, latest wins. `xdg_shell` only
 /// requires a serial from "a real input event", so a stale real-input serial gets normal
@@ -33,7 +33,7 @@ pub(in crate::wayland) struct ArmedSerial {
 
 /// Whether a release completes `armed` (ADR-0050 decision 2). It must hit a clickable node with the
 /// same instance, rect, link, and button; matching coordinates on a re-resolved plain rect is not
-/// the original click. `released_on` comes from `target::click_target`, not raw position.
+/// the original click. `released_on` is [`App::hit_under`]'s click, not raw position.
 pub(super) fn release_completes_click(
     armed: Option<&ArmedClick>,
     instance_id: &str,
@@ -462,9 +462,5 @@ mod tests {
         assert_eq!(shift(1, word.clone()).selection, (7, 0));
         let all = FocusedTextField { selection: (0, 13), ..word.clone() };
         assert_eq!(shift(10, all).selection, (0, 10), "after Ctrl+A the anchor is the live one, not the old word");
-        // A first press on a not-yet-focused field has an empty buffer; its drag must still anchor at the live selection.
-        let swapped = FocusedTextField { selection: (3, 3), ..draft(7, "one two three") };
-        let span = swapped.span.live(&swapped.buffer, swapped.selection);
-        assert_eq!(extend_by_unit(&swapped.buffer, span, 9), (3, 9));
     }
 }

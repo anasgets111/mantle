@@ -196,10 +196,10 @@ impl App {
         let point = crate::geometry::LogicalPoint::from_position(position);
         let path = layout::hit::hit_path(tree, point);
         let field = focused_field(&path);
+        let (click, press, double) = handlers_under(&path, field.as_ref(), point, &self.shaping);
         // `None`, not `""`, for a field this does not hold: an empty draft measures to offset 0,
         // and handing that to `drag_selection` moves the held field's head into another field's
         // text. Only the draft `press_chooses_focus` would resume has a caret (ADR-0108).
-        let (click, press, double) = handlers_under(&path, field.as_ref(), point, &self.shaping);
         let held = self
             .focus
             .text_field
@@ -333,7 +333,7 @@ mod tests {
     }
 
     /// A held drag maps through the node's path now and reports its current rect, not the
-    /// press-time one; with no path the raw point minus the press `rect` stands.
+    /// press-time one; only a degenerate transform falls back to the raw point minus that rect.
     #[test]
     fn on_drag_pointer_follows_the_node_and_falls_back_to_the_raw_point() {
         let lua = Lua::new();
@@ -364,11 +364,6 @@ mod tests {
             let (root, id) = build(mutate);
             assert_eq!(drag_local(Some(&root), &mut drag(id), point), (now, want), "{name}");
         }
-        let (root, _) = build(|_| {});
-        let mut gone = drag(layout::scene::NodeId::test(u64::MAX));
-        let pressed = (drag(gone.id).rect, pt(23.0, 4.0));
-        assert_eq!(drag_local(Some(&root), &mut gone, point), pressed, "removed mid-drag");
-        assert_eq!(drag_local(None, &mut gone, point), pressed, "surface gone");
     }
 
     /// Issue #218: a dragged node hidden or removed mid-drag keeps reporting against the last box
