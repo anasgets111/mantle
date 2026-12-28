@@ -286,9 +286,10 @@ props! {
         accessible_name: Bound<Text> = absent(Lua(r#""""#));
         /// A `focus_target(name)` handle. `:request()` from an `on_click`, an `on_key`, or an edit typed or
         /// committed into a field (`on_change`, `on_submit`, `on_cancel`) moves keyboard focus here, if this node
-        /// is a visible focusable control on that callback's keyboard-focused surface or a popup under it. A
-        /// request from a key callback shows the focus outline, one from a click does not. Inert on a node that
-        /// takes no focus. Any other value fails the pass.
+        /// is a visible focusable control in the same surface as that callback, never from a panel to its popup
+        /// or back. That surface must have the keyboard or be a popup under the one that does. A request from a
+        /// key callback shows the focus outline, one from a click does not. Inert on a node that takes no focus.
+        /// Any other value fails the pass.
         focus_target: Focus;
         /// Takes keyboard focus when the surface gets the keyboard or this node appears, or when a panel's
         /// `keyboard_interactivity` turns on from `"none"` and no control holds focus; the first in document
