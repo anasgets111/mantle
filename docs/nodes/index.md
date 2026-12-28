@@ -157,7 +157,7 @@ act by axis:
 | A child in a stacking parent | Places the child in the parent's content box on that axis |
 | A child in a flow, across its main axis | Places the child across the row's height or the column's width |
 | A child in a flow, along the main axis | Ignored: the parent packs that axis |
-| A `row`'s own `align_h`, a `column`'s own `align_v` (a `list`'s along its `direction`) | Packs its children along the main axis (`"stretch"` packs like `"start"`). The same value also places the container itself in its parent |
+| A `row`'s own `align_h`, a `column`'s own `align_v` (a `list`'s along its `direction`) | Packs its children along the main axis (`"stretch"` packs like `"start"`). With `scroll`, children that overflow pack from the start, so the first one can be reached; to keep the newest in view, call `s:reveal(#items)`. The same value also places the container itself in its parent |
 
 `"stretch"` across an axis fills the slot and overrides a fixed size on that axis. To space items
 out along a row, use `"fill"` children as spacers.

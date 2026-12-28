@@ -240,7 +240,16 @@ pub(super) fn taffy_style(
                 }
             }
             // `main` packs a line and `cross` the lines, unset (stretch) without `wrap`.
-            let (main, cross) = (main_align(main), if wrap { main_align(cross) } else { taffy::AlignContent::NORMAL });
+            let (mut main, cross) =
+                (main_align(main), if wrap { main_align(cross) } else { taffy::AlignContent::NORMAL });
+            // Scroll offsets start at the first child, so overflowing content packs from the start.
+            if properties.contains_key("scroll") {
+                main = match main {
+                    taffy::JustifyContent::CENTER => taffy::JustifyContent::SAFE_CENTER,
+                    taffy::JustifyContent::END => taffy::JustifyContent::SAFE_END,
+                    start => start,
+                };
+            }
             (out.justify_content, out.align_content) = (main, cross);
             if style.homogeneous {
                 out.display = taffy::Display::Grid;

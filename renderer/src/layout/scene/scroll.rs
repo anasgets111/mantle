@@ -626,6 +626,25 @@ mod tests {
         }
     }
 
+    /// Offset 0 shows the first child whatever the packing; content that fits still packs as asked.
+    #[test]
+    fn an_overflowing_scroll_container_packed_center_or_end_starts_at_its_first_child() {
+        for (align, fits) in [("center", 30.0), ("end", 60.0)] {
+            let packed = SCROLLED_COLUMN.replace("scroll =", &format!("align_v = \"{align}\", scroll ="));
+            let slots = packed.replace(" height = 100, align_v", " max_height = 100, homogeneous = true, align_v");
+            assert!(slots.contains("homogeneous"));
+            for src in [&packed, &slots] {
+                assert_eq!(scrolled(src, 0.0, ""), (vec![0.0, 100.0, 200.0], 0.0), "{src}");
+                assert_eq!(scrolled(src, 5_000.0, ""), (vec![-200.0, -100.0, 0.0], 200.0), "{src}");
+            }
+            let short = format!(
+                r#"panel {{ id = "bar", child = column {{ width = 100, height = 100, align_v = "{align}",
+                    scroll = scroll("s"), children = {{ rect {{ width = 10, height = 40 }} }} }} }}"#
+            );
+            assert_eq!(scrolled(&short, 0.0, ""), (vec![fits], 0.0), "{align}");
+        }
+    }
+
     /// `max_height` is what makes a content-sized container scrollable: below the cap it is exactly
     /// its children, at the cap it stops and the rest is remainder.
     #[test]
