@@ -13,7 +13,7 @@ use resvg::usvg::{
 use shared::warn;
 
 use super::decode::{plausible, read_capped, take_capped};
-use super::{MAX_DECODE_EDGE, MAX_TILE_EDGE};
+use super::{Fit, MAX_DECODE_EDGE, MAX_TILE_EDGE};
 use crate::layout::node::{Rgba, byte};
 use crate::text::shaping::FontDatabase;
 use limits::{MAX_SVG_DEPTH, XmlError, parse_xml, within_recursion_limits};
@@ -27,14 +27,16 @@ const MAX_SVG_BYTES: u64 = 8 * 1024 * 1024;
 /// 1024 `<g>` deep, and two levels overflowed the main thread's 8 MiB stack in a release build.
 const MAX_SVG_NESTING: u32 = 1;
 
-/// Rasterizes with longest edge `box_px`, at most [`MAX_DECODE_EDGE`] as a raster source is, since
-/// the box is the config's; or, for `None`, at the document's own size, at most [`MAX_TILE_EDGE`];
-/// [`fitted_rect`](super::fitted_rect) handles placement.
+/// Rasterizes for `box_px`, which `cache_box` holds to `MAX_DECODE_EDGE` since it is the config's:
+/// inside it, all of it stretched, or covering it under [`Fit::Cover`]. [`Fit::Tile`] ignores the box
+/// for the document's own size, at most [`MAX_TILE_EDGE`]. [`fitted_rect`](super::fitted_rect)
+/// handles placement.
 /// The `bool` says whether the document asked for a font, so only those pixels go stale when the
 /// loaded fonts change; the last field is the document's own size, rounded.
 pub(super) fn rasterize_svg(
     path: &Path,
-    box_px: Option<u32>,
+    box_px: (u32, u32),
+    fit: Fit,
     tint: Option<Rgba>,
     fonts: &FontDatabase,
 ) -> Result<(Vec<u8>, u32, u32, bool, super::Natural), String> {
@@ -118,14 +120,30 @@ pub(super) fn rasterize_svg(
         warn!("{:?}: an <image> href that is not a data: URL draws nothing; embed the picture as one", path);
     }
     let size = tree.size();
-    let longest = size.width().max(size.height());
-    let edge = box_px.map_or(longest.min(MAX_TILE_EDGE as f32), |edge| edge.min(MAX_DECODE_EDGE) as f32);
-    let scale = edge / longest;
-    let width = ((size.width() * scale).round() as u32).max(1);
-    let height = ((size.height() * scale).round() as u32).max(1);
+    let (across, down) = (box_px.0 as f32 / size.width(), box_px.1 as f32 / size.height());
+    let (across, down) = match fit {
+        Fit::Tile => [(MAX_TILE_EDGE as f32 / size.width().max(size.height())).min(1.0); 2].into(),
+        Fit::Contain => [across.min(down); 2].into(),
+        Fit::Cover => [across.max(down); 2].into(),
+        Fit::Stretch => (across, down),
+    };
+    let drawn = (size.width() * across, size.height() * down);
+    // Whole, so another box's texture still frames right, but four boxes at most of a very long
+    // picture. Rounded down: a part-covered last pixel would show at the box's edge.
+    let kept = |drawn: f32, side: u32| ((drawn + 0.01) as u32).clamp(1, (side * 4).min(MAX_DECODE_EDGE));
+    let (width, height) = match fit {
+        Fit::Cover => (kept(drawn.0, box_px.0), kept(drawn.1, box_px.1)),
+        _ => ((drawn.0.round() as u32).max(1), (drawn.1.round() as u32).max(1)),
+    };
+    let (left, top) =
+        if fit == Fit::Cover { ((width as f32 - drawn.0) / 2.0, (height as f32 - drawn.1) / 2.0) } else { (0.0, 0.0) };
     let mut pixmap =
         resvg::tiny_skia::Pixmap::new(width, height).ok_or_else(|| format!("no pixmap for {width}x{height}"))?;
-    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_row(across, 0.0, 0.0, down, left, top),
+        &mut pixmap.as_mut(),
+    );
     let natural = (size.width().round() as u32, size.height().round() as u32);
     Ok((pixmap.take(), width, height, font_resolver.asked.load(Ordering::Relaxed), natural))
 }
@@ -322,7 +340,7 @@ pub(super) mod tests {
         let render = |name: &str, doc: &str| {
             let path = dir.path().join(name);
             std::fs::write(&path, doc).unwrap();
-            rasterize_svg(&path, Some(2), Some(tint()), &FontDatabase::default()).unwrap().0
+            rasterize_svg(&path, (2, 2), Fit::Contain, Some(tint()), &FontDatabase::default()).unwrap().0
         };
         assert_eq!(&render("mic-symbolic.svg", svg)[..4], &[0xcd, 0xd6, 0xf4, 0xff]);
         assert_eq!(&render("slack.svg", svg)[..4], &[0x33, 0x33, 0x33, 0xff]);
@@ -363,7 +381,8 @@ pub(super) mod tests {
         let svg = dir.path().join("gradient.svg");
         std::fs::write(&svg, GRADIENT_SVG).unwrap();
         let (pixels, width, height, text, natural) =
-            rasterize_svg(&svg, Some(128), None, &FontDatabase::default()).expect("the fixture should parse");
+            rasterize_svg(&svg, (128, 128), Fit::Contain, None, &FontDatabase::default())
+                .expect("the fixture should parse");
         assert!(!text, "a text-free document survives a font change");
         // 1920x1080 viewBox, longest edge 128, preserves the aspect ratio.
         assert_eq!((width, height), (128, 72));
@@ -498,7 +517,7 @@ pub(super) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("doc.svg");
         std::fs::write(&path, doc).unwrap();
-        rasterize_svg(&path, Some(edge), None, &FontDatabase::default()).map(|(pixels, ..)| pixels)
+        rasterize_svg(&path, (edge, edge), Fit::Contain, None, &FontDatabase::default()).map(|(pixels, ..)| pixels)
     }
 
     #[test]
@@ -509,14 +528,14 @@ pub(super) mod tests {
         let bomb = dir.path().join("bomb.svgz");
         std::fs::write(&bomb, gzip(&vec![b' '; MAX_SVG_BYTES as usize + 1])).unwrap();
         assert!(std::fs::metadata(&bomb).unwrap().len() < MAX_SVG_BYTES, "the compressed file passes the read cap");
-        let err = rasterize_svg(&bomb, Some(24), None, &FontDatabase::default())
+        let err = rasterize_svg(&bomb, (24, 24), Fit::Contain, None, &FontDatabase::default())
             .expect_err("an inflating svgz must be refused");
         assert!(err.contains("inflates past"), "the refusal should say why: {err}");
 
         let bloated = dir.path().join("huge.svg");
         // One byte over, so the refusal is the size check and not a parse failure.
         std::fs::write(&bloated, vec![b' '; MAX_SVG_BYTES as usize + 1]).unwrap();
-        let err = rasterize_svg(&bloated, Some(24), None, &FontDatabase::default())
+        let err = rasterize_svg(&bloated, (24, 24), Fit::Contain, None, &FontDatabase::default())
             .expect_err("an oversized svg must be refused");
         assert!(err.contains("over the"), "the refusal should say why: {err}");
     }
@@ -527,7 +546,7 @@ pub(super) mod tests {
         let asked = |name: &str, doc: &str| {
             let path = dir.path().join(name);
             std::fs::write(&path, doc).unwrap();
-            rasterize_svg(&path, Some(16), None, &FontDatabase::default()).unwrap().3
+            rasterize_svg(&path, (16, 16), Fit::Contain, None, &FontDatabase::default()).unwrap().3
         };
         assert!(!asked("rect.svg", RED_SVG), "geometry alone never touches the font resolver");
         let text_svg = svg(r#"<text x="0" y="2">hi</text>"#);

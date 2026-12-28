@@ -10,7 +10,7 @@ use super::MAX_DECODE_EDGE;
 use super::budget::Charge;
 use super::decode::{decode_within_limits, downscale, fit_inside, unpremultiply};
 use super::svg::rasterize_svg;
-use super::{icons, is_vector, thumbnails};
+use super::{Fit, icons, is_vector, thumbnails};
 use crate::text::shaping::FontDatabase;
 
 /// Material's quantizers (ADR-0249, ADR-0319).
@@ -113,8 +113,9 @@ fn distance(a: Rgb, b: Rgb) -> i32 {
 fn load_rgba(path: &Path, rescale_size: u32, cache_root: Option<&Path>) -> Result<::image::RgbaImage, String> {
     if is_vector(path) {
         // ponytail: no fonts, so an SVG's `<text>` is not counted; pass the shaping worker's if an icon needs it.
+        let edge = vector_edge(rescale_size);
         let (mut pixels, width, height, ..) =
-            rasterize_svg(path, Some(vector_edge(rescale_size)), None, &FontDatabase::default())?;
+            rasterize_svg(path, (edge, edge), Fit::Contain, None, &FontDatabase::default())?;
         unpremultiply(&mut pixels);
         return ::image::RgbaImage::from_raw(width, height, pixels).ok_or_else(|| "svg pixel count is off".to_string());
     }

@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use femtovg::renderer::OpenGl;
 use femtovg::{Canvas, ImageId};
 
-use super::{CACHE_CAPACITY, CacheKey, Entry, ImageCache, ImageRequest, Slot};
+use super::{CACHE_CAPACITY, CacheKey, Entry, ImageCache, ImageRequest, Slot, is_vector};
 
 impl ImageCache {
     /// Holds idle textures to `budget` bytes from here on (ADR-0182). Called whenever the outputs
@@ -244,7 +244,8 @@ fn compatible_stand_in(wanted: &CacheKey, candidate: &CacheKey) -> bool {
     {
         return false;
     }
-    if !wanted.cropped {
+    // A covering vector is stored whole, so it frames right in a box of another shape.
+    if !wanted.cropped || is_vector(&wanted.path) {
         return true;
     }
     let ((a, b), (c, d)) = (wanted.box_px, candidate.box_px);
@@ -528,5 +529,10 @@ mod tests {
         let fit = CacheKey { fit_inside: true, ..b.clone() };
         assert!(compatible_stand_in(&a, &b) && !compatible_stand_in(&a, &fit) && !compatible_stand_in(&fit, &a));
         assert!(compatible_stand_in(&fit, &CacheKey { fit_inside: true, ..a }));
+
+        let shape = |path: &str, box_px| CacheKey { box_px, cropped: true, ..key(path, 1, FileVersion::default()) };
+        for (path, stands_in) in [("/a.svg", true), ("/a.png", false)] {
+            assert_eq!(compatible_stand_in(&shape(path, (40, 10)), &shape(path, (10, 40))), stands_in, "{path}");
+        }
     }
 }

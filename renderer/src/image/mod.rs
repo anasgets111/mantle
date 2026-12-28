@@ -127,8 +127,8 @@ const DECODE_POOL_BYTES: u64 = 256 * 1024 * 1024;
 /// deltas so what fits spreads over the loop instead of being cut from its end.
 const ANIMATION_BUDGETS: usize = 8;
 
-/// One cache slot. `box_px` is the physical-pixel target: SVGs use their longest edge; rasters
-/// downscale to cover it (see the module docs).
+/// One cache slot. `box_px` is the physical-pixel target: SVGs are drawn to it, or inside its
+/// longest edge under `fit_inside`; rasters downscale to cover it (see the module docs).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct CacheKey {
     path: PathBuf,
@@ -138,7 +138,7 @@ struct CacheKey {
     /// untinted SVGs. It keys bar-white and popup-dim textures separately; otherwise first tint
     /// wins for the process.
     tint: Option<u32>,
-    /// Stored cropped to `box_px`, which only [`Fit::Cover`] rasters are. In the key because a
+    /// Stored covering `box_px`, a raster cropped to it, which only [`Fit::Cover`] is. In the key because a
     /// `Contain` draw of the same file and box needs the uncropped pixels.
     cropped: bool,
     /// `image.source_blur` in physical pixels (ADR-0240): a sharp and a blurred draw of the same
@@ -152,7 +152,8 @@ struct CacheKey {
     /// [`Fit::Tile`]: stored at the source's own size on a texture that repeats, so a clamped
     /// slot of the same file never stands in for it.
     tiled: bool,
-    /// Fit inside `box_px` on its longer edge instead of covering it (`Fit::Tile`, shader `images`).
+    /// Fit inside `box_px` on its longer edge instead of covering it (`Fit::Tile`, shader `images`,
+    /// an SVG's `Fit::Contain`).
     fit_inside: bool,
     font_generation: u64,
 }
@@ -651,7 +652,7 @@ impl ImageCache {
     }
 
     /// Uploaded texture for `path`, or `None` for a once-logged failure or pending background load.
-    /// `box_px` is physical pixels: SVGs use their longest edge; rasters cover without upscaling.
+    /// `box_px` is physical pixels: SVGs are drawn for it; rasters cover without upscaling.
     /// The canvas must be current on the sole painting thread (ADR-0039). Static system assets
     /// bypass stat; dynamic paths check [`FileVersion`].
     ///
@@ -778,23 +779,23 @@ impl ImageCache {
         }
         let version = self.versions.read(path, Instant::now());
         let tiled = fit == Fit::Tile;
+        let fit_inside = tiled || fit_inside || (vector && fit == Fit::Contain);
         CacheKey {
             font_generation: if vector { self.font_generation } else { 0 },
             path: path.to_path_buf(),
             // A raster never upscales, so every source up to the cap keeps its own size.
-            box_px: if tiled { (MAX_TILE_EDGE, MAX_TILE_EDGE) } else { cache_box(path, box_px) },
+            box_px: if tiled { (MAX_TILE_EDGE, MAX_TILE_EDGE) } else { cache_box(path, box_px, fit, blur_px > 0) },
             version,
             // Only vectors carry `currentColor`; drop PNG tint instead of splitting unused slots.
             tint: if vector { tint.map(packed_rgb) } else { None },
-            // An SVG rasterizes straight to its box, so there is never overflow to crop.
-            cropped: !vector && fit == Fit::Cover,
+            cropped: fit == Fit::Cover,
             // `decode` never reads `blur_px` for an animated source (ADR-0240); zeroed here too
             // for a GIF, or a blurred and a sharp draw of it would be two slots each paying its
             // full animation budget for byte-identical frames.
             blur_px: if is_gif(path) { 0 } else { blur_px },
             plays: clock.is_some() && decode::may_animate(path),
             tiled,
-            fit_inside: tiled || fit_inside,
+            fit_inside,
         }
     }
 

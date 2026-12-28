@@ -6,15 +6,30 @@ use super::decode::is_vector;
 use super::{Fit, MAX_DECODE_EDGE};
 use crate::geometry::LogicalRect;
 
-/// The box a source is *stored* under, which is not always the box it is drawn into: a vector
-/// texture uses its longest edge, so 24x30 shares the 30x30 slot (ADR-0122).
+/// The box a source is *stored* under, which is not always the box it is drawn into. A vector fit
+/// inside its box uses the longest edge, so 24x30 shares the 30x30 slot (ADR-0122). A stretched one's
+/// short edge rounds up to a power of two: a tween of it draws the file once a doubling, and the
+/// draw, which has no mipmaps, never shrinks it past half. Not under a baked blur, which is in the box's own
+/// pixels, nor for a cover, which a worker draws and a still picture wants pixel for pixel.
 /// A pin resolves through the same key, or an `image` pointing at an SVG pins 200x40 while the
 /// entry sits under 200x200 and `victims` evicts a texture a mapped surface shows (ADR-0183).
-/// Capped at [`MAX_DECODE_EDGE`] as `rasterize_svg` is, so every larger box shares one raster.
-pub(super) fn cache_box(path: &Path, box_px: (u32, u32)) -> (u32, u32) {
-    let box_px = (box_px.0.max(1), box_px.1.max(1));
-    let edge = box_px.0.max(box_px.1).min(MAX_DECODE_EDGE);
-    if is_vector(path) { (edge, edge) } else { box_px }
+/// Vectors are capped at [`MAX_DECODE_EDGE`] as `rasterize_svg` is, so larger boxes share a raster.
+pub(super) fn cache_box(path: &Path, box_px: (u32, u32), fit: Fit, blurred: bool) -> (u32, u32) {
+    let (width, height) = (box_px.0.max(1), box_px.1.max(1));
+    if !is_vector(path) {
+        return (width, height);
+    }
+    let longest = width.max(height);
+    let edge = longest.min(MAX_DECODE_EDGE);
+    // Its own shape past the cap too, or a cover would crop the wrong part.
+    let held = |side: u32| ((u64::from(side) * u64::from(edge) / u64::from(longest)) as u32).max(1);
+    match fit {
+        Fit::Contain => (edge, edge),
+        Fit::Stretch if !blurred => {
+            (held(width).next_power_of_two().min(edge), held(height).next_power_of_two().min(edge))
+        }
+        _ => (held(width), held(height)),
+    }
 }
 
 /// Image rect inside `box_rect` for its dimensions and [`Fit`]. `Cover` may exceed the box because

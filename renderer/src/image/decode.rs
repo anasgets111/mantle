@@ -11,7 +11,7 @@ use shared::{debug, error};
 use super::budget::{Budget, Charge, Permit};
 use super::svg::rasterize_svg;
 use super::{
-    CacheKey, DECODE_POOL_BYTES, Decoded, Job, MAX_DECODE_EDGE, MAX_DECODE_WORKERS, MAX_INFLIGHT_DECODES, Natural,
+    CacheKey, DECODE_POOL_BYTES, Decoded, Fit, Job, MAX_DECODE_EDGE, MAX_DECODE_WORKERS, MAX_INFLIGHT_DECODES, Natural,
     Pool, thumbnails,
 };
 use crate::layout::node::Rgba;
@@ -178,7 +178,7 @@ pub(super) fn may_animate(path: &Path) -> bool {
 }
 
 /// Canvas-free load half for pool threads: raster decode/downscale through `thumbnails` when
-/// available, or SVG rasterization at `box_px`'s longest edge.
+/// available, or SVG rasterization for `box_px`.
 pub(super) fn decode(
     key: &CacheKey,
     tint: Option<Rgba>,
@@ -189,13 +189,18 @@ pub(super) fn decode(
     fonts: &crate::text::shaping::FontDatabase,
 ) -> Result<Decoded, String> {
     let CacheKey { path, box_px, cropped, blur_px, plays, tiled, fit_inside, .. } = key;
-    // An SVG rasterizes to `box_px`, not to whatever the file declares, so it is bounded by the
+    // An SVG rasterizes for `box_px`, not to whatever the file declares, so it is bounded by the
     // request, and by `MAX_DECODE_EDGE` like a raster. `MAX_SVG_BYTES` is what bounds the parse.
     if is_vector(path) {
         // ponytail: a tile rasterizes at its document size, soft past scale 1. Upgrade: key the
         // output scale and rasterize at document size times it.
-        let edge = (!tiled).then_some(box_px.0.max(box_px.1));
-        let (pixels, width, height, text, natural) = rasterize_svg(path, edge, tint, fonts)?;
+        let fit = match (*tiled, *cropped, *fit_inside) {
+            (true, ..) => Fit::Tile,
+            (_, true, _) => Fit::Cover,
+            (.., true) => Fit::Contain,
+            _ => Fit::Stretch,
+        };
+        let (pixels, width, height, text, natural) = rasterize_svg(path, *box_px, fit, tint, fonts)?;
         let natural = plausible(natural);
         let pixels = match *tiled {
             true => blur_tile(pixels, width, height, *blur_px),
@@ -615,8 +620,9 @@ pub(super) fn decode_within_limits<'a>(
 #[cfg(test)]
 mod tests {
     use super::super::tests::{PIL_2X2_RGBA_PNG, key};
-    use super::super::{FileVersion, Fit, ImageCache, ImageRequest, MAX_SAMPLER_EDGE, STARTING_TEXTURE_BUDGET};
+    use super::super::{FileVersion, ImageCache, ImageRequest, MAX_SAMPLER_EDGE, STARTING_TEXTURE_BUDGET, fitted_rect};
     use super::*;
+    use crate::geometry::LogicalRect;
 
     #[test]
     fn a_png_decodes_to_the_pixels_it_was_written_with() {
@@ -763,6 +769,66 @@ mod tests {
         assert_eq!((width, height, natural), (8, 16, Some((8, 16))));
         assert!(pixels[0] < 20 && pixels[pixels.len() - 4] > 235, "the stored left half is the top");
         assert_eq!(header_size(&path), Some((8, 16)));
+    }
+
+    #[test]
+    fn a_covering_or_stretched_svg_is_drawn_at_no_less_than_its_box() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wide.svg");
+        std::fs::write(&path, super::super::tests::GRADIENT_SVG).unwrap();
+        let mut cache = ImageCache::inline();
+        let mut size = |fit, box_px| {
+            let key = cache.key_for(&ImageRequest { fit, ..ImageRequest::mask(&path, box_px) });
+            let decoded = decode(&key, None, None, Charge::Free, &|| true, 0, &Default::default()).unwrap();
+            (decoded.width, decoded.height)
+        };
+        let boxes = [(400, 300), (1920, 1080), (1080, 1920), (60, 400), (120, 400), (7680, 4320)];
+        let drawn = boxes.map(|box_px| size(Fit::Cover, box_px));
+        // Each box under its own texture, then a tween's under the one that stands in for it.
+        for (at, texture) in [(0, 0), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (4, 3), (3, 4)] {
+            let (width, height) = (boxes[at].0 as f32, boxes[at].1 as f32);
+            let (across, down) = (drawn[texture].0 as f32, drawn[texture].1 as f32);
+            let shown = fitted_rect(LogicalRect { x: 0.0, y: 0.0, width, height }, across, down, Fit::Cover);
+            let right = (width / 1920.0).max(height / 1080.0);
+            let zoom = (shown.width / across) * (across / 1920.0).max(down / 1080.0) / right;
+            assert!((zoom - 1.0).abs() < 0.01, "{:?} from {:?} is zoomed {zoom}", boxes[at], drawn[texture]);
+            assert!(at != texture || down + 0.5 >= shown.height, "{:?} is enlarged from {down}", boxes[at]);
+        }
+        assert_eq!(drawn[1], boxes[1], "a still picture of the box's shape is drawn pixel for pixel");
+        assert_eq!(drawn[2], (3413, 1920), "whole, so its box may change shape");
+        assert_eq!(size(Fit::Cover, (20_000, 10_000)), (8192, 4608), "held to the decode limit");
+        assert_eq!(size(Fit::Stretch, (108, 192)), (128, 192));
+        assert_eq!(size(Fit::Contain, (200, 200)), (200, 113));
+    }
+
+    /// A mask decodes inline, so a box tweening its height must not draw the file every frame.
+    #[test]
+    fn a_stretched_svg_shares_its_raster_between_near_heights() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mask.svg");
+        std::fs::write(&path, super::super::tests::GRADIENT_SVG).unwrap();
+        let mut cache = ImageCache::inline();
+        let mut slots = |blur_px, heights: std::ops::RangeInclusive<u32>| {
+            let request = |h| ImageRequest { blur_px, ..ImageRequest::mask(&path, (600, h)) };
+            heights.map(|h| cache.key_for(&request(h))).collect::<HashSet<_>>().len()
+        };
+        assert_eq!(slots(0, 1..=600), 11, "one a doubling, then the box's own width");
+        assert_eq!(slots(8, 257..=512), 256, "a baked blur is in the box's own pixels");
+    }
+
+    /// Four boxes of its middle, as `fitted_rect` places a texture that overflows its box.
+    #[test]
+    fn a_covering_svg_of_an_extreme_shape_keeps_its_middle() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("thirds.svg");
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="120" height="10">
+            <rect width="120" height="10" fill="red"/><rect x="40" width="40" height="10" fill="blue"/></svg>"#;
+        std::fs::write(&path, svg).unwrap();
+        let mut cache = ImageCache::inline();
+        let key = cache.key_for(&ImageRequest { fit: Fit::Cover, ..ImageRequest::mask(&path, (40, 40)) });
+        let decoded = decode(&key, None, None, Charge::Free, &|| true, 0, &Default::default()).unwrap();
+        assert_eq!((decoded.width, decoded.height), (160, 40));
+        assert!(decoded.base.as_chunks::<4>().0.iter().all(|px| *px == [0, 0, 255, 255]));
     }
 
     /// ADR-0187's 6024x3401 wallpaper, 78 MiB of RGBA. Solid colour keeps the fixture small and the

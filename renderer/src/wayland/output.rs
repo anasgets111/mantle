@@ -46,9 +46,10 @@ const MIN_TEXTURE_BUDGET: usize = 16 << 20;
 /// RGBA per output, floored at [`MIN_TEXTURE_BUDGET`].
 ///
 /// Idle is the operative word: `trim` charges only textures no mapped surface shows, and a
-/// `Fit::Cover` wallpaper is cropped to one screenful, so an output's ceiling is two screenfuls.
+/// `Fit::Cover` raster wallpaper is cropped to one screenful, so an output's ceiling is two screenfuls.
 ///
-/// Every texture is sized by the box it is drawn into, except a tile's, at most 16 MiB.
+/// Every texture is sized by the box it is drawn into, except a tile's, at most 16 MiB, and a
+/// covering SVG's, which is stored whole: up to four boxes for a very long picture.
 ///
 /// One screenful per output is the largest single image a shell draws, times the number of places
 /// it can draw one, which is what a config changing every wallpaper at once asks for. Physical
