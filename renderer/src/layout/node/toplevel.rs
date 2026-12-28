@@ -178,11 +178,8 @@ spelled!(ConstraintAdjustment => Vec::<Adjustment>::lua());
 impl Prop for ConstraintAdjustment {
     type Out = ConstraintAdjustment;
     fn read(_: &Property, value: Option<&Value>) -> Result<ConstraintAdjustment, LayoutError> {
-        let Some(value) = value else {
+        let Some(table) = optional_table("constraint_adjustment", "an array table", value)? else {
             return Ok(ConstraintAdjustment::default());
-        };
-        let Value::Table(table) = value else {
-            return Err(expected("constraint_adjustment", "an array table", value));
         };
         let mut adjustment = ConstraintAdjustment::NONE;
         for at in 1..=input::array_len("constraint_adjustment", table, MAX_ARRAY_ELEMENTS)? {
@@ -222,11 +219,8 @@ spelled!(PopupOffset => r#"{ x?: number, y?: number, [string]: "no such property
 impl Prop for PopupOffset {
     type Out = PopupOffset;
     fn read(_: &Property, value: Option<&Value>) -> Result<PopupOffset, LayoutError> {
-        let Some(value) = value else {
+        let Some(table) = optional_table("offset", "an `{ x, y }` table", value)? else {
             return Ok(PopupOffset::default());
-        };
-        let Value::Table(table) = value else {
-            return Err(expected("offset", "an `{ x, y }` table", value));
         };
         only_keys("offset", table, &["x", "y"])?;
         let axis = |key: &str| -> Result<f32, LayoutError> {
@@ -262,15 +256,12 @@ spelled!(AnchorRect => r#"{ x?: number, y?: number, width: number, height: numbe
 impl Prop for AnchorRect {
     type Out = LogicalRect;
     fn read(_: &Property, value: Option<&Value>) -> Result<LogicalRect, LayoutError> {
-        let value = value.ok_or_else(|| {
+        let table = optional_table("anchor_rect", "an `{ x, y, width, height }` table", value)?.ok_or_else(|| {
             invalid(
                 "anchor_rect",
                 "required for `popup`, got nothing -- a popup with no anchor rectangle raises invalid_positioner at get_popup",
             )
         })?;
-        let Value::Table(table) = value else {
-            return Err(expected("anchor_rect", "an `{ x, y, width, height }` table", value));
-        };
         only_keys("anchor_rect", table, LogicalRect::KEYS)?;
         let origin = |key: &str| -> Result<f32, LayoutError> {
             Ok(input::field::<Option<f32>>("anchor_rect", table, key)?.unwrap_or(0.0))
@@ -414,11 +405,8 @@ mod tests {
         assert_eq!(spec.decorations, Decorations::Client);
     }
 
-    /// Every popup fixture needs the four required properties, so only the property under test
-    /// varies. `extra` is spliced in as further table entries, and a key it repeats *overrides* the
-    /// default above it -- a Lua table constructor performs its assignments in order, so
-    /// `{ width = 200, width = 0 }` is a table with `width == 0`. That is how a test declares one
-    /// bad value without restating the other three good ones.
+    /// A valid popup with `extra` spliced in as further entries. A key `extra` repeats overrides the
+    /// one above it, since a Lua constructor assigns in order.
     fn popup_props(lua: &mlua::Lua, extra: &str) -> PropMap {
         props_from_src(
             lua,

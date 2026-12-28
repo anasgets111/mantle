@@ -24,8 +24,8 @@ pub fn lock_spec(properties: &PropMap) -> Result<String, LayoutError> {
     fields::surface::id.read(properties)
 }
 
-/// One declared top-level surface, parsed by its role (ADR-0040 decision 1). Declaration order
-/// remains in the roster and fingerprint, so one enum preserves it across roles.
+/// One declared top-level surface, parsed by its role (ADR-0040 decision 1); one enum so the
+/// roster keeps declaration order across roles.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SurfaceSpec {
     Panel(PanelSpec),
@@ -177,7 +177,7 @@ impl Prop for Children {
 /// `textfield.secure_submit` routes a masked field's committed buffer without Lua
 /// (ADR-0005, ADR-0027). Enter is read from `wl_keyboard` in `renderer/src/wayland/input/keyboard/secure.rs`, not
 /// `zwp_text_input_v3`; the pair keys `RendererFrame::SecureSubmit` (ADR-0050 decision 4). See
-/// `secure_key_action` for why a password must bypass the input-method bridge.
+/// `key_action` in `renderer/src/wayland/input/keyboard/mod.rs` for why a password must bypass the input-method bridge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecureSubmitTarget {
     pub action: shared::SecureAction,

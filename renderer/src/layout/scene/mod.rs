@@ -1261,8 +1261,8 @@ pub(super) mod tests {
     }
 
     /// A bad `secure_submit` fails its surface instead of leaving a plain field; the second reads
-    /// `action` from a nested signal that answers nil. `hittable` has no parser to drop a bad value
-    /// for its default.
+    /// `action` from a nested signal that answers nil. `hittable` has no default to drop a bad value
+    /// for: it is inherited.
     #[test]
     fn a_bad_secure_submit_or_non_boolean_hittable_fails_its_surface() {
         for (child, error) in [

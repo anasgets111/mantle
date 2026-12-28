@@ -71,8 +71,8 @@ pub(crate) fn resolve_declared(
             }
         }
     }
-    // Callbacks and the three input flags have no parser: the input handlers read them where they
-    // fire, where a wrong type could only be ignored. Sorted like the loop above.
+    // The input handlers read callbacks and these three flags where they fire and ignore a wrong
+    // type there, so it is refused here. Sorted like the loop above.
     let mut typed: Vec<&'static str> = properties
         .keys()
         .copied()

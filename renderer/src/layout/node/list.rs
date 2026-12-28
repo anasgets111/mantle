@@ -25,11 +25,7 @@ impl Prop for Items {
     type Out = Option<mlua::Table>;
     const RAW: bool = true;
     fn read(row: &Property, value: Option<&Value>) -> Result<Option<mlua::Table>, LayoutError> {
-        match value {
-            None => Ok(None),
-            Some(Value::Table(source)) => Ok(Some(source.clone())),
-            Some(other) => Err(expected(row.name, "an array table", other)),
-        }
+        Ok(optional_table(row.name, "an array table", value)?.cloned())
     }
 }
 
@@ -520,10 +516,7 @@ fn parse_list_children(
     // entry after `LayoutError::many`.
     let mut failed = Vec::new();
     let mut bad_keys = Vec::new();
-    for (position, element) in source.sequence_values::<Value>().enumerate() {
-        if limit.is_some_and(|lim| position == lim) {
-            break;
-        }
+    for (position, element) in source.sequence_values::<Value>().enumerate().take(limit.unwrap_or(usize::MAX)) {
         if position == MAX_ARRAY_ELEMENTS {
             return Err(invalid("items", format!("more than {MAX_ARRAY_ELEMENTS} items in one list")));
         }

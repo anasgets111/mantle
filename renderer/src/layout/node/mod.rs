@@ -1,9 +1,5 @@
-//! Typed, validated properties for `VirtualNode`. `resolve_declared` reads each ordinary `Signal`
-//! at most once per node per pass (ADR-0044 decision 1); `SurfaceTopology`'s five fields and every
-//! node's optional `id` stay raw and reject signals. A `panel`'s other properties are live fields, not
-//! exceptions. Plain tables remain metamethod-backed, so each `table.get` can still run `__index`;
-//! see `NumberOrEdges`'s read. A signal resolving to another signal errors rather than
-//! reading again, while `MAX_TREE_DEPTH` bounds recursive tree construction.
+//! Typed, validated properties for `VirtualNode`: [`resolve_declared`] reads each signal once, then
+//! each field's [`prop::Prop`] parses the result.
 
 mod animate;
 mod content;
@@ -18,8 +14,6 @@ pub(crate) mod properties;
 pub(crate) mod shape;
 mod vector_path;
 pub use shape::Shape;
-#[cfg(test)]
-pub(crate) use vector_path::PathCommand;
 pub(crate) use vector_path::{
     Dash, PathCommands, PathData, PathOp, Segment, StrokeCap, StrokeDash, StrokeJoin, TrimAxis, VectorPath,
     plain_commands, tweened,
@@ -34,25 +28,13 @@ mod toplevel;
 use style::parse_radius;
 
 pub use animate::Animatable;
-#[cfg(test)]
-pub(crate) use animate::KeyframeInput;
-pub(crate) use animate::MoveTween;
-#[cfg(test)]
-pub(crate) use animate::TransitionInput;
-pub(crate) use animate::{AnimationSpec, Easing, Motion};
-pub(crate) use animate::{Animations, Images, Params, byte};
+pub(crate) use animate::{AnimationSpec, Animations, Easing, Images, Motion, MoveTween, Params, byte};
 pub use animate::{
     Dissolve, MoveSpec, ShaderImage, ShaderParam, TYPED, TransitionSpec, Tween, advance, commit, depart, is_paint_only,
     retarget, retarget_measured, retarget_scroll, scroll_spec, scroll_target, step, sync,
 };
-#[cfg(test)]
-pub(crate) use animate::{ExitBlock, SpringConstants, animatable_name, easing_names};
 pub(crate) use content::{Caret, Content, Font, FontVariations, Live, MaxLines, Region, Selection};
-#[cfg(test)]
-pub(crate) use content::{CaretKeys, SelectionKeys};
 pub use content::{Elide, StyleRun, TextAlign, Wrap, font_runs};
-#[cfg(test)]
-pub(crate) use content::{SpanKind, TextRun};
 pub use list::{ItemPass, ListMemo, View, list_children};
 pub(crate) use list::{Items, Limit, least_move};
 pub(crate) use mask_slots::MaskSlots;
@@ -71,15 +53,20 @@ pub(crate) use style::{
     Axes, Background, ColorOrEdges, CornerShape, Cursor, Direction, EffectKeys, Effects, NumberOrCorners,
     NumberOrEdges, Scale, ShadowMode, Shadows, is_layer_list, layer_fill,
 };
-#[cfg(test)]
-pub(crate) use style::{BackdropKeys, GradientStop, ShaderKeys, ShadowLayer};
 pub use surface::{Anchor, Exclusive, KeyboardInteractivity, LayerKind, PanelSpec, SurfaceTopology, panel_spec};
-#[cfg(test)]
-pub(crate) use toplevel::Adjustment;
 pub(crate) use toplevel::{AnchorRect, PopupExtent};
 pub use toplevel::{
     ConstraintAdjustment, Decorations, PopupAnchor, PopupOffset, PopupSpec, SizeHint, WindowSpec, popup_spec,
     window_spec,
+};
+
+#[cfg(test)]
+pub(crate) use {
+    animate::{ExitBlock, KeyframeInput, SpringConstants, TransitionInput, animatable_name, easing_names},
+    content::{CaretKeys, SelectionKeys, SpanKind, TextRun},
+    style::{BackdropKeys, GradientStop, ShaderKeys, ShadowLayer},
+    toplevel::Adjustment,
+    vector_path::PathCommand,
 };
 
 /// A node's property map, keyed by the `&'static str` the config's spelling was matched against
@@ -473,17 +460,10 @@ pub(crate) fn optional_table<'a>(
     }
 }
 
-/// Elements accepted from one config-supplied array: a node's `children`, a `list`'s `items`, and
-/// a `text`'s style runs.
-///
-/// `scene::MAX_TREE_DEPTH` bounds depth; this bounds width, which nothing else does. The layout
-/// pass budget does not cover it: that deadline is enforced through a Lua hook, and filling a
-/// `children` array is a Rust loop with no Lua in it, so it never fires. Reachable without malice
-/// -- a generator that does not terminate, or a `list` over a longer array than anyone expected.
-///
-/// ponytail: this bounds one node's fan-out, not the whole tree, so depth 64 times this is still
-/// far more nodes than any real config builds. A total per-pass node budget is the upgrade, and is
-/// what the supervisor's `capabilities::tray::MAX_MENU_NODES` does for the one tree that already needed it.
+/// Most elements read from one config array. The layout pass budget cannot stop these loops: it runs
+/// in a Lua hook, and they are Rust.
+/// ponytail: bounds one node's fan-out, not the whole tree. Upgrade: a per-pass node budget, as the
+/// supervisor's `capabilities::tray::MAX_MENU_NODES`.
 pub(crate) const MAX_ARRAY_ELEMENTS: usize = 10_000;
 
 /// Applies the Lua numeric checks before parser ranges, then checks the narrowed `f32`. This covers
@@ -533,10 +513,7 @@ fn parse_hex_color(property: &str, s: &str) -> Result<Rgba, LayoutError> {
     let Some(digits) = s.strip_prefix('#') else {
         return Err(invalid(property, format!("hex colour must start with `#`, got `{s}`")));
     };
-    // Digit check before length check, deliberately: every multi-byte UTF-8 byte is >= 0x80 and
-    // fails `is_ascii_hexdigit`, giving non-ASCII input (`"#日本語"`) the accurate diagnosis. After
-    // it, the string is known ASCII, so `.len()` is a character count, not the wrong byte count
-    // (9 bytes, 3 characters) `"#日本語"` would otherwise report.
+    // Digits first: non-ASCII input fails here, so the length below counts characters.
     if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(invalid(property, format!("hex colour must contain only hex digits, got `{s}`")));
     }
