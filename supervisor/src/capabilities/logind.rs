@@ -7,25 +7,22 @@
 )]
 pub(crate) trait Login1Manager {
     /// `"auto"` resolves the caller's own session.
-    #[zbus(name = "GetSession")]
     fn get_session(&self, session_id: &str) -> zbus::Result<zbus::zvariant::OwnedObjectPath>;
 
-    #[zbus(name = "Inhibit")]
     fn inhibit(&self, what: &str, who: &str, why: &str, mode: &str) -> zbus::Result<zbus::zvariant::OwnedFd>;
 
     /// Current `block` inhibitors, colon-separated, e.g. `"idle:handle-power-key"`. A real,
     /// change-notified property lets one watch cover every holder, including this shell (ADR-0139).
-    #[zbus(property, name = "BlockInhibited")]
+    #[zbus(property)]
     fn block_inhibited(&self) -> zbus::Result<String>;
 
     /// Every held inhibitor's `what`, `who`, `why`, `mode`, `uid`, and `pid`. Called once per
     /// `BlockInhibited` change, never on a timer (ADR-0139/ADR-0141).
-    #[zbus(name = "ListInhibitors")]
     fn list_inhibitors(&self) -> zbus::Result<Vec<InhibitorRow>>;
 
     /// `true` just before suspend or hibernate, which then waits for `delay` inhibitors to close;
     /// `false` on resume.
-    #[zbus(signal, name = "PrepareForSleep")]
+    #[zbus(signal)]
     fn prepare_for_sleep(&self, start: bool) -> zbus::Result<()>;
 }
 
@@ -36,20 +33,18 @@ pub(crate) trait Login1Manager {
     default_path = "/org/freedesktop/login1/session/auto"
 )]
 pub(crate) trait Login1Session {
-    #[zbus(property, name = "Id")]
+    #[zbus(property)]
     fn id(&self) -> zbus::Result<String>;
 
-    #[zbus(name = "SetBrightness")]
     fn set_brightness(&self, subsystem: &str, name: &str, brightness: u32) -> zbus::Result<()>;
 
     /// `loginctl show-session`'s `LockedHint`; settable only by the session owner.
-    #[zbus(name = "SetLockedHint")]
     fn set_locked_hint(&self, locked: bool) -> zbus::Result<()>;
 
-    #[zbus(signal, name = "Lock")]
+    #[zbus(signal)]
     fn lock(&self) -> zbus::Result<()>;
 
-    #[zbus(signal, name = "Unlock")]
+    #[zbus(signal)]
     fn unlock(&self) -> zbus::Result<()>;
 }
 
@@ -103,7 +98,6 @@ pub(in crate::capabilities) mod tests {
 
     #[zbus::interface(name = "org.freedesktop.login1.Manager")]
     impl StubLogin1Manager {
-        #[zbus(name = "Inhibit")]
         fn inhibit(
             &mut self,
             what: String,

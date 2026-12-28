@@ -40,7 +40,7 @@ use crate::snapshot::push_snapshot;
 use crate::{log_unstarted, socket};
 
 /// On-demand controllers and their inputs. `audio` starts the PipeWire mixer and stores its command
-/// channel; `lock` is boot-built in `main.rs` for relock (ADR-0060) and passed to dispatch.
+/// channel; `lock` is boot-built in `main.rs` for relock (ADR-0060), and the Supervisor answers it.
 pub struct Capabilities {
     android_connect: Option<AndroidConnectController>,
     network: Option<Worker<NetworkController>>,
@@ -223,8 +223,8 @@ impl Capabilities {
         }
     }
 
-    /// Live `idle` controller for resetting generation threshold registrations on reload
-    /// (ADR-0006); `None` when no threshold was configured.
+    /// Live `idle` controller, for dropping a departed generation's registrations (ADR-0006); `None`
+    /// until a config reads `mantle.idle`.
     pub fn idle(&self) -> Option<&IdleController> {
         self.idle.as_ref()
     }
@@ -628,8 +628,8 @@ impl Capabilities {
     }
 
     /// Routes a command to its module (ADR-0037). Optional controllers exist only after the config
-    /// reads their member (ADR-0070), so missing ones call `log_unstarted`; `lock` and `polkit`
-    /// are the Supervisor's, and read-only capabilities have no dispatch.
+    /// reads their member (ADR-0070), so missing ones call `log_unstarted`; `lock`, `polkit`
+    /// and `greeter` are the Supervisor's, and read-only capabilities have no dispatch.
     pub fn dispatch(&mut self, capability: Capability, envelope: &CommandEnvelope) {
         debug!(2; "dispatching command: {capability} {}", envelope.params.action);
         macro_rules! to {
