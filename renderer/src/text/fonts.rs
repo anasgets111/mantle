@@ -532,22 +532,6 @@ mod tests {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join(path)
     }
 
-    /// The family Fontique knows the face by, asked for by the short name fontconfig also lists, and by
-    /// itself: its hyphen is where a fontconfig pattern's size starts.
-    #[test]
-    fn a_family_is_found_by_its_short_name_and_with_a_hyphen_in_it() {
-        if !fc_match_available() {
-            eprintln!("fc-match not available, skip");
-            return;
-        }
-        FONTCONFIG_FILE.set(Some(fixture("aliased/fonts.conf")));
-        for name in ["Mantle Test NF", "Mantle-Test Symbols"] {
-            let mut resolved = resolve_chain(&[TEST_FAMILY], &[]);
-            let hit = load_chain(&mut resolved.db, &[name], &mut resolved.loaded_paths, &[]);
-            assert_eq!(hit.as_deref(), Some("Mantle-Test Symbols"), "{name}");
-        }
-    }
-
     /// Each family's first face, in database order: the order shaping falls back in.
     fn family_order(db: &Database) -> Vec<String> {
         let mut order: Vec<String> = Vec::new();

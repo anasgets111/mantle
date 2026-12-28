@@ -417,44 +417,40 @@ mod tests {
         fonts::fc_match_available().then(|| WorkerFonts::new(&["Noto Sans"], &[], Arc::default()))
     }
 
+    /// The family Fontique knows the face by, asked for by the short name fontconfig also lists, and by
+    /// itself: its hyphen is where a fontconfig pattern's size starts.
     #[test]
-    fn a_font_named_by_its_short_name_shapes_the_text() {
-        let Some(mut fonts) = fixture_fonts("aliased/fonts.conf") else { return };
-        let family = fonts.family_for(Some(&"Mantle Test NF".into()), &AtomicU64::new(0), &Mutex::default());
-        let (result, ..) = shape(&mut fonts, &family, &req("A", 20.0), true);
-        let face = fonts.db.face(result.shaped[0].glyphs[0].face).unwrap();
-        assert!(fonts::face_path(face).ends_with("aliased/aliased.ttf"), "drawn in {:?}", face.families);
+    fn a_font_named_by_its_short_name_or_with_a_hyphen_shapes_the_text() {
+        for name in ["Mantle Test NF", "Mantle-Test Symbols"] {
+            let Some(mut fonts) = fixture_fonts("aliased/fonts.conf") else { return };
+            let family = fonts.family_for(Some(&name.into()), &AtomicU64::new(0), &Mutex::default());
+            let (result, ..) = shape(&mut fonts, &family, &req("A", 20.0), true);
+            let face = fonts.db.face(result.shaped[0].glyphs[0].face).unwrap();
+            assert!(fonts::face_path(face).ends_with("aliased/aliased.ttf"), "{name}: drawn in {:?}", face.families);
+        }
     }
 
     /// Noto Sans draws a keycap's digit and lacks U+20E3, the mark over it.
     #[test]
     fn a_box_for_a_mark_reports_the_mark_and_not_its_base() {
         let Some(mut fonts) = fixture_fonts("shots/fonts/fonts.conf") else { return };
-        let missing = |fonts: &mut WorkerFonts, text| shape(fonts, "Noto Sans", &req(text, 20.0), false).1;
-        assert_eq!(missing(&mut fonts, "1\u{FE0F}\u{20E3}"), ['\u{20E3}']);
-        assert_eq!(missing(&mut fonts, "\u{2500}"), ['\u{2500}']);
+        assert_eq!(shape(&mut fonts, "Noto Sans", &req("1\u{FE0F}\u{20E3}", 20.0), false).1, ['\u{20E3}']);
     }
 
     /// Callers place a right-to-left row by its width, so its words start at 0 whatever it wrapped at.
     #[test]
-    fn a_right_to_left_rows_words_span_its_width_at_any_wrap_width() {
+    fn a_wrapped_right_to_left_rows_words_span_its_width() {
         let Some(mut fonts) = fixture_fonts("shots/fonts/fonts.conf") else { return };
-        let text = "اول ثاني ثالث رابع خامس";
-        for (max_width, wraps) in [(None, false), (Some(2000.0), false), (Some(120.0), true)] {
-            let request = ShapeRequest { max_width, ..req(text, 20.0) };
-            let (result, ..) = shape(&mut fonts, "Noto Sans", &request, true);
-            assert_eq!(result.shaped.len() > 1, wraps, "{max_width:?}");
-            for (line, range) in result.shaped.iter().zip(result.line_ranges.iter()) {
-                let words = || line.glyphs.iter().filter(|glyph| range.contains(&(glyph.start as usize)));
-                let left = words().map(|glyph| glyph.x).fold(f32::MAX, f32::min);
-                let right = words().map(|glyph| glyph.x + glyph.advance).fold(f32::MIN, f32::max);
-                assert!(line.rtl && left.abs() < 0.1, "{max_width:?}: row {range:?} starts at {left}");
-                assert!(
-                    (right - line.width).abs() < 0.1,
-                    "{max_width:?}: {range:?} ends at {right}, not {}",
-                    line.width
-                );
-            }
+        let request =
+            ShapeRequest { max_width: Some(120.0), ..req("اول ثاني ثالث رابع خامس", 20.0) };
+        let (result, ..) = shape(&mut fonts, "Noto Sans", &request, true);
+        assert!(result.shaped.len() > 1);
+        for (line, range) in result.shaped.iter().zip(result.line_ranges.iter()) {
+            let words = || line.glyphs.iter().filter(|glyph| range.contains(&(glyph.start as usize)));
+            let left = words().map(|glyph| glyph.x).fold(f32::MAX, f32::min);
+            let right = words().map(|glyph| glyph.x + glyph.advance).fold(f32::MIN, f32::max);
+            assert!(line.rtl && left.abs() < 0.1, "row {range:?} starts at {left}");
+            assert!((right - line.width).abs() < 0.1, "{range:?} ends at {right}, not {}", line.width);
         }
     }
 

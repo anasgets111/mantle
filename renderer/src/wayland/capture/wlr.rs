@@ -210,7 +210,10 @@ mod tests {
             let rows = [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3];
             w.wlr().buffer.as_mut().unwrap().canvas_for_test()[..12].copy_from_slice(&rows);
             w.send(f, 1, &[u32::from(y_invert)]);
+            // wlroots names the output's damage, not the region's, and one capture's frame uses up another's.
+            w.send(f, 4, &[500, 500, 1, 1]);
             w.send(f, 2, &[0, 0, 0]);
+            assert_eq!(w.source().unread, Some(vec![]));
             assert_eq!(w.requests(f).last(), Some(&(1, 0)), "the landed frame is destroyed");
             let landed = w.wlr().buffer.as_mut().unwrap().rows().unwrap().0[..12].to_vec();
             let upright = if y_invert { [3, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1] } else { rows };
@@ -225,18 +228,6 @@ mod tests {
             w.send(next, 6, &[]);
             assert_eq!(w.requests(next), [(2, b)], "the negotiated buffer is reused, once something changed");
         }
-    }
-
-    /// wlroots names the output's damage, not the region's, and one capture's frame uses up another's.
-    #[test]
-    fn a_landed_frame_is_read_whole_whatever_damage_it_names() {
-        let mut w = Wire::new(Protocol::Wlr, Some(f32::INFINITY));
-        let f = frame(&mut w);
-        w.send(f, 0, &[XRGB, 2, 2, 8]);
-        w.send(f, 6, &[]);
-        w.send(f, 4, &[500, 500, 1, 1]);
-        w.send(f, 2, &[0, 0, 0]);
-        assert_eq!(w.source().unread, Some(vec![]));
     }
 
     /// The compositor crops when asked, so a `region` that moved needs a new frame, a still's too and also

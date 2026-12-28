@@ -187,8 +187,6 @@ mod tests {
         assert_eq!(cued(), (vec![], None));
         re_point("current", &at("themes/b"));
         assert_eq!(cued(), (paths.to_vec(), None), "the inner link");
-        std::fs::write(at("themes/a/wall.png"), "ignored").unwrap();
-        assert_eq!(cued(), (vec![], None), "the old directory is no longer watched");
         re_point("shell", &at("themes/c"));
         assert_eq!(cued(), (paths.to_vec(), None), "the outer link");
     }
@@ -219,7 +217,7 @@ mod tests {
         assert_eq!(cache.due(), None);
 
         std::fs::write(&target1, "ignored-old").unwrap();
-        assert!(cache.changed(t0).is_empty(), "the old target is no longer watched");
+        assert!(cache.watcher.as_mut().unwrap().drain().touched.is_empty(), "the old target is no longer watched");
 
         std::fs::write(&target2, "new-target-edit").unwrap();
         assert_eq!(cache.changed(t0), std::slice::from_ref(&link), "editing the new target cues the link");

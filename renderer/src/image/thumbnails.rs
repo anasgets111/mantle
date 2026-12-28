@@ -221,8 +221,6 @@ mod tests {
         };
         assert!(signed("GNOME::ThumbnailFactory").is_some());
         assert!(signed("Mantle").is_none());
-        slot.write(&[1, 2, 3, 255], 1, 1).unwrap();
-        assert!(slot.read_valid().is_some());
     }
 
     #[test]

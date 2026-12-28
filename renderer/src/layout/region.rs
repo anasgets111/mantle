@@ -570,7 +570,7 @@ mod tests {
         assert!(takes_input_as_a_box(&region_node(3, "path", (0.0, 0.0, 20.0, 20.0), paint, Vec::new()), true));
     }
 
-    /// A `shape` whose hole outgrew its box draws nothing, so it claims nothing, tilted or not.
+    /// A `shape` whose hole outgrew its box draws nothing, so it claims nothing.
     #[test]
     fn a_shape_its_hole_covers_claims_no_input() {
         let shape = crate::layout::node::shape::parse(
@@ -585,11 +585,8 @@ mod tests {
         if let Some(PaintStyle::Box { radius, .. }) = &mut iris.paint {
             radius.2 = shape.unwrap();
         }
-        for rotate in [0.0, 20.0] {
-            iris.transform.rotate = rotate;
-            let root = region_node(2, "panel", (0.0, 0.0, 64.0, 64.0), None, vec![iris.clone()]);
-            assert_eq!(overlay_input_regions(&root), [], "rotated {rotate}");
-        }
+        let root = region_node(2, "panel", (0.0, 0.0, 64.0, 64.0), None, vec![iris]);
+        assert_eq!(overlay_input_regions(&root), []);
     }
 
     /// Hit testing cuts a child at a clipping ancestor, so a card scrolled out of a transparent

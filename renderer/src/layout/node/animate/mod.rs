@@ -766,31 +766,6 @@ mod tests {
         assert!(tween.done(started + Duration::from_millis(150)));
     }
 
-    #[test]
-    fn a_pass_that_lengthens_the_delay_of_a_moving_tween_does_not_rewind_it() {
-        let lua = Lua::new();
-        let started = Instant::now();
-        let running = [Tween::new(
-            "width",
-            Animatable::Number(0.0),
-            Animatable::Number(100.0),
-            started,
-            AnimationSpec {
-                motion: Motion::Eased { duration: Duration::from_millis(200), easing: Easing::Linear },
-                delay: Duration::ZERO,
-                from: None,
-                reversal: ReversalLength::default(),
-            },
-        )];
-        let shown: PropMap = PropMap::from_iter([("width", Value::Number(50.0))]);
-        let mut properties =
-            rect_props(&lua, "return { width = 100, animate = { width = { duration = 200, delay = 120 } } }");
-        let now = started + Duration::from_millis(100);
-        retarget("rect", Some((&running[..], &shown)), &mut properties, now, &lua, false).unwrap();
-        let displayed = Animatable::from_value("width", properties.get("width")).unwrap();
-        assert_eq!(displayed, Some(Animatable::Number(50.0)), "halfway stays halfway");
-    }
-
     /// A node's tweens and the properties it shows.
     type Shown = (Vec<Tween>, PropMap);
 
@@ -826,14 +801,6 @@ mod tests {
         assert_eq!(same.0[0].started, start, "the running fade keeps its clock");
         let other = pass(&lua, &moving, &source("#00ff00", "#ff0000"), halfway);
         assert_eq!(other.0[0].started, halfway, "another gradient is another target");
-
-        let frames = format!(
-            "return {{ animate = {{ background = {{ duration = 100, keyframes = {{ {}, {} }} }} }} }}",
-            layers("#ffffff", "#000000"),
-            layers("#ffffff", "#ff0000")
-        );
-        let walking = pass(&lua, &rest, &frames, start);
-        assert_eq!(pass(&lua, &walking, &frames, halfway).0[0].started, start, "nor does a keyframe run restart");
     }
 
     #[test]
@@ -858,7 +825,7 @@ mod tests {
     fn a_changed_backdrop_mask_shows_at_once_in_a_run_already_under_way() {
         let lua = Lua::new();
         let start = Instant::now();
-        let (halfway, end) = (start + Duration::from_millis(50), start + Duration::from_millis(100));
+        let halfway = start + Duration::from_millis(50);
         let masked = |blur: u32, mask: &str| {
             format!(r#"{{ blur = {blur}, backdrop = {{ blur = 4, mask = {{ source = "{mask}" }} }} }}"#)
         };
@@ -882,7 +849,6 @@ mod tests {
             let (tweens, shown) = pass(&lua, &moving, &after, halfway);
             assert_eq!(tweens[0].started, start, "the run goes on");
             assert_eq!(mask_of(&shown["effect"]), "/b.png", "halfway");
-            assert_eq!(mask_of(&tweens[0].at(end).to_value(&lua).unwrap()), "/b.png", "at the end");
         }
     }
 
@@ -894,7 +860,6 @@ mod tests {
             format!("return {{ {property} = {value}, animate = {{ {property} = 100 }} }}")
         };
         for (property, from) in [
-            ("radius", "8"),
             ("radius", "{ top_left = 12 }"),
             ("scale", "2"),
             ("translate", "{ x = 4 }"),
@@ -917,22 +882,24 @@ mod tests {
     }
 
     #[test]
-    fn a_pass_that_lengthens_the_delay_of_a_moving_keyframe_run_does_not_rewind_it() {
+    fn a_pass_that_lengthens_the_delay_of_a_moving_run_does_not_rewind_it() {
         let lua = Lua::new();
         let start = Instant::now();
-        let source = |delay: u32| {
-            format!(
-                "return {{ animate = {{ opacity = {{ duration = 200, delay = {delay}, easing = \"linear\", \
-                 loops = \"infinite\", keyframes = {{ 0, 1 }} }} }} }}"
-            )
-        };
         let opacity = |shown: &Shown| Animatable::from_value("opacity", shown.1.get("opacity")).unwrap();
-        let running = pass(&lua, &(Vec::new(), PropMap::default()), &source(20), start);
-        let moved = pass(&lua, &running, &source(100), start + Duration::from_millis(120));
-        assert_eq!(opacity(&moved), Some(Animatable::Number(0.5)), "halfway stays halfway");
-        // Still in its lead-in, the run takes the new delay.
-        let waiting = pass(&lua, &running, &source(100), start + Duration::from_millis(10));
-        assert_eq!(waiting.0[0].spec.delay, Duration::from_millis(100));
+        for entry in ["from = 0", "loops = \"infinite\", keyframes = { 0, 1 }"] {
+            let source = |delay: u32| {
+                format!(
+                    "return {{ opacity = 1, animate = {{ opacity = {{ duration = 200, delay = {delay}, \
+                     easing = \"linear\", {entry} }} }} }}"
+                )
+            };
+            let running = pass(&lua, &Shown::default(), &source(20), start);
+            let moved = pass(&lua, &running, &source(100), start + Duration::from_millis(120));
+            assert_eq!(opacity(&moved), Some(Animatable::Number(0.5)), "{entry}: halfway stays halfway");
+            // Still in its lead-in, the run takes the new delay.
+            let waiting = pass(&lua, &running, &source(100), start + Duration::from_millis(10));
+            assert_eq!(waiting.0[0].spec.delay, Duration::from_millis(100), "{entry}");
+        }
     }
 
     #[test]

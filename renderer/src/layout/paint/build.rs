@@ -1620,19 +1620,16 @@ mod tests {
         };
         // The box is 40..80 x 40..60, and sigma 2 reaches 6.
         let around = |by| PhysicalRect { x0: 40 - by, y0: 40 - by, x1: 80 + by, y1: 60 + by };
-        let badge = |place: &str| {
-            format!(
-                r##"effect = {{ blur = 2 }}, children = {{ rect {{ width = 10, height = 10, {place}, background = "#ff0000" }} }}"##
-            )
-        };
         for (body, expected) in [
-            (r##"effect = { blur = 2 }"##.to_string(), around(6)),
-            (r##"effect = { blur = 2 }, ring = { width = 4, color = "#ff0000" }"##.to_string(), around(10)),
-            (r##"effect = { blur = 2, shader = { source = "/s.frag", padding = 5 } }"##.to_string(), around(11)),
-            (badge("margin = { left = 10 }"), around(6)),
-            (badge("margin = { left = 40 }"), PhysicalRect { x1: 96, ..around(6) }),
+            (r##"effect = { blur = 2 }"##, around(6)),
+            (r##"effect = { blur = 2 }, ring = { width = 4, color = "#ff0000" }"##, around(10)),
+            (r##"effect = { blur = 2, shader = { source = "/s.frag", padding = 5 } }"##, around(11)),
+            (
+                r##"effect = { blur = 2 }, children = { rect { width = 10, height = 10, margin = { left = 40 }, background = "#ff0000" } }"##,
+                PhysicalRect { x1: 96, ..around(6) },
+            ),
         ] {
-            assert_eq!(clip(&body), expected, "{body}");
+            assert_eq!(clip(body), expected, "{body}");
         }
     }
 

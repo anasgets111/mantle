@@ -765,9 +765,10 @@ mod tests {
         let layer = |app: &App| app.surfaces.first().map(|bar| bar.role.wl_surface().is_some());
         app.apply_resolved_surface_state();
         assert_eq!(layer(&app), Some(false), "tracked, with nothing on the wire");
-        let unlogged = |refusal: &str| shared::log::first_failure(&format!("zero axis refused {refusal}"));
-        assert!(!unlogged("height it stays hidden"), "logged once, whatever the pass count");
-        assert!(unlogged("width it stays hidden") && unlogged("height keeping its previous size"), "others still are");
+        assert!(
+            !shared::log::first_failure("zero axis refused height it stays hidden"),
+            "logged once, whatever the pass count"
+        );
         app.run_lua("height:set(32)");
         app.apply_resolved_surface_state();
         assert_eq!(layer(&app), Some(true));

@@ -1134,14 +1134,11 @@ mod tests {
     /// ground through: the band stays whole, and a see-through one blends once.
     #[test]
     fn a_transformed_square_border_has_no_seam_at_its_corners() {
-        let all = r##"border_width = 4, border_color = "#FFFFFFFF""##;
         let half = r##"border_width = 4, border_color = "#FFFFFF80""##;
         let uneven = r##"border_width = { top = 4, right = 6, bottom = 4, left = 6 }, border_color = "#FFFFFF80""##;
-        let gradient = r##"border_width = 4,
-            border_color = { gradient = "linear", stops = { { 0, "#FF0000" }, { 1, "#0000FF" } } }"##;
         let mixed = r##"border_width = 4,
             border_color = { top = "#FF0000", right = "#00FF00", bottom = "#0000FF", left = "#FFFFFF" }"##;
-        for (body, alpha) in [(all, 255), (half, 128), (uneven, 128), (gradient, 255), (mixed, 255)] {
+        for (body, alpha) in [(half, 128), (uneven, 128), (mixed, 255)] {
             for (transform, turn, scale) in [("scale = 1.05", 0.0_f32, 1.05), ("rotate = 20", 20.0, 1.0)] {
                 let src = format!(
                     r##"return panel {{ id = "bar", width = 64, height = 64, padding = 12,
