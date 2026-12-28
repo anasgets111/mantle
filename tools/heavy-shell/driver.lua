@@ -46,7 +46,7 @@ return function(mode, cal_hidden, listwin, gallery, theme, fx)
         theme.mode:set(theme.mode:get() == "dark" and "light" or "dark")
     end)
 
-    -- Every 200 ms one phase flips, so each card's state changes every 400 ms. The strip scrolls on phase a.
+    -- Every 200 ms one phase flips, so each card's state changes every 400 ms. The strip scrolls with phase b.
     chain(fx.on, truthy, 200, function()
         fx_tick = fx_tick + 1
         local phase = fx.phase[fx_tick % 2 + 1]
