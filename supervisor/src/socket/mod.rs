@@ -384,8 +384,8 @@ async fn handle_connection(
         }
         debug!("renderer generation {generation_id} (pid {pid}) registered");
     }
-    // Ids this connection waits on, dropped with it. Shared: the read loop fills it, cleanup drains.
-    let opened: Arc<Mutex<Vec<u64>>> = Arc::new(Mutex::new(Vec::new()));
+    // Ids this connection waits on, dropped with it.
+    let mut opened = Vec::new();
     // Cloned before `register` takes the original: a control client is never registered, so this is
     // the only handle on where its answer goes.
     let reply_tx = outbound_tx.clone();
@@ -433,13 +433,12 @@ async fn handle_connection(
                             continue;
                         };
                         *slot = id;
-                        let mut outstanding = opened.lock().expect("opened calls mutex poisoned");
                         // Answered ids are already gone from the routing table, so this list is
                         // only the ones cleanup still has to drop. Pruning here bounds a long-lived
                         // caller's sequential calls by what is actually pending, not by how many it
                         // has ever made.
-                        outstanding.retain(|id| routes.is_pending(*id));
-                        outstanding.push(id);
+                        opened.retain(|id| routes.is_pending(*id));
+                        opened.push(id);
                     }
                     // Awaited, not dropped: parking this peer is the backpressure
                     // `MAX_INBOUND_FRAMES` exists for. An error means `main` is gone.
@@ -457,9 +456,8 @@ async fn handle_connection(
             }
         }
     };
-    tokio::pin!(read_loop);
     tokio::select! {
-        () = &mut read_loop => {}
+        () = read_loop => {}
         // Only a failed write hangs up on a control client: it is never registered, so never respawned.
         () = hangup.notified() => {
             if control_client {
@@ -470,7 +468,7 @@ async fn handle_connection(
         }
     }
 
-    routes.close(&opened.lock().expect("opened calls mutex poisoned"));
+    routes.close(&opened);
     if let Some(token) = token {
         registry.unregister(generation_id, token);
     }
@@ -725,8 +723,7 @@ mod tests {
         (registry, inbound, client)
     }
 
-    /// A state push grown past the frame cap is dropped before it is queued, where its capability
-    /// is known for the log; the connection lives on and the frames after it still flow.
+    /// It is dropped before it is queued; the connection lives on and the frames after it still flow.
     #[tokio::test]
     async fn a_frame_over_the_cap_is_dropped_and_the_next_frame_still_arrives() {
         let dir = tempfile::tempdir().unwrap();
