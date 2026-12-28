@@ -14,7 +14,7 @@ pub(super) fn initial_text_of(
     id: layout::scene::NodeId,
     lua: &mlua::Lua,
 ) -> String {
-    let path = tree.and_then(|tree| layout::hit::path_to_node(tree, id));
+    let path = tree.and_then(|tree| layout::scene::path_to_node(tree, id));
     path.and_then(|path| path.last().map(|node| node.current_initial_text(lua))).unwrap_or_default()
 }
 
@@ -55,10 +55,10 @@ fn plain_fields<'a>(
 /// Whether a field on a live surface can no longer hold focus: its node is gone or disabled.
 fn field_unusable(tree: Option<&layout::ResolvedNode>, id: layout::scene::NodeId) -> bool {
     let Some(tree) = tree else { return true };
-    match layout::hit::path_to_node(tree, id) {
+    match layout::scene::path_to_node(tree, id) {
         Some(path) => path.last().is_some_and(|node| node.is_disabled_field()),
         // Hidden is still there; only a node gone from the tree is unusable.
-        None => !layout::hit::contains_node(tree, id),
+        None => !layout::scene::contains_node(tree, id),
     }
 }
 
@@ -146,7 +146,7 @@ pub(super) fn requested_focus(
 /// or gone, keeps the copy for [`App::prune_text_field_focus`] to judge; one turned masked answers
 /// `false` with none left, since its plain focus must go before a key reaches Lua (ADR-0005).
 fn refresh_callbacks(field: &mut FocusedTextField, tree: Option<&layout::ResolvedNode>) -> bool {
-    let Some(path) = tree.and_then(|tree| layout::hit::path_to_node(tree, field.id)) else { return true };
+    let Some(path) = tree.and_then(|tree| layout::scene::path_to_node(tree, field.id)) else { return true };
     let live = field_target(&path, true);
     let masked = matches!(live, Some(FieldTarget::Masked { .. }));
     field.callbacks = PlainCallbacks::default();
@@ -261,7 +261,7 @@ impl App {
 
     /// The `focus_target` name of the textfield `field` is.
     fn field_focus_name(&self, field: &FocusedTextField) -> Option<String> {
-        let path = layout::hit::path_to_node(self.client.scene().surface(&field.surface_id)?, field.id)?;
+        let path = layout::scene::path_to_node(self.client.scene().surface(&field.surface_id)?, field.id)?;
         path.last()?.focus_target()
     }
 
@@ -315,7 +315,7 @@ impl App {
                 .client
                 .scene()
                 .surfaces()
-                .find(|(_, tree)| layout::hit::contains_node(tree, id))
+                .find(|(_, tree)| layout::scene::contains_node(tree, id))
                 .map(|(surface_id, _)| surface_id.to_string());
             match surface {
                 Some(surface_id) if self.surface_is_live(&surface_id) => self.set_draft(&surface_id, id, &text),
@@ -327,7 +327,7 @@ impl App {
 
     /// The `max_length` of the node `(surface_id, id)`, if it is a field that sets one.
     pub(in crate::wayland) fn field_max_length(&self, surface_id: &str, id: layout::scene::NodeId) -> Option<usize> {
-        let path = layout::hit::path_to_node(self.client.scene().surface(surface_id)?, id)?;
+        let path = layout::scene::path_to_node(self.client.scene().surface(surface_id)?, id)?;
         match path.last()?.paint.as_ref()? {
             node::PaintStyle::TextField { max_length, .. } => *max_length,
             _ => None,
@@ -382,10 +382,9 @@ impl App {
         }
         // A field whose node is gone has nowhere to show its draft, so it is not parked.
         let scene = self.client.scene();
-        let alive =
-            self.focus.text_field.as_ref().filter(|old| {
-                scene.surface(&old.surface_id).is_some_and(|tree| layout::hit::contains_node(tree, old.id))
-            });
+        let alive = self.focus.text_field.as_ref().filter(|old| {
+            scene.surface(&old.surface_id).is_some_and(|tree| layout::scene::contains_node(tree, old.id))
+        });
         let left = alive.map(|old| (old.surface_id.clone(), old.id)).filter(|(surface_id, id)| {
             let scope = self.keyboard_focus_scope();
             next.as_ref().is_none_or(|next| next.id != *id)
@@ -436,7 +435,7 @@ impl App {
         let mut parked = std::mem::take(&mut self.focus.parked_drafts);
         let alive = |surface_id: &str, id| {
             self.surface_is_live(surface_id)
-                && scene.surface(surface_id).is_some_and(|tree| layout::hit::contains_node(tree, id))
+                && scene.surface(surface_id).is_some_and(|tree| layout::scene::contains_node(tree, id))
         };
         let focused_alive = self.focus.text_field.as_ref().map(|field| alive(&field.surface_id, field.id));
         // A cancelled field in a popup that closed leaves the scope, so `arm_autofocus` cannot end its hold.

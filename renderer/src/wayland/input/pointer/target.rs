@@ -33,7 +33,7 @@ pub(super) fn drag_local(
     drag: &mut PressTarget,
     point: crate::geometry::LogicalPoint,
 ) -> (LogicalRect, crate::geometry::LogicalPoint) {
-    if let Some(path) = root.and_then(|root| layout::hit::path_to_node(root, drag.id))
+    if let Some(path) = root.and_then(|root| layout::scene::path_to_node(root, drag.id))
         && let Some(rect) = layout::hit::absolute_rect(&path)
     {
         // `path_transform` depends on the rect through each `paint_matrix`: refresh both or neither.

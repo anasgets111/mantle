@@ -71,7 +71,7 @@ impl App {
     }
 
     fn field_view(&self, surface_id: &str, id: layout::scene::NodeId) -> Option<(View<'_>, node::Multiline)> {
-        let path = layout::hit::path_to_node(self.client.scene().surface(surface_id)?, id)?;
+        let path = layout::scene::path_to_node(self.client.scene().surface(surface_id)?, id)?;
         let node = *path.last()?;
         let node::PaintStyle::TextField { face, align, caret, multiline: Some(multiline), .. } = node.paint.as_ref()?
         else {

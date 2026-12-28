@@ -154,7 +154,7 @@ fn cursor_rect(
     (caret, upstream): (usize, bool),
     shaping: &ShapingHandle,
 ) -> Option<(i32, i32, i32, i32)> {
-    let path = layout::hit::path_to_node(root, id)?;
+    let path = layout::scene::path_to_node(root, id)?;
     let node = *path.last()?;
     let rect = node.content_box(layout::hit::absolute_rect(&path)?);
     let node::PaintStyle::TextField { target: None, face, align, caret: bar, multiline, .. } = node.paint.as_ref()?

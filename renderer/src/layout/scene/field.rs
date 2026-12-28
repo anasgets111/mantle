@@ -3,8 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{NodeId, ResolvedNode, Scene};
-use crate::layout::hit;
+use super::{NodeId, ResolvedNode, Scene, contains_node, path_to_node};
 use crate::layout::node::{PaintStyle, Typeface};
 use crate::text::field_rows;
 use crate::text::shaping::ShapingHandle;
@@ -62,7 +61,7 @@ impl Scene {
     /// Gives the multiline field `id` the draft it measures, held here so a rebuilt solver node
     /// measures it too. Whether its row count changed, so `instance_id` owes a pass to resize it.
     pub fn set_field_draft(&mut self, instance_id: &str, id: NodeId, text: &str, shaping: &ShapingHandle) -> bool {
-        let path = self.surfaces.get(instance_id).and_then(|tree| hit::path_to_node(tree, id));
+        let path = self.surfaces.get(instance_id).and_then(|tree| path_to_node(tree, id));
         let Some(&node) = path.as_ref().and_then(|path| path.last()) else { return false };
         let Some(PaintStyle::TextField { face, caret, multiline: Some(lines), .. }) = &node.paint else { return false };
         let width = field_rows::wrap_width(node.content_box(node.rect).width, caret.width);
@@ -96,7 +95,7 @@ impl Scene {
     /// The byte and px of the field `id`'s scroll anchor.
     #[cfg(test)]
     pub fn field_top(&self, id: NodeId) -> Option<(usize, f32)> {
-        let node = self.surfaces.values().find_map(|tree| hit::path_to_node(tree, id)?.last().copied())?;
+        let node = self.surfaces.values().find_map(|tree| path_to_node(tree, id)?.last().copied())?;
         node.field_top.as_ref().map(|top| (top.at, top.past))
     }
 
@@ -108,7 +107,7 @@ impl Scene {
     /// Drops the drafts of fields no surface holds any more.
     pub(super) fn forget_gone_fields(&mut self) {
         let surfaces = &self.surfaces;
-        self.field_drafts.retain(|id, _| surfaces.values().any(|tree| hit::contains_node(tree, *id)));
+        self.field_drafts.retain(|id, _| surfaces.values().any(|tree| contains_node(tree, *id)));
     }
 
     /// The `focus_target` names the retained text fields declare, hidden ones included.

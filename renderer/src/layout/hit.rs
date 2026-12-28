@@ -149,39 +149,12 @@ pub fn cursor_under(path: &[&ResolvedNode], point: LogicalPoint, shaping: &Shapi
         .unwrap_or(CursorIcon::Default)
 }
 
-/// Whether a node with `id` is still under `root` outside mask subtrees, visible or not. The question a held
-/// draft asks of the tree it was typed into (ADR-0108): identity, not geometry, so a field that
-/// moved is still found and one that was removed is not.
-///
-/// A leaving node is not found, nor anything under it. The tree has already dropped it and only
-/// its exit is still playing (ADR-0150), so a field inside one has nowhere to show a draft and its
-/// callbacks belong to a subtree that is gone -- which is the removal this answers `false` for.
-pub fn contains_node(root: &ResolvedNode, id: crate::layout::scene::NodeId) -> bool {
-    !root.leaving && (root.id == id || root.content_children().any(|child| contains_node(child, id)))
-}
-
 /// The absolute (surface-local) rect of `path`'s last node, `None` for an empty path. It sums the
 /// parent-relative origins; pass a prefix to recover an intermediate node's rect.
 pub fn absolute_rect(path: &[&ResolvedNode]) -> Option<LogicalRect> {
     let last = path.last()?;
     let (x, y) = path.iter().fold((0.0, 0.0), |(x, y), node| (x + node.rect.x, y + node.rect.y));
     Some(LogicalRect { x, y, width: last.rect.width, height: last.rect.height })
-}
-
-pub fn path_to_node(root: &ResolvedNode, id: crate::layout::scene::NodeId) -> Option<Vec<&ResolvedNode>> {
-    fn walk<'a>(node: &'a ResolvedNode, id: crate::layout::scene::NodeId, path: &mut Vec<&'a ResolvedNode>) -> bool {
-        if !node.in_flow() {
-            return false;
-        }
-        path.push(node);
-        if node.id == id || node.content_children().any(|child| walk(child, id, path)) {
-            return true;
-        }
-        path.pop();
-        false
-    }
-    let mut path = Vec::new();
-    walk(root, id, &mut path).then_some(path)
 }
 
 pub(crate) fn path_transform(path: &[&ResolvedNode]) -> Affine {

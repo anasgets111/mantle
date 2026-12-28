@@ -207,7 +207,7 @@ impl App {
         };
         let Some(pending) = self.transfer.pending_drop.take() else { return };
         let tree = self.client.scene().surface(&pending.surface_id);
-        let node = tree.and_then(|tree| layout::hit::path_to_node(tree, pending.target.id));
+        let node = tree.and_then(|tree| layout::scene::path_to_node(tree, pending.target.id));
         let handler = node.and_then(|path| on_drop(path.last()?));
         // A newer drag's enter destroys the offer in SCTK's slot, superseding this drop.
         let landed = read.and_then(|bytes| payload(pending.mime, bytes)).zip(handler);

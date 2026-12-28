@@ -102,7 +102,7 @@ impl App {
     pub(super) fn route_handlers(&self, (surface_id, control): &KeyRoute, release: bool) -> Vec<Function> {
         let Some(tree) = self.client.scene().surface(surface_id) else { return Vec::new() };
         let path = match control {
-            Some(id) => layout::hit::path_to_node(tree, *id).unwrap_or_default(),
+            Some(id) => layout::scene::path_to_node(tree, *id).unwrap_or_default(),
             None => vec![tree],
         };
         key_handlers(&path, release)

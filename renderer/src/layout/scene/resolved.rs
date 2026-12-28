@@ -520,3 +520,30 @@ impl ResolvedNode {
         }
     }
 }
+
+/// Whether a node with `id` is still under `root` outside mask subtrees, visible or not. The question a held
+/// draft asks of the tree it was typed into (ADR-0108): identity, not geometry, so a field that
+/// moved is still found and one that was removed is not.
+///
+/// A leaving node is not found, nor anything under it. The tree has already dropped it and only
+/// its exit is still playing (ADR-0150), so a field inside one has nowhere to show a draft and its
+/// callbacks belong to a subtree that is gone -- which is the removal this answers `false` for.
+pub fn contains_node(root: &ResolvedNode, id: crate::layout::scene::NodeId) -> bool {
+    !root.leaving && (root.id == id || root.content_children().any(|child| contains_node(child, id)))
+}
+
+pub fn path_to_node(root: &ResolvedNode, id: crate::layout::scene::NodeId) -> Option<Vec<&ResolvedNode>> {
+    fn walk<'a>(node: &'a ResolvedNode, id: crate::layout::scene::NodeId, path: &mut Vec<&'a ResolvedNode>) -> bool {
+        if !node.in_flow() {
+            return false;
+        }
+        path.push(node);
+        if node.id == id || node.content_children().any(|child| walk(child, id, path)) {
+            return true;
+        }
+        path.pop();
+        false
+    }
+    let mut path = Vec::new();
+    walk(root, id, &mut path).then_some(path)
+}

@@ -45,7 +45,7 @@ impl App {
     ) -> Result<(), String> {
         let source = &self.surfaces[index];
         let tree = self.client.scene().surface(&source.surface_id);
-        let path = tree.and_then(|tree| layout::hit::path_to_node(tree, id)).ok_or("its node is gone")?;
+        let path = tree.and_then(|tree| layout::scene::path_to_node(tree, id)).ok_or("its node is gone")?;
         let node = path.last().ok_or("its node is gone")?.alone();
         let logical = (node.rect.width.ceil() as u32, node.rect.height.ceil() as u32);
         if logical.0 == 0 || logical.1 == 0 {

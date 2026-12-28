@@ -198,7 +198,7 @@ fn centre(rect: LogicalRect) -> crate::geometry::LogicalPoint {
 }
 
 fn find(node: &layout::ResolvedNode, id: layout::scene::NodeId) -> Option<(&layout::ResolvedNode, LogicalRect)> {
-    let path = layout::hit::path_to_node(node, id)?;
+    let path = layout::scene::path_to_node(node, id)?;
     Some((*path.last()?, layout::hit::absolute_rect(&path)?))
 }
 

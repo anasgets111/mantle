@@ -10,7 +10,7 @@ use crate::lua::call_logged;
 /// `on_cancel` of the reachable focused field. Escape reaches Lua; the secret never does
 /// (ADR-0005).
 pub(super) fn secure_on_cancel(tree: &layout::ResolvedNode, field: &FocusedField) -> Option<Function> {
-    let node = *layout::hit::path_to_node(tree, field.id)?.last()?;
+    let node = *layout::scene::path_to_node(tree, field.id)?.last()?;
     let Some(node::PaintStyle::TextField { target: Some(found), .. }) = &node.paint else { return None };
     field
         .target
@@ -264,7 +264,7 @@ impl App {
             let hidden = self
                 .scoped_trees(scope)
                 .iter()
-                .any(|(id, tree)| *id == held.surface_id && layout::hit::contains_node(tree, held.id));
+                .any(|(id, tree)| *id == held.surface_id && layout::scene::contains_node(tree, held.id));
             let mut same = shown.iter().filter(|field| held.target.matches_declared(&field.target));
             same.find(|field| !hidden || self.typable_target(field).is_none())
                 .map(|field| FocusedField { target: held.target.clone(), ..field.clone() })
@@ -423,7 +423,7 @@ impl App {
             return false;
         };
         let tree = self.client.scene().surface(surface_id);
-        let field = tree.and_then(|tree| layout::hit::path_to_node(tree, focus.field.id)?.last().copied());
+        let field = tree.and_then(|tree| layout::scene::path_to_node(tree, focus.field.id)?.last().copied());
         let Some(node::PaintStyle::TextField { slots: Some(style), .. }) = field.and_then(|field| field.paint.as_ref())
         else {
             return false;

@@ -1095,13 +1095,13 @@ mod tests {
         // (ADR-0108). A leaver is back among `children` so it paints, and answering that question
         // from there would keep a removed textfield focused: keys would still reach a node the
         // tree has already dropped, and its `on_submit` would run for a card that is gone.
-        assert!(!crate::layout::hit::contains_node(row, a_id), "a leaving node is no longer in the tree");
+        assert!(!crate::layout::scene::contains_node(row, a_id), "a leaving node is no longer in the tree");
         // The whole subtree goes with it. `inner` never left on its own account -- it is only
         // under something that did -- so a check that read one `leaving` flag would still find it.
         let inner = &a.children[0];
         assert!(!inner.leaving, "the child is not itself a leaver");
-        assert!(!crate::layout::hit::contains_node(row, inner.id), "and it is out of reach under one");
-        assert!(crate::layout::hit::contains_node(row, c.id), "its live sibling still is");
+        assert!(!crate::layout::scene::contains_node(row, inner.id), "and it is out of reach under one");
+        assert!(crate::layout::scene::contains_node(row, c.id), "its live sibling still is");
         assert_eq!(a.opacity, 1.0, "an absent opacity departs from 1");
         assert_eq!(row.rect.width, 10.0, "a leaving child takes no room");
 

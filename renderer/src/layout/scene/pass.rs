@@ -1491,10 +1491,7 @@ pub(super) mod tests {
     #[test]
     fn node_mask_reconciles_reacts_and_refuses_missing_targets_transactionally() {
         use crate::geometry::LogicalPoint;
-        use crate::layout::{
-            hit::{contains_node, hit_path},
-            paint,
-        };
+        use crate::layout::{hit::hit_path, paint, scene::contains_node};
         let (mut scene, lua, shaping, surface) = applied(
             r##"
             alpha = state("alpha", 1)
