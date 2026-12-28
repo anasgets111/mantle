@@ -908,6 +908,7 @@ fn describe(change: &Change) -> String {
 mod tests {
     use super::super::model::Mode;
     use super::*;
+    use crate::capabilities::test_support::until_unlocked;
 
     /// A compositor that shows a change only when the test says so, and tests keep the clock.
     #[derive(Default)]
@@ -1420,8 +1421,16 @@ mod tests {
     fn restarted(rig: Rig) -> Rig {
         let Rig { dir, engine, now, heads } = rig;
         drop(engine);
-        let engine = Engine::new(Fake::default(), dir.path().join("journal"), now);
+        let engine = next_engine(Fake::default(), dir.path().join("journal"), now);
         Rig { dir, engine, now, heads }
+    }
+
+    /// An engine on the journal a dropped one left, once its lock is gone.
+    fn next_engine(fake: Fake, journal: PathBuf, now: Instant) -> Engine<Fake> {
+        if journal.exists() {
+            until_unlocked(&journal);
+        }
+        Engine::new(fake, journal, now)
     }
 
     #[test]
@@ -2297,7 +2306,7 @@ mod tests {
             let journal = self.rig.dir.path().join("journal");
             // The lock goes with the old one, so it is dropped first.
             self.rig.engine.journal = Journal::recover("/nonexistent/journal".into()).0;
-            self.rig.engine = Engine::new(fake, journal, now);
+            self.rig.engine = next_engine(fake, journal, now);
             self.report();
             self.rig.open();
         }
