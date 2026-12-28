@@ -2,7 +2,7 @@
 //! exclusive zones, creation, updates, and callbacks. Shared bind/paint/(un)map logic is in
 //! `surface`.
 
-use shared::{debug, warn};
+use shared::{debug, warn_first};
 
 use super::*;
 use crate::wayland::surface::MapState;
@@ -159,8 +159,10 @@ fn ambiguous_zero_axis(size: (u32, u32), anchor: node::Anchor) -> Option<&'stati
     None
 }
 
+/// Once per surface, axis and outcome: every pass over a refused panel gets here.
 fn warn_ambiguous_zero_axis(surface_id: &str, axis: &str, problem: &str, outcome: &str) {
-    warn!(
+    warn_first!(
+        format!("zero axis {surface_id} {axis} {outcome}"),
         "surface {surface_id:?} {problem} without anchoring both {axis} edges, \
          which layer-shell rejects as a protocol error; {outcome}. Give it an explicit {axis}, or anchor both edges."
     );
@@ -291,15 +293,13 @@ impl App {
         // (ADR-0088). Every hidden panel defers, not only a measured one, so `visible = false` means
         // one thing: no layer object. `show_panel` repeats [`ambiguous_zero_axis`], so a bad anchor is
         // still refused, on the pass that shows it.
-        if visible && let Some(axis) = ambiguous_zero_axis(size, spec.topology.anchor) {
-            warn_ambiguous_zero_axis(
-                &instance.instance_id,
-                axis,
-                &format!("leaves its {axis} to the compositor"),
-                "no surface created",
-            );
-            return;
+        let refused = ambiguous_zero_axis(size, spec.topology.anchor).filter(|_| visible);
+        if let Some(axis) = refused {
+            let problem = format!("leaves its {axis} to the compositor");
+            warn_ambiguous_zero_axis(&instance.instance_id, axis, &problem, "it stays hidden");
         }
+        // Tracked all the same: `show_panel` retries it on every pass, which a corrected size reaches.
+        let visible = visible && refused.is_none();
         let (layer, scale) = match visible.then(|| self.spawn_panel_layer(qh, spec, output.as_ref(), size)) {
             Some((layer, scale)) => (Some(layer), scale),
             None => (None, super::scale::SurfaceScale::integer()),
@@ -742,5 +742,25 @@ mod tests {
             SpecUpdate::default(),
             "and a pass that measured the same thing again sends nothing"
         );
+    }
+
+    /// A size the protocol refuses is only refused for now: a signal or a saved edit may still fix it.
+    #[test]
+    fn a_panel_created_with_a_refused_size_shows_once_its_size_is_legal() {
+        let (mut app, _dir) = App::test_app(
+            r#"height = state("height", "fill")
+            return panel { id = "refused", layer = "top", output = "active", anchor = { top = true }, width = 100,
+                height = height, child = rect {} }"#,
+        );
+        let layer = |app: &App| app.surfaces.first().map(|bar| bar.role.wl_surface().is_some());
+        app.apply_resolved_surface_state();
+        assert_eq!(layer(&app), Some(false), "tracked, with nothing on the wire");
+        let unlogged = |refusal: &str| shared::log::first_failure(&format!("zero axis refused {refusal}"));
+        assert!(!unlogged("height it stays hidden"), "logged once, whatever the pass count");
+        assert!(unlogged("width it stays hidden") && unlogged("height keeping its previous size"), "others still are");
+        app.client.lua().load("height:set(32)").exec().unwrap();
+        assert!(app.client.re_resolve_if_dirty());
+        app.apply_resolved_surface_state();
+        assert_eq!(layer(&app), Some(true));
     }
 }

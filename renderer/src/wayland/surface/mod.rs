@@ -538,7 +538,7 @@ impl App {
     pub(super) fn destroy_surface_by_id(&mut self, instance_id: &str) {
         self.untrack_surface(instance_id);
         // `App::surfaces` and `Scene::surfaces` are different maps. Also for an instance never
-        // tracked, such as a panel refused at creation, which still has a tree.
+        // tracked, such as a panel whose output had gone, which still has a tree.
         self.client.forget_surface(instance_id);
     }
 
@@ -687,7 +687,8 @@ impl App {
     pub(super) fn painted_for_test(&mut self, index: usize) {
         let tree = self.client.scene().surface(&self.surfaces[index].surface_id);
         let list = layout::paint::build_with_control(tree.unwrap(), 1.0, &[], None, &self.shaping);
-        let key = PaintKey { physical: (100, 32), scale_120: 120, logical: (100, 32), fonts: 0 };
+        let key =
+            PaintKey { physical: (100, 32), scale_120: 120, logical: (100, 32), fonts: self.shaping.font_generation() };
         self.surfaces[index].last_painted = Some((key, list));
     }
 }
