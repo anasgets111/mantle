@@ -18,8 +18,8 @@ enum Regime {
 }
 
 // `k/m` per second squared and `c/m` per second: the pull toward the target and the drag on the
-// way. Below critical damping the spring overshoots and rings, above it it crawls in without ever
-// crossing.
+// way. No defaults, so a config's constants are always visible, and no `mass`, which only rescales
+// these two.
 lua_shape! {
     /// Both required: `stiffness` `(0, 100000]`, `damping` `(0, 10000]`; `2 * math.sqrt(stiffness)` is critical damping. Keeps its velocity when the target changes (ADR-0154).
     #[alias = "Spring"]
@@ -227,10 +227,6 @@ impl Spring {
     }
 }
 
-/// An entry's `spring`, if it has one: `{ stiffness, damping }`, both required and both positive.
-/// No defaults, because a spring whose constants are implicit is a mystery to read and to tune,
-/// and no `mass`: it divides out of both constants, so naming it would be a third number that
-/// only rescales the two above.
 impl SpringConstants {
     pub(super) fn into_spring(self, field: &str) -> Result<Spring, LayoutError> {
         for (name, value, highest) in [("stiffness", self.stiffness, 100_000.0), ("damping", self.damping, 10_000.0)] {

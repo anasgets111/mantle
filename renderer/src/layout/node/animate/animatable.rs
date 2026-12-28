@@ -101,10 +101,7 @@ pub struct Kept {
 
 impl PartialEq for Kept {
     fn eq(&self, other: &Self) -> bool {
-        match (&self.shader, &other.shader) {
-            (Some(a), Some(b)) => Rc::ptr_eq(a, b) || a == b,
-            (a, b) => a.is_none() && b.is_none(),
-        }
+        self.shader == other.shader
     }
 }
 
@@ -147,8 +144,8 @@ spelled!(Animatable => format!(
 
 impl Animatable {
     /// `property`'s value when it is not set, in this value's shape: what the row reads unset, else
-    /// `0`, per axis or edge for a table. A percent or a colour has no identity to speak of and stays
-    /// where it is.
+    /// `0`, per axis or edge for a table. A percent is `0%`; a colour, shadow or ring goes to zero alpha; a
+    /// path or shape stays as it is.
     pub(super) fn identity(&self, property: &str) -> Self {
         match *self {
             // No empty drawing has this one's ops to tween from.

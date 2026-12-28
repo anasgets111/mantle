@@ -939,32 +939,23 @@ mod tests {
     fn an_eased_tween_shortens_reversals_without_restarting_the_full_duration() {
         let lua = Lua::new();
         let start = Instant::now();
-        let mut forward_props = rect_props(
-            &lua,
-            "return { width = 100, animate = { width = { duration = 300, easing = \"linear\", from = 0 } } }",
-        );
-        let forward = retarget("rect", None, &mut forward_props, start, &lua, false).unwrap().0;
-        let at = |tween: &Tween, now| match tween.at(now) {
-            Animatable::Number(value) => value,
-            other => panic!("expected a number, got {other:?}"),
+        let source = |target: u32| {
+            format!(
+                "return {{ width = {target}, animate = {{ width = \
+                 {{ duration = 300, easing = \"linear\", from = 0 }} }} }}"
+            )
         };
+        let forward = pass(&lua, &Shown::default(), &source(100), start);
         let turn = start + Duration::from_millis(270);
-        assert_eq!(at(&forward[0], turn), 90.0);
+        assert_eq!(forward.0[0].at(turn), Animatable::Number(90.0));
 
-        let shown = PropMap::from_iter([("width", forward[0].at(turn).to_value(&lua).unwrap())]);
-        let mut back_props =
-            rect_props(&lua, "return { width = 0, animate = { width = { duration = 300, easing = \"linear\" } } }");
-        let back = retarget("rect", Some((&forward, &shown)), &mut back_props, turn, &lua, false).unwrap().0;
-        assert_eq!(at(&back[0], turn + Duration::from_millis(135)), 45.0);
-        assert!(back[0].done(turn + Duration::from_millis(270)));
-        assert_eq!(back[0].span(), Some((0.0, 100.0)), "the turned run still spans the fade, not 0 to 90");
+        let back = pass(&lua, &forward, &source(0), turn);
+        assert_eq!(back.0[0].at(turn + Duration::from_millis(135)), Animatable::Number(45.0));
+        assert!(back.0[0].done(turn + Duration::from_millis(270)));
+        assert_eq!(back.0[0].span(), Some((0.0, 100.0)), "the turned run still spans the fade, not 0 to 90");
 
         let turn_again = turn + Duration::from_millis(135);
-        let shown = PropMap::from_iter([("width", back[0].at(turn_again).to_value(&lua).unwrap())]);
-        let mut forward_props =
-            rect_props(&lua, "return { width = 100, animate = { width = { duration = 300, easing = \"linear\" } } }");
-        let forward_again =
-            retarget("rect", Some((&back, &shown)), &mut forward_props, turn_again, &lua, false).unwrap().0;
+        let forward_again = pass(&lua, &back, &source(100), turn_again).0;
         assert!(!forward_again[0].done(turn_again + Duration::from_millis(164)));
         assert!(forward_again[0].done(turn_again + Duration::from_millis(166)));
         assert_eq!(forward_again[0].span(), Some((0.0, 100.0)));
@@ -977,19 +968,15 @@ mod tests {
         let forward_source =
             "return { width = 100, animate = { width = { duration = 100, easing = \"out_cubic\", from = 0 } } }";
         let back_source = "return { width = 0, animate = { width = { duration = 100, easing = \"out_cubic\" } } }";
-        let mut forward_props = rect_props(&lua, forward_source);
-        let forward = retarget("rect", None, &mut forward_props, start, &lua, false).unwrap().0;
+        let forward = pass(&lua, &Shown::default(), forward_source, start);
         let turn = start + Duration::from_millis(50);
-        assert_eq!(forward[0].at(turn), Animatable::Number(87.5));
-        let shown = PropMap::from_iter([("width", forward[0].at(turn).to_value(&lua).unwrap())]);
-        let mut back_props = rect_props(&lua, back_source);
-        let back = retarget("rect", Some((&forward, &shown)), &mut back_props, turn, &lua, false).unwrap().0;
-        assert_eq!(back[0].at(turn), Animatable::Number(87.5));
-        assert!(!back[0].done(turn + Duration::from_millis(87)));
-        assert!(back[0].done(turn + Duration::from_millis(88)));
+        assert_eq!(forward.0[0].at(turn), Animatable::Number(87.5));
+        let back = pass(&lua, &forward, back_source, turn);
+        assert_eq!(back.0[0].at(turn), Animatable::Number(87.5));
+        assert!(!back.0[0].done(turn + Duration::from_millis(87)));
+        assert!(back.0[0].done(turn + Duration::from_millis(88)));
 
-        let mut same_props = rect_props(&lua, back_source);
-        let carried = retarget("rect", Some((&back, &shown)), &mut same_props, turn, &lua, false).unwrap().0;
+        let carried = pass(&lua, &back, back_source, turn).0;
         assert!(!carried[0].done(turn + Duration::from_millis(87)));
         assert!(carried[0].done(turn + Duration::from_millis(88)));
     }
@@ -1004,25 +991,19 @@ mod tests {
                  {{ duration = 300, easing = \"linear\", from = 0, reversal = \"full\" }} }} }}"
             )
         };
-        let turned = |running: &[Tween], target: u32, now: Instant| {
-            let shown = PropMap::from_iter([("width", running[0].at(now).to_value(&lua).unwrap())]);
-            let mut props = rect_props(&lua, &source(target));
-            retarget("rect", Some((running, &shown)), &mut props, now, &lua, false).unwrap().0
-        };
-        let mut props = rect_props(&lua, &source(100));
-        let forward = retarget("rect", None, &mut props, start, &lua, false).unwrap().0;
+        let forward = pass(&lua, &Shown::default(), &source(100), start);
 
         // Past half: under it, `carried_span` would hold the span without the logical start.
         let turn = start + Duration::from_millis(270);
-        let back = turned(&forward, 0, turn);
-        assert_eq!(back[0].at(turn), Animatable::Number(90.0), "it turns from the value on screen");
-        assert_eq!(back[0].at(turn + Duration::from_millis(150)), Animatable::Number(45.0));
-        assert!(!back[0].done(turn + Duration::from_millis(299)));
-        assert!(back[0].done(turn + Duration::from_millis(300)));
-        assert_eq!(back[0].span(), Some((0.0, 100.0)), "blur still switches at half the whole fade");
+        let back = pass(&lua, &forward, &source(0), turn);
+        assert_eq!(back.0[0].at(turn), Animatable::Number(90.0), "it turns from the value on screen");
+        assert_eq!(back.0[0].at(turn + Duration::from_millis(150)), Animatable::Number(45.0));
+        assert!(!back.0[0].done(turn + Duration::from_millis(299)));
+        assert!(back.0[0].done(turn + Duration::from_millis(300)));
+        assert_eq!(back.0[0].span(), Some((0.0, 100.0)), "blur still switches at half the whole fade");
 
         let again = turn + Duration::from_millis(150);
-        let forward = turned(&back, 100, again);
+        let forward = pass(&lua, &back, &source(100), again).0;
         assert!(!forward[0].done(again + Duration::from_millis(299)));
         assert!(forward[0].done(again + Duration::from_millis(300)));
         assert_eq!(forward[0].span(), Some((0.0, 100.0)));

@@ -254,33 +254,15 @@ mod tests {
     use crate::layout::node::animate::*;
     use crate::layout::node::rect_props;
 
-    impl AnimationSpec {
-        fn sequence(&self) -> Option<Sequence> {
-            match &self.motion {
-                Motion::Sequence(sequence) => Some(sequence.clone()),
-                _ => None,
-            }
-        }
-    }
-
     /// ADR-0152: a bare value takes the entry's timing, a table names its own, and the first
     /// frame is only a starting point -- nothing eases into it, so its timing is never read.
     #[test]
     fn a_keyframe_list_takes_the_entrys_timing_unless_a_frame_names_its_own() {
-        let lua = Lua::new();
-        let spec = parse_animate(
-            "rect",
-            &rect_props(
-                &lua,
-                r#"return { animate = { opacity = { duration = 200, easing = "linear", loops = "infinite",
-                    keyframes = { 1, 0.4, { value = 1, duration = 50, easing = "out_cubic" } } } } }"#,
-            ),
-        )
-        .unwrap()
-        .0
-        .remove("opacity")
-        .expect("opacity has a spec");
-        let sequence = spec.sequence().expect("the entry named keyframes");
+        let sequence = sequence_of(
+            "opacity",
+            r#"{ duration = 200, easing = "linear", loops = "infinite",
+                keyframes = { 1, 0.4, { value = 1, duration = 50, easing = "out_cubic" } } }"#,
+        );
         assert_eq!(sequence.loops, None, "\"infinite\" is no count at all");
         assert_eq!(sequence.frames.len(), 3);
         assert_eq!(sequence.frames[1].duration, Duration::from_millis(200), "the entry's duration");
@@ -359,7 +341,8 @@ mod tests {
         let lua = Lua::new();
         let source = format!("return {{ animate = {{ {property} = {entry} }} }}");
         let spec = parse_animate("rect", &rect_props(&lua, &source)).unwrap().0.remove(property).unwrap();
-        spec.sequence().unwrap()
+        let Motion::Sequence(sequence) = spec.motion else { panic!("the entry names keyframes") };
+        sequence
     }
 
     /// A spring segment rings past its end frame in real seconds, lands exactly on it once settled,
