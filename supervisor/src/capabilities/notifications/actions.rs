@@ -19,8 +19,7 @@ pub(super) struct ParsedActions {
 /// Odd length means a key has no label. The base spec disallows it, but the notification survives:
 /// the key becomes its label.
 ///
-/// With `action_icons`, keys may also be theme icon names. Keep an action only if it has a label or
-/// drawable icon; `["", ""]` produces no unlabelled, unpredictable button.
+/// With `action_icons`, a slash-free key is also a theme icon name, and an empty label stays empty.
 pub(super) fn parse_actions(actions: &[String], action_icons: bool) -> ParsedActions {
     let mut parsed = ParsedActions::default();
     for pair in actions.chunks(2) {

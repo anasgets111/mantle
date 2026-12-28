@@ -87,7 +87,7 @@ mod tests {
     use std::collections::HashMap;
 
     use zbus::zvariant::serialized::Context;
-    use zbus::zvariant::{Array, LE, Signature, StructureBuilder, Value, to_bytes};
+    use zbus::zvariant::{LE, Value, to_bytes};
 
     use super::super::icon;
     use super::*;
@@ -95,22 +95,7 @@ mod tests {
 
     /// A valid 1x1 RGBA `(iiibiiay)` image-data hint.
     fn one_pixel_image_data() -> zbus::zvariant::Value<'static> {
-        let mut pixels = Array::new(&Signature::U8);
-        for byte in [0x11u8, 0x22, 0x33, 0x44] {
-            pixels.append(Value::U8(byte)).expect("a u8 matches this array's declared signature");
-        }
-        Value::Structure(
-            StructureBuilder::new()
-                .add_field(1i32)
-                .add_field(1i32)
-                .add_field(4i32)
-                .add_field(true)
-                .add_field(8i32)
-                .add_field(4i32)
-                .append_field(Value::Array(pixels))
-                .build()
-                .expect("a 7-field (iiibiiay) structure is well-formed"),
-        )
+        Value::from((1i32, 1i32, 4i32, true, 8i32, 4i32, vec![0x11u8, 0x22, 0x33, 0x44]))
     }
 
     #[test]
@@ -152,11 +137,6 @@ mod tests {
 
     #[test]
     fn a_hint_typed_against_the_spec_drops_alone_and_the_rest_of_the_dict_still_decodes() {
-        let mut oversized = Array::new(&Signature::U8);
-        for byte in 0..64u8 {
-            oversized.append(Value::U8(byte)).expect("a u8 matches this array's declared signature");
-        }
-
         let hints: HashMap<String, Value<'_>> = HashMap::from([
             ("urgency".to_string(), Value::U8(2)),
             // `transient` is `b`; this sender says `u`.
@@ -164,7 +144,7 @@ mod tests {
             ("desktop-entry".to_string(), Value::from("org.telegram.desktop")),
             ("image-data".to_string(), one_pixel_image_data()),
             // Never read, and never decoded: the bulk shape under an unnamed key.
-            ("x-vendor-thumbnail".to_string(), Value::Array(oversized)),
+            ("x-vendor-thumbnail".to_string(), Value::from((0..64u8).collect::<Vec<_>>())),
         ]);
 
         let encoded = to_bytes(Context::new_dbus(LE, 0), &hints).expect("a{sv} encodes");

@@ -21,7 +21,7 @@ use super::icon::{
     image_data_is_valid, resolve_app_icon, sanitize_body, split_image_path_hint, validate_trusted_path, write_icon_png,
 };
 use super::queue::{
-    Expiry, QueueCleanup, expire_entry, feed_view, find_expiring_entry, remove_by_id, replace_or_push, resolve_expiry,
+    QueueCleanup, expire_entry, feed_view, find_expiring_entry, remove_by_id, replace_or_push, resolve_expiry,
     resolve_notification_id, should_play_sound,
 };
 use super::sound::{SoundSender, default_trusted_sound_roots, resolve_sound_name};
@@ -184,25 +184,6 @@ impl NotificationsController {
         }
     }
 
-    async fn emit_activation_token(&self, id: u32, token: String) {
-        if let Some(emitter) = self.emitter() {
-            let _ = Self::activation_token(&emitter, id, token).await;
-        }
-    }
-
-    async fn emit_action_invoked(&self, id: u32, action_key: String) {
-        if let Some(emitter) = self.emitter() {
-            let _ = Self::action_invoked(&emitter, id, action_key).await;
-        }
-    }
-
-    /// The reply half of [`NotificationsController::emit_action_invoked`].
-    async fn emit_notification_replied(&self, id: u32, text: String) {
-        if let Some(emitter) = self.emitter() {
-            let _ = Self::notification_replied(&emitter, id, text).await;
-        }
-    }
-
     /// `Notify`'s attached picture as a final path: `image-data`, else `image-path`, else `icon_data`.
     /// Raw image data is checked, PNG encoded, and spooled to SHM; `image-path` uses the body-image
     /// trust boundary. The positional application icon is separate and handled by
@@ -237,14 +218,9 @@ impl NotificationsController {
             }
             expire_entry(&mut state.queue, id, incarnation)
         };
-        let Some(outcome) = outcome else { return };
-        if let Expiry::Removed { image_path } = outcome {
-            if let Some(path) = image_path {
-                schedule_icon_deletion(path);
-            }
-            self.emit_notification_closed(id, CloseReason::Expired).await;
+        if let Some(removed) = outcome {
+            self.retire(id, removed, CloseReason::Expired).await;
         }
-        let _ = self.events.send(());
     }
 
     /// Closes everything still queued as the shell stops. Clients do not notice the server leaving, and
@@ -256,8 +232,8 @@ impl NotificationsController {
         }
     }
 
-    /// `notifications:dismiss(id)` removes the entry, lets its expiry task no-op on
-    /// recheck, emits `NotificationClosed(..., Dismissed)`, and pushes state. Unknown ids no-op.
+    /// `notifications:dismiss(id)` removes the entry and its expiry task, emits
+    /// `NotificationClosed(..., Dismissed)`, and pushes state. Unknown ids no-op.
     pub async fn dismiss(&self, id: u32) {
         let _signals = self.signals.lock().await;
         let removed = self.state.lock().expect("mutex poisoned").remove(id);
@@ -320,7 +296,9 @@ impl NotificationsController {
             "that notification does not accept an inline reply",
         );
         let Some(removed) = outcome else { return };
-        self.emit_notification_replied(id, text).await;
+        if let Some(emitter) = self.emitter() {
+            let _ = Self::notification_replied(&emitter, id, text).await;
+        }
         self.retire(id, removed, CloseReason::Dismissed).await;
     }
 
@@ -340,10 +318,13 @@ impl NotificationsController {
             "that notification declares no such action",
         );
         let Some(removed) = outcome else { return };
-        if let Ok(Ok(Some(token))) = tokio::time::timeout(TOKEN_WAIT, token).await {
-            self.emit_activation_token(id, token).await;
+        let token = tokio::time::timeout(TOKEN_WAIT, token).await;
+        if let Some(emitter) = self.emitter() {
+            if let Ok(Ok(Some(token))) = token {
+                let _ = Self::activation_token(&emitter, id, token).await;
+            }
+            let _ = Self::action_invoked(&emitter, id, key).await;
         }
-        self.emit_action_invoked(id, key).await;
         self.retire(id, removed, CloseReason::ClosedByMethod).await;
     }
 

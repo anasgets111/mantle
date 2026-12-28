@@ -144,8 +144,7 @@ pub(super) fn delete_icon_file(path: &str) {
 ///
 /// A `file://` URI or a freedesktop theme name is allowed; `file://` is the only URI schema
 /// supported right now. Paths use [`validate_trusted_path`]; names have no path to validate.
-/// Leaving names in the picture chain caused ADR-0091's `app_icon` bug, so they move to the
-/// application-icon path.
+/// A name goes to the application icon instead of the picture (ADR-0091).
 ///
 /// Split on `/`: using `is_absolute` would misclassify `"../../etc/passwd"` as a theme name and
 /// pass it to renderer lookup.
@@ -161,8 +160,6 @@ pub(super) fn split_image_path_hint(hint: Option<String>) -> (Option<String>, Op
 /// Theme names (`"firefox"`, `"org.telegram.desktop"`) pass through for renderer resolution
 /// (`icon { name = ... }`, ADR-0054 decision 2); absolute paths and `file://` URIs use the trusted
 /// root check.
-///
-/// A separator check, not `is_absolute`, keeps `../../etc/passwd` from becoming a theme name.
 pub(super) fn resolve_app_icon(app_icon: Option<String>, trusted_roots: &[PathBuf]) -> Option<String> {
     let app_icon = app_icon.filter(|icon| !icon.is_empty())?;
     let path = hint_path(&app_icon);

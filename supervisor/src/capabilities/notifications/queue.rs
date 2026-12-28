@@ -85,31 +85,23 @@ pub(super) fn find_expiring_entry(queue: &VecDeque<Notification>, id: u32, incar
     queue.iter().position(|entry| entry.id == id && entry.incarnation == incarnation)
 }
 
-/// What an expiry did to the queue (ADR-0100).
-#[derive(Debug, PartialEq)]
-pub(super) enum Expiry {
-    /// The entry stays, now marked `expired`: out of the popup, still in the history and still open
-    /// for its sender (ADR-0437).
-    Retired,
-    /// The entry is gone, because the sender marked it `transient` -- a popup and nothing more.
-    /// Carries the spooled image path, if any, so the caller can delete the file.
-    Removed { image_path: Option<String> },
-}
-
 /// Expiry decision for [`super::controller::NotificationsController::expire`] (ADR-0100): an ordinary entry retires
-/// into history until something else removes it, so history shows what happened; a `transient` entry
-/// is removed.
+/// into history, `Some(None)`, still open for its sender (ADR-0437); a `transient` one is removed and returned.
 /// `None` covers stale/missing or already-expired entries: nothing changed, so nothing is sent.
-pub(super) fn expire_entry(queue: &mut VecDeque<Notification>, id: u32, incarnation: u64) -> Option<Expiry> {
+pub(super) fn expire_entry(
+    queue: &mut VecDeque<Notification>,
+    id: u32,
+    incarnation: u64,
+) -> Option<Option<Notification>> {
     let index = find_expiring_entry(queue, id, incarnation)?;
     if queue[index].expired {
         return None;
     }
     if queue[index].transient {
-        return queue.remove(index).map(|removed| Expiry::Removed { image_path: removed.image_path });
+        return queue.remove(index).map(Some);
     }
     queue[index].expired = true;
-    Some(Expiry::Retired)
+    Some(None)
 }
 
 /// Shared removal for `dismiss`, `reply`, and `CloseNotification`; callers delete any icon and
@@ -179,10 +171,8 @@ mod tests {
         let mut transient = sample_notification(1, Some("/dev/shm/x/notif-1.png"));
         transient.transient = true;
         let mut queue = VecDeque::from([transient]);
-        assert_eq!(
-            expire_entry(&mut queue, 1, 0),
-            Some(Expiry::Removed { image_path: Some("/dev/shm/x/notif-1.png".to_string()) })
-        );
+        let removed = expire_entry(&mut queue, 1, 0).flatten().expect("removed, not retired");
+        assert_eq!(removed.image_path.as_deref(), Some("/dev/shm/x/notif-1.png"));
         assert!(queue.is_empty());
     }
 
