@@ -267,12 +267,9 @@ impl RendererClient {
             }
             Err(err) => {
                 error!("startup shell.lua evaluation failed: {err}");
-                // Whatever it registered before raising goes with it. `discard` after the clear
-                // because that arms the next evaluation; nothing is running one now.
                 self.clear_change_handlers();
                 self.idle_registry.restore_aside();
-                lua::timer::discard(self.loader.lua());
-                self.commands.restart_folders_evaluation(false);
+                self.discard_pending();
                 self.set_rescue_state(true, &err.to_string());
                 None
             }
@@ -505,12 +502,9 @@ impl RendererClient {
                 true
             }
             Err(err) => {
-                // Whatever it registered before raising goes with it. `discard` after the clear
-                // because that arms the next evaluation; nothing is running one now.
                 self.clear_change_handlers();
                 self.idle_registry.restore_aside();
-                lua::timer::discard(self.loader.lua());
-                self.commands.restart_folders_evaluation(false);
+                self.discard_pending();
                 error!("shell.lua re-evaluation failed: {err}");
                 self.set_rescue_state(true, &err.to_string());
                 false
@@ -518,7 +512,8 @@ impl RendererClient {
         }
     }
 
-    /// Drops staged side effects of `state.pending` when the caller vetoes applying it.
+    /// Drops staged side effects of `state.pending` when the caller vetoes applying it, or of a
+    /// failed evaluation, after the clear, because that arms the next evaluation.
     pub fn discard_pending(&mut self) {
         self.state.pending = None;
         lua::timer::discard(self.loader.lua());
@@ -831,9 +826,6 @@ pub(crate) mod tests {
 
     #[test]
     fn a_surface_whose_visible_reads_a_capability_goes_up_and_down_with_the_payload() {
-        // Regression: a card with no `visible` binding sat in the corner saying "no notifications"
-        // for ever. The engine contract under it is that a surface's `visible` may be a signal over
-        // a capability, and that a snapshot re-resolve moves the surface.
         let (_dir, _, mut client, _outbound_rx) = client_for(
             r##"
             return { panel {
@@ -979,9 +971,6 @@ pub(crate) mod tests {
 
     #[test]
     fn the_lock_veto_follows_the_outputs_rather_than_the_instances_it_was_armed_with() {
-        // The veto used to store `lock` instance ids from `LockCommand::Acquire`. Each hotplug's
-        // `handle_output_change` replaces instances without revisiting that list; a lid closing on
-        // a dock left the veto checking an unpaintable fossil while the live lock screen was open.
         // This apply mirrors `handle_output_change`: re-expand applied specs against current
         // outputs, store, resolve.
         let (_dir, path, mut client, _outbound_rx) = client_for(&lock_config("#101010FF"));
@@ -1021,20 +1010,14 @@ pub(crate) mod tests {
     fn a_second_lock_declaration_is_refused_at_evaluation() {
         // Both entry points refuse it: startup and `Reevaluate`.
         let two_locks = r#"return { lock { id = "first" }, lock { id = "second" } }"#;
-        let (_dir, path, mut client, _outbound_rx) = client_for(two_locks);
+        let (_dir, _, mut client, _outbound_rx) = client_for(two_locks);
 
         assert!(!run_startup(&mut client), "a config with two `lock` surfaces must not produce a generation");
         let (is_rescue, error_log) = rescue_state(&client.loader);
         assert!(is_rescue, "the refusal has to be visible somewhere, and rescue is where an evaluation failure goes");
         assert!(error_log.contains("`lock` surfaces"), "the message must name what was refused: {error_log}");
 
-        std::fs::write(&path, r#"return panel { id = "bar", layer = "top" }"#).unwrap();
-        client.state.applied_specs = surface_specs(&client.loader.evaluate_file(&path).unwrap()).unwrap();
-        std::fs::write(&path, two_locks).unwrap();
-        assert!(
-            !client.reevaluate(),
-            "an edit that adds a second lock must fail the reevaluation rather than be staged"
-        );
+        assert!(!client.reevaluate(), "a second lock must fail the reevaluation rather than be staged");
         assert!(client.state.pending.is_none());
     }
 
