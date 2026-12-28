@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+## 0.21.0 - 2026-12-29
+
 Fixes across the whole engine: a broken save no longer turns auto-lock off, password prompts keep their keys, and the mouse wheel scrolls a full step. A config needs an edit if it packs a scrolling feed to its end, replaces engine globals once, shares one `hover` name between rows, passes `nil` or named keys in `children`, or mixes list items and named keys in an action's table.
 
 ### Breaking
