@@ -189,35 +189,6 @@ mod tests {
         assert!(!client.re_resolve_if_dirty(), "a refused request asks for nothing");
     }
 
-    /// A page of `bar` holding a 200 px column (100 px of room) scrolled by `s`; the other page holds
-    /// none. `side` holds a hidden column scrolled by `s` when `extra` is set.
-    fn paged(extra: bool) -> (RendererClient, tempfile::TempDir) {
-        let side = if extra {
-            r#", panel { id = "side", layer = "top", child = column { width = 100, height = 100, scroll = s,
-                visible = shown, children = tiles(10) } }"#
-        } else {
-            ""
-        };
-        let (dir, _, mut client, _) = client_for(&format!(
-            r#"
-                s = scroll("s")
-                page = state("page", 1)
-                shown = state("shown", false)
-                function tiles(n)
-                    local out = {{}}
-                    for i = 1, n do out[i] = rect {{ width = 10, height = 20 }} end
-                    return out
-                end
-                return {{ panel {{ id = "bar", layer = "top", child = column {{ children = page:map(function(p)
-                    if p == 1 then return {{ column {{ width = 100, height = 100, scroll = s, children = tiles(10) }} }} end
-                    return {{ rect {{ width = 5, height = 5 }} }}
-                end) }} }} {side} }}
-                "#
-        ));
-        assert!(run_startup(&mut client));
-        (client, dir)
-    }
-
     /// Runs `src`, then passes until nothing is dirty; the offset `s` reports.
     fn then_offset(client: &mut RendererClient, src: &str) -> f32 {
         client.loader.lua().load(src).exec().unwrap();
@@ -230,7 +201,19 @@ mod tests {
     /// consumes the request before the check.
     #[test]
     fn a_request_made_with_the_area_it_scrolls_lands() {
-        let (mut client, _dir) = paged(false);
+        let (_dir, _, mut client, _) = client_for(
+            r#"
+            s = scroll("s")
+            page = state("page", 1)
+            local tiles = {}
+            for i = 1, 10 do tiles[i] = rect { width = 10, height = 20 } end
+            return { panel { id = "bar", layer = "top", child = column { children = page:map(function(p)
+                if p == 1 then return { column { width = 100, height = 100, scroll = s, children = tiles } } end
+                return { rect { width = 5, height = 5 } }
+            end) } } }
+            "#,
+        );
+        assert!(run_startup(&mut client));
         then_offset(&mut client, "page:set(2)");
         assert_eq!(then_offset(&mut client, "page:set(1) s:scroll_to(900)"), 100.0, "clamped to its room");
     }

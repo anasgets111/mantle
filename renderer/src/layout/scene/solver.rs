@@ -802,18 +802,6 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_fill_or_percent_child_scales_against_its_parents_available_bounds() {
-        for (props, expected) in
-            [(r#"width = "fill", height = "fill""#, (1000.0, 500.0)), (r#"width = "50%""#, (500.0, 0.0))]
-        {
-            let (scene, _lua, _shaping, _surface) =
-                applied(&format!(r#"panel {{ id = "bar", width = 1000, height = 500, child = rect {{ {props} }} }}"#));
-            let child = &scene.surface("bar@TEST").unwrap().children[0];
-            assert_eq!((child.rect.width, child.rect.height), expected, "{props}");
-        }
-    }
-
-    #[test]
     fn a_flow_sums_its_main_axis_with_spacing_gaps_and_takes_the_widest_cross() {
         let (scene, _lua, _shaping, _surface) = applied(
             r#"panel { id = "bar", child = row { spacing = 5, children = { rect { width = 10, height = 8 }, rect { width = 10, height = 4 } } } }"#,
@@ -865,6 +853,7 @@ pub(super) mod tests {
             ("rect { width = 50, height = 20, align_h = 'stretch', align_v = 'stretch' }", (200.0, 100.0)),
             ("rect { width = 'fill', height = 'fill' }", (200.0, 100.0)),
             ("rect { width = '50%', height = '25%' }", (100.0, 25.0)),
+            ("rect { width = '50%' }", (100.0, 0.0)),
             ("rect { width = 300, height = 150 }", (300.0, 150.0)),
         ];
         for (child, (width, height)) in cases {

@@ -375,33 +375,6 @@ mod tests {
         ))
     }
 
-    /// The same panel built by hand as a config does: arcs for the circle and its two concave
-    /// fillets of radius `f`, each centred `r + f` from the circle's centre so both ends are tangent.
-    fn hand_built(r: f64, w: f64, h: f64, rb: f64, f: f64) -> Rc<Shape> {
-        let s = ((r + f).powi(2) - f * f).sqrt();
-        let (top, left) = ((r + s, r - f), (r - f, r + s));
-        let deg = |y: f64, x: f64| y.atan2(x).to_degrees().rem_euclid(360.0);
-        let (from, to) = (deg(left.1 - r, left.0 - r), deg(top.1 - r, top.0 - r));
-        let (mx, my) = (r + r * from.to_radians().cos(), r + r * from.to_radians().sin());
-        let into_top = deg(r - top.1, r - top.0);
-        let into_left = deg(r - left.1, r - left.0) - 360.0;
-        shape(&format!(
-            "{{ commands = {{ {{ op = 'M', points = {{ {mx}, {my} }} }}, \
-             {{ op = 'A', points = {{ {r}, {r}, {r}, {from}, {} }} }}, \
-             {{ op = 'A', points = {{ {}, {}, {f}, {into_top}, {} }} }}, \
-             {{ op = 'corner', points = {{ {w}, {r} }}, radius = {rb} }}, \
-             {{ op = 'corner', points = {{ {w}, {h} }}, radius = {rb} }}, \
-             {{ op = 'corner', points = {{ {r}, {h} }}, radius = {rb} }}, \
-             {{ op = 'A', points = {{ {}, {}, {f}, 0, {into_left} }} }}, {{ op = 'Z', points = {{}} }} }} }}",
-            to - from,
-            top.0,
-            top.1,
-            90.0 - into_top,
-            left.0,
-            left.1,
-        ))
-    }
-
     /// The sharpest turn between neighbouring chords of any loop, in degrees: a cusp turns near 180.
     fn sharpest_turn(shape: &Shape) -> f64 {
         let turn = |l: &Vec<Point>, i: usize| {
@@ -413,15 +386,12 @@ mod tests {
         loops.iter().flat_map(|l| (0..l.len()).map(move |i| turn(l, i))).fold(0.0, f64::max)
     }
 
-    /// The collapse a config tweens: the body shrinks into the circle tab. Point by point, the hand-
-    /// built fillets leave the circle mid-tween and the outline kinks; the melt stays smooth at
+    /// The collapse a config tweens: the body shrinks into the circle tab. The melt stays smooth at
     /// every frame, sweeping the melt radius from 12 px to 4 px with the size.
     #[test]
-    fn a_collapsing_melt_stays_smooth_where_hand_built_fillets_kink() {
-        let (from, to) = (hand_built(24.0, 300.0, 200.0, 16.0, 12.0), hand_built(24.0, 72.0, 72.0, 8.0, 4.0));
-        assert!(sharpest_turn(&from) < 20.0 && sharpest_turn(&to) < 20.0, "both ends are smooth");
-        let mid = from.lerp(&to, 0.5).unwrap();
-        assert!(sharpest_turn(&mid) > 30.0, "hand-built fillets kink mid-tween: {}", sharpest_turn(&mid));
+    fn a_collapsing_melt_stays_smooth() {
+        let square = shape("{ melt = 1, parts = { { left = 0, top = 0, right = 40, bottom = 40 } } }");
+        assert!((sharpest_turn(&square) - 90.0).abs() < 1.0, "a corner reads as one: {}", sharpest_turn(&square));
 
         let (from, to) = (tab(24.0, 300.0, 200.0, 16.0, 12.0), tab(24.0, 72.0, 72.0, 8.0, 4.0));
         for i in 0..=40 {

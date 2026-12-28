@@ -614,6 +614,18 @@ mod tests {
             bez.elements()[..2],
             [PathEl::MoveTo(Point::new(22.0, 10.0)), PathEl::LineTo(Point::new(50.0, 19.0))]
         );
+
+        // A tween between two contours is halfway at 0.5, from px to a share of the box too.
+        let corner = |x: &str, y: u32| {
+            parse(&format!(
+                "{{ commands = {{ {{ op = 'M', points = {{ 0, 0 }} }}, {{ op = 'L', points = {{ {x}, {y} }} }}, \
+                 {{ op = 'L', points = {{ 0, {y} }} }}, {{ op = 'Z', points = {{}} }} }} }}"
+            ))
+            .unwrap()
+            .unwrap()
+        };
+        let mid = corner("40", 10).lerp(&corner("'100%'", 30), 0.5).unwrap().bounds(at(10.0, 10.0));
+        assert_eq!((mid.x, mid.y, mid.width, mid.height), (0.0, 0.0, 25.0, 20.0));
     }
 
     /// Holes subtract their union: where two overlap, and where one crosses the outline, paint's

@@ -679,7 +679,7 @@ pub(super) mod tests {
 
     #[test]
     fn keyed_list_items_do_not_move_from_frozen_rects_on_thaw() {
-        let (lua, surface) = surface_from(
+        let (mut scene, lua, shaping, surface) = applied(
             r#"open = state("open", true)
                 spacing = state("spacing", 0)
                 built = 0
@@ -692,14 +692,11 @@ pub(super) mod tests {
                         end }
                 } } }"#,
         );
-        let shaping = ShapingHandle::spawn();
-        let mut scene = Scene::new();
         let apply =
             |scene: &mut Scene| apply_at(scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
         fn second(scene: &Scene) -> &ResolvedNode {
             &scene.surface("bar@TEST").unwrap().children[0].children[0].children[1]
         }
-        apply(&mut scene);
         assert_eq!(second(&scene).rect.y, 10.0);
         lua.load("open:set(false) spacing:set(20)").exec().unwrap();
         apply(&mut scene);
@@ -957,9 +954,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_signal_read_by_each_or_bound_in_an_item_or_under_items_rebuilds_the_list() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
+        let (mut scene, lua, shaping, surface) = applied(
             r#"built = 0
             clock = state("clock", "0")
             suffix = state("suffix", "!")
@@ -997,7 +992,6 @@ pub(super) mod tests {
         };
         let built = || lua.globals().get::<i64>("built").unwrap();
 
-        apply(&mut scene);
         assert_eq!(rows(&scene), ["ab!x", "ac!x", "b!x"]);
         lua.load(r#"clock:set("1")"#).exec().unwrap();
         apply(&mut scene);
@@ -1129,10 +1123,8 @@ pub(super) mod tests {
     /// One failed pass names every broken node, and the rollback still keeps the prior scene.
     #[test]
     fn a_failed_pass_reports_every_broken_node_and_keeps_the_prior_scene() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, good) = surface_from(r#"panel { id = "bar", child = rect { width = 10, height = 10 } }"#);
-        apply_at(&mut scene, &[good], full(), &shaping, &lua).unwrap();
+        let (mut scene, _lua, shaping, _good) =
+            applied(r#"panel { id = "bar", child = rect { width = 10, height = 10 } }"#);
         let (lua, bad) = surface_from(
             r#"panel { id = "bar", child = column { children = {
                    text { content = 1 },
@@ -1243,15 +1235,12 @@ pub(super) mod tests {
 
     #[test]
     fn removed_subtree_values_survive_rollback_and_are_reclaimed_on_success() {
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, original) = surface_from(
+        let (mut scene, lua, shaping, original) = applied(
             r#"panel { id = "bar", child = row { children = {
                 rect { id = "gone", children = { rect {} } },
             } } }"#,
         );
         let instances = [instance_at(&original, full())];
-        apply_at(&mut scene, &[original], full(), &shaping, &lua).unwrap();
 
         // Only the retained properties own these tables. No VirtualNode, resolved snapshot,
         // or Lua closure keeps them alive; the observer has weak values.
@@ -1506,9 +1495,7 @@ pub(super) mod tests {
             hit::{contains_node, hit_path},
             paint,
         };
-        let mut scene = Scene::new();
-        let shaping = ShapingHandle::spawn();
-        let (lua, surface) = surface_from(
+        let (mut scene, lua, shaping, surface) = applied(
             r##"
             alpha = state("alpha", 1)
             selected = state("selected", { node = "shape" })
@@ -1524,7 +1511,6 @@ pub(super) mod tests {
         "##,
         );
         let pass = |scene: &mut Scene| apply_at(scene, std::slice::from_ref(&surface), full(), &shaping, &lua);
-        pass(&mut scene).unwrap();
         let root = scene.surface("bar@TEST").unwrap();
         let id = root.children[0].mask_child().unwrap().id;
         let old = paint::build(root, 1.0, None);
