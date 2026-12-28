@@ -14,8 +14,7 @@ pub mod controller;
 pub use controller::WorkspacesController;
 use shared::action::WorkspacesAction;
 
-/// `mantle.workspaces` action dispatch (ADR-0037): each action writes over a fresh compositor
-/// socket on its own thread, so arms are plain calls rather than `tokio::spawn`.
+/// `mantle.workspaces` actions (ADR-0037). Each write queues on the compositor's one thread, so arms are plain calls.
 pub fn dispatch(controller: &WorkspacesController, envelope: &shared::CommandEnvelope) {
     let Some(action) = crate::parse_action::<WorkspacesAction>(&envelope.params) else { return };
     match action {
