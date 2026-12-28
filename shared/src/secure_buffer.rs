@@ -26,8 +26,7 @@ impl SecureBuffer {
         Self { bytes: Vec::with_capacity(capacity) }
     }
 
-    /// Appends UTF-8 bytes. Called once per `commit_string` edit diff (input method, ADR-0009) and
-    /// once per lock-screen keystroke.
+    /// Appends typed text.
     ///
     /// Growth is manual because `Vec` reallocates by freeing the old block without zeroing it,
     /// leaving a plaintext prefix beyond the current allocation that later `.zeroize()`/`Drop`
@@ -110,6 +109,18 @@ impl SecureBuffer {
     /// Transfers scrubbing responsibility to the receiver without copying the secret.
     pub(crate) fn into_bytes(mut self) -> Vec<u8> {
         std::mem::take(&mut self.bytes)
+    }
+}
+
+/// `serde_json::to_writer`'s sink: `serde_json::to_vec` would return a plain, unscrubbed `Vec`.
+impl std::io::Write for SecureBuffer {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.push_bytes(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 

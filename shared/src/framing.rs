@@ -149,22 +149,6 @@ pub fn read_frame_blocking(mut reader: impl std::io::Read) -> Result<Vec<u8>, Fr
     read_frame_from!(reader,)
 }
 
-/// `serde_json`'s sink, backed by the buffer that already knows how to grow without leaving
-/// plaintext behind ([`crate::secure_buffer::SecureBuffer`]). `serde_json::to_vec` would return a
-/// plain, unscrubbed `Vec`.
-pub struct ScrubbingWriter(pub crate::secure_buffer::SecureBuffer);
-
-impl std::io::Write for ScrubbingWriter {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.push_bytes(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// Serializes `value` to JSON in scrubbing storage and writes it as one frame.
 ///
 /// The payload is zeroized when this returns, on every path.
@@ -172,11 +156,11 @@ pub async fn write_json_frame<W: AsyncWrite + Unpin, T: Serialize>(
     writer: &mut W,
     value: &T,
 ) -> Result<(), FramingError> {
-    let mut scrubbing = ScrubbingWriter(crate::secure_buffer::SecureBuffer::with_capacity(256));
+    let mut scrubbing = crate::secure_buffer::SecureBuffer::with_capacity(256);
     serde_json::to_writer(&mut scrubbing, value).map_err(|_| FramingError::Encode)?;
     // `SecureBuffer` is `ZeroizeOnDrop`, so the serialized copy is cleared when this returns --
     // including on the `?` above and on cancellation mid-write.
-    write_frame(writer, scrubbing.0.expose_secret()).await
+    write_frame(writer, scrubbing.expose_secret()).await
 }
 
 /// Reads one frame and decodes it, zeroizing the received bytes on every path.

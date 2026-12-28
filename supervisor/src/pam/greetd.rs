@@ -216,11 +216,11 @@ type Asked = Pin<Box<dyn Future<Output = std::io::Result<(UnixStream, Reply)>> +
 /// greetd replies even when nobody waits any more: greetd ends a login whose reply it cannot
 /// deliver, and aborts if that login has failed by then.
 fn exchange(mut stream: UnixStream, request: &Request<'_>, limit: Option<Duration>) -> std::io::Result<Asked> {
-    let mut json = shared::framing::ScrubbingWriter(shared::SecureBuffer::with_capacity(256));
+    let mut json = shared::SecureBuffer::with_capacity(256);
     serde_json::to_writer(&mut json, request).map_err(|_| std::io::Error::other("could not encode the request"))?;
     let (replied, reply) = tokio::sync::oneshot::channel();
     crate::task::spawn(async move {
-        let reply = deliver(&mut stream, json.0).await;
+        let reply = deliver(&mut stream, json).await;
         let _ = replied.send(reply.map(|reply| (stream, reply)));
     });
     Ok(Box::pin(async move {

@@ -449,8 +449,8 @@ pub enum RendererFrame {
 }
 
 impl RendererFrame {
-    /// The frame's variant name, for logs. Fixed labels avoid `{frame:?}`, whose derived `Debug`
-    /// would print `SecureSubmit.secret` (ADR-0005).
+    /// The frame's variant name, for logs: `{frame:?}` would print command arguments and set values,
+    /// which can be a password (#129).
     pub fn label(&self) -> &'static str {
         match self {
             Self::Command(_) => "Command",
@@ -637,12 +637,8 @@ mod tests {
 
     #[test]
     fn connection_handshake_round_trips() {
-        let handshake = ConnectionHandshake::new(3);
-        let wire = serde_json::to_value(handshake).unwrap();
-        assert_eq!(wire, serde_json::json!({ "generation_id": 3, "protocol": PROTOCOL_VERSION }));
-
-        let parsed: ConnectionHandshake = serde_json::from_value(wire).unwrap();
-        assert_eq!(parsed, handshake);
+        let wire = serde_json::json!({ "generation_id": 3, "protocol": PROTOCOL_VERSION });
+        round_trips(ConnectionHandshake::new(3), wire);
 
         let old: ConnectionHandshake = serde_json::from_value(serde_json::json!({ "generation_id": 3 })).unwrap();
         assert_eq!(old.protocol, 0, "a Renderer that predates the field still decodes");
