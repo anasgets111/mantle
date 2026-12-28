@@ -16,7 +16,7 @@ use shared::{debug, warn};
 
 use super::{
     Compositor, End, Sinks, client_pid, connect, focused_window, keep_following, lost, plain_connector, run_in_order,
-    socket_var, toggle_needed,
+    socket_var,
 };
 use crate::capabilities::RETRY_FIRST;
 use crate::capabilities::windows::controller::WindowEntry;
@@ -347,14 +347,17 @@ impl Compositor for Mango {
         dispatch_window("killclient", id, |_| true);
     }
 
-    fn set_fullscreen(&self, id: &str, fullscreen: bool, current: Option<bool>) {
-        if toggle_needed(current, fullscreen) {
-            dispatch_window("togglefullscreen", id, |_| true);
-        }
+    /// mango only toggles, so this reads the live state first: two quick calls must not undo each other.
+    fn set_fullscreen(&self, id: &str, fullscreen: bool) {
+        let wanted = native_id(id).to_string();
+        dispatch_window("togglefullscreen", id, move |path| {
+            read_clients(path).is_some_and(|clients| {
+                clients.iter().any(|client| client.id.to_string() == wanted && client.is_fullscreen != fullscreen)
+            })
+        });
     }
 
-    /// mango only toggles, so this reads the live state first: two quick calls must not undo each
-    /// other. A toggle ends fullscreen or maximized and leaves the window floating, so tiling one that
+    /// Reads the live state first, as [`Self::set_fullscreen`] does. A toggle ends fullscreen or maximized and leaves the window floating, so tiling one that
     /// floats takes a second, after another read. mango ignores both while its overview is open.
     fn set_floating(&self, id: &str, floating: bool) {
         let wanted = native_id(id).to_string();
@@ -559,9 +562,11 @@ mod tests {
             Mango.focus_workspace("eDP-1:0");
             Mango.focus_window("7:7f3a");
             Mango.close_window("7");
-            Mango.set_fullscreen("7", true, Some(true));
-            Mango.set_fullscreen("7", true, Some(false));
             // 7 tiles, 9 floats, 5 is no client; 11 floats fullscreen and 12 maximized.
+            Mango.set_fullscreen("7", true);
+            Mango.set_fullscreen("7", false);
+            Mango.set_fullscreen("11", true);
+            Mango.set_fullscreen("11:7f3d", false);
             Mango.set_floating("7", true);
             Mango.set_floating("7", false);
             Mango.set_floating("9", true);
@@ -627,7 +632,12 @@ mod tests {
                 "dispatch viewcrossmon,2,^eDP-1$\n",
                 "dispatch focusid client,7\n",
                 "dispatch killclient client,7\n",
+                "get all-clients\n",
                 "dispatch togglefullscreen client,7\n",
+                "get all-clients\n",
+                "get all-clients\n",
+                "get all-clients\n",
+                "dispatch togglefullscreen client,11\n",
                 "get all-clients\n",
                 "dispatch togglefloating client,7\n",
                 "get all-clients\n",

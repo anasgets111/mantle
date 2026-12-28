@@ -66,14 +66,15 @@ pub(super) fn focus_command(selector: &str) -> String {
 
 /// `dispatcher` is `hl.dsp.focus` or an `hl.dsp.window.*` name; every window write shares this
 /// table shape.
-pub(super) fn window_dispatch_command(dispatcher: &str, id: &str, field: Option<(&str, &str)>) -> String {
+pub(super) fn window_dispatch(dispatcher: &str, id: &str, fields: &[(&str, &str)]) {
     let id = lua_escape(id);
-    let field = field.map(|(key, value)| format!(r#", {key} = "{value}""#)).unwrap_or_default();
-    format!(r#"{dispatcher}({{ window = "address:{id}"{field} }})"#)
+    let fields: String = fields.iter().map(|(key, value)| format!(r#", {key} = "{value}""#)).collect();
+    dispatch(format!(r#"{dispatcher}({{ window = "address:{id}"{fields} }})"#), Capability::Windows.as_str());
 }
 
-pub(super) fn window_dispatch(dispatcher: &str, id: &str, field: Option<(&str, &str)>) {
-    dispatch(window_dispatch_command(dispatcher, id, field), Capability::Windows.as_str());
+/// `hl.dsp.window.fullscreen`'s `action`.
+pub(super) fn set_action(on: bool) -> &'static str {
+    if on { "set" } else { "unset" }
 }
 
 pub(super) fn move_window_to_workspace_command(id: &str, selector: &str) -> String {

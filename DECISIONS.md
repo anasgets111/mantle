@@ -6092,6 +6092,9 @@ Deferred: joining a window to its live capture on the protocol path.
 
 Amendment, ADR-0433: sway and mango ids carry the capture id after a colon; the generic counter is `wlr3:`.
 
+Amendment: Hyprland's fullscreen dispatcher takes an explicit `set` or `unset`, so item 5's
+write-only-on-a-change holds for mango alone, which reads the live state before it toggles.
+
 ## 0248. `capture` is a node, a live preview of one output through screencopy
 
 Quickshell's `ScreencopyView` renders a compositor screencopy stream into an item. This is the same
@@ -8568,6 +8571,8 @@ match arms, plus a hand-written "ignored" arm for every operation it lacked.
    as an argument, so the trait stays stateless.
 3. **Cost.** One indirection, and the trait grows with each new window or workspace action. A new
    compositor is one module, one `PROBES` line and one `backend()` arm.
+
+Amendment: a toggle-only compositor reads the live state on the write's own turn instead of taking the last published one as an argument; the trait stays stateless.
 
 ## 0356. The Supervisor catches terminating signals with an `SA_SIGINFO` handler, not `signalfd`
 

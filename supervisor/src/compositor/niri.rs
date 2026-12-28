@@ -735,7 +735,7 @@ mod tests {
             Niri.set_overview(true);
             Niri.set_overview(false);
             Niri.focus_window("x");
-            Niri.set_fullscreen("7", true, None);
+            Niri.set_fullscreen("7", true);
         });
     }
 

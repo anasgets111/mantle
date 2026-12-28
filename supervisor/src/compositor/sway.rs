@@ -461,7 +461,7 @@ impl Compositor for Sway {
     }
 
     /// Explicit `enable`/`disable`, so unlike a toggle it needs no read of the current state.
-    fn set_fullscreen(&self, id: &str, fullscreen: bool, _current: Option<bool>) {
+    fn set_fullscreen(&self, id: &str, fullscreen: bool) {
         send(window_command(id, if fullscreen { "fullscreen enable" } else { "fullscreen disable" }), "windows");
     }
 
@@ -676,14 +676,14 @@ mod tests {
             Sway.focus_workspace("2");
             Sway.focus_window("7:7f3a");
             Sway.close_window("7:");
-            Sway.set_fullscreen("7", true, Some(true));
-            Sway.set_fullscreen("7", false, Some(false));
+            Sway.set_fullscreen("7", true);
+            Sway.set_fullscreen("7", false);
             Sway.set_floating("7", true);
             Sway.set_floating("7", false);
             Sway.move_window("7:7f3a", "web");
             Sway.switch_layout(1);
             Sway.focus_window("x");
-            Sway.set_maximized("7", true, None);
+            Sway.set_maximized("7", true);
             Sway.toggle_special("scratch");
             Sway.move_window_to_index("7", 1);
             Sway.move_workspace_to_index("2", 1);

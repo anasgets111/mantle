@@ -4,8 +4,8 @@
 //! Compositor identity belongs to the session, not a capability. Each compositor module owns its
 //! IPC, its event reader (feeding `workspaces`, `windows` and `keyboard` from one stream), its
 //! layout parsing and its writes; [`CompositorKind::backend`] is the one dispatch point. The
-//! trait is stateless: a write opens a fresh connection, and anything a toggle needs (a window's
-//! current fullscreen state) arrives as an argument. ADR-0355 supersedes ADR-0056 decision 1.
+//! trait is stateless: a write opens a fresh connection, and reads there what a toggle needs (a
+//! window's current fullscreen state). ADR-0355 supersedes ADR-0056 decision 1.
 
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -111,11 +111,11 @@ pub trait Compositor: Sync {
     }
     fn focus_window(&self, id: &str);
     fn close_window(&self, id: &str);
-    /// `current` is the last published state; a compositor that only toggles writes on a change.
-    fn set_fullscreen(&self, id: &str, fullscreen: bool, _current: Option<bool>) {
+    /// A no-op when the window already is; a toggle-only compositor reads the live state first.
+    fn set_fullscreen(&self, id: &str, fullscreen: bool) {
         unsupported(format_args!("set_fullscreen({id:?}, {fullscreen})"))
     }
-    fn set_maximized(&self, id: &str, maximized: bool, _current: Option<bool>) {
+    fn set_maximized(&self, id: &str, maximized: bool) {
         unsupported(format_args!("set_maximized({id:?}, {maximized})"))
     }
     fn move_window(&self, id: &str, workspace_id: &str) {
@@ -124,7 +124,6 @@ pub trait Compositor: Sync {
     fn move_window_to_index(&self, id: &str, index: usize) {
         unsupported(format_args!("move_window_to_index({id:?}, {index})"))
     }
-    /// A no-op when the window already is; a toggle-only compositor reads the live state first.
     fn set_floating(&self, id: &str, floating: bool) {
         unsupported(format_args!("set_floating({id:?}, {floating})"))
     }
@@ -160,12 +159,6 @@ impl Compositor for Unsupported {
     fn close_window(&self, id: &str) {
         unsupported(format_args!("close_window({id:?})"))
     }
-}
-
-/// Whether a toggle-only compositor must act: `current` is the last published state, unknown
-/// reads as off.
-fn toggle_needed(current: Option<bool>, want: bool) -> bool {
-    current.unwrap_or(false) != want
 }
 
 /// Env vars each compositor sets for every process in its session, in probe order.

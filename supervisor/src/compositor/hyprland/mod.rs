@@ -39,7 +39,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::{Compositor, End, OutputsDone, Sinks, again, connect, keep_following, lost, toggle_needed};
+use super::{Compositor, End, OutputsDone, Sinks, again, connect, keep_following, lost};
 use crate::capabilities::RETRY_FIRST;
 use crate::capabilities::keyboard::controller::LayoutSink;
 use crate::capabilities::outputs::{Change, Head, Outcome};
@@ -306,31 +306,27 @@ impl Compositor for Hyprland {
     }
 
     fn focus_window(&self, id: &str) {
-        window_dispatch("hl.dsp.focus", id, None);
+        window_dispatch("hl.dsp.focus", id, &[]);
     }
 
     fn close_window(&self, id: &str) {
-        window_dispatch("hl.dsp.window.close", id, None);
+        window_dispatch("hl.dsp.window.close", id, &[]);
     }
 
-    /// Hyprland only toggles, so a write is sent only on a real change.
-    fn set_fullscreen(&self, id: &str, fullscreen: bool, current: Option<bool>) {
-        if toggle_needed(current, fullscreen) {
-            window_dispatch("hl.dsp.window.fullscreen", id, None);
-        }
+    /// An explicit action, so two quick calls cannot undo each other as two toggles would.
+    fn set_fullscreen(&self, id: &str, fullscreen: bool) {
+        window_dispatch("hl.dsp.window.fullscreen", id, &[("action", set_action(fullscreen))]);
     }
 
-    /// Same dispatcher as fullscreen, with `mode = "maximized"`.
-    fn set_maximized(&self, id: &str, maximized: bool, current: Option<bool>) {
-        if toggle_needed(current, maximized) {
-            window_dispatch("hl.dsp.window.fullscreen", id, Some(("mode", "maximized")));
-        }
+    /// Same dispatcher as fullscreen, with `mode = "maximized"`; Hyprland unsets only the mode named.
+    fn set_maximized(&self, id: &str, maximized: bool) {
+        let fields = [("mode", "maximized"), ("action", set_action(maximized))];
+        window_dispatch("hl.dsp.window.fullscreen", id, &fields);
     }
 
-    /// An explicit action, so unlike fullscreen it needs no read of the current state.
     fn set_floating(&self, id: &str, floating: bool) {
         let action = if floating { "enable" } else { "disable" };
-        window_dispatch("hl.dsp.window.float", id, Some(("action", action)));
+        window_dispatch("hl.dsp.window.float", id, &[("action", action)]);
     }
 
     fn move_window(&self, id: &str, workspace_id: &str) {
@@ -551,11 +547,10 @@ mod tests {
             Hyprland.focus_workspace("bad");
             Hyprland.focus_window("0xa");
             Hyprland.close_window("0xa");
-            Hyprland.set_fullscreen("0xa", true, Some(true));
-            Hyprland.set_fullscreen("0xa", true, None);
-            Hyprland.set_fullscreen("0xa", false, Some(true));
-            Hyprland.set_maximized("0xa", false, Some(false));
-            Hyprland.set_maximized("0xa", true, Some(false));
+            Hyprland.set_fullscreen("0xa", true);
+            Hyprland.set_fullscreen("0xa", false);
+            Hyprland.set_maximized("0xa", true);
+            Hyprland.set_maximized("0xa", false);
             Hyprland.set_floating("0xa", true);
             Hyprland.set_floating("0xa", false);
             Hyprland.move_window("0xa", "2");
@@ -608,9 +603,10 @@ mod tests {
                 r#"dispatch hl.dsp.focus({ workspace = "name:chat" })"#,
                 r#"dispatch hl.dsp.focus({ window = "address:0xa" })"#,
                 r#"dispatch hl.dsp.window.close({ window = "address:0xa" })"#,
-                r#"dispatch hl.dsp.window.fullscreen({ window = "address:0xa" })"#,
-                r#"dispatch hl.dsp.window.fullscreen({ window = "address:0xa" })"#,
-                r#"dispatch hl.dsp.window.fullscreen({ window = "address:0xa", mode = "maximized" })"#,
+                r#"dispatch hl.dsp.window.fullscreen({ window = "address:0xa", action = "set" })"#,
+                r#"dispatch hl.dsp.window.fullscreen({ window = "address:0xa", action = "unset" })"#,
+                r#"dispatch hl.dsp.window.fullscreen({ window = "address:0xa", mode = "maximized", action = "set" })"#,
+                r#"dispatch hl.dsp.window.fullscreen({ window = "address:0xa", mode = "maximized", action = "unset" })"#,
                 r#"dispatch hl.dsp.window.float({ window = "address:0xa", action = "enable" })"#,
                 r#"dispatch hl.dsp.window.float({ window = "address:0xa", action = "disable" })"#,
                 r#"dispatch hl.dsp.window.move({ window = "address:0xa", workspace = 2, follow = false })"#,
