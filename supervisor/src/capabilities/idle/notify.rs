@@ -91,19 +91,8 @@ pub(crate) fn take_unused_listeners<T>(
     listeners: &mut HashMap<ListenerId, T>,
     only: Option<Duration>,
 ) -> Vec<T> {
-    let mut taken = Vec::new();
-    fanout.retain(|&duration, entries| {
-        if !entries.is_empty() || only.is_some_and(|only| only != duration) {
-            return true;
-        }
-        taken.extend(
-            [true, false]
-                .into_iter()
-                .filter_map(|respects_inhibitors| listeners.remove(&ListenerId { duration, respects_inhibitors })),
-        );
-        false
-    });
-    taken
+    fanout.retain(|&duration, entries| !entries.is_empty() || only.is_some_and(|only| only != duration));
+    listeners.extract_if(|id, _| !fanout.contains_key(&id.duration)).map(|(_, listener)| listener).collect()
 }
 
 #[derive(Clone, Copy)]

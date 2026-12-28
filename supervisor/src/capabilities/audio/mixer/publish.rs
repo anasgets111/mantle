@@ -124,7 +124,7 @@ mod tests {
         DeviceEntry {
             names: DeviceNames {
                 node_name: node_name.to_string(),
-                description: description.map(str::to_string),
+                name: description.unwrap_or(node_name).to_string(),
                 ..DeviceNames::default()
             },
             props,

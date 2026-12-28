@@ -226,9 +226,6 @@ pub(super) async fn run(connection: zbus::Connection, updates: UnboundedSender<R
     // ponytail: a failed enumeration waits for the next device or owner signal; upgrade: retry on a backoff.
     loop {
         refresh(&upower, &connection, &mut watches, &changed, &updates).await;
-        if updates.is_closed() {
-            return;
-        }
         tokio::select! {
             _ = updates.closed() => return,
             Some(_) = added.next() => {},

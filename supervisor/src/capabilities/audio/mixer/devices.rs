@@ -100,18 +100,11 @@ pub(super) struct DeviceNames {
     pub(super) node_name: String,
     /// `object.serial`, which a `target.object` may name instead of `node_name`.
     pub(super) serial: Option<String>,
-    pub(super) description: Option<String>,
+    /// The display name, falling back to `node_name` so an unnamed device remains selectable.
+    pub(super) name: String,
     pub(super) icon: Option<String>,
     pub(super) bus: Option<String>,
     pub(super) form_factor: Option<String>,
-}
-
-impl DeviceNames {
-    /// The display `name`, falling back to the routing name so an unnamed device remains
-    /// selectable.
-    fn display(&self) -> String {
-        self.description.clone().unwrap_or_else(|| self.node_name.clone())
-    }
 }
 
 /// Tracked `Audio/Sink` or `Audio/Source` data. PipeWire handles live in
@@ -170,7 +163,7 @@ pub(super) fn device_list(
             AudioDevice {
                 id,
                 node_name: entry.names.node_name.clone(),
-                name: entry.names.display(),
+                name: entry.names.name.clone(),
                 active: active == Some(id),
                 card: entry.route.map(|route| route.device_id),
                 volume: measured.map(|m| percent_from_fraction(f64::from(m.volume))),
@@ -193,11 +186,12 @@ pub(super) fn device_list(
 /// Reads [`DeviceNames`] from `global` or `info` props; `None` if `node.name` is absent.
 pub(super) fn device_names(props: &impl PropsLookup) -> Option<DeviceNames> {
     let hint = |key: &str| props.get_prop(key).map(str::to_string);
+    let node_name = props.get_prop(*keys::NODE_NAME)?.to_string();
     Some(DeviceNames {
-        node_name: props.get_prop(*keys::NODE_NAME)?.to_string(),
         serial: hint("object.serial"),
         // Live `pw-dump` shows both absent on streams and present on every sink/source.
-        description: hint(*keys::NODE_DESCRIPTION).or_else(|| hint(*keys::NODE_NICK)),
+        name: hint(*keys::NODE_DESCRIPTION).or_else(|| hint(*keys::NODE_NICK)).unwrap_or_else(|| node_name.clone()),
+        node_name,
         icon: hint(*keys::DEVICE_ICON_NAME),
         bus: hint(*keys::DEVICE_BUS),
         form_factor: hint(*keys::DEVICE_FORM_FACTOR),

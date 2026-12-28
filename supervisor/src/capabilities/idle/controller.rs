@@ -158,29 +158,16 @@ impl IdleController {
         events_tx: UnboundedSender<shared::IdleEvent>,
         state_tx: UnboundedSender<IdleState>,
     ) -> Self {
-        let notify = Arc::new(RwLock::new(NotifyState::Inert));
+        let mut controller = Self::inert(system_bus.clone(), state_tx.clone());
         // Watch the always-present system bus separately: a held inhibitor matters even when
         // Wayland notify degraded to inert (ADR-0139).
-        let gate = Arc::new(std::sync::Mutex::new(IdleGate::default()));
-        let published = Arc::new(std::sync::Mutex::new(PublishedIdle::default()));
         crate::task::spawn(watch_idle_inhibitors(
-            system_bus.clone(),
-            gate.clone(),
+            system_bus,
+            controller.gate.clone(),
             events_tx.clone(),
             state_tx.clone(),
-            published.clone(),
+            controller.published.clone(),
         ));
-
-        let mut controller = Self {
-            notify: notify.clone(),
-            published: published.clone(),
-            gate: gate.clone(),
-            state_tx: state_tx.clone(),
-            pending: Arc::new(std::sync::Mutex::new(Vec::new())),
-            inhibit: Arc::new(LiveInhibit::new(system_bus.clone(), INHIBIT_WHAT)),
-            sleep_inhibit: Arc::new(LiveInhibit::new(system_bus, SLEEP_INHIBIT_WHAT)),
-            bus_lease: None,
-        };
 
         let controller_for_task = controller.clone();
         if let Some(session_bus) = session_bus {
@@ -203,13 +190,13 @@ impl IdleController {
                 Ok(Ok((live, raw_events_rx))) => {
                     spawn_idle_event_forwarder(
                         live.registry.clone(),
-                        gate,
-                        published,
+                        controller_for_task.gate.clone(),
+                        controller_for_task.published.clone(),
                         raw_events_rx,
                         events_tx,
                         state_tx,
                     );
-                    *notify.write().expect("rwlock poisoned") = NotifyState::Live(live);
+                    *controller_for_task.notify.write().expect("rwlock poisoned") = NotifyState::Live(live);
                     debug!(
                         "dedicated Wayland connection for ext_idle_notifier_v1 established; notify live for this run"
                     );
@@ -231,6 +218,20 @@ impl IdleController {
         });
 
         controller
+    }
+
+    /// Both halves with notify inert and nothing watched yet.
+    fn inert(system_bus: zbus::Connection, state_tx: UnboundedSender<IdleState>) -> Self {
+        Self {
+            pending: Arc::default(),
+            notify: Arc::new(RwLock::new(NotifyState::Inert)),
+            inhibit: Arc::new(LiveInhibit::new(system_bus.clone(), INHIBIT_WHAT)),
+            sleep_inhibit: Arc::new(LiveInhibit::new(system_bus, SLEEP_INHIBIT_WHAT)),
+            published: Arc::default(),
+            gate: Arc::default(),
+            state_tx,
+            bus_lease: None,
+        }
     }
 
     /// Inhibitor state for the initial `Capabilities::start` push; without it quiet machines read
@@ -511,17 +512,7 @@ pub(super) mod tests {
         let (locks, taken) = unbounded_channel();
         let stub = StubLogin1Manager { refusals: 0, calls: locks };
         let (system_bus, logind) = p2p_pair_serving(|peer| peer.serve_at("/org/freedesktop/login1", stub)).await;
-        let controller = IdleController {
-            pending: Arc::default(),
-            notify: Arc::new(RwLock::new(NotifyState::Inert)),
-            inhibit: Arc::new(LiveInhibit::new(system_bus.clone(), INHIBIT_WHAT)),
-            sleep_inhibit: Arc::new(LiveInhibit::new(system_bus, SLEEP_INHIBIT_WHAT)),
-            published: Arc::default(),
-            gate: Arc::default(),
-            state_tx: unbounded_channel().0,
-            bus_lease: None,
-        };
-        (controller, taken, logind)
+        (IdleController::inert(system_bus, unbounded_channel().0), taken, logind)
     }
 
     pub(in super::super) async fn taken(locks: &mut UnboundedReceiver<Inhibited>) -> std::io::PipeReader {

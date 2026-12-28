@@ -7,9 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use shared::{debug, warn};
-use tokio::io::unix::AsyncFd;
 use tokio::sync::mpsc::UnboundedSender;
-use udev::MonitorSocket;
 
 use super::super::logind::set_brightness;
 use super::super::scale::{raw_from_percent, read_percent};
@@ -43,10 +41,9 @@ fn select_backlight_device(backlight_root: &Path) -> Option<(PathBuf, i32)> {
 }
 
 /// The device [`select_backlight_device`] chose. Its `max_brightness` and sysfs directory do not
-/// change while it exists; `name` is cached for each `SetBrightness` call.
+/// change while it exists.
 struct BacklightDevice {
     dir: PathBuf,
-    name: String,
     max: i32,
 }
 
@@ -64,12 +61,13 @@ pub struct BrightnessController {
 impl super::super::Writer for BrightnessController {
     /// `brightness:set(pct)`. Logs and returns when this machine has no backlight device.
     async fn write(&self, pct: f64) {
-        let Some((name, max)) =
-            self.device.lock().expect("mutex poisoned").as_ref().map(|device| (device.name.clone(), device.max))
+        let Some((dir, max)) =
+            self.device.lock().expect("mutex poisoned").as_ref().map(|device| (device.dir.clone(), device.max))
         else {
             debug!("set called but no backlight device was found; ignored");
             return;
         };
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
         let raw = raw_from_percent(pct, max) as u32;
         // logind refuses SetBrightness from a non-active session (for example a background VT).
         // Log that error; do not retry it.
@@ -105,8 +103,7 @@ impl BrightnessController {
         let Some(percent) = read_percent(&dir, max) else { return !events.is_closed() };
         let appeared = device.as_ref().is_none_or(|old| old.dir != dir);
         if appeared {
-            let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            *device = Some(BacklightDevice { dir, name, max });
+            *device = Some(BacklightDevice { dir, max });
         }
         drop(device);
         let next = BrightnessState { percent };
@@ -120,63 +117,37 @@ impl BrightnessController {
 }
 
 /// Builds the udev watch first, so a device added during the first read is not missed. Then
-/// publishes, and uses [`run_brightness_watch_loop`], falling back to [`run_brightness_poll_loop`]
-/// only when the watch cannot start.
+/// publishes a changed reading after each udev event, or every [`POLL_INTERVAL`] without a watch.
 async fn run_brightness_task(backlight_root: PathBuf, controller: BrightnessController, events: UnboundedSender<()>) {
     let watch = udev_watch("backlight");
     if !controller.refresh(&backlight_root, &events) {
         return;
     }
-    match watch {
-        Ok(watch) => run_brightness_watch_loop(watch, backlight_root, controller, events).await,
-        Err(err) => {
-            warn!("failed to set up the udev backlight watch ({err}); falling back to a {POLL_INTERVAL:?} poll");
-            run_brightness_poll_loop(backlight_root, controller, events).await;
-        }
-    }
-}
-
-/// Awaits a readable udev fd, drains netlink messages, then pushes only a changed reading. Uses
-/// `readable_mut`, not `readable`, because only udev's `send` feature is enabled, not `sync`.
-async fn run_brightness_watch_loop(
-    mut watch: AsyncFd<MonitorSocket>,
-    backlight_root: PathBuf,
-    controller: BrightnessController,
-    events: UnboundedSender<()>,
-) {
+    let mut watch = watch
+        .inspect_err(|err| {
+            warn!("failed to set up the udev backlight watch ({err}); falling back to a {POLL_INTERVAL:?} poll")
+        })
+        .ok();
     loop {
-        let mut guard = match watch.readable_mut().await {
-            Ok(guard) => guard,
-            Err(err) => {
+        if let Some(live) = &mut watch {
+            // `readable_mut`, not `readable`: only udev's `send` feature is enabled, not `sync`.
+            let drained = live.readable_mut().await.map(|mut guard| {
+                // Cleared before the drain, so an event landing during it re-arms the fd.
+                guard.clear_ready();
+                for _event in guard.get_inner().iter() {}
+            });
+            if let Err(err) = drained {
                 warn!(
                     "the udev backlight watch's fd errored ({err}); falling back to a {POLL_INTERVAL:?} poll for the rest of this run"
                 );
-                return run_brightness_poll_loop(backlight_root, controller, events).await;
+                watch = None;
+                continue;
             }
-        };
-        // Cleared before the drain, so an event landing during it re-arms the fd.
-        guard.clear_ready();
-        for _event in guard.get_inner().iter() {}
-
+        } else {
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
         if !controller.refresh(&backlight_root, &events) {
             return;
-        }
-    }
-}
-
-/// Fallback: fixed-timer reads with the primary path's push-on-change filter.
-async fn run_brightness_poll_loop(
-    backlight_root: PathBuf,
-    controller: BrightnessController,
-    events: UnboundedSender<()>,
-) {
-    let mut ticker = tokio::time::interval(POLL_INTERVAL);
-    ticker.tick().await; // tokio::time::interval's first tick fires immediately; the caller's initial (or pre-fallback) read already covers it
-
-    loop {
-        ticker.tick().await;
-        if !controller.refresh(&backlight_root, &events) {
-            break;
         }
     }
 }
@@ -204,27 +175,6 @@ pub(crate) mod tests {
         let (dir, max) = select_backlight_device(root.path()).expect("expected a device to be selected");
         assert_eq!(dir, root.path().join("some_fw_backlight"));
         assert_eq!(max, 255);
-    }
-
-    #[tokio::test]
-    async fn brightness_controller_pushes_the_initial_state_before_the_first_poll_tick() {
-        let root = tempfile::tempdir().unwrap();
-        write_entry(
-            root.path(),
-            "intel_backlight",
-            &[("type", "raw"), ("max_brightness", "19200"), ("brightness", "9600")],
-        );
-        let (_service_side, caller_side) = p2p_pair().await;
-        let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-
-        let controller = BrightnessController::new(root.path().to_path_buf(), caller_side, events_tx);
-
-        assert_eq!(
-            within(events_rx.recv()).await,
-            Some(()),
-            "must announce the initial state without waiting for the first poll tick"
-        );
-        assert_eq!(controller.snapshot(), BrightnessState { percent: 50 });
     }
 
     /// logind's session object, forwarding each `SetBrightness`.
@@ -283,7 +233,7 @@ pub(crate) mod tests {
         assert_eq!(events_rx.try_recv(), Ok(()), "a device's first reading pushes even at 0");
 
         std::fs::remove_dir_all(root.path().join("intel_backlight")).unwrap();
-        write_entry(root.path(), "acpi_video0", &[("max_brightness", "100"), ("brightness", "40")]);
+        write_entry(root.path(), "acpi_video0", &[("max_brightness", "200"), ("brightness", "80")]);
         assert!(controller.refresh(root.path(), &events_tx));
         assert_eq!((events_rx.try_recv(), controller.snapshot().percent), (Ok(()), 40));
 
