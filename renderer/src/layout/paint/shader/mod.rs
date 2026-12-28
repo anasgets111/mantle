@@ -5,11 +5,11 @@
 //!
 //! # What the engine draws around the shader
 //!
-//! femtovg batches; a shader run has to happen *between* its draws, not beside them. So each run
-//! flushes the canvas, draws one quad, and puts every
-//! captured value back. It never binds framebuffer zero: it draws into whatever target `run` is
-//! already on, which is how a dissolve inside `draw_clipped`'s offscreen still composites through
-//! its parent's rounded mask.
+//! femtovg batches; a shader run has to happen *between* its draws, not beside them. So `draw`
+//! flushes the canvas, draws one quad into the target already bound, which is how a dissolve inside
+//! `draw_clipped`'s offscreen still composites through its parent's rounded mask, and resets the state
+//! femtovg expects with `settle`. The other passes draw through the stage's own framebuffer and
+//! restore the previous one.
 //!
 //! # Failure
 //!
@@ -171,7 +171,7 @@ pub struct ShaderStage {
     blending: Option<Option<blend::Blending>>,
     /// `shrink::SHRINK`, built on first use, in `fade`'s shape.
     shrinking: Option<Option<shrink::Shrinking>>,
-    /// What [`Self::content`] and [`Self::blend`] draw through, created on first use.
+    /// What every pass but [`Self::draw`] draws through, created on first use.
     framebuffer: Option<glow::Framebuffer>,
     /// A 1x1 transparent image standing in for an `images` entry with none.
     blank: Option<ImageId>,

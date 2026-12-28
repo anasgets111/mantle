@@ -190,22 +190,15 @@ impl ShaderStage {
     pub unsafe fn destroy(&mut self, gl: &glow::Context) {
         // SAFETY: caller's contract.
         unsafe {
-            for (_, program) in self.programs.values() {
-                if let Some(program) = program {
-                    gl.delete_program(program.program);
-                }
-            }
-            if let Some(Some(fade)) = self.fade.take() {
-                gl.delete_program(fade.program);
-            }
-            if let Some(Some(blur)) = self.blur.take() {
-                gl.delete_program(blur.program);
-            }
-            if let Some(Some(blending)) = self.blending.take() {
-                gl.delete_program(blending.program);
-            }
-            if let Some(Some(shrinking)) = self.shrinking.take() {
-                gl.delete_program(shrinking.program);
+            let configs = self.programs.drain().filter_map(|(_, (_, program))| program);
+            let runs = configs.chain(self.fade.take().flatten()).map(|run| run.program);
+            let passes = [
+                self.blur.take().flatten().map(|pass| pass.program),
+                self.blending.take().flatten().map(|pass| pass.program),
+                self.shrinking.take().flatten().map(|pass| pass.program),
+            ];
+            for program in runs.chain(passes.into_iter().flatten()) {
+                gl.delete_program(program);
             }
             if let Some(framebuffer) = self.framebuffer.take() {
                 gl.delete_framebuffer(framebuffer);
@@ -218,7 +211,6 @@ impl ShaderStage {
                 gl.delete_buffer(buffer);
             }
         }
-        self.programs.clear();
     }
 }
 
