@@ -217,6 +217,7 @@ pub enum ShaderRole {
 
 /// A layer's `effect.shader` (ADR-0336). `version` is the file's, so an edit changes the list and
 /// the stage recompiles (ADR-0253); `radius` is the node's outline, which `mantle_sdf` measures.
+/// `area` is all the program may draw, in buffer pixels: its padding and what the node paints past it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayerShader {
     pub source: std::path::PathBuf,
@@ -225,6 +226,7 @@ pub struct LayerShader {
     pub images: Vec<SamplerFile>,
     pub progress: f32,
     pub radius: Radii,
+    pub area: PhysicalRect,
     /// The build's scale, which its logical size and radii are measured at, as a `Draw::Shader`'s.
     pub scale: f32,
 }

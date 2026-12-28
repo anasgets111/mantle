@@ -140,6 +140,8 @@ pub struct ContentRun<'a> {
     pub size: (usize, usize),
     /// The textures' `(x, y, w, h)` in box fractions, as `u_input_rect` and the span of `v_uv`.
     pub rect: [f32; 4],
+    /// Where the program draws, as `(x, y, w, h)` fractions of `size`; the rest is cleared.
+    pub drawn: [f32; 4],
     /// The node's box in logical px, rounded by `radii` for `mantle_sdf`.
     pub logical_size: (f32, f32),
     pub radii: node::Radii,
@@ -439,7 +441,12 @@ impl ShaderStage {
         let Some((_, Some(program))) = self.programs.get(&key) else { return false };
         // Clip space to the target's own rows (the top is the last), `v_uv` in box fractions.
         let [x, y, w, h] = run.rect;
-        let corners = [-1.0, 1.0, x, y, 1.0, 1.0, x + w, y, -1.0, -1.0, x, y + h, 1.0, -1.0, x + w, y + h];
+        let [left, top, width, height] = run.drawn;
+        let mut corners = [0.0; 16];
+        let ends = [(left, top), (left + width, top), (left, top + height), (left + width, top + height)];
+        for (corner, (u, v)) in corners.as_chunks_mut().0.iter_mut().zip(ends) {
+            *corner = [2.0 * u - 1.0, 1.0 - 2.0 * v, x + u * w, y + v * h];
+        }
         // SAFETY: caller's contract.
         unsafe {
             quad_pass(
@@ -451,6 +458,10 @@ impl ShaderStage {
                 (true, 2 + textures.len()),
                 |gl| {
                     attach(gl, target, size, run.size);
+                    if run.drawn != [0.0, 0.0, 1.0, 1.0] {
+                        gl.clear_color(0.0, 0.0, 0.0, 0.0);
+                        gl.clear(glow::COLOR_BUFFER_BIT);
+                    }
                     gl.uniform_4_f32_slice(program.input_box.as_ref(), &used_box(size, run.size));
                     gl.active_texture(glow::TEXTURE1);
                     gl.bind_texture(glow::TEXTURE_2D, Some(blurred));

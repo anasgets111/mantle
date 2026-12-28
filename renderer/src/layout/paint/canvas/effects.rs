@@ -442,7 +442,8 @@ fn composite(
 }
 
 /// `content` and its `blurred` copy through `effect.shader` into a scratch the size of `area`, the
-/// box `rect` seen through it; `None` when the program or a target is missing.
+/// box `rect` seen through it, and transparent outside `shader.area`; `None` when the program or a
+/// target is missing.
 fn shaded(
     painter: &mut TextPainter,
     walk: &mut Walk<'_, '_>,
@@ -461,6 +462,7 @@ fn shaded(
     let scale = walk.scale;
     let Shaders { gl, stage } = walk.shaders.as_mut()?;
     let images = super::sampler_images(painter.canvas_mut(), walk.images, &shader.images);
+    let drawn = area.intersect(shader.area.to_logical());
     let run = shader::ContentRun {
         input: content,
         blurred,
@@ -471,6 +473,12 @@ fn shaded(
             (area.y - rect.y) / rect.height,
             area.width / rect.width,
             area.height / rect.height,
+        ],
+        drawn: [
+            (drawn.x - area.x) / area.width,
+            (drawn.y - area.y) / area.height,
+            drawn.width.max(0.0) / area.width,
+            drawn.height.max(0.0) / area.height,
         ],
         logical_size: (rect.width / scale, rect.height / scale),
         radii: (shader.radius.clone() * (1.0 / scale)).fit(rect.width / scale, rect.height / scale),
@@ -1554,6 +1562,27 @@ mod tests {
             rect { width = 32, height = 16, background = "#0000FFFF" } } } }"##;
         let Some(px) = paint_shader(same, halves, &[(32, 20), (32, 44)]) else { return };
         assert!(near(px[0], (255, 0, 0)) && near(px[1], (0, 0, 255)), "top red, bottom blue: {px:?}");
+    }
+
+    /// A program draws in its `padding` and no further, so its blur has room to fade out; a child or a
+    /// ring past the padding still goes through it.
+    #[test]
+    fn a_shaders_output_stops_at_its_padding_before_the_blur() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fill.frag");
+        std::fs::write(&path, "void main() { fragColor = vec4(1.0, 0.0, 0.0, 1.0); }").unwrap();
+        let at = |filter: &str, body: &str, points: &[(usize, usize)]| {
+            let shader = format!(r#"shader = {{ source = "{}", padding = 5 }}"#, path.display());
+            paint_effect_at(&format!("effect = {{ {filter} {shader} }}, {body}"), points)
+        };
+        // The box ends at y = 48, its padding at 53, the blur at 59.
+        let points = [(32, 32), (32, 48), (32, 58), (32, 60)];
+        let Some(px) = at("blur = 2,", "", &points) else { return };
+        assert!(near(px[0], (255, 0, 0)) && px[1].1 < 20, "solid in the padding: {px:?}");
+        assert!(px[2].1 > 245 && near(px[3], (255, 255, 255)), "faded out at the blur's reach: {px:?}");
+        let ring = r##"ring = { width = 8, color = "#0000FFFF" }"##;
+        let px = at("", ring, &[(32, 54), (32, 58)]).unwrap();
+        assert!(near(px[0], (255, 0, 0)) && near(px[1], (255, 255, 255)), "a ring past the padding: {px:?}");
     }
 
     /// #117. `opacity` fades the program's output, not its input: alpha the program adds over a

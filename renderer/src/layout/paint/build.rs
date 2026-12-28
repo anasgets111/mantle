@@ -215,17 +215,19 @@ fn build_node(
     };
     let ring_pad = ring.map_or(0.0, |ring| (ring.offset + ring.width).max(0.0));
     let ring_box = ring.map(|_| snap_to_physical(grow(bounds, ring_pad), scale));
+    // What the node draws itself before a layer's shadows and blur run.
+    let drawn = grow(bounds, ring_pad.max(shader_padding(effect.shader.as_deref())));
     // Cloned only when shadows must be stripped for a separate pass or when opening a layer.
     let shadowless = casts.then(|| node::Effect { shadows: Vec::new(), ..effect.clone() });
     let layered = shadowless.as_ref().unwrap_or(effect);
-    let own = layer_bounds(rect, bounds, layered, scale);
+    let own = layer_bounds(rect, drawn, layered, scale);
     let reach = if casts && radius.analytic() {
         effect
             .shadows
             .iter()
             .fold(own, |reach, shadow| reach.union(snap_to_physical(shadow_reach(rect, *shadow), scale)))
     } else if effect.layers() {
-        layer_bounds(rect, bounds, effect, scale)
+        layer_bounds(rect, drawn, effect, scale)
     } else {
         child_clip
     };
@@ -267,10 +269,9 @@ fn build_node(
         && opacity > 0.0
         && (!clip.is_empty() || padded_read)
     {
-        let shader = effect
-            .backdrop_shader
-            .as_deref()
-            .map(|shader| layer_shader(shader.clone(), radius.clone(), scale, (node.id, ShaderRole::Backdrop)));
+        let shader = effect.backdrop_shader.as_deref().map(|shader| {
+            layer_shader(shader.clone(), radius.clone(), scale, (node.id, ShaderRole::Backdrop), UNCLIPPED)
+        });
         if effect.desktop {
             super::DESKTOP_READS.store(true, std::sync::atomic::Ordering::Relaxed);
         }
@@ -441,12 +442,24 @@ fn build_node(
     }
     if layered.layers() && out.len() > body {
         let commands: Vec<DrawCmd> = out.drain(body..).collect();
-        // A transformed child overflowing the box keeps the overflow it has without the layer.
+        // The filters run after the children, so they reach out from one overflowing the box.
+        let boxed = snap_to_physical(drawn, scale);
+        let inked = commands
+            .iter()
+            .map(|cmd| if let Draw::Transformed { .. } = cmd.draw { command_bounds(cmd) } else { cmd.clip })
+            .filter(|r| !r.is_empty())
+            .fold(boxed, PhysicalRect::union);
+        let own = match inked == boxed {
+            true => own,
+            false => layer_bounds(rect, scaled(inked.to_logical(), 1.0 / scale), layered, scale),
+        };
         let bounds = commands.iter().map(command_bounds).filter(|r| !r.is_empty()).fold(own, PhysicalRect::union);
         let target = snap_to_physical(surface, 1.0);
         let mut layered = shadowless.unwrap_or_else(|| effect.clone());
-        let shader =
-            layered.shader.take().map(|shader| layer_shader(*shader, radius, scale, (node.id, ShaderRole::Effect)));
+        let shader = layered
+            .shader
+            .take()
+            .map(|shader| layer_shader(*shader, radius, scale, (node.id, ShaderRole::Effect), inked));
         let alpha = if shader.is_some() { opacity } else { 1.0 };
         let draw = Draw::Layer { effect: Box::new(layered), shader, silhouette: false, alpha, commands };
         out.push(cmd(parent_clip.intersect(bounds).intersect(target), draw));
@@ -756,7 +769,13 @@ fn shader_padding(shader: Option<&node::EffectShader>) -> f32 {
 }
 
 /// `shader` as a draw carries it: the file's version, so an edit repaints, and the outline.
-fn layer_shader(shader: node::EffectShader, radius: Radii, scale: f32, owner: SamplerOwner) -> LayerShader {
+fn layer_shader(
+    shader: node::EffectShader,
+    radius: Radii,
+    scale: f32,
+    owner: SamplerOwner,
+    area: PhysicalRect,
+) -> LayerShader {
     LayerShader {
         version: crate::image::FileVersion::read(&shader.source),
         source: shader.source,
@@ -764,6 +783,7 @@ fn layer_shader(shader: node::EffectShader, radius: Radii, scale: f32, owner: Sa
         images: sampler_files(&shader.images, owner),
         progress: shader.progress,
         radius,
+        area,
         scale,
     }
 }
@@ -1591,23 +1611,39 @@ mod tests {
             let (shadows, blur) = (&effect.shadows, &effect.blur);
             let [shadow] = shadows.as_slice() else { panic!("{child}: one shadow, got {shadows:?}") };
             assert_eq!((shadow.color.a, *blur, *alpha), (1.0, 0.0, 1.0), "{child}");
-            // The blur reaches 3 sigma, 6px, around the box, and the offset shifts its right edge 3.
-            let node = snap_to_physical(layer.rect, 1.0);
+            // The blur reaches 3 sigma, 6px, around the box and the text's ink one em past its own, and the
+            // offset shifts the right edge 3.
             let text = commands.iter().find(|c| matches!(c.draw, Draw::Text { .. })).unwrap();
-            let Draw::Text { face, .. } = &text.draw else { unreachable!() };
-            let blurred = |ink: i32| PhysicalRect {
-                x0: node.x0 - 6 - ink,
-                y0: node.y0 - 6 - ink,
-                x1: node.x1 + 9 + ink,
-                y1: node.y1 + 6 + ink,
-            };
-            // A text's ink reaches one em past its box and blurs past that; a child's widens the layer to cover it.
-            let expected = if child.starts_with("text") {
-                blurred(face.font_size as i32)
-            } else {
-                blurred(0).union(command_bounds(text))
-            };
+            let ink = snap_to_physical(layer.rect, 1.0).union(text.clip);
+            let expected = PhysicalRect { x0: ink.x0 - 6, y0: ink.y0 - 6, x1: ink.x1 + 9, y1: ink.y1 + 6 };
             assert_eq!(layer.clip, expected, "{child}");
+        }
+    }
+
+    /// ADR-0254 decision 7. The filters run after a ring, an overflowing child and the shader's padding,
+    /// so the layer reaches 3 sigma past those, not past the box.
+    #[test]
+    fn a_layers_filters_reach_past_everything_painted_under_them() {
+        let clip = |body: &str| {
+            let list =
+                effect_surface(&format!(r##"rect {{ width = 40, height = 20, background = "#ffffff", {body} }}"##));
+            find_draw(&list.commands, &|draw| matches!(draw, Draw::Layer { .. })).expect("a layer").clip
+        };
+        // The box is 40..80 x 40..60, and sigma 2 reaches 6.
+        let around = |by| PhysicalRect { x0: 40 - by, y0: 40 - by, x1: 80 + by, y1: 60 + by };
+        let badge = |place: &str| {
+            format!(
+                r##"effect = {{ blur = 2 }}, children = {{ rect {{ width = 10, height = 10, {place}, background = "#ff0000" }} }}"##
+            )
+        };
+        for (body, expected) in [
+            (r##"effect = { blur = 2 }"##.to_string(), around(6)),
+            (r##"effect = { blur = 2 }, ring = { width = 4, color = "#ff0000" }"##.to_string(), around(10)),
+            (r##"effect = { blur = 2, shader = { source = "/s.frag", padding = 5 } }"##.to_string(), around(11)),
+            (badge("margin = { left = 10 }"), around(6)),
+            (badge("margin = { left = 40 }"), PhysicalRect { x1: 96, ..around(6) }),
+        ] {
+            assert_eq!(clip(&body), expected, "{body}");
         }
     }
 

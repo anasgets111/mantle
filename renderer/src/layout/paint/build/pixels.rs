@@ -268,11 +268,11 @@ pub(super) fn push_fill(out: &mut Vec<DrawCmd>, fill: DrawCmd, layers: &[(Fill, 
     }
 }
 
-/// A layer's offscreen: what the node paints, `bounds`, padded for the furthest blur or shader, united
-/// with where it lands as the shadow, scaled about the box `rect` as the canvas scales it.
-pub(super) fn layer_bounds(rect: LogicalRect, bounds: LogicalRect, effect: &node::Effect, scale: f32) -> PhysicalRect {
+/// A layer's offscreen: what is painted in it, `drawn`, padded for the furthest blur, united with
+/// where it lands as the shadow, scaled about the box `rect` as the canvas scales it.
+pub(super) fn layer_bounds(rect: LogicalRect, drawn: LogicalRect, effect: &node::Effect, scale: f32) -> PhysicalRect {
     let shadow_reach = effect.shadows.iter().fold(0.0_f32, |most, shadow| most.max(reach(shadow.blur / 2.0)));
-    let padded = grow(bounds, shadow_reach.max(reach(effect.blur)).max(shader_padding(effect.shader.as_deref())));
+    let padded = grow(drawn, shadow_reach.max(reach(effect.blur)));
     let own = snap_to_physical(padded, scale);
     effect
         .shadows
