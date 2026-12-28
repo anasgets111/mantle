@@ -52,7 +52,7 @@ pub(crate) struct ProcessMemory {
 pub(crate) type SnapshotStat = (&'static str, usize, u32, u32);
 
 /// Supervisor plus the renderer, keyed by generation. A renderer already exited at read time is
-/// absent, not an error (see [`sample`]).
+/// absent, not an error (see [`log_sample`]).
 #[derive(Debug)]
 pub(crate) struct Sample {
     pub(crate) supervisor: ProcessMemory,
@@ -237,25 +237,6 @@ fn read_gpu(process_dir: &Path) -> Gpu {
     fold_drm_clients(clients)
 }
 
-/// Reads `<proc_root>/self`, then the renderer's `(generation_id, pid)`. A pid that already exited
-/// is logged and skipped; only the supervisor read is fatal.
-pub(crate) fn sample(
-    proc_root: &Path,
-    renderer: Option<(u32, u32)>,
-    snapshots: Vec<SnapshotStat>,
-) -> io::Result<Sample> {
-    let supervisor = read_process_memory(proc_root, "self")?;
-    debug!(2; "supervisor memory sampled: pss={} uss={} gpu_resident={}", supervisor.rollup.pss, supervisor.rollup.uss, supervisor.gpu.resident);
-    let renderer = renderer.and_then(|(generation_id, pid)| match read_process_memory(proc_root, &pid.to_string()) {
-        Ok(memory) => Some((generation_id, memory)),
-        Err(err) => {
-            debug!("generation {generation_id} (pid {pid}) could not be sampled, skipping: {err}");
-            None
-        }
-    });
-    Ok(Sample { supervisor, malloc: Malloc::now(), snapshots, renderer, renderer_nvml: None })
-}
-
 /// Builds the `--profile` steady-state sampler (ADR-0043 amendment), or `None`. First tick is
 /// one period out because a new Renderer is not steady; `Skip` keeps a late sampler current.
 pub(crate) fn sampler(period: Option<Duration>) -> Option<tokio::time::Interval> {
@@ -267,21 +248,29 @@ pub(crate) fn sampler(period: Option<Duration>) -> Option<tokio::time::Interval>
 
 /// Reads and logs one sample across the Supervisor and the authoritative Renderer (ADR-0043
 /// decision 1), from `main.rs`'s steady-state timer. A reaped `Child` with `id() == None` is left
-/// out, not reported as zero.
+/// out, not reported as zero, as is a pid that already exited; only the Supervisor read is fatal.
 pub(crate) fn log_sample(generation_id: u32, child: &tokio::process::Child, snapshots: Vec<SnapshotStat>) {
-    match sample(Path::new(PROC_ROOT), child.id().map(|pid| (generation_id, pid)), snapshots) {
-        // A count that climbs between samples is a task leak.
-        Ok(mut sample) => {
-            if let Some((_, memory)) = &sample.renderer
-                // Not `clients == 0`: a client with no memory keys leaves resident at 0 too.
-                && memory.gpu.resident == 0
-            {
-                sample.renderer_nvml = child.id().and_then(nvml::resident_kib);
-            }
-            info!("{}; tasks {}", report_line(&sample), tokio::runtime::Handle::current().metrics().num_alive_tasks())
+    let proc_root = Path::new(PROC_ROOT);
+    let supervisor = match read_process_memory(proc_root, "self") {
+        Ok(memory) => memory,
+        Err(err) => return debug!("steady state sample failed: {err}"),
+    };
+    debug!(2; "supervisor memory sampled: pss={} uss={} gpu_resident={}", supervisor.rollup.pss, supervisor.rollup.uss, supervisor.gpu.resident);
+    let pid = child.id();
+    let renderer = pid.and_then(|pid| match read_process_memory(proc_root, &pid.to_string()) {
+        Ok(memory) => Some((generation_id, memory)),
+        Err(err) => {
+            debug!("generation {generation_id} (pid {pid}) could not be sampled, skipping: {err}");
+            None
         }
-        Err(err) => debug!("steady state sample failed: {err}"),
-    }
+    });
+    let malloc = Malloc::now();
+    // Not `clients == 0`: a client with no memory keys leaves resident at 0 too.
+    let no_drm = renderer.as_ref().is_some_and(|(_, memory)| memory.gpu.resident == 0);
+    let renderer_nvml = pid.filter(|_| no_drm).and_then(nvml::resident_kib);
+    let sample = Sample { supervisor, malloc, snapshots, renderer, renderer_nvml };
+    // A count that climbs between samples is a task leak.
+    info!("{}; tasks {}", report_line(&sample), tokio::runtime::Handle::current().metrics().num_alive_tasks())
 }
 
 /// `select!` arm for the steady-state sampler. Off means never resolve: `Option<Interval>` cannot

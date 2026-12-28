@@ -157,30 +157,6 @@ fn verbose_count(arg: &str) -> Option<u8> {
     (!vees.is_empty() && vees.bytes().all(|b| b == b'v')).then_some(vees.len() as u8)
 }
 
-/// Options `is_option` recognizes, then `--name=` prefixes. List every option `parse` takes here by hand.
-const FLAGS: &[&str] = &[
-    "-c",
-    "--config",
-    "-d",
-    "--detach",
-    "--force",
-    "-f",
-    "--follow",
-    "-V",
-    "--version",
-    "-h",
-    "--help",
-    "--profile",
-    "--pid",
-];
-const FLAG_PREFIXES: &[&str] = &["--config=", "--pid=", "--profile="];
-
-/// Whether `arg` is one of the options this parser knows, rather than a value that merely begins
-/// with a dash. `-1` is a `set` value; `-c` is an option even where a value is expected.
-fn is_option(arg: &str) -> bool {
-    FLAGS.contains(&arg) || FLAG_PREFIXES.iter().any(|p| arg.starts_with(p)) || verbose_count(arg).is_some()
-}
-
 /// JSON when `raw` parses, a string otherwise, so bare words (keybind values) need no extra quotes.
 fn json_or_string(raw: String) -> serde_json::Value {
     serde_json::from_str(&raw).unwrap_or(serde_json::Value::String(raw))
@@ -213,18 +189,6 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, String> {
             "init" | "check" | "set" | "toggle" | "call" | "input" | "log" | "list" | "stop" if command.is_none() => {
                 command = Some(arg);
             }
-            // Take the state name and `set` value before flags; a value may begin with a dash
-            // (`-1`). An option the parser knows is still an option in that slot, or
-            // `mantle toggle open -c /dir` would store the flag as the value and then choke on the
-            // directory.
-            _ if matches!(command.as_deref(), Some("set" | "toggle")) && positional.len() < 2 && !is_option(&arg) => {
-                positional.push(arg);
-            }
-            // `call` takes a name and however many arguments the action declares, so no two-slot
-            // cap. A JSON argument beginning with a dash is still a value, as above.
-            _ if matches!(command.as_deref(), Some("call" | "input")) && !is_option(&arg) => {
-                positional.push(arg);
-            }
             "-c" | "--config" => {
                 let value = args.next().ok_or_else(|| "--config needs a directory".to_string())?;
                 config_dir = Some(config_dir_from(&value)?);
@@ -249,6 +213,12 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, String> {
                     let secs = value.parse::<u64>().ok().filter(|secs| *secs > 0);
                     profile =
                         Some(secs.ok_or_else(|| format!("--profile takes a positive number of seconds, got {value}"))?);
+                } else if matches!(command.as_deref(), Some("call" | "input"))
+                    || (matches!(command.as_deref(), Some("set" | "toggle")) && positional.len() < 2)
+                {
+                    // After every option: a value may begin with a dash (`-1`), but `-c` stays an
+                    // option where a value is expected.
+                    positional.push(arg);
                 } else {
                     return Err(format!("unknown argument {other}"));
                 }

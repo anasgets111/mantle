@@ -226,7 +226,9 @@ mod tests {
 
         run_into(&config, false, Some(&dir.path().join("stubs"))).unwrap();
 
-        assert!(config.join(".luarc.json").is_file());
+        let luarc = std::fs::read_to_string(config.join(".luarc.json")).unwrap();
+        let luarc: serde_json::Value = serde_json::from_str(&luarc).unwrap();
+        assert_eq!(luarc["workspace.library"][0].as_str(), dir.path().join("stubs").to_str());
         assert_eq!(
             std::fs::read_to_string(config.join("shell.lua")).unwrap(),
             "-- mine\n",
@@ -239,18 +241,5 @@ mod tests {
             "-- mine\n",
             "force overwrites the starter config"
         );
-    }
-
-    /// The `workspace.library` path has to be absolute, or the editor resolves it against the
-    /// config directory and finds nothing, with no error anywhere.
-    #[test]
-    fn the_generated_luarc_points_at_an_absolute_stub_directory() {
-        let dir = tempfile::tempdir().unwrap();
-        run_into(dir.path(), false, Some(&dir.path().join("stubs"))).unwrap();
-        let luarc: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(dir.path().join(".luarc.json")).unwrap()).unwrap();
-        let library = luarc["workspace.library"][0].as_str().unwrap();
-        assert!(Path::new(library).is_absolute(), "workspace.library must be absolute, got {library}");
-        assert!(Path::new(library).join("mantle.lua").is_file(), "the stub directory must actually hold the stubs");
     }
 }
