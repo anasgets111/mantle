@@ -666,9 +666,7 @@ mod tests {
         *prompts.lock().unwrap() = Some(PendingPrompt { reply: Some(reply), ..PendingPrompt::display(MAC) });
 
         let proxy = agent1_proxy(&caller).await;
-        let result = proxy
-            .call::<_, _, ()>("AuthorizeService", &(dummy_device_path(), "0000110b-0000-1000-8000-00805f9b34fb"))
-            .await;
+        let result = proxy.call::<_, _, ()>("RequestAuthorization", &(dummy_device_path(),)).await;
 
         assert!(rejected(result));
         assert!(prompts.lock().unwrap().is_some(), "the prompt already waiting stays");

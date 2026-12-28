@@ -49,7 +49,7 @@ pub struct BluetoothController {
     discovery_wanted: Arc<AtomicBool>,
     /// The pairing prompt, shared with the agent that fills it.
     pub(in crate::capabilities) prompts: PromptSlot,
-    /// Signal sender used by [`clear_discovered`](Self::clear_discovered) to share the forwarders'
+    /// Signal sender used by [`set_discovery`](Self::set_discovery) to share the forwarders'
     /// FIFO.
     pub(in crate::capabilities) events: UnboundedSender<BluetoothSignal>,
 }
@@ -171,12 +171,6 @@ impl BluetoothController {
     /// The pairing request on screen now.
     fn shown_request(&self) -> Option<PairingRequest> {
         self.prompts.lock().expect("mutex poisoned").as_ref()?.visible_request().cloned()
-    }
-
-    /// Queues [`BluetoothSignal::DiscoveryCleared`] immediately when
-    /// `bluetooth:start_discovery()` begins, before `StartDiscovery`'s D-Bus round trip (ADR-0030).
-    pub fn clear_discovered(&self) {
-        let _ = self.events.send(BluetoothSignal::DiscoveryCleared);
     }
 
     /// The adapter in use now, cloned out so no await holds the slot's lock.
@@ -316,6 +310,9 @@ impl BluetoothController {
     /// nothing to stop, and the scan would run for the session. A stop leaves the last
     /// `discovered_devices` snapshot (ADR-0030).
     pub fn set_discovery(&self, wanted: bool) {
+        if wanted {
+            let _ = self.events.send(BluetoothSignal::DiscoveryCleared);
+        }
         self.discovery_wanted.store(wanted, Ordering::Relaxed);
         self.spawn_reconcile_discovery();
     }
@@ -503,27 +500,17 @@ pub(crate) mod tests {
     }
 
     /// A `Device1` that refuses its first `refusals` `Connect` calls, counting every call. `Pair`
-    /// replies after `pair_delay`, the user's time at the prompt, unless `CancelPairing` ends it.
+    /// replies after `pair_delay`, the user's time at the prompt.
     struct Headset {
         connects: Arc<std::sync::atomic::AtomicUsize>,
         refusals: usize,
         pair_delay: Duration,
-        cancels: Arc<std::sync::atomic::AtomicUsize>,
-        cancelled: Arc<tokio::sync::Notify>,
     }
 
     #[zbus::interface(name = "org.bluez.Device1")]
     impl Headset {
-        async fn pair(&self) -> zbus::fdo::Result<()> {
-            tokio::select! {
-                () = tokio::time::sleep(self.pair_delay) => Ok(()),
-                () = self.cancelled.notified() => Err(zbus::fdo::Error::Failed("AuthenticationCanceled".into())),
-            }
-        }
-
-        async fn cancel_pairing(&self) {
-            self.cancels.fetch_add(1, Ordering::SeqCst);
-            self.cancelled.notify_one();
+        async fn pair(&self) {
+            tokio::time::sleep(self.pair_delay).await;
         }
 
         async fn connect(&self) -> zbus::fdo::Result<()> {
@@ -542,19 +529,13 @@ pub(crate) mod tests {
         async fn set_trusted(&self, _trusted: bool) {}
     }
 
-    /// A controller tracking one [`Headset`] as `AA`, plus its `Connect` and `CancelPairing` counts.
+    /// A controller tracking one [`Headset`] as `AA`, plus its `Connect` count.
     async fn with_headset(
         refusals: usize,
         pair_delay: Duration,
-    ) -> (BluetoothController, Counts, zbus::Connection, zbus::Connection) {
-        let counts: Counts = Default::default();
-        let headset = Headset {
-            connects: Arc::clone(&counts.0),
-            refusals,
-            pair_delay,
-            cancels: Arc::clone(&counts.1),
-            cancelled: Arc::default(),
-        };
+    ) -> (BluetoothController, Arc<std::sync::atomic::AtomicUsize>, zbus::Connection, zbus::Connection) {
+        let connects = Arc::default();
+        let headset = Headset { connects: Arc::clone(&connects), refusals, pair_delay };
         const PATH: &str = "/org/bluez/hci0/dev_AA";
         let (caller, served) =
             crate::capabilities::test_support::p2p_pair_serving(|peer| peer.serve_at(PATH, headset)).await;
@@ -562,11 +543,8 @@ pub(crate) mod tests {
         let (controller, _receiver) = controller();
         let entry = DeviceEntry::idle(&caller, path.clone(), "AA").await;
         controller.devices.lock().unwrap().insert(path, entry);
-        (controller, counts, caller, served)
+        (controller, connects, caller, served)
     }
-
-    /// `Connect` and `CancelPairing` calls a [`Headset`] has seen.
-    type Counts = (Arc<std::sync::atomic::AtomicUsize>, Arc<std::sync::atomic::AtomicUsize>);
 
     fn count(counter: &std::sync::atomic::AtomicUsize) -> usize {
         counter.load(Ordering::SeqCst)
@@ -574,12 +552,12 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_pair_retries_a_connect_the_headset_refuses_but_a_plain_connect_tries_once() {
-        let (controller, (connects, _), _caller, _served) = with_headset(1, Duration::ZERO).await;
+        let (controller, connects, _caller, _served) = with_headset(1, Duration::ZERO).await;
         controller.pair("AA").await;
         assert_eq!(count(&connects), 2, "one refusal, then the retry connects");
         assert!(controller.busy.lock().unwrap().is_empty());
 
-        let (controller, (connects, _), _caller, _served) = with_headset(usize::MAX, Duration::ZERO).await;
+        let (controller, connects, _caller, _served) = with_headset(usize::MAX, Duration::ZERO).await;
         controller.connect("AA").await;
         assert_eq!(count(&connects), 1, "a plain connect tries once");
     }
@@ -588,15 +566,14 @@ pub(crate) mod tests {
     /// timeout (25 s in production, 5 s on a test pair). Paused time runs both clocks instantly.
     #[tokio::test(start_paused = true)]
     async fn a_pair_waiting_on_the_user_outlasts_the_call_timeout_and_connects() {
-        let (controller, (connects, cancels), _caller, _served) = with_headset(0, Duration::from_secs(60)).await;
+        let (controller, connects, _caller, _served) = with_headset(0, Duration::from_secs(60)).await;
         controller.pair("AA").await;
         assert_eq!(count(&connects), 1, "a slow Pair still succeeds and connects");
-        assert_eq!(count(&cancels), 0);
     }
 
     #[tokio::test]
     async fn a_pending_pair_keeps_its_invite_and_display_on_repeat_actions() {
-        let (controller, (connects, _), _caller, _served) = with_headset(0, Duration::from_secs(3600)).await;
+        let (controller, connects, _caller, _served) = with_headset(0, Duration::from_secs(3600)).await;
         let pairing = tokio::spawn({
             let controller = controller.clone();
             async move { controller.pair("AA").await }

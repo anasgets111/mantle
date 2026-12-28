@@ -3,9 +3,6 @@
 //! Proxies follow BlueZ's D-Bus API docs; `org.freedesktop.DBus.ObjectManager` reuses
 //! `zbus::fdo::ObjectManagerProxy` (ADR-0030: no maintained BlueZ proxy crate).
 //!
-//! ponytail: [`BluetoothController::new`] degrades to an inert controller (logs, empty lists, no-op
-//! writes) when BlueZ is absent, unlike `NetworkController::new`, which assumes NetworkManager.
-//!
 //! ponytail: any `DeviceRegistryChanged` rebuilds the lists from the whole registry, so a
 //! prior-session device can reappear after `start_discovery` clears them, because BlueZ `Device1`
 //! objects persist and RSSI is not tracked (ADR-0030); upgrade to a session-scoped list if hardware
@@ -36,7 +33,7 @@ pub enum BluetoothSignal {
     /// A device was added/removed, or its `Connected`/`Paired`/`Alias`/`Class`/`Blocked`/
     /// `Battery1.Percentage` changed.
     DeviceRegistryChanged,
-    /// Sent by [`BluetoothController::clear_discovered`], not a forwarder, when
+    /// Sent by [`BluetoothController::set_discovery`], not a forwarder, when
     /// `bluetooth:start_discovery()` begins. It clears `discovered_devices` before
     /// `StartDiscovery` returns (ADR-0030); a distinct variant prevents registry re-derivation
     /// from immediately undoing the clear.
@@ -81,10 +78,7 @@ pub fn dispatch(controller: &BluetoothController, envelope: &shared::CommandEnve
         }
         // Not spawned: the intent is stored in dispatch order, so a quick start then stop ends
         // wanting none. The reconcile they trigger is spawned.
-        BluetoothAction::StartDiscovery => {
-            controller.clear_discovered();
-            controller.set_discovery(true);
-        }
+        BluetoothAction::StartDiscovery => controller.set_discovery(true),
         BluetoothAction::StopDiscovery => controller.set_discovery(false),
         // Not spawned: it only answers a waiting agent call, and a late answer could land on the
         // next prompt.
