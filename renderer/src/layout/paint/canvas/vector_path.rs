@@ -685,35 +685,22 @@ mod tests {
             ("stroke_cap='round',stroke_join='round',", [0, 255, 0]),
             ("stroke_cap='square',stroke_join='bevel',", [0, 255, 255]),
         ] {
-            let src = format!(
-                r##"path {{ width=64,height=64,stroke='#ffffff',stroke_width=8,{style}commands={{
-                {{op='M',points={{16,48}}}},{{op='L',points={{16,16}}}},{{op='L',points={{48,16}}}}
-            }} }}"##
-            );
-            let px = paint_points(&src, &[(12, 12), (14, 50), (12, 51)]).expect("headless EGL required");
-            assert_eq!([px[0].3, px[1].3, px[2].3], expect, "{style}: {px:?}");
+            let corner = "{op='M',points={16,48}},{op='L',points={16,16}},{op='L',points={48,16}}";
+            let points = [(12, 12), (14, 50), (12, 51), (36, 19), (47, 19)];
+            assert_eq!(alphas_at(&format!("{style}stroke_width=8"), corner, &points[..3]), expect, "{style}");
             // Tapered over its last 8 px, either way round, the far end at (48,16) narrows to a
             // point while the corner and the near end keep their join and cap.
             for (taper, path) in [
-                ("taper_end=8", "{op='M',points={16,48}},{op='L',points={16,16}},{op='L',points={48,16}}"),
+                ("taper_end=8", corner),
                 ("taper_start=8", "{op='M',points={48,16}},{op='L',points={16,16}},{op='L',points={16,48}}"),
             ] {
-                let src = format!(
-                    r##"path {{ width=64,height=64,stroke='#ffffff',stroke_width=8,{style}{taper},commands={{{path}}} }}"##
-                );
-                let px = paint_points(&src, &[(12, 12), (14, 50), (12, 51), (36, 19), (47, 19)])
-                    .expect("headless EGL required");
-                assert_eq!(
-                    px.iter().map(|p| p.3).collect::<Vec<_>>(),
-                    [&expect[..], &[255, 0]].concat(),
-                    "{style}{taper}"
-                );
+                let px = alphas_at(&format!("{style}{taper},stroke_width=8"), path, &points);
+                assert_eq!(px, [&expect[..], &[255, 0]].concat(), "{style}{taper}");
             }
         }
         // Bent tighter than its half width, the outline folds over itself and still fills solid.
-        let src = r##"path { width=64,height=64,stroke='#ffffff',stroke_width=16,taper_end=1,commands={{op='A',points={32,32,4,0,300}}} }"##;
-        let px = paint_points(src, &[(32, 32), (28, 32), (32, 36), (32, 28), (26, 26)]).expect("headless EGL required");
-        assert!(px.iter().all(|p| p.3 == 255), "{px:?}");
+        let points = [(32, 32), (28, 32), (32, 36), (32, 28), (26, 26)];
+        assert_eq!(alphas_at("stroke_width=16,taper_end=1", "{op='A',points={32,32,4,0,300}}", &points), [255; 5]);
     }
 
     /// Each of `subpaths` as a polyline; `close` closes those of three points or more.
@@ -1134,15 +1121,12 @@ mod tests {
 
     #[test]
     fn arcs_sweep_clockwise_and_holes_ignore_winding() {
-        let src = r##"path { width=64,height=64,stroke='#ffffff',stroke_width=4,commands={{op='A',points={32,32,20,0,90}}} }"##;
-        let px = paint_points(src, &[(46, 46), (46, 18), (32, 32)]).expect("headless EGL required");
-        assert_eq!((px[0].3, px[1].3, px[2].3), (255, 0, 0), "{px:?}");
+        let quarter = "{op='A',points={32,32,20,0,90}}";
+        assert_eq!(alphas_at("stroke_width=4", quarter, &[(46, 46), (46, 18), (32, 32)]), [255, 0, 0]);
         // Inside a subpath a line joins the arc's start; anticlockwise from 3 o'clock reaches 12.
-        let src = r##"path { width=64,height=64,stroke='#ffffff',stroke_width=4,commands={
-            {op='M',points={32,60}},{op='A',points={32,32,20,0,-90}},{op='L',points={4,12}}
-        }}"##;
-        let px = paint_points(src, &[(42, 46), (46, 18), (46, 46), (18, 12)]).expect("headless EGL required");
-        assert_eq!((px[0].3, px[1].3, px[2].3, px[3].3), (255, 255, 0, 255), "{px:?}");
+        let joined = "{op='M',points={32,60}},{op='A',points={32,32,20,0,-90}},{op='L',points={4,12}}";
+        let points = [(42, 46), (46, 18), (46, 46), (18, 12)];
+        assert_eq!(alphas_at("stroke_width=4", joined, &points), [255, 255, 0, 255]);
         // A wedge's corners stay sharp: no repeated point for anti-aliasing to draw out as a spike,
         // whether a line or a move reaches the arc's start. A sweep past 360 is the full circle.
         for commands in [
@@ -1162,9 +1146,7 @@ mod tests {
         let src = r##"path { width=64,height=64,fill='#ffffff',commands={{op='A',points={32,32,20,45,720}}} }"##;
         let px = paint_points(src, &[(32, 14), (14, 32), (32, 50), (50, 32)]).expect("headless EGL required");
         assert!(px.iter().all(|p| p.3 == 255), "{px:?}");
-        let src = r##"path { width=64,height=64,stroke='#ffffff',stroke_width=4,commands={{op='A',points={32,32,20,0,0}}} }"##;
-        let px = paint_points(src, &[(52, 32), (32, 32)]).expect("headless EGL required");
-        assert!(px.iter().all(|p| p.3 == 0), "{px:?}");
+        assert_eq!(alphas_at("stroke_width=4", "{op='A',points={32,32,20,0,0}}", &[(52, 32), (32, 32)]), [0, 0]);
 
         let outer = "{op='M',points={8,8}},{op='L',points={56,8}},{op='L',points={56,56}},{op='L',points={8,56}},{op='Z',points={}}";
         for (inner, centre) in [

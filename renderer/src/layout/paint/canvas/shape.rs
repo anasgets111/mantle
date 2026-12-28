@@ -430,7 +430,17 @@ impl Outline {
     fn arc(&mut self, corner: &Corner, inner: bool, from: f32, to: f32) {
         if let Some(curves) = &corner.smooth {
             let (from, to) = if corner.reversed { (1.0 - from, 1.0 - to) } else { (from, to) };
-            return self.chain(&curves[usize::from(inner)], |point| corner.place(point), (from, to));
+            for [start, c1, c2, end] in curves[usize::from(inner)].span(from, to) {
+                self.to(corner.place(start));
+                // Equal points are a zero-length piece, which `to` already dropped for a line.
+                if [c1, c2, end].iter().all(|point| *point == start) {
+                    continue;
+                }
+                let (c1, c2, end) = (corner.place(c1), corner.place(c2), corner.place(end));
+                self.path.bezier_to(c1.0, c1.1, c2.0, c2.1, end.0, end.1);
+                self.pen = Some(end);
+            }
+            return;
         }
         let arc = if inner { corner.inner } else { corner.outer };
         let (a0, a1) = (corner.angle(arc, from), corner.angle(arc, to));
@@ -450,20 +460,6 @@ impl Outline {
         let (c1, c2) = (handle(a0, k), handle(a1, -k));
         self.path.bezier_to(c1.0, c1.1, c2.0, c2.1, end.0, end.1);
         self.pen = Some(end);
-    }
-
-    /// `squircle`'s outline from `from` to `to` of the way through it, in its frame placed by `place`.
-    fn chain(&mut self, squircle: &Squircle, place: impl Fn((f32, f32)) -> (f32, f32), (from, to): (f32, f32)) {
-        for [start, c1, c2, end] in squircle.span(from, to) {
-            self.to(place(start));
-            // Equal points are a zero-length piece, which `to` already dropped for a line.
-            if [c1, c2, end].iter().all(|point| *point == start) {
-                continue;
-            }
-            let (c1, c2, end) = (place(c1), place(c2), place(end));
-            self.path.bezier_to(c1.0, c1.1, c2.0, c2.1, end.0, end.1);
-            self.pen = Some(end);
-        }
     }
 
     fn close(&mut self, solidity: Solidity) {
@@ -1207,10 +1203,7 @@ mod tests {
         assert_eq!(pixel_at(canvas, 68, 86), (0, 255, 0, 255), "bottom border still paints");
     }
 
-    /// A `width = "fill"` circle in a tweening cell lands a rounding error narrower than its
-    /// height on some frames. That box took the vertical-cap branch, whose hair-length straight run
-    /// folded the fill fan over the whole square; the wider case never did, which is why it showed
-    /// on some frames and not others.
+    /// Sides a rounding error apart still draw a circle, not a folded square ([`box_path`]).
     #[test]
     fn a_box_a_hair_narrower_than_tall_is_still_a_circle() {
         let Some((_, mut painter)) = test_painter(64, 48) else { return };

@@ -1522,7 +1522,6 @@ pub(crate) mod tests {
                 foreground = "#FFFFFFFF" }} }} }} }}"##
             );
             let root = resolved_surface(&Lua::new(), &src, LogicalSize { width: 100.0, height: 100.0 });
-            painter.canvas_mut().clear_rect(0, 0, 100, 100, femtovg::Color::rgba(0, 0, 0, 0));
             paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
             let image = painter.canvas_mut().screenshot().expect("screenshot");
             image.pixels().map(|p| f32::from(p.a) / 255.0).sum::<f32>()
@@ -1554,7 +1553,7 @@ pub(crate) mod tests {
             canvas.clear_rect(0, 0, size.0 as u32, size.1 as u32, Color::rgbf(1.0, 0.0, 0.0));
             canvas.restore();
         }
-        // `restore` keeps the render target: without this the clears below hit the last stale
+        // `restore` keeps the render target: without this the paint's clear hits the last stale
         // target and the pbuffer keeps whatever memory the driver handed it.
         painter.canvas_mut().set_render_target(RenderTarget::Screen);
         flush(painter.canvas_mut());
@@ -1563,7 +1562,6 @@ pub(crate) mod tests {
             height = 40, rotate = 45, children = { text { content = "4", font_size = 50,
             foreground = "#FFFFFFFF" } } } }"##;
         let root = resolved_surface(&Lua::new(), src, LogicalSize { width: 100.0, height: 100.0 });
-        painter.canvas_mut().clear_rect(0, 0, 100, 100, Color::rgba(0, 0, 0, 0));
         paint_tree(&mut painter, &mut ImageCache::new(), &root, 1.0);
         let image = painter.canvas_mut().screenshot().expect("screenshot");
         let red = image.pixels().filter(|p| i32::from(p.r) > i32::from(p.g) + 8).count();
@@ -1607,7 +1605,6 @@ pub(crate) mod tests {
         let whole = PhysicalRect { x0: 0, y0: 0, x1: 120, y1: 100 };
         let (mut images, mut captures) = (ImageCache::new(), CaptureCache::default());
         let mut paint = |painter: &mut TextPainter, list: &DisplayList, region: PhysicalRect| {
-            painter.canvas_mut().clear_rect(0, 0, 120, 100, Color::rgba(0, 0, 0, 0));
             execute("test", painter, &mut images, &mut captures, list, 1.0, (120.0, 100.0), &[region], None);
             painter.canvas_mut().screenshot().expect("screenshot")
         };
@@ -1946,8 +1943,6 @@ pub(crate) mod tests {
     /// so the pill blurs this frame's pixels only.
     #[test]
     fn a_partial_repaint_beside_a_frosted_pill_matches_a_whole_one() {
-        // Solid grounds: a gradient's femtovg texture does not survive a glass's mid-frame flush
-        // into the next paint, which is ADR-0256's to fix.
         let pair = |colour: &str| {
             format!(
                 r##"row {{ spacing = 2, children = {{ rect {{ width = 10, height = 20, background = "{colour}" }},
@@ -2016,18 +2011,8 @@ pub(crate) mod tests {
         let Some((instance, mut painter)) = test_painter(64, 48) else { return };
         let gl = test_gl(&instance);
         let mut stage = shader::ShaderStage::default();
-        let whole = PhysicalRect { x0: 0, y0: 0, x1: 64, y1: 48 };
-        execute(
-            "test",
-            &mut painter,
-            &mut ImageCache::new(),
-            &mut CaptureCache::default(),
-            &build(&root, 1.0, None),
-            1.0,
-            (64.0, 48.0),
-            &[whole],
-            Some(Shaders { gl: &gl, stage: &mut stage }),
-        );
+        let shaders = Some(Shaders { gl: &gl, stage: &mut stage });
+        paint_list(&mut painter, &mut ImageCache::new(), &build(&root, 1.0, None), 1.0, shaders);
         assert_eq!(pixel_at(painter.canvas_mut(), 28, 8), (0, 0, 255, 255));
         assert_eq!(pixel_at(painter.canvas_mut(), 12, 8), (0, 0, 0, 0));
     }
