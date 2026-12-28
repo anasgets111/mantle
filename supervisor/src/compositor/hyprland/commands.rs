@@ -2,16 +2,16 @@
 
 use std::path::Path;
 
-use super::{HyprlandWorkspace, hyprland_command, hyprland_signature, hyprland_socket_path, read};
+use super::{HyprlandWorkspace, hyprland_command, hyprland_socket_path, read};
 use crate::compositor::run_in_order;
 use shared::{Capability, debug, warn};
 
 /// Runs `job` on the shared action thread with `.socket.sock`'s path.
 pub(super) fn on_command_socket(job: impl FnOnce(&Path) + Send + 'static) {
-    let Some(signature) = hyprland_signature() else {
+    let Some(socket_path) = hyprland_socket_path(".socket.sock") else {
         return debug!("HYPRLAND_INSTANCE_SIGNATURE is unset or empty; Hyprland write ignored");
     };
-    run_in_order(move || job(&hyprland_socket_path(&signature, ".socket.sock")));
+    run_in_order(move || job(&socket_path));
 }
 
 pub(super) fn dispatch(what: String, capability: &'static str) {

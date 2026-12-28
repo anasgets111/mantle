@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::{Compositor, End, OutputsDone, Sinks, again, connect, keep_following, lost};
+use super::{Compositor, End, OutputsDone, Sinks, again, connect, keep_following, lost, socket_var};
 use crate::capabilities::RETRY_FIRST;
 use crate::capabilities::keyboard::controller::LayoutSink;
 use crate::capabilities::outputs::{Change, Head, Outcome};
@@ -96,22 +96,15 @@ fn read_state_again(socket_path: &Path) -> Option<State> {
     (0..3).find_map(|_| read_state(socket_path))
 }
 
-/// `$HYPRLAND_INSTANCE_SIGNATURE`, or `None` when it is unset or empty.
-///
-/// [`super::detect_compositor`] probes with `var_os`, which accepts bytes `var` rejects, so a session
-/// detected as Hyprland can still have no usable signature. An empty one builds
-/// `$XDG_RUNTIME_DIR/hypr//.socket.sock`, which resolves and never connects.
-fn hyprland_signature() -> Option<String> {
-    std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok().filter(|signature| !signature.is_empty())
-}
-
 /// A socket in Hyprland's per-instance directory,
 /// `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/`. `".socket2.sock"` pushes
 /// newline-terminated `event>>payload` lines; `".socket.sock"` answers one plain-text command per
-/// connection (`j/workspaces` for JSON, `dispatch ...` for a write).
-fn hyprland_socket_path(signature: &str, name: &str) -> PathBuf {
+/// connection (`j/workspaces` for JSON, `dispatch ...` for a write). `None` when the signature is unset
+/// or empty.
+fn hyprland_socket_path(name: &str) -> Option<PathBuf> {
+    let signature = socket_var("HYPRLAND_INSTANCE_SIGNATURE")?;
     let runtime_dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".to_string());
-    PathBuf::from(runtime_dir).join("hypr").join(signature).join(name)
+    Some(PathBuf::from(runtime_dir).join("hypr").join(signature).join(name))
 }
 
 /// One `.socket.sock` command. Hyprland answers once per connection and closes it: `j/<what>`
@@ -260,13 +253,13 @@ impl Compositor for Hyprland {
     /// line to process. One OS thread then re-reads once per burst with a trigger, reconnecting until
     /// no listener. Also drives `mantle.windows` from the same reads, and `keyboard`'s layout.
     fn spawn_reader(&self, mut sinks: Sinks) {
-        let Some(signature) = hyprland_signature() else {
+        let (Some(events_path), Some(command_path)) =
+            (hyprland_socket_path(".socket2.sock"), hyprland_socket_path(".socket.sock"))
+        else {
             return debug!(
                 "HYPRLAND_INSTANCE_SIGNATURE is unset or empty; workspace and window reporting disabled for this run"
             );
         };
-        let events_path = hyprland_socket_path(&signature, ".socket2.sock");
-        let command_path = hyprland_socket_path(&signature, ".socket.sock");
         std::thread::spawn(move || {
             keep_following(
                 "Hyprland",
@@ -282,7 +275,7 @@ impl Compositor for Hyprland {
     }
 
     fn read_outputs(&self) -> Option<std::io::Result<Vec<Head>>> {
-        let heads = outputs::read_heads(&hyprland_socket_path(&hyprland_signature()?, ".socket.sock"));
+        let heads = outputs::read_heads(&hyprland_socket_path(".socket.sock")?);
         Some(heads.ok_or_else(|| std::io::Error::other("Hyprland did not list its monitors")))
     }
 

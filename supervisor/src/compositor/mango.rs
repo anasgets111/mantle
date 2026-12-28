@@ -152,35 +152,21 @@ fn window_rows(clients: &[Client]) -> Vec<WindowEntry> {
         .collect()
 }
 
-/// What one read of the watch stream holds.
-enum Burst {
-    End,
-    /// Lines arrived but none was a monitor snapshot.
-    Junk,
-    Snapshot(Vec<Monitor>),
-}
-
-/// Blocks for one line, then takes every complete line already buffered and keeps the last
-/// snapshot: mango pushes one on every arrange, title changes included, and drops a watcher that
-/// falls behind.
-fn read_burst<R: Read>(reader: &mut BufReader<R>) -> std::io::Result<Burst> {
-    let mut burst = Burst::End;
-    loop {
-        let Some(line) = mango_read_line(reader, MANGO_LINE_MAX)? else { return Ok(burst) };
-        burst = match serde_json::from_str(&line) {
-            Ok(Monitors { monitors }) => Burst::Snapshot(monitors),
-            Err(_) => {
-                debug!("skipped a mango line that is not a monitor snapshot: {line}");
-                match burst {
-                    Burst::End => Burst::Junk,
-                    kept => kept,
-                }
-            }
-        };
-        if !reader.buffer().contains(&b'\n') {
-            return Ok(burst);
+/// Blocks for a snapshot, then takes every complete line already buffered and keeps the last one:
+/// mango pushes one on every arrange, title changes included, and drops a watcher that falls behind.
+/// `None` when the stream ends first.
+fn read_burst<R: Read>(reader: &mut BufReader<R>) -> std::io::Result<Option<Vec<Monitor>>> {
+    let mut last = None;
+    while let Some(line) = mango_read_line(reader, MANGO_LINE_MAX)? {
+        match serde_json::from_str(&line) {
+            Ok(Monitors { monitors }) => last = Some(monitors),
+            Err(_) => debug!("skipped a mango line that is not a monitor snapshot: {line}"),
+        }
+        if last.is_some() && !reader.buffer().contains(&b'\n') {
+            break;
         }
     }
+    Ok(last)
 }
 
 /// `get all-clients`, tried twice: a failure would otherwise leave the windows stale until the
@@ -200,9 +186,8 @@ fn follow<R: Read>(mut stream: BufReader<R>, clients_path: &Path, sinks: &mut Si
     let mut last_layout = None;
     loop {
         let monitors = match read_burst(&mut stream) {
-            Ok(Burst::Snapshot(monitors)) => monitors,
-            Ok(Burst::Junk) => continue,
-            Ok(Burst::End) => break warn!("mango event stream ended"),
+            Ok(Some(monitors)) => monitors,
+            Ok(None) => break warn!("mango event stream ended"),
             Err(err) => break warn!("mango event stream failed: {err}"),
         };
         let Some(clients) = read_clients(clients_path) else { continue };
