@@ -140,14 +140,23 @@ pub fn print(dir: &Path, follow: bool, colour: bool, out: &mut impl Write) -> Re
     if !instance::is_locked(&lock)? {
         eprintln!("mantle: no shell is writing {}; this is the last run's output", path.display());
     }
+    match copy(&mut file, &lock, follow, colour, out) {
+        // A reader that quits early (`head`, a pager) has seen all it wanted.
+        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        done => Ok(done?),
+    }
+}
+
+/// [`print`]'s bytes, until the end of `file` or, when following, until `lock` is free.
+fn copy(file: &mut File, lock: &File, follow: bool, colour: bool, out: &mut impl Write) -> io::Result<()> {
     let mut writer_left = false;
     let mut pending = Vec::new();
     loop {
         // Plain output stays a byte-for-byte copy, so `mantle log | grep` is what it always was.
         if colour {
-            paint(&mut file, out, &mut pending)?;
+            paint(file, out, &mut pending)?;
         } else {
-            io::copy(&mut file, out)?;
+            io::copy(file, out)?;
         }
         out.flush()?;
         if !follow || writer_left {
@@ -158,7 +167,7 @@ pub fn print(dir: &Path, follow: bool, colour: bool, out: &mut impl Write) -> Re
         }
         // Read now, acted on after one more pass above, so a last line written between the copy
         // and the exit still prints.
-        writer_left = !instance::is_locked(&lock)?;
+        writer_left = !instance::is_locked(lock)?;
         if !writer_left {
             std::thread::sleep(POLL);
         }
@@ -210,6 +219,30 @@ mod tests {
         let painted = ["a\n", "b\n"].map(shared::log::colourise).concat();
         assert_eq!(String::from_utf8(terminal).unwrap(), painted);
         assert_eq!(pending, b"c");
+    }
+
+    /// A terminal or reader that has gone away.
+    struct Gone;
+
+    impl Write for Gone {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_reader_that_quits_early_ends_the_log_quietly() {
+        let root = tempfile::tempdir().unwrap();
+        let (dir, _held) = instance::claim(root.path(), 42, Path::new("/cfg")).unwrap();
+        std::fs::write(dir.join(instance::LOG), "a line\n").unwrap();
+
+        for colour in [false, true] {
+            print(&dir, false, colour, &mut Gone).unwrap();
+        }
     }
 
     #[test]
