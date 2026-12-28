@@ -119,10 +119,16 @@ where
         }
         // On the clock's second, so a whole-second interval lands in `clock`'s push turn.
         let second = crate::capabilities::clock::controller::next_wall_clock_second();
-        let mut ticker = tokio::time::interval_at(if first { second + interval } else { second }, interval);
+        let mut next = if first { second + interval } else { second };
         loop {
             tokio::select! {
-                _ = ticker.tick() => tick(false).await,
+                _ = tokio::time::sleep_until(next) => {
+                    // From the wall clock each time: a suspend or a clock step moves its second.
+                    let now = tokio::time::Instant::now();
+                    let second = crate::capabilities::clock::controller::next_wall_clock_second();
+                    next = now + next_tick(second - now, interval);
+                    tick(false).await;
+                }
                 changed = interval_rx.changed() => {
                     if changed.is_err() {
                         return;
@@ -132,6 +138,13 @@ where
             }
         }
     }
+}
+
+/// The wait to the wall-clock second nearest to one `interval` from now, `to_second` before the next
+/// one. The nearest, so a tick a few ms early waits a whole interval, not those few ms.
+fn next_tick(to_second: Duration, interval: Duration) -> Duration {
+    let early = if to_second > Duration::from_millis(500) { Duration::from_secs(1) } else { Duration::ZERO };
+    interval + to_second - early
 }
 
 /// [`run_async_ticker`] for synchronous reads. `previous` is the tick's memory across samples,
@@ -335,6 +348,16 @@ mod tests {
         tx.send(std::time::Duration::from_secs(60)).unwrap();
         tokio::task::yield_now().await;
         assert_eq!(samples(), 2);
+    }
+
+    #[test]
+    fn a_tick_off_the_second_is_followed_by_one_on_it() {
+        for (to_second, interval, wait) in
+            [(1000, 1, 1000), (999, 1, 999), (3, 1, 1003), (999, 60, 59_999), (400, 2, 2400), (700, 2, 1700)]
+        {
+            let next = super::next_tick(Duration::from_millis(to_second), Duration::from_secs(interval));
+            assert_eq!(next, Duration::from_millis(wait), "{to_second} ms before a second, every {interval} s");
+        }
     }
 
     #[test]
