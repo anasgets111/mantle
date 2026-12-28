@@ -80,6 +80,11 @@ pub(crate) fn resolve_declared(
             property.starts_with("on_") || matches!(*property, "submits_secure" | "autofocus" | "hittable")
         })
         .collect();
+    // Where bad values are dropped, `drop_refused_values` drops these two for their default;
+    // `hittable` has none, being inherited.
+    if lua.app_data_ref::<DroppedValues>().is_some() {
+        typed.retain(|property| !matches!(*property, "autofocus" | "submits_secure"));
+    }
     typed.sort_unstable();
     for property in typed {
         let value = &properties[property];

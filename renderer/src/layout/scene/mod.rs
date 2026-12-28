@@ -1172,6 +1172,36 @@ pub(super) mod tests {
         assert_eq!(target, [("x".to_string(), vec![10.0]), ("y".to_string(), vec![20.0])]);
     }
 
+    /// A flag its input handler reads drops for its default too, so the rest of the surface updates.
+    #[test]
+    fn a_non_boolean_input_flag_applies_its_default_and_is_reported() {
+        for (kind, flag) in [("textfield", "autofocus"), ("rect", "submits_secure")] {
+            let mut scene = Scene::new();
+            let shaping = ShapingHandle::spawn();
+            let lua = scene_lua();
+            let src = format!(
+                r#"flag = state("flag", true) w = state("w", 10)
+                return {{ panel {{ id = "bar", child = column {{ children = {{
+                    {kind} {{ width = 10, height = 10, {flag} = flag }}, rect {{ width = w, height = 10 }},
+                }} }} }} }}"#
+            );
+            let surfaces = surfaces_from(&lua, &src);
+            let instances: Vec<_> = surfaces.iter().map(|surface| instance_at(surface, full())).collect();
+            assert!(scene.apply_locked(&surfaces, &instances, &shaping, &lua, false, false).unwrap().is_none());
+
+            lua.load(r#"flag:set("yes") w:set(20)"#).exec().unwrap();
+            let report = scene.apply_locked(&surfaces, &instances, &shaping, &lua, false, false).unwrap();
+            let report = report.expect("reported").to_string();
+            assert!(report.contains(&format!("`{flag}`: expected a boolean, got string \"yes\"")), "{report}");
+            let column = &scene.surface("bar@TEST").unwrap().children[0];
+            assert_eq!(column.children[1].rect.width, 20.0, "{flag}: the sibling updates");
+            assert!(!column.children[0].properties.contains_key(flag), "{flag} reads its default");
+
+            let strict = scene.apply_locked(&surfaces, &instances, &shaping, &lua, false, true).unwrap_err();
+            assert_eq!(strict.to_string(), report, "a reload refuses it");
+        }
+    }
+
     /// #205: a bad `key` drops for matching by position, as a bad value drops for its default, so
     /// a sibling keeps updating. Plain and scrolling lists both.
     #[test]
