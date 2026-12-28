@@ -8,11 +8,8 @@ local SAMPLES = 24
 local history = state("cpu_history", {})
 
 mantle.sysinfo:on_change(function(now)
-    local out = {}
     local past = history:get()
-    for k = math.max(1, #past - SAMPLES + 1), #past do
-        out[#out + 1] = past[k]
-    end
+    local out = table.move(past, math.max(1, #past - SAMPLES + 1), #past, 1, {})
     out[#out + 1] = now.cpu_percent
     history:set(out)
 end)

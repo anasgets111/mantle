@@ -7,12 +7,6 @@ local M = {}
 
 local STAGES = mantle.config_dir .. "/stages/"
 local COVERS = mantle.config_dir .. "/covers"
--- Rendered to PNG in the demo's `wallpapers/` at setup. `mantle` is the logo art the take opens on, so
--- the last pick comes back to it.
-local WALLPAPERS = {}
-for name, svg in pairs(takes.wallpapers) do
-    WALLPAPERS[name] = mantle.config_dir .. "/" .. svg
-end
 local WALLPAPER_ASPECT = 3440 / 1440
 
 M.texts = {}
@@ -23,12 +17,8 @@ M.plans = {}
 
 function M.prepare()
     for _, step in ipairs(takes.timeline(M.texts)) do
-        M.plans[step.take.name] = {
-            file = step.file,
-            before = step.before,
-            after = step.after,
-            ops = edits.plan(step.before, step.after, step.take),
-        }
+        step.ops = edits.plan(step.before, step.after, step.take)
+        M.plans[step.take.name] = step
     end
 end
 
@@ -52,20 +42,21 @@ function M.warm(done)
     at(1)
 end
 
--- Wide enough that `fit = "cover"` never upscales on a screen narrower than the art's aspect; the
--- 300 px copy is the picker tile and what `palette.quantize` decodes.
+-- Rendered to PNG in the demo's `wallpapers/` at setup. `mantle` is the logo art the take opens on, so
+-- the last pick comes back to it. Wide enough that `fit = "cover"` never upscales on a screen narrower
+-- than the art's aspect; the 300 px copy is the picker tile and what `palette.quantize` decodes.
 local function render_wallpapers(done)
     local screen = layout.screen(mantle.screens:get()) or { width = 1920, height = 1080 }
     local width = tostring(math.max(screen.width, math.ceil(screen.height * WALLPAPER_ASPECT)))
     local sizes = { [""] = width, ["thumbs/"] = "300" }
     local pending = 0
-    for _ in pairs(WALLPAPERS) do
+    for _ in pairs(takes.wallpapers) do
         pending = pending + 2
     end
-    for name, svg in pairs(WALLPAPERS) do
+    for name, svg in pairs(takes.wallpapers) do
         for dir, w in pairs(sizes) do
             local out = run.DEMO_DIR .. "/wallpapers/" .. dir .. name .. ".png"
-            session.run("rsvg-convert", { "-w", w, "-o", out, svg }, function(code)
+            session.run("rsvg-convert", { "-w", w, "-o", out, mantle.config_dir .. "/" .. svg }, function(code)
                 if code ~= 0 then log.warn("rsvg-convert could not render", out) end
                 pending = pending - 1
                 if pending == 0 then done() end
