@@ -233,6 +233,24 @@ return column { width = 200, children = {
 } }
 ```
 
+A panel on several outputs binds the name once per output. The signal then holds the rect from the
+first of them that shows the node, the same one a [popup](../surfaces/popup.md) opened without a
+click hangs from. If that node hides or its output is unplugged, the next output's rect takes over.
+A popup opened by a click should use the `rect` that `on_click` passes instead.
+When each monitor needs its own reading, put the output in the name:
+
+```lua
+return panel {
+  id = "bar", layer = "top", anchor = { top = true, left = true, right = true },
+  child = function(output)
+    local bar = geometry("bar@" .. output)
+    return row { width = "fill", geometry = bar, children = {
+      text { content = bar:map(function(rect) return string.format("%d px here", math.floor(rect.width)) end) },
+    } }
+  end,
+}
+```
+
 ### elided: read text truncation
 
 Bind `elided(name)` as a text node's `elided` property. It starts `false`; after layout it is `true`

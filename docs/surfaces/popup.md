@@ -235,6 +235,10 @@ local details = popup {
 return { details }
 ```
 
+For a popup opened by a click, use the `rect` that `on_click` passes, as in the example at the top. It
+opens on the monitor clicked, while a `geometry` name shared by several monitors holds the first one's
+rect.
+
 ## Gotchas
 
 | Trap | Fix |

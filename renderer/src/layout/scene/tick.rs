@@ -4,7 +4,6 @@ use mlua::{Lua, Value};
 use shared::debug;
 
 use super::finish::finish;
-use super::geometry::publish_geometry;
 use super::pass::{prior_position, solve_instance};
 use super::resolve::drop_injected_sizes;
 use super::solver::{
@@ -50,7 +49,7 @@ impl Scene {
         // Animated edge tables can still run `__index` during parsing, so ticks share the pass budget.
         let budget = crate::lua::signal::LayoutPassBudget::enter(lua);
         self.sample_fonts(shaping);
-        let mut relaid = Vec::new();
+        let (mut relaid, mut moved) = (Vec::new(), Vec::new());
         for instance in instances {
             let key = instance.instance_id.as_str();
             let Some(retained) = self.surfaces.get_mut(key).filter(|tree| tree.animating()) else { continue };
@@ -81,7 +80,7 @@ impl Scene {
                 close(&mut at, &mut self.tick_split.solve);
                 match outcome {
                     Ok(true) => {
-                        publish_ticked(retained, key, lua);
+                        moved.push(key);
                         continue;
                     }
                     Ok(false) => {}
@@ -116,7 +115,7 @@ impl Scene {
             .and_then(|tree| if budget.exceeded() { Err(LayoutError::PassBudgetExceeded) } else { Ok(tree) });
             match outcome {
                 Ok(tree) => {
-                    publish_ticked(&tree, key, lua);
+                    moved.push(key);
                     self.solver_trees.insert(key.to_string(), solver);
                     *retained = tree;
                 }
@@ -126,20 +125,25 @@ impl Scene {
                 }
             }
         }
+        moved.into_iter().for_each(|key| self.publish_ticked(key, lua));
         if !relaid.is_empty() {
             self.publish_marks(lua);
         }
         relaid
     }
-}
 
-/// Geometry readers update when the tween settles (ADR-0131).
-fn publish_ticked(tree: &ResolvedNode, key: &str, lua: &Lua) {
-    if let Err(err) = publish_geometry(tree, 0.0, 0.0, lua, true, None) {
-        debug!("{key}: writing a geometry signal failed: {err}");
-    }
-    if tree.tick_is_paint_only() {
-        note_settled_geometry(tree, lua);
+    /// Geometry readers update when the tween settles (ADR-0131): the quiet ticks wrote the rects, and
+    /// a reader the last pass resolved has not seen the value they settled on.
+    fn publish_ticked(&self, key: &str, lua: &Lua) {
+        let tree = &self.surfaces[key];
+        let cells = self.publish_geometry(key, tree, lua, true, None).unwrap_or_else(|err| {
+            debug!("{key}: writing a geometry signal failed: {err}");
+            Vec::new()
+        });
+        if tree.tick_is_paint_only() {
+            cells.into_iter().for_each(|id| crate::lua::signal::note_layout_changed(lua, id));
+            note_resized_lists(tree, lua);
+        }
     }
 }
 
@@ -231,25 +235,21 @@ fn relayout_boxes(
     Ok(true)
 }
 
-/// Every in-flow `geometry` rect under `node` as moved: the quiet ticks wrote them, and a reader
-/// the last pass resolved has not seen the value they settled on. A windowed list the tween resized
-/// owes the pass that places its room again (#150), once: a pass per tick would double their cost.
+/// A windowed list under `node` that the tween resized owes the pass that places its room again
+/// (#150), once: a pass per tick would double their cost.
 /// It writes no offset, which another holder of the signal may have clamped since.
 /// ponytail: any running layout tween in the tree defers it, an endless one forever. Upgrade: a
 /// flag down `prepare_retained` naming the tweens that move the list's cross length.
-fn note_settled_geometry(node: &ResolvedNode, lua: &Lua) {
+fn note_resized_lists(node: &ResolvedNode, lua: &Lua) {
     if !node.in_flow() {
         return;
-    }
-    if let Some((id, _)) = node::signal_at(&node.properties, "geometry").and_then(|signal| signal.geometry_cell()) {
-        crate::lua::signal::note_layout_changed(lua, id);
     }
     if node.list_memo.as_deref().is_some_and(|memo| memo.resized)
         && let Some(cell) = node::signal_at(&node.properties, "scroll").and_then(|scroll| scroll.cell_id())
     {
         crate::lua::signal::note_layout_changed(lua, cell);
     }
-    node.children.iter().for_each(|child| note_settled_geometry(child, lua));
+    node.children.iter().for_each(|child| note_resized_lists(child, lua));
 }
 
 fn strip_tweens(node: &mut ResolvedNode, lua: &Lua) {

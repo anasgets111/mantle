@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use mlua::{Lua, Value};
@@ -35,33 +35,23 @@ pub(super) fn rollback_geometry(log: &mut Vec<GeometryWrite>, from: usize) -> Ve
     rolled
 }
 
-/// Writes every visible `geometry(name)` node's absolute rect into its signal (ADR-0147), the same
-/// space `hover_writes` reports. No dirty flag: a pass write that changed a rect notes it for
-/// `RendererClient` to turn into one follow-up pass, and a `quiet` tick write notes nothing, so no
-/// frame ever schedules a pass. Hidden nodes keep their last rect, the way a hidden subtree keeps
-/// everything else.
-pub(super) fn publish_geometry(
-    node: &ResolvedNode,
-    origin_x: f32,
-    origin_y: f32,
-    lua: &Lua,
-    quiet: bool,
-    mut undo: Option<&mut Vec<GeometryWrite>>,
-) -> mlua::Result<()> {
+/// Every shown `geometry` cell in a subtree with its node's absolute rect, the last node of a name winning.
+type ShownRects = HashMap<CellId, (Rc<RefCell<Value>>, LogicalRect)>;
+
+fn collect_shown(node: &ResolvedNode, origin_x: f32, origin_y: f32, shown: &mut ShownRects) {
     if !node.in_flow() {
-        return Ok(());
+        return;
     }
     let rect = node.at(origin_x, origin_y);
     if let Some((id, cell)) = node::signal_at(&node.properties, "geometry").and_then(|signal| signal.geometry_cell()) {
-        write_rect(lua, id, cell, rect, quiet, undo.as_deref_mut())?;
+        shown.insert(id, (cell, rect));
     }
     for child in &node.children {
-        publish_geometry(child, rect.x, rect.y, lua, quiet, undo.as_deref_mut())?;
+        collect_shown(child, rect.x, rect.y, shown);
     }
-    Ok(())
 }
 
-/// Writes `rect` into one `geometry` cell if it differs, noting the write as `publish_geometry` says.
+/// Writes `rect` into one `geometry` cell if it differs, noting the write as [`Scene::publish_geometry`] says.
 fn write_rect(
     lua: &Lua,
     id: CellId,
@@ -91,24 +81,67 @@ fn write_rect(
 }
 
 impl Scene {
-    /// Writes zero, the value before the first layout, to each `geometry` name no retained node
-    /// binds any more, owing its readers a pass. A hidden node still binds its cell and keeps its
-    /// last rect; a removed one is gone even while its `exit` plays. Runs on committed trees only,
+    /// Writes each visible `geometry(name)` node's absolute rect in instance `key`'s `tree` into its
+    /// signal (ADR-0147), the same space `hover_writes` reports, and returns the cells it speaks for:
+    /// a name an earlier instance shows is that one's. No dirty flag: a pass write that changed a rect
+    /// notes it for `RendererClient` to turn into one follow-up pass, and a `quiet` tick write notes
+    /// nothing, so no frame ever schedules a pass. Hidden nodes keep their last rect, the way a hidden
+    /// subtree keeps everything else.
+    pub(super) fn publish_geometry(
+        &self,
+        key: &str,
+        tree: &ResolvedNode,
+        lua: &Lua,
+        quiet: bool,
+        mut undo: Option<&mut Vec<GeometryWrite>>,
+    ) -> mlua::Result<Vec<CellId>> {
+        let mut shown = ShownRects::new();
+        collect_shown(tree, 0.0, 0.0, &mut shown);
+        // Only a pass can make a name shared, so a frame walks other trees just when one already is.
+        let shared = undo.is_some() || self.geometry_shared;
+        for earlier in self.order.iter().take_while(|id| shared && *id != key) {
+            if shown.is_empty() {
+                break;
+            }
+            let mut taken = ShownRects::new();
+            self.surfaces.get(earlier).into_iter().for_each(|tree| collect_shown(tree, 0.0, 0.0, &mut taken));
+            shown.retain(|id, _| !taken.contains_key(id));
+        }
+        for (id, (cell, rect)) in &shown {
+            write_rect(lua, *id, Rc::clone(cell), *rect, quiet, undo.as_deref_mut())?;
+        }
+        Ok(shown.into_keys().collect())
+    }
+
+    /// Hands each `geometry` name to the first instance that still shows it, which this pass may not
+    /// have visited, and writes zero, the value before the first layout, to each that no retained
+    /// node binds any more, owing the readers a pass. A name bound only by hidden nodes keeps its
+    /// last rect; a removed node is gone even while its `exit` plays. Runs on committed trees only,
     /// so nothing here rolls back.
-    pub(super) fn zero_unbound_geometry(&self, lua: &Lua) {
+    pub(super) fn settle_geometry(&mut self, lua: &Lua) {
         let cells = crate::lua::signal::geometry_cells(lua);
         if cells.is_empty() {
             return;
         }
-        let mut bound = HashSet::new();
-        for tree in self.surfaces.values() {
+        let (mut bound, mut first) = (HashSet::new(), ShownRects::new());
+        self.geometry_shared = false;
+        for tree in self.order.iter().filter_map(|id| self.surfaces.get(id)) {
             collect_bound(tree, &mut bound);
+            let mut shown = ShownRects::new();
+            collect_shown(tree, 0.0, 0.0, &mut shown);
+            for (id, found) in shown {
+                self.geometry_shared |= first.contains_key(&id);
+                first.entry(id).or_insert(found);
+            }
         }
         for (id, cell) in cells {
-            if !bound.contains(&id)
-                && let Err(err) = write_rect(lua, id, cell, LogicalRect::default(), false, None)
-            {
-                debug!("zeroing a removed node's geometry failed: {err}");
+            let rect = match first.get(&id) {
+                Some((_, rect)) => *rect,
+                None if bound.contains(&id) => continue,
+                None => LogicalRect::default(),
+            };
+            if let Err(err) = write_rect(lua, id, cell, rect, false, None) {
+                debug!("settling a geometry signal failed: {err}");
             }
         }
     }
@@ -129,7 +162,7 @@ fn collect_bound(node: &ResolvedNode, bound: &mut HashSet<CellId>) {
 
 #[cfg(test)]
 mod tests {
-    use crate::layout::scene::tests::{apply_at, full, surface_from};
+    use crate::layout::scene::tests::{apply_at, full, instance_at, surface_from};
     use crate::layout::scene::*;
 
     #[test]
@@ -186,5 +219,56 @@ mod tests {
         scene.forget("bar@TEST", &lua);
         let width: f32 = lua.load("return g:get().width").eval().unwrap();
         assert_eq!(width, 0.0, "a forgotten surface's node is removed too");
+    }
+
+    /// RIGHT comes first, so the rule is creation order and not the instance ids'.
+    #[test]
+    fn the_first_shown_instance_of_a_shared_name_wins_until_it_hides_or_goes() {
+        let mut scene = Scene::new();
+        let shaping = ShapingHandle::spawn();
+        let (lua, surface) = surface_from(
+            r#"g = geometry("card")
+            shown, wide, other = state("shown", true), state("wide", 30), state("other", 40)
+            return panel { id = "bar", child = function(output)
+                local first = output == "RIGHT"
+                return rect { width = first and wide or other, height = 20, geometry = g,
+                    visible = first and shown or true, animate = { width = 100 } }
+            end }"#,
+        );
+        let at = |output: &str| SurfaceInstance {
+            instance_id: format!("bar@{output}"),
+            output: output.to_string(),
+            ..instance_at(&surface, full())
+        };
+        let (first, second) = (at("RIGHT"), at("LEFT"));
+        let both = [first.clone(), second.clone()];
+        let read = |lua: &Lua| {
+            let width: f32 = lua.load("return g:get().width").eval().unwrap();
+            (width, !crate::lua::signal::take_layout_changed(lua).is_empty())
+        };
+        let pass = |scene: &mut Scene, instances: &[SurfaceInstance]| {
+            scene.apply(std::slice::from_ref(&surface), instances, &shaping, &lua).unwrap();
+            read(&lua)
+        };
+        assert_eq!(pass(&mut scene, &both), (30.0, true));
+        assert_eq!(pass(&mut scene, &both), (30.0, false), "nothing moved");
+        assert_eq!(pass(&mut scene, std::slice::from_ref(&second)), (30.0, false), "a pass over the second alone");
+
+        lua.load("wide:set(80) other:set(50)").exec().unwrap();
+        pass(&mut scene, &both);
+        let done = Instant::now() + Duration::from_secs(1);
+        assert_eq!(scene.tick([&second], &shaping, &lua, done).len(), 1);
+        assert_eq!(read(&lua), (30.0, false), "the second instance's tween is not this name's");
+        assert_eq!(scene.tick(&both, &shaping, &lua, done).len(), 1);
+        assert_eq!(read(&lua), (80.0, true), "the first instance's tween settled");
+
+        lua.load("shown:set(false)").exec().unwrap();
+        assert_eq!(pass(&mut scene, std::slice::from_ref(&first)), (50.0, true), "hidden, it hands the name over");
+        lua.load("shown:set(true)").exec().unwrap();
+        assert_eq!(pass(&mut scene, std::slice::from_ref(&first)), (80.0, true));
+        scene.forget("bar@RIGHT", &lua);
+        assert_eq!(read(&lua), (50.0, true), "its output unplugged");
+        scene.set_order(&both);
+        assert_eq!(pass(&mut scene, &both), (80.0, true), "plugged back in ahead of the other");
     }
 }

@@ -297,7 +297,7 @@ pub fn write_drop_hover(lua: &Lua, over: &[Signal]) {
     }
 }
 
-/// Every `geometry` name's cell, for `Scene::zero_unbound_geometry`.
+/// Every `geometry` name's cell, for `Scene::settle_geometry`.
 pub(crate) fn geometry_cells(lua: &Lua) -> Vec<(CellId, Rc<RefCell<Value>>)> {
     lua.app_data_ref::<SlotRegistry>().map_or_else(Vec::new, |registry| {
         registry.0[SlotKind::Geometry as usize].values().filter_map(Signal::geometry_cell).collect()

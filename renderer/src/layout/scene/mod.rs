@@ -47,7 +47,7 @@ use crate::lua::location::Site;
 use crate::lua::nodes::VirtualNode;
 use crate::text::shaping::ShapingHandle;
 use children::build_child_for_output;
-use geometry::{GeometryWrite, publish_geometry, rollback_geometry};
+use geometry::{GeometryWrite, rollback_geometry};
 use pass::{prepare, solve_instance};
 use resolve::{ResolveMemo, resolve};
 pub(crate) use solver::{MainAxis, main_axis_of};
@@ -111,6 +111,11 @@ impl NodeId {
 #[derive(Default)]
 pub struct Scene {
     surfaces: HashMap<String, ResolvedNode>,
+    /// The instance ids in the order the Wayland side creates and tracks one surface's instances, so
+    /// a `geometry` name and an unarmed popup pick the same one. May name an instance with no tree.
+    order: Vec<String>,
+    /// Whether two instances show one `geometry` name, as of the last committed pass.
+    geometry_shared: bool,
     /// One per instance, kept across passes and ticks: a node whose solver inputs did not change
     /// keeps taffy's layout cache, so a pass that changed only paint lays nothing out. Dropped with
     /// a failed pass or tick, whose writes it may hold, and by a pass that shrank it (#156).
@@ -304,7 +309,7 @@ impl Scene {
             crate::lua::signal::finish_computed_undo(lua, &[], false);
             crate::lua::signal::forget_unheld(lua, || self.field_targets());
             self.publish_marks(lua);
-            self.zero_unbound_geometry(lua);
+            self.settle_geometry(lua);
             self.publish_image_status(lua);
             self.forget_gone_fields();
         }
@@ -461,7 +466,10 @@ impl Scene {
         let solved =
             solve_instance(&mut tree, prepared, available, fonts, now, Some(crate::lua::signal::write_clock(lua)))?;
         image_status::check_names(&solved, lua)?;
-        publish_geometry(&solved, 0.0, 0.0, lua, false, Some(geometry_undo))
+        if !self.order.contains(&key) {
+            self.order.push(key.clone());
+        }
+        self.publish_geometry(&key, &solved, lua, false, Some(geometry_undo))
             .map_err(|e| node::invalid("geometry", e.to_string()))?;
         if !geometry_undo.is_empty() {
             crate::lua::signal::set_computed_undo_active(lua, true);
@@ -543,6 +551,11 @@ impl Scene {
         self.surfaces.get(instance_id)
     }
 
+    /// Takes the order of a new instance set, which a reload can change for ids it keeps.
+    pub fn set_order(&mut self, instances: &[SurfaceInstance]) {
+        self.order = instances.iter().map(|instance| instance.instance_id.clone()).collect();
+    }
+
     /// Every instance's tree with its id.
     pub fn surfaces(&self) -> impl Iterator<Item = (&str, &ResolvedNode)> {
         self.surfaces.iter().map(|(id, tree)| (id.as_str(), tree))
@@ -553,9 +566,10 @@ impl Scene {
     /// only thing that removes a surface; without it an unplugged output stays resident.
     pub fn forget(&mut self, instance_id: &str, lua: &Lua) {
         self.surfaces.remove(instance_id);
+        self.order.retain(|id| id != instance_id);
         self.solver_trees.remove(instance_id);
         self.publish_marks(lua);
-        self.zero_unbound_geometry(lua);
+        self.settle_geometry(lua);
         self.publish_image_status(lua);
     }
 

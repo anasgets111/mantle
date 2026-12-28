@@ -3,7 +3,6 @@ use std::time::{Duration, Instant};
 use mlua::{Lua, Value};
 use shared::debug;
 
-use super::geometry::publish_geometry;
 use super::solver::{MainAxis, main_axis_of};
 use super::{LayoutStyle, LogicalSize, ResolvedNode, Scene};
 use crate::layout::node::{self, PropMap};
@@ -158,10 +157,12 @@ impl Scene {
         let mut moved = Vec::new();
         for (key, tree) in &mut self.surfaces {
             if scroll_retained(tree, cell) {
-                if let Err(err) = publish_geometry(tree, 0.0, 0.0, lua, false, None) {
-                    debug!("{key}: writing a geometry signal failed: {err}");
-                }
                 moved.push(key.clone());
+            }
+        }
+        for key in &moved {
+            if let Err(err) = self.publish_geometry(key, &self.surfaces[key], lua, false, None) {
+                debug!("{key}: writing a geometry signal failed: {err}");
             }
         }
         Some(moved)

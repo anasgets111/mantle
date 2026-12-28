@@ -45,6 +45,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 - **`pulse`** counts a change that nothing was reading when it happened, so a flash in a hidden panel no longer plays late ([signals](guide/signals.md)).
 - **`on_change`** runs once per change, also when another handler writes the same state ([signals](guide/signals.md)).
 - **`geometry`** readers keep up when a node resizes twice quickly ([geometry](guide/signals.md#geometry-read-a-nodes-laid-out-rect)).
+- **`geometry(name)`** in a panel shown on several monitors holds the rect from the first one that shows the node, where a popup opened without a click hangs, instead of the last one's. A name used in two surfaces follows the first declared, on one monitor too ([geometry](guide/signals.md#geometry-read-a-nodes-laid-out-rect)).
 - **`pointer(name)`** keeps working while another value is invalid ([input](guide/input.md#pointer)).
 - **`image_status`**: two shown images on one name fail only their own surface instead of freezing the whole shell ([image_status](guide/signals.md#image_status-read-an-images-load)).
 - **`persistent_table`** sees outside edits to a symlinked file, also after the link is created or pointed elsewhere while the shell runs ([scripting](guide/scripting.md#persistent_table)).

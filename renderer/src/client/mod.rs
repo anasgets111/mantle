@@ -299,6 +299,7 @@ impl RendererClient {
     /// Replaces `(surface, output)` pairs, from `crate::wayland::run` before first apply and
     /// `OutputHandler` on each hotplug (ADR-0038 decision 3).
     pub fn set_instances(&mut self, instances: Vec<SurfaceInstance>) {
+        self.scene.set_order(&instances);
         self.instances = instances;
     }
 
