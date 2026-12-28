@@ -1,13 +1,12 @@
 //! AUR half of the pacman backend (ADR-0250): helper detection, the helper's `-Qua` check, and its
 //! install argv.
 
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use shared::state::updates::UpdateCandidate;
 
-use super::super::backend::run;
+use super::super::backend::{on_path, run};
 use super::check::parse_upgrades;
 
 /// Detection order when several are installed.
@@ -16,11 +15,7 @@ const HELPERS: [&str; 2] = ["paru", "yay"];
 pub const NO_HELPER: &str = "no AUR helper found (paru, yay)";
 
 pub fn detect_helper() -> Option<&'static str> {
-    std::env::var_os("PATH").and_then(|path| first_helper(&path))
-}
-
-fn first_helper(path: &OsStr) -> Option<&'static str> {
-    HELPERS.into_iter().find(|helper| crate::process::program_is_in(path, helper))
+    HELPERS.into_iter().find(|helper| on_path(helper))
 }
 
 /// Where polkit reads the packaged rules from and we can look: `/etc/polkit-1/rules.d` is closed to users.

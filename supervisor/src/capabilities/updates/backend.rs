@@ -1,7 +1,6 @@
 //! Package manager abstraction for `mantle.updates` (ADR-0134).
 //!
-//! Separates `controller.rs` scheduling/state from package-manager execution, parsing, and reboot
-//! requirements.
+//! Separates `controller.rs` scheduling and state from package-manager execution and parsing.
 
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
@@ -160,7 +159,7 @@ pub(super) fn nonzero(code: Option<i32>, _stderr: &str) -> bool {
 
 /// Whether `program` is in this process's `PATH`; avoids spawning a shell during capability
 /// startup.
-fn on_path(program: &str) -> bool {
+pub(super) fn on_path(program: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|path| crate::process::program_is_in(&path, program))
 }
 

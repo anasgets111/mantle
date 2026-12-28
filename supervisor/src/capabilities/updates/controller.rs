@@ -329,10 +329,6 @@ pub(super) mod tests {
         assert_eq!(kept.packages, vec![candidate()]);
     }
 
-    /// A controller over [`StubBackend`], so every check fails without touching the network. What
-    /// is under test is the scheduler around the check, not any real package manager: a real sync
-    /// needs a real mirror and is verified live (see `pacman/check.rs`).
-    ///
     /// The construction push is consumed here, so each test's own assertions start from the first
     /// signal it actually caused.
     async fn failing_controller() -> (UpdatesController, tokio::sync::mpsc::UnboundedReceiver<()>) {
