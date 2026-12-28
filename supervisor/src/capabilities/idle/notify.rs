@@ -82,16 +82,18 @@ pub fn cleanup_generation_thresholds(fanout: &mut HashMap<Duration, Vec<u32>>, g
 /// Forgets the durations nothing is registered at any more and hands their listeners back for the
 /// caller to destroy at the Wayland boundary.
 ///
-/// Reap-only. A recreated listener restarts its timer and fires `idled` again, so doing this on an
+/// `only` limits it to one duration, for a cancel: during a reload the others are empty until the
+/// config registers them again. `None` is reap-only. A recreated listener restarts its timer and fires `idled` again, so doing this on an
 /// in-place reload re-runs `on_idle` on an already-dimmed screen -- ADR-0159's
 /// reverted `rearm_listeners`.
 pub(crate) fn take_unused_listeners<T>(
     fanout: &mut HashMap<Duration, Vec<u32>>,
     listeners: &mut HashMap<ListenerId, T>,
+    only: Option<Duration>,
 ) -> Vec<T> {
     let mut taken = Vec::new();
     fanout.retain(|&duration, entries| {
-        if !entries.is_empty() {
+        if !entries.is_empty() || only.is_some_and(|only| only != duration) {
             return true;
         }
         taken.extend(
@@ -499,7 +501,7 @@ mod tests {
             .collect();
 
         cleanup_generation_thresholds(&mut fanout, 1);
-        let taken = take_unused_listeners(&mut fanout, &mut listeners);
+        let taken = take_unused_listeners(&mut fanout, &mut listeners, None);
 
         assert_eq!(taken.len(), 2, "both listeners of the emptied 60s duration are handed back for destruction");
         assert_eq!(
@@ -507,6 +509,23 @@ mod tests {
             HashSet::from([Duration::from_secs(30)]),
             "the 30s pair generation 2 still wants must stay"
         );
+    }
+
+    /// A reload empties 300 s, registers and cancels 5 s, then registers 300 s again.
+    #[test]
+    fn a_cancel_during_a_reload_keeps_the_timers_of_the_other_durations() {
+        let mut fanout = HashMap::new();
+        register_threshold_entry(&mut fanout, 1, 300);
+        cleanup_generation_thresholds(&mut fanout, 1);
+        register_threshold_entry(&mut fanout, 1, 5);
+        let id = |sec| ListenerId { duration: Duration::from_secs(sec), respects_inhibitors: true };
+        let mut listeners = HashMap::from([(id(300), 300), (id(5), 5)]);
+
+        cancel_threshold_entry(&mut fanout, 1, 5);
+        let taken = take_unused_listeners(&mut fanout, &mut listeners, Some(Duration::from_secs(5)));
+
+        assert_eq!(taken, [5], "only the cancelled listener is destroyed");
+        assert!(!register_threshold_entry(&mut fanout, 1, 300), "300 s is still timed by its own listener");
     }
 
     /// ADR-0158's ordering, as the two seams see it. A reload cleans the generation out, then its

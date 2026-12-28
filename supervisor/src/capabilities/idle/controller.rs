@@ -294,23 +294,23 @@ impl IdleController {
     }
 
     /// Supervisor half of `idle:cancel_threshold(handle)` (ADR-0232), sent only for the last
-    /// callback at `sec`. Destroys the listener nothing feeds any more, unlike a reload, which
-    /// keeps it for the registration landing behind it (ADR-0159).
+    /// callback at `sec`. Destroys that duration's listener if nothing feeds it any more, unlike a
+    /// reload, which keeps it for the registration landing behind it (ADR-0159).
     pub fn cancel_threshold(&self, generation_id: u32, sec: u64) {
         self.pending.lock().expect("mutex poisoned").retain(|&queued| queued != (generation_id, sec));
         let notify = self.notify.read().expect("rwlock poisoned");
         let NotifyState::Live(live) = &*notify else { return };
         cancel_threshold_entry(&mut live.registry.lock().expect("mutex poisoned").fanout, generation_id, sec);
-        self.destroy_unused_listeners(live);
+        self.destroy_unused_listeners(live, Some(Duration::from_secs(sec)));
         self.gate.lock().expect("mutex poisoned").forget_threshold(generation_id, sec);
     }
 
-    /// Reap-only: see [`take_unused_listeners`].
-    fn destroy_unused_listeners(&self, live: &LiveNotify) {
+    /// `None` is reap-only: see [`take_unused_listeners`].
+    fn destroy_unused_listeners(&self, live: &LiveNotify, only: Option<Duration>) {
         let listening = {
             let mut registry = live.registry.lock().expect("mutex poisoned");
             let registry = &mut *registry;
-            for listener in take_unused_listeners(&mut registry.fanout, &mut registry.listeners) {
+            for listener in take_unused_listeners(&mut registry.fanout, &mut registry.listeners, only) {
                 listener.destroy();
             }
             !registry.listeners.is_empty()
@@ -370,7 +370,7 @@ impl IdleController {
     pub async fn reset_registrations(&self, generation_id: u32) {
         self.reset_thresholds(generation_id);
         if let NotifyState::Live(live) = &*self.notify.read().expect("rwlock poisoned") {
-            self.destroy_unused_listeners(live);
+            self.destroy_unused_listeners(live, None);
         }
         // Also not in `reset_thresholds`: an in-place reload keeps the generation id and its
         // listeners, and the compositor never resends `idled`, so the gate's entries still belong

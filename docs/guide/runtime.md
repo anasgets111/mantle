@@ -153,12 +153,12 @@ How each failure ends:
 
 An error from an engine function, a method on an engine object (`signal:reveal`, `mantle.idle:register_threshold`) or a capability action keeps its leading `file:line:` through `pcall`. Only an unknown capability field omits it there; the logged and `mantle check` forms carry it.
 
-A failed reload keeps the old scene, but not the old evaluation's actions, timers, `on_change`
-handlers or idle thresholds ([what survives](#what-survives-a-reload)):
+A failed reload keeps the old scene, but not the old evaluation's actions, timers or `on_change`
+handlers ([what survives](#what-survives-a-reload)):
 
 | Failure | Registered afterwards |
 | :--- | :--- |
-| Evaluation (a Lua error) | Nothing |
+| Evaluation (a Lua error, or an unreadable `shell.lua`) | Only the idle thresholds of the last save that evaluated, so auto-lock from one keeps working and a dimmed screen still gets its `on_resume` |
 | Apply | The new evaluation's actions, handlers and thresholds; no timers |
 
 Fix and save to get them back.
@@ -197,7 +197,7 @@ return panel {
 | `process.detach` program | Unaffected | Unaffected | Unaffected |
 | `timer`, `interval` | Cleared. The new evaluation's timers start when its result is applied | Cleared | Gone |
 | `action`, `mantle.<cap>:on_change`, `state:on_change`, a derived `:on_change` | Cleared, re-registered by the new evaluation | Cleared | Gone |
-| `mantle.idle` thresholds | Cleared, re-registered | Cleared | Gone |
+| `mantle.idle` thresholds | Cleared, re-registered. Kept when the evaluation fails | Cleared | Gone |
 | `fonts { ... }` chain | Not re-read | Re-read | Gone |
 | `icon_theme` | Re-read; back to the desktop's theme when the call is gone | Re-read | Gone |
 | `outputs_file` | Re-read; back to the default path when the call is gone | Re-read | Gone; the file stays |

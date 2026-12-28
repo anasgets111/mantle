@@ -21,6 +21,7 @@
 //! (ADR-0158). What remains is the new tree's registrations, sent behind it on the same socket.
 //! The listener itself stays: a reload re-registers the same durations, and a recreated one
 //! restarts its timer and fires `idled` again (ADR-0159). Only reaping the generation destroys it.
+//! The client sets the old thresholds aside first and puts them back when the evaluation fails.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -61,12 +62,19 @@ struct Inner {
     idled: HashSet<u64>,
     /// Never reused, so a handle cancelled twice cannot reach a later registration.
     next_id: u64,
+    /// The last good evaluation's `thresholds` and `idled`, while another runs.
+    aside: (HashMap<u64, Vec<Threshold>>, HashSet<u64>),
 }
 
 impl IdleRegistry {
     pub fn new(state: Capability) -> Self {
         IdleRegistry {
-            inner: Rc::new(RefCell::new(Inner { thresholds: HashMap::new(), idled: HashSet::new(), next_id: 1 })),
+            inner: Rc::new(RefCell::new(Inner {
+                thresholds: HashMap::new(),
+                idled: HashSet::new(),
+                next_id: 1,
+                aside: Default::default(),
+            })),
             state,
         }
     }
@@ -162,6 +170,37 @@ impl IdleRegistry {
         inner.idled.clear();
         drop(inner);
         self.state.commands().send("idle", "forget_thresholds", Vec::new());
+    }
+
+    /// [`Self::forget_thresholds`] before an evaluation, holding what it drops until
+    /// [`Self::drop_aside`] or [`Self::restore_aside`] says how the evaluation went.
+    pub fn set_aside(&self) {
+        let mut inner = self.inner.borrow_mut();
+        let thresholds = std::mem::take(&mut inner.thresholds);
+        let registered = !thresholds.is_empty();
+        inner.aside = (thresholds, std::mem::take(&mut inner.idled));
+        drop(inner);
+        if registered {
+            self.state.commands().send("idle", "forget_thresholds", Vec::new());
+        }
+    }
+
+    /// The evaluation succeeded: its own registrations replace the ones set aside.
+    pub fn drop_aside(&self) {
+        self.inner.borrow_mut().aside = Default::default();
+    }
+
+    /// The evaluation failed: its registrations go and the ones set aside come back, so a broken
+    /// save neither stops auto-lock nor strands a dimmed screen without its `on_resume`.
+    pub fn restore_aside(&self) {
+        self.forget_thresholds();
+        let mut inner = self.inner.borrow_mut();
+        (inner.thresholds, inner.idled) = std::mem::take(&mut inner.aside);
+        let durations: Vec<u64> = inner.thresholds.keys().copied().collect();
+        drop(inner);
+        for sec in durations {
+            self.state.commands().send("idle", "register", vec![serde_json::json!(sec)]);
+        }
     }
 
     /// The `mantle.idle` member.

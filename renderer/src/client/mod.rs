@@ -230,7 +230,8 @@ impl RendererClient {
     /// Run again when an evaluation *fails*, because clearing first is not enough: `shell.lua` may
     /// register several before it raises, and those belong to a config that was rejected. Half a
     /// config answering `mantle call` is worse than none, and the scene still on screen is the
-    /// previous evaluation's, whose registrations this already dropped.
+    /// previous evaluation's, whose registrations this already dropped. Idle thresholds alone come
+    /// back then ([`crate::lua::idle::IdleRegistry::set_aside`]): a broken save must not turn auto-lock off.
     fn clear_change_handlers(&self) {
         self.process_registry.kill_all();
         self.off_thread.palette.clear();
@@ -250,6 +251,7 @@ impl RendererClient {
     /// [`Self::apply_instances`].
     pub fn run_startup_evaluation(&mut self) -> Option<Vec<SurfaceSpec>> {
         self.clear_change_handlers();
+        self.idle_registry.set_aside();
         match evaluate_and_specs(&self.loader, &self.shell_lua_path) {
             Ok((output, specs)) => {
                 self.state.applied_specs = specs.clone();
@@ -265,6 +267,7 @@ impl RendererClient {
                 // Whatever it registered before raising goes with it. `discard` after the clear
                 // because that arms the next evaluation; nothing is running one now.
                 self.clear_change_handlers();
+                self.idle_registry.restore_aside();
                 lua::timer::discard(self.loader.lua());
                 self.commands.restart_folders_evaluation(false);
                 self.set_rescue_state(true, &err.to_string());
@@ -481,9 +484,11 @@ impl RendererClient {
     /// apply; [`Self::pending_surfaces`] names what it rebuilds (ADR-0216).
     pub fn reevaluate(&mut self) -> bool {
         self.clear_change_handlers();
+        self.idle_registry.set_aside();
         match evaluate_and_specs(&self.loader, &self.shell_lua_path) {
             Ok((output, specs)) => {
                 debug!("shell.lua evaluated; applying it");
+                self.idle_registry.drop_aside();
                 // Finish the collector's cycle here, outside every budget: otherwise the apply's
                 // getters pay for sweeping the old evaluation's garbage (ADR-0290).
                 let _ = self.loader.lua().gc_collect();
@@ -494,6 +499,7 @@ impl RendererClient {
                 // Whatever it registered before raising goes with it. `discard` after the clear
                 // because that arms the next evaluation; nothing is running one now.
                 self.clear_change_handlers();
+                self.idle_registry.restore_aside();
                 lua::timer::discard(self.loader.lua());
                 self.commands.restart_folders_evaluation(false);
                 error!("shell.lua re-evaluation failed: {err}");
@@ -543,6 +549,7 @@ impl RendererClient {
 pub(crate) mod tests {
     use super::*;
     use crate::layout::instance::{OutputGeometry, expand_instances};
+    use crate::lua::capability::tests::queued_command;
     use crate::lua::surfaces::surface_specs;
     use crate::lua::tests::probe;
     use shared::{ProcessExited, ProcessOutputLine, StateSnapshot, SupervisorFrame};
@@ -1020,6 +1027,75 @@ pub(crate) mod tests {
             "an edit that adds a second lock must fail the reevaluation rather than be staged"
         );
         assert!(client.state.pending.is_none());
+    }
+
+    #[test]
+    fn a_failed_evaluation_drops_the_idle_thresholds_it_registered() {
+        let broken = r#"
+            mantle.idle:register_threshold(30, function() ran = true end, function() end)
+            error("after the threshold")"#;
+        let (_dir, path, mut client, mut outbound_rx) = client_for(broken);
+        let mut assert_dropped = |client: &RendererClient, case: &str| {
+            client.idle_registry.dispatch_event(30, shared::IdleState::Idled);
+            let ran = client.lua().globals().get::<Option<bool>>("ran").unwrap();
+            assert_eq!(ran, None, "{case}: a rejected config's on_idle ran");
+            let actions: Vec<String> = std::iter::from_fn(|| queued_command(&mut outbound_rx))
+                .map(|envelope| envelope.params.action)
+                .collect();
+            assert_eq!(actions, ["register", "forget_thresholds"], "{case}");
+        };
+        assert!(client.run_startup_evaluation().is_none());
+        assert_dropped(&client, "startup");
+        std::fs::write(&path, broken).unwrap();
+        assert!(!client.reevaluate());
+        assert_dropped(&client, "reload");
+    }
+
+    #[test]
+    fn only_an_evaluation_that_succeeds_replaces_the_idle_thresholds() {
+        let config = |tag: &str, rest: &str| {
+            format!(
+                r#"events = events or {{}}
+                local function note(what) return function() events[#events + 1] = "{tag} " .. what end end
+                mantle.idle:register_threshold(30, note("idle"), note("resume"))
+                {rest}
+                return panel {{ id = "bar", layer = "top" }}"#
+            )
+        };
+        let (_dir, path, mut client, mut outbound_rx) = client_for(&config("old", ""));
+        assert!(run_startup(&mut client));
+        let mut actions = || -> Vec<String> {
+            std::iter::from_fn(|| queued_command(&mut outbound_rx)).map(|envelope| envelope.params.action).collect()
+        };
+        assert_eq!(actions(), ["register"]);
+        let dispatch = |client: &RendererClient, state| {
+            client.idle_registry.dispatch_event(30, state);
+            client.lua().load("local all = table.concat(events, ',') events = {} return all").eval::<String>().unwrap()
+        };
+        let resumed = shared::IdleState::Resumed { cause: shared::ResumeCause::Input };
+        assert_eq!(dispatch(&client, shared::IdleState::Idled), "old idle");
+
+        std::fs::write(&path, config("broken", "error('after the threshold')")).unwrap();
+        assert!(!client.reevaluate());
+        assert_eq!(actions(), ["forget_thresholds", "register", "forget_thresholds", "register"]);
+        // Idle already, so a registration made now runs at once: `idled` came back as well.
+        client
+            .lua()
+            .load("mantle.idle:register_threshold(30, function() late = true end, function() end)")
+            .exec()
+            .unwrap();
+        assert!(client.lua().globals().get::<Option<bool>>("late").unwrap().is_some());
+        assert_eq!(actions(), ["register"]);
+        assert_eq!(dispatch(&client, resumed), "old resume", "a dimmed screen comes back after a failed save");
+
+        std::fs::remove_file(&path).unwrap();
+        assert!(!client.reevaluate());
+        assert_eq!(actions(), ["forget_thresholds", "register"]);
+        assert_eq!(dispatch(&client, shared::IdleState::Idled), "old idle", "an unreadable file keeps them too");
+
+        assert!(reload(&mut client, &path, &config("new", "")));
+        assert_eq!(actions(), ["forget_thresholds", "register"]);
+        assert_eq!(dispatch(&client, resumed), "new resume", "a good save drops the old ones");
     }
 
     /// Which declarations a reevaluation rebuilds, from what was last applied. `xdg-shell.xml`
