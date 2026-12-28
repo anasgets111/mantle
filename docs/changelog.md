@@ -15,6 +15,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 - **Capability actions, `process.detach` options and `mantle call` answers** raise on a table mixing list items and named keys, which used to lose the named ones; a gap is sent as `null` ([rules](guide/scripting.md#jsonencode)). **Edit:** move the list into its own field.
 - **`mantle check`** runs `on_change` handlers on states and mapped values, and fails if a handler or the mapped function it watches raises ([coverage](guide/cli.md#what-check-covers)). **Edit:** fix the line it names.
 
+### Changed
+
+- **The mouse wheel** scrolls lists, and the rows of a `multiline` field, 39 px a notch on every compositor that reports notches: about 2.6 times further on those that also send pixels, such as niri and Hyprland. The compositor's scroll factor still multiplies the distance, so lower it if you raised it to make up for short notches. Touchpads scroll as before ([scrolling](guide/input.md#scroll)).
+
 ### Fixed
 
 - **`mantle.idle`** keeps the last working thresholds when a save fails to evaluate, so auto-lock set with `register_threshold` stays on and a dimmed screen still comes back ([reload](guide/runtime.md#what-survives-a-reload)).

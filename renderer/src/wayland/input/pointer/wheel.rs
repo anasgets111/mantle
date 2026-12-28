@@ -15,13 +15,13 @@ const WHEEL_STEP_PIXELS: f32 = 39.0;
 
 const VALUE120_PER_NOTCH: f32 = 120.0;
 
-/// Scroll distance in logical pixels (ADR-0069 decision 6). Use touchpad `pixels` as sent; use
-/// `value120` (120 per notch) only without pixels, or compositors sending both double the motion.
+/// Scroll distance in logical pixels (ADR-0069 decision 6). `value120` (120 per notch) wins, as in
+/// [`wheel_steps`]: pixels sent with it are the same motion. A touchpad sends `pixels` alone, used as sent.
 fn wheel_delta(pixels: f64, value120: i32) -> f32 {
-    if pixels != 0.0 {
-        return pixels as f32;
+    if value120 != 0 {
+        return value120 as f32 / VALUE120_PER_NOTCH * WHEEL_STEP_PIXELS;
     }
-    value120 as f32 / VALUE120_PER_NOTCH * WHEEL_STEP_PIXELS
+    pixels as f32
 }
 
 /// Whole notches may ease under `animate.scroll`. A high-resolution wheel's fractions arrive many
@@ -125,8 +125,8 @@ impl App {
     }
 
     /// Apply one wheel event to the deepest scrollable or `on_wheel` node (ADR-0116 decision 2).
-    /// Use touchpad pixels or `value120` (ADR-0069 decision 6); ignore deprecated `discrete`,
-    /// which compositors that still send also accompany with `value120`.
+    /// Use `value120` or touchpad pixels (ADR-0069 decision 6); ignore deprecated `discrete`:
+    /// a seat below version 8 sends it with pixels and no `value120`, so a notch there moves by its pixels.
     /// Innermost wins with no parent chaining: a wheel over a list stops there at its end, unlike
     /// browser chaining to the parent; no config needs those edge cases. The offset written is
     /// unclamped: `layout::scene` owns the bound and writes back what it used. Returns the signal moved
@@ -226,8 +226,8 @@ mod tests {
         assert_eq!(wheel_delta(0.0, 120), WHEEL_STEP_PIXELS, "one notch is one step");
         assert_eq!(wheel_delta(0.0, -240), -2.0 * WHEEL_STEP_PIXELS, "two notches up");
         assert_eq!(wheel_delta(0.0, 60), WHEEL_STEP_PIXELS / 2.0, "high-resolution wheels send fractions of a notch");
-        // A compositor sending both is sending the same motion twice: the distance wins.
-        assert_eq!(wheel_delta(17.5, 120), 17.5);
+        // A compositor sending both is sending the same motion twice: the notches win.
+        assert_eq!(wheel_delta(15.0, 120), WHEEL_STEP_PIXELS);
         assert_eq!(wheel_delta(0.0, 0), 0.0, "an event carrying no motion scrolls nothing");
         // Reachable rather than absurd: `AxisScroll::merge` sums `value120` across every axis event
         // queued before the next `Frame` (smithay-client-toolkit 0.21.1), so one frame of dispatch

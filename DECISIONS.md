@@ -1572,6 +1572,10 @@ Measured cached applies: 200 rows 2.19 ms, 500 rows 6.14 ms; virtualization stay
 6. Prefer compositor pixel deltas; otherwise use value120 steps of three lines. Ignore deprecated
 discrete data.
 
+Amendment to decision 6: `value120` wins when the compositor sends it, as in ADR-0116, and pixels
+count only without it (touchpads). niri and Hyprland send both, and their ~15px per notch scrolled
+less than half the three lines.
+
 Amendment, ADR-0077: apply the offset in the solved-geometry finish walk. Keep margins and spacing
 in scroll bounds; taffy's CSS overflow bounds omit margins. No scrollbar until extent exposure is
 needed.
