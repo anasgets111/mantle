@@ -4,7 +4,7 @@
 //! name a file). `clap` would be the workspace's largest dependency; the rule needs custom code
 //! either way.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Debug, PartialEq)]
 pub enum Command {
@@ -139,20 +139,12 @@ does not exist.
 /// `-c` names a directory, but accepts a path to `shell.lua` because that is what someone reaches
 /// for after editing it. Report the substitution: `require` and the watcher use the directory.
 fn config_dir_from(raw: &str) -> Result<PathBuf, String> {
-    let given = Path::new(raw);
-    let dir = if given.is_file() {
-        let parent = given
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .ok_or_else(|| format!("--config {raw} is a file with no parent directory"))?;
-        eprintln!("mantle: --config takes a directory; using {} because {raw} is a file", parent.display());
-        parent.to_path_buf()
-    } else {
-        given.to_path_buf()
-    };
     // Resolve before handing it to Renderer through the environment; spawned processes need not
-    // share this process's working directory.
-    std::path::absolute(&dir).map_err(|err| format!("--config {}: {err}", dir.display()))
+    // share this process's working directory. Before `parent`, which a bare file name lacks.
+    let given = std::path::absolute(raw).map_err(|err| format!("--config {raw}: {err}"))?;
+    let Some(parent) = given.parent().filter(|_| given.is_file()) else { return Ok(given) };
+    eprintln!("mantle: --config takes a directory; using {} because {raw} is a file", parent.display());
+    Ok(parent.to_path_buf())
 }
 
 /// `-v`'s count: `--verbose` is 1, `-v` is 1, and `-vv`/`-vvv` (grouped, the common shape) count
@@ -442,6 +434,9 @@ mod tests {
         std::fs::write(&shell_lua, "return {}").unwrap();
         let args = parse_args(&["-c", shell_lua.to_str().unwrap()]).unwrap();
         assert_eq!(args.config_dir.as_deref(), Some(dir.path()));
+        // Cargo runs tests in the crate's own directory.
+        let args = parse_args(&["-c", "Cargo.toml"]).unwrap();
+        assert_eq!(args.config_dir, Some(std::env::current_dir().unwrap()), "a bare name is in this directory");
     }
 
     #[test]
