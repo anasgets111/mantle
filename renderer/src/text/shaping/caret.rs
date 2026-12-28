@@ -79,24 +79,30 @@ pub fn caret_x(text: &str, line: &ShapedLine, offset: usize) -> f32 {
             false => 0.0,
         };
     };
+    cluster_x(text, cluster, offset)
+}
+
+/// Where byte `at` of `cluster` draws: an edge exactly, never one rebuilt in floats, or inside a
+/// ligature the share of its width the graphemes before `at` hold, as Parley splits a ligature's
+/// advance evenly over them.
+fn cluster_x(text: &str, cluster: &[Glyph], at: usize) -> f32 {
     // Across every glyph of it, never just the first: `س` shapes to two in some faces, and where
     // they meet is the middle of the letter.
     let (lo, hi) = cluster_span(cluster);
-    let (start, end, rtl) = (cluster[0].start as usize, cluster[0].end as usize, cluster[0].rtl);
-    if offset == start {
-        return if rtl { hi } else { lo };
+    let (start, end) = (cluster[0].start as usize, cluster[0].end as usize);
+    let (lead, trail) = if cluster[0].rtl { (hi, lo) } else { (lo, hi) };
+    if at == start {
+        return lead;
     }
-    if offset < end
-        && let (Some(slice), Some(prefix)) = (text.get(start..end), text.get(start..offset))
+    if at < end
+        && let (Some(slice), Some(prefix)) = (text.get(start..end), text.get(start..at))
     {
         let total = slice.graphemes(true).count();
         if total > 1 {
-            let before = prefix.graphemes(true).count().min(total);
-            let share = before as f32 / total as f32 * (hi - lo);
-            return if rtl { hi - share } else { lo + share };
+            return lead + prefix.graphemes(true).count() as f32 / total as f32 * (trail - lead);
         }
     }
-    if rtl { lo } else { hi }
+    trail
 }
 
 /// One cluster's glyphs at a time. A cluster can shape to several, each carrying its whole byte
@@ -115,10 +121,8 @@ fn cluster_span(cluster: &[Glyph]) -> (f32, f32) {
 /// The spans under the line-relative bytes `range`, one per visually contiguous stretch: bidi can
 /// split a run around text that is not in it (ADR-0211). `glyphs` are in visual order. A cluster
 /// partly in `range`, as a ligature joining a struck letter to a plain one, gives the share of its
-/// width those graphemes hold, as Parley splits a ligature's advance evenly over them. `text` is
-/// what the glyphs' byte offsets index.
+/// width those graphemes hold. `text` is what the glyphs' byte offsets index.
 pub fn x_spans(text: &str, glyphs: &[Glyph], range: Range<usize>) -> Vec<(f32, f32)> {
-    let graphemes = |from: usize, to: usize| text.get(from..to).map_or(to - from, |s| s.graphemes(true).count());
     let mut spans: Vec<(f32, f32)> = Vec::new();
     let mut open = false;
     for cluster in clusters(glyphs) {
@@ -128,25 +132,13 @@ pub fn x_spans(text: &str, glyphs: &[Glyph], range: Range<usize>) -> Vec<(f32, f
             open = false;
             continue;
         }
-        let (x0, x1) = cluster_span(cluster);
-        let share = |at: usize| graphemes(start, at) as f32 / graphemes(start, end) as f32 * (x1 - x0);
-        // A covered edge is the cluster's own, never one rebuilt in floats, so abutting clusters
-        // meet exactly. Only a stretch reaching the right edge runs on into the next cluster: the
-        // uncovered half of a ligature between them is not bridged.
-        let (left_in, right_in) = match cluster[0].rtl {
-            false => (lo == start, hi == end),
-            true => (hi == end, lo == start),
+        // Covered edges are exact, so abutting clusters meet. Only a stretch reaching the right edge
+        // runs on into the next cluster: the uncovered half of a ligature between them is not bridged.
+        let (left, right, left_in, right_in) = match cluster[0].rtl {
+            false => (lo, hi, lo == start, hi == end),
+            true => (hi, lo, hi == end, lo == start),
         };
-        let a = match (left_in, cluster[0].rtl) {
-            (true, _) => x0,
-            (false, false) => x0 + share(lo),
-            (false, true) => x1 - share(hi),
-        };
-        let b = match (right_in, cluster[0].rtl) {
-            (true, _) => x1,
-            (false, false) => x0 + share(hi),
-            (false, true) => x1 - share(lo),
-        };
+        let (a, b) = (cluster_x(text, cluster, left), cluster_x(text, cluster, right));
         match spans.last_mut().filter(|_| open && left_in) {
             Some(span) => *span = (span.0.min(a), span.1.max(b)),
             None => spans.push((a, b)),
@@ -223,6 +215,11 @@ mod tests {
         assert_eq!(caret_at("لا", &la, 11.0, 4), 0);
         assert_eq!(caret_at("لا", &la, 6.0, 4), 2);
         assert_eq!(caret_at("لا", &la, 1.0, 4), 4);
+
+        // An underline over half a ligature covers that half, the first letter's on the right in RTL.
+        assert_eq!(x_spans("fi", &fi.glyphs, 0..1), [(0.0, 6.0)]);
+        assert_eq!(x_spans("fi", &fi.glyphs, 1..2), [(6.0, 12.0)]);
+        assert_eq!(x_spans("لا", &la.glyphs, 0..2), [(6.0, 12.0)]);
 
         // Round-trip against the bundled Noto Sans fixture for `find` (`fi` ligature).
         if let Some(handle) = super::super::tests::shots_fixture() {

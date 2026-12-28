@@ -49,14 +49,6 @@ pub struct TextPainter {
     /// femtovg's font registry, kept so a family first named at runtime can be added without
     /// rebuilding the canvas and losing its warm glyph atlas.
     text_context: TextContext,
-    /// The `FontId` already registered for each `(FontData::addr, face index)`, so
-    /// [`TextPainter::sync`] adds only what femtovg does not hold yet.
-    ///
-    /// Not an optimisation: `add_shared_font_with_index` is `self.fonts.insert(font)` into a
-    /// `SlotMap`, which mints a new key every call and never dedups by bytes. Re-registering the
-    /// whole list would re-parse every face, strand the previous entries in the slot map for the
-    /// life of the surface, and call femtovg's `clear_caches` once per face (ADR-0144).
-    registered: HashMap<(usize, u32), FontId>,
     /// The worker and memo that measured each line, asked again for its glyphs and its faces.
     shaping: ShapingHandle,
     /// `layout::paint::canvas::offscreen::draw_clipped`'s offscreen targets, kept between paints and keyed by
@@ -109,23 +101,23 @@ pub struct TextDraw<'a> {
 pub type FadeLayer<'a> = &'a mut dyn FnMut(&mut TextPainter, LogicalRect, &dyn Fn(&mut TextPainter));
 
 /// Registers every face of `font_chain` femtovg does not hold yet, and maps each face's shaping id
-/// to its `FontId`. `registered` carries the ids femtovg minted across calls, because it mints a
-/// new one every time it is asked (see [`TextPainter::registered`]).
+/// to its `FontId`. A face of `held` keeps its id while its file is the same mapping: a new font
+/// database can reuse a fontdb id.
+///
+/// Not an optimisation: `add_shared_font_with_index` mints a new id every call and never dedups by
+/// bytes. Re-registering the whole list would re-parse every face, strand the previous entries for
+/// the life of the surface, and call femtovg's `clear_caches` once per face (ADR-0144).
 fn register(
     text_context: &TextContext,
-    registered: &mut HashMap<(usize, u32), FontId>,
+    held: &HashMap<fontdb::ID, (FontId, FontFace)>,
     font_chain: Vec<FontFace>,
 ) -> HashMap<fontdb::ID, (FontId, FontFace)> {
     let mut faces = HashMap::with_capacity_and_hasher(font_chain.len(), Default::default());
     for face in font_chain {
-        let key = (face.data.addr(), face.index);
-        let id = match registered.get(&key) {
-            Some(id) => *id,
+        let id = match held.get(&face.id).filter(|(_, held)| held.data.addr() == face.data.addr()) {
+            Some((id, _)) => *id,
             None => match text_context.add_shared_font_with_index(face.data.clone(), face.index) {
-                Ok(id) => {
-                    registered.insert(key, id);
-                    id
-                }
+                Ok(id) => id,
                 // fontdb accepts faces femtovg's parser refuses; that one draws nothing, the rest draw.
                 Err(e) => {
                     debug!(2; "font chain: femtovg refused face {:?}, skipped: {e}", face.id);
@@ -206,10 +198,9 @@ impl TextPainter {
         let text_context = TextContext::default();
         let mut canvas = Canvas::new_with_text_context(renderer, text_context.clone())?;
         canvas.set_size(width, height, 1.0);
-        let mut registered = HashMap::default();
         // Generation before faces: a face loaded between the two reads leaves this behind, not ahead.
         let generation = shaping.font_generation();
-        let faces = register(&text_context, &mut registered, shaping.font_chain_data());
+        let faces = register(&text_context, &HashMap::default(), shaping.font_chain_data());
         if faces.is_empty() {
             return Err("TextPainter::new requires at least one loaded font".into());
         }
@@ -220,7 +211,6 @@ impl TextPainter {
             faces,
             generation,
             text_context,
-            registered,
             shaping,
             scratch: HashMap::default(),
             paints: 0,
@@ -261,7 +251,7 @@ impl TextPainter {
             return;
         }
         debug!("syncing fonts to generation {generation}");
-        self.faces = register(&self.text_context, &mut self.registered, font_chain);
+        self.faces = register(&self.text_context, &self.faces, font_chain);
         self.generation = generation;
         // A face landed in the background can fill what a kept raster drew as a box (#55).
         for (.., (casts, content), _, _, _) in std::mem::take(&mut self.layers) {

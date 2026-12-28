@@ -137,7 +137,8 @@ impl FontData {
     /// face it has already shared (its `Source::SharedFile` arm is a `data.clone()`), so two
     /// `FontFace`s built from one file in two `font_chain_data` calls compare equal here.
     ///
-    /// What `text::atlas` keys its femtovg registrations on: femtovg's `add_shared_font_with_index`
+    /// `text::atlas` keys its femtovg registrations on the fontdb id and compares this address,
+    /// since a new database can reuse an id: femtovg's `add_shared_font_with_index`
     /// mints a fresh `FontId` on every call and never dedups by bytes, so re-registering a face it
     /// already holds parses the file again and leaks the old entry (ADR-0144).
     pub fn addr(&self) -> usize {
