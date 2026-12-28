@@ -297,15 +297,20 @@ pub(super) fn shape(
                 // The shaper fakes a thin space or hides a ZWJ the face lacks, so no glyph 0 shows
                 // that a face landing later takes the cluster.
                 let text = request.text.get(range.clone()).unwrap_or_default();
-                partial |= !text.is_ascii()
-                    && charmap.as_ref().is_some_and(|map| {
-                        let lacks = |ch: char| map.map(ch).is_none_or(|glyph| glyph == 0);
-                        text.chars().any(|ch| counts_toward_coverage(ch) && lacks(ch))
-                    });
-                for glyph in cluster.glyphs() {
-                    if glyph.id == 0 {
+                let lacks = |ch: &char| {
+                    counts_toward_coverage(*ch)
+                        && charmap.as_ref().is_some_and(|map| map.map(*ch).is_none_or(|glyph| glyph == 0))
+                };
+                partial |= !text.is_ascii() && text.chars().any(|ch| lacks(&ch));
+                if cluster.glyphs().any(|glyph| glyph.id == 0) {
+                    // A mark's box is the mark's, not its base's, which this face may well draw.
+                    let known = missing.len();
+                    missing.extend(text.chars().filter(lacks));
+                    if missing.len() == known {
                         missing.extend(text.chars().next());
                     }
+                }
+                for glyph in cluster.glyphs() {
                     if glyphs && let Some(face) = face {
                         placed.push(Glyph {
                             face,
@@ -423,6 +428,15 @@ mod tests {
         let (result, ..) = shape(&mut fonts, &family, &req("A", 20.0), true);
         let face = fonts.db.face(result.shaped[0].glyphs[0].face).unwrap();
         assert!(fonts::face_path(face).ends_with("aliased/aliased.ttf"), "drawn in {:?}", face.families);
+    }
+
+    /// Noto Sans draws a keycap's digit and lacks U+20E3, the mark over it.
+    #[test]
+    fn a_box_for_a_mark_reports_the_mark_and_not_its_base() {
+        let Some(mut fonts) = fixture_fonts("shots/fonts/fonts.conf") else { return };
+        let missing = |fonts: &mut WorkerFonts, text| shape(fonts, "Noto Sans", &req(text, 20.0), false).1;
+        assert_eq!(missing(&mut fonts, "1\u{FE0F}\u{20E3}"), ['\u{20E3}']);
+        assert_eq!(missing(&mut fonts, "\u{2500}"), ['\u{2500}']);
     }
 
     /// Callers place a right-to-left row by its width, so its words start at 0 whatever it wrapped at.
