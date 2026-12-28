@@ -27,7 +27,7 @@ fn finish_kept(tree: &taffy::TaffyTree<Measure>, node: &mut ResolvedNode) -> Res
 /// Denylist for subtree skip eligibility (#155): any new per-node work in `prepare`, `resolve`, or
 /// `finish` that depends on anything outside this node's cells must be excluded here.
 ///
-/// ponytail: a layout-tween tick (`relayout_retained`) drops the memos of the nodes it rebuilds,
+/// ponytail: a layout-tween tick (`Scene::tick`) drops the memos of the nodes it rebuilds,
 /// the tweening ones and their ancestors (it keeps the rest, #200), and each rebuilt interior level
 /// sorts and allocates the union of its children's cells. Upgrade: share or flatten cell sets if
 /// interior rebuilds show up in profiles.

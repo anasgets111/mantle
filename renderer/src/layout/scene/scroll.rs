@@ -134,15 +134,15 @@ impl Scene {
     pub fn scroll_in_place(&mut self, signal: &Signal, asked: f32, lua: &Lua) -> Option<Vec<String>> {
         let cell = signal.cell_id()?;
         let handle = signal.scroll_handle()?;
-        let mut holders = 0;
         let read = crate::lua::signal::with_derived(cell);
-        if !self.surfaces.values().all(|tree| read_only_as_scroll(tree, cell, &read, &mut holders)) || holders == 0 {
+        if !self.surfaces.values().all(|tree| read_only_as_scroll(tree, &read)) {
             return None;
         }
         // A windowed list the offset moves to another window needs a pass to build it (ADR-0374).
-        let mut rebuilds = false;
+        let (mut held, mut rebuilds) = (false, false);
         for tree in self.surfaces.values_mut() {
             each_holder(tree, cell, false, &mut |node, axis| {
+                held = true;
                 let offset = asked.clamp(0.0, room_of(node, axis));
                 rebuilds |= node.list_memo.as_deref().is_some_and(|memo| {
                     let view = node::View { length: memo.viewport, offset, reveal: None };
@@ -150,7 +150,7 @@ impl Scene {
                 });
             });
         }
-        if rebuilds {
+        if rebuilds || !held {
             return None;
         }
         handle.set_quiet(Value::Number(f64::from(asked)));
@@ -174,7 +174,7 @@ impl Scene {
     pub fn read_by_lua(&self, mut cells: Vec<CellId>) -> Vec<CellId> {
         cells.retain(|&cell| {
             let read = crate::lua::signal::with_derived(cell);
-            !self.surfaces.values().all(|tree| read_only_as_scroll(tree, cell, &read, &mut 0))
+            !self.surfaces.values().all(|tree| read_only_as_scroll(tree, &read))
                 || self.surfaces.values().any(|tree| short_window(tree, cell))
         });
         cells
@@ -194,17 +194,12 @@ fn scrolls_by(node: &ResolvedNode, cell: CellId) -> Option<MainAxis> {
     if scroll_slot_is(node, cell) { main_axis_of(node.kind, &node.properties).ok().flatten() } else { None }
 }
 
-/// Counts the visible containers `cell` scrolls into `holders`; false when a node a pass resolves
-/// read it or a computed over it (`read`). Below a hidden node is frozen (ADR-0124): a pass would not show it the offset either.
+/// False when a node a pass resolves read a cell of `read`: the scroll or a computed over it. Below a hidden
+/// node is frozen (ADR-0124): a pass would not show it the offset either.
 ///
 /// ponytail: a scroll slot inside a `list` item is that item's read, so that list falls back to a
 /// pass. Upgrade: note a slot to the instance alone, outside every frame.
-fn read_only_as_scroll(
-    node: &ResolvedNode,
-    cell: CellId,
-    read: &rustc_hash::FxHashSet<CellId>,
-    holders: &mut usize,
-) -> bool {
+fn read_only_as_scroll(node: &ResolvedNode, read: &rustc_hash::FxHashSet<CellId>) -> bool {
     if node.leaving {
         return true;
     }
@@ -214,11 +209,7 @@ fn read_only_as_scroll(
     }) {
         return false;
     }
-    if !node.visible {
-        return true;
-    }
-    *holders += usize::from(scrolls_by(node, cell).is_some());
-    node.children.iter().all(|child| read_only_as_scroll(child, cell, read, holders))
+    !node.visible || node.children.iter().all(|child| read_only_as_scroll(child, read))
 }
 
 /// Whether a visible windowed list `cell` scrolls shows a spacer where it is.
@@ -395,9 +386,7 @@ fn place_request(
     content: (f32, f32),
     memo: Option<&node::ListMemo>,
 ) {
-    let Some(signal) = node::fields::flow::scroll.read(properties).ok().flatten() else {
-        return;
-    };
+    let Some(signal) = node::signal_at(properties, "scroll") else { return };
     let Some(request) = signal.take_scroll() else {
         return;
     };
@@ -482,16 +471,10 @@ pub(super) fn ease_request(
 /// (content and viewport the same number by construction) is a no-op, the same answer `Fill` gives
 /// in a `Content` parent for the same reason: no remainder (decision 5).
 fn scroll_offset(properties: &PropMap, limit: f32) -> f32 {
-    let Some(signal) = node::fields::flow::scroll.read(properties).ok().flatten() else {
-        return 0.0;
-    };
-    let Some(asked) = signal.scroll_offset() else {
-        return 0.0;
-    };
+    let scroll = node::signal_at(properties, "scroll").and_then(|s| Some((s.scroll_offset()?, s.scroll_handle()?)));
+    let Some((asked, handle)) = scroll else { return 0.0 };
     let used = asked.clamp(0.0, limit);
-    if used != asked
-        && let Some(handle) = signal.scroll_handle()
-    {
+    if used != asked {
         // Quiet: a `scroll` slot already used it; `RendererClient` re-resolves any Lua reader.
         handle.set_quiet(Value::Number(f64::from(used)));
     }

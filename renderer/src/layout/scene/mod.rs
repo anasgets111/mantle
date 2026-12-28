@@ -353,7 +353,11 @@ impl Scene {
         for instance in instances {
             let undo_len = geometry_undo.len();
             let lc_len = crate::lua::signal::layout_changed_len(lua);
-            let applied = self.apply_one_instance(fresh_surfaces, instance, shaping, lua, now, rollback, geometry_undo);
+            // The declared id, where the retained tree is keyed by instance id (ADR-0045 decision 1).
+            let fresh = fresh_surfaces
+                .iter()
+                .find(|s| node::fields::surface::id.read(&s.properties).is_ok_and(|id| id == instance.declared_id));
+            let applied = self.apply_one_instance(fresh, instance, shaping, lua, now, rollback, geometry_undo);
             // A dropped value is reported and applies; only a failure keeps the prior tree.
             let mut errors = DroppedValues::take(lua);
             if let Err(err) = applied {
@@ -372,10 +376,7 @@ impl Scene {
             }
             for err in errors {
                 if seen.insert((instance.declared_id.as_str(), err.to_string())) {
-                    let root = fresh_surfaces.iter().find(|s| {
-                        node::fields::surface::id.read(&s.properties).is_ok_and(|id| id == instance.declared_id)
-                    });
-                    let err = match root {
+                    let err = match fresh {
                         Some(root) => err.in_node(root.kind, None, root.site),
                         None => err,
                     };
@@ -401,7 +402,7 @@ impl Scene {
     #[allow(clippy::too_many_arguments)]
     fn apply_one_instance(
         &mut self,
-        fresh_surfaces: &[VirtualNode],
+        fresh: Option<&VirtualNode>,
         instance: &SurfaceInstance,
         shaping: &ShapingHandle,
         lua: &Lua,
@@ -411,14 +412,6 @@ impl Scene {
     ) -> Result<(), LayoutError> {
         crate::lua::signal::begin_instance_resolve(lua, &instance.instance_id);
         let _resolving = std::mem::DropGuard::new(lua, crate::lua::signal::end_instance_resolve);
-        // Match the declared id, then key the retained tree by instance id (ADR-0045 decision 1).
-        let mut fresh = None;
-        for candidate in fresh_surfaces {
-            if node::fields::surface::id.read(&candidate.properties)? == instance.declared_id {
-                fresh = Some(candidate);
-                break;
-            }
-        }
         let Some(fresh) = fresh else {
             return Err(node::invalid(
                 "id",
@@ -846,14 +839,11 @@ pub(super) mod tests {
         let shaping = ShapingHandle::spawn();
         let lua = scene_lua();
         let apply = |scene: &mut Scene, path: &str| {
-            let table: mlua::Table = lua
-                .load(format!(
-                    r#"return panel {{ id = "bar", child = image {{ id = "wp", source = "{path}",
-                        async = true, transition = {{ duration = 400, easing = "in_out_cubic" }} }} }}"#
-                ))
-                .eval()
-                .unwrap();
-            let surface = deserialize_lua_table(&table).unwrap();
+            let src = format!(
+                r#"return panel {{ id = "bar", child = image {{ id = "wp", source = "{path}",
+                    async = true, transition = {{ duration = 400, easing = "in_out_cubic" }} }} }}"#
+            );
+            let surface = surface_in(&lua, &src);
             apply_at(scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
             surface
         };
@@ -997,11 +987,10 @@ pub(super) mod tests {
     fn a_raising_computed_fails_an_atomic_apply_naming_its_property() {
         let (mut scene, lua, shaping, _surface) =
             applied(r#"panel { id = "bar", child = rect { width = 20, height = 20 } }"#);
-        let table: mlua::Table = lua
-            .load(r#"panel { id = "bar", child = rect { width = computed({}, function() error("boom") end), height = 20 } }"#)
-            .eval()
-            .unwrap();
-        let broken = deserialize_lua_table(&table).unwrap();
+        let broken = surface_in(
+            &lua,
+            r#"panel { id = "bar", child = rect { width = computed({}, function() error("boom") end), height = 20 } }"#,
+        );
 
         let err = apply_at(&mut scene, &[broken], full(), &shaping, &lua).unwrap_err();
         assert!(matches!(err, LayoutError::InvalidProperty { property, .. } if property == "width"));
@@ -1309,17 +1298,14 @@ pub(super) mod tests {
     /// literal form runs into Lua's own `LUAI_MAXCCALLS` parser nesting limit, which would be
     /// testing the parser rather than this cap.
     fn surface_nested(lua: &mlua::Lua, rows: usize) -> VirtualNode {
-        let table: mlua::Table = lua
-            .load(format!(
-                r#"
-                local n = rect {{ width = 1, height = 1 }}
-                for _ = 1, {rows} do n = row {{ children = {{ n }} }} end
-                return panel {{ id = "bar", child = n }}
-                "#
-            ))
-            .eval()
-            .unwrap();
-        deserialize_lua_table(&table).unwrap()
+        let src = format!(
+            r#"
+            local n = rect {{ width = 1, height = 1 }}
+            for _ = 1, {rows} do n = row {{ children = {{ n }} }} end
+            return panel {{ id = "bar", child = n }}
+            "#
+        );
+        surface_in(lua, &src)
     }
 
     /// What one `list` pass costs at the sizes a wallpaper folder reaches:

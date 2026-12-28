@@ -102,17 +102,16 @@ impl Scene {
             let mut root = retained.clone();
             close(&mut at, &mut self.tick_split.clone);
             let mut solver = Scene::take_solver_tree(&mut self.solver_trees, key, [&mut root]);
-            let outcome = relayout_retained(
-                &mut solver,
-                root,
-                instance.available,
-                (shaping, &self.field_drafts, (self.font_generation, self.restyles)),
-                lua,
-                now,
-                &mut at,
-                &mut self.tick_split,
-            )
-            .and_then(|tree| if budget.exceeded() { Err(LayoutError::PassBudgetExceeded) } else { Ok(tree) });
+            let fonts = (shaping, &self.field_drafts, (self.font_generation, self.restyles));
+            // No id is allocated: every node keeps its identity, and only what a tween carries moves.
+            let outcome = prepare_retained(&mut solver, root, (ParentFlow::Stack, 0.0), lua, now, false, false)
+                .and_then(|prepared| {
+                    close(&mut at, &mut self.tick_split.prepare);
+                    let solved = solve_instance(&mut solver, prepared, instance.available, fonts, now, None);
+                    close(&mut at, &mut self.tick_split.solve);
+                    solved
+                })
+                .and_then(|tree| if budget.exceeded() { Err(LayoutError::PassBudgetExceeded) } else { Ok(tree) });
             match outcome {
                 Ok(tree) => {
                     moved.push(key);
@@ -267,30 +266,6 @@ fn sync_shown(node: &mut ResolvedNode, lua: &Lua) -> Result<(), LayoutError> {
         return Ok(());
     }
     node::sync(&mut node.tweens, std::rc::Rc::make_mut(&mut node.properties), lua)
-}
-
-/// One instance laid out again from what it retained, its tweens advanced to `now`. The Lua-free
-/// twin of `Scene::apply_one_instance` plus [`prepare`]: no signal is read, no item function
-/// called, no id allocated; every node keeps its identity and its resolved values, and only the
-/// properties a tween carries move.
-///
-/// [`prepare`]: super::pass::prepare
-#[allow(clippy::too_many_arguments)]
-fn relayout_retained(
-    tree: &mut taffy::TaffyTree<Measure>,
-    root: ResolvedNode,
-    available: LogicalSize,
-    fonts: (&ShapingHandle, &super::field::FieldDrafts, (u64, u64)),
-    lua: &Lua,
-    now: Instant,
-    at: &mut Option<Instant>,
-    split: &mut TickSplit,
-) -> Result<ResolvedNode, LayoutError> {
-    let prepared = prepare_retained(tree, root, (ParentFlow::Stack, 0.0), lua, now, false, false)?;
-    close(at, &mut split.prepare);
-    let solved = solve_instance(tree, prepared, available, fonts, now, None);
-    close(at, &mut split.solve);
-    solved
 }
 
 /// [`prepare`] over a retained tree: for a tick, and for a pass over a `list` item that would
@@ -561,7 +536,7 @@ fn overlaid(style: &mut LayoutStyle, samples: &[(&str, node::Animatable)]) -> Re
 
 /// One frame of a tree whose every running tween is paint-only, advanced where it stands.
 ///
-/// [`relayout_retained`] answers one question -- what size is everything now -- and
+/// The full relayout in [`Scene::tick`] answers one question -- what size is everything now -- and
 /// `node::is_paint_only` is the set of properties that cannot change the answer. So this walks the
 /// tree the tweens are already in, advances them, and re-derives the node's parsed state. No clone,
 /// no solver tree, no measurement, and no geometry to publish, because no rect moved.

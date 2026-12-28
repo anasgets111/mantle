@@ -52,30 +52,20 @@ pub(super) fn fit_text_to_box(
         // skipping the binary search below is the difference on a list of them.
         node::Wrap::None => {
             let width = unconstrained_width.unwrap_or_else(|| measured_width(content, runs, face, shaping));
-            *widest_line = Some(width);
-            if *elide != node::Elide::None && width > content_width + FIT_SLACK {
-                let fitted = elide_edges(content, runs, *elide, face, content_width, shaping);
-                *elided = true;
-                Some(fitted)
-            } else {
-                None
+            let cuts = *elide != node::Elide::None && width > content_width + FIT_SLACK;
+            if !cuts {
+                *widest_line = Some(width);
+                return;
             }
+            elide_edges(content, runs, *elide, face, content_width, shaping)
         }
-        node::Wrap::Word => {
-            let fitted = wrapped_to_fit(content, runs, face, *elide, *max_lines, content_width, shaping);
-            (*elided, *widest_line) = (fitted.elided, Some(fitted.widest_line));
-            Some(fitted)
-        }
+        node::Wrap::Word => wrapped_to_fit(content, runs, face, *elide, *max_lines, content_width, shaping),
     };
-    if let Some(Fitted { text, runs: styled, .. }) = fitted {
-        // An ellipsis can be wider than a narrow box, and a dropped line may have been the widest:
-        // paint measures what it draws.
-        if *elided {
-            *widest_line = None;
-        }
-        *content = text.into();
-        *runs = styled;
-    }
+    *elided = fitted.elided;
+    // An ellipsis can be wider than a narrow box, and a dropped line may have been the widest:
+    // paint measures what it draws.
+    *widest_line = (!fitted.elided).then_some(fitted.widest_line);
+    (*content, *runs) = (fitted.text.into(), fitted.runs);
 }
 
 /// A `text`'s content being rebuilt to fit its box, with its styled runs following it (ADR-0104).
@@ -241,6 +231,7 @@ fn elide_edges<'s>(
     let rtl = matches!(unicode_bidi::get_base_direction(text), unicode_bidi::Direction::Rtl);
     let build = |head: usize, tail: usize| {
         let mut fitted = Fitted::new(text, runs);
+        fitted.elided = true;
         let line = format!("{}\u{2026}{}", &text[..head], &text[tail..]);
         push_direction_mark(&mut fitted, &line, rtl);
         fitted.push_source(0..head);
