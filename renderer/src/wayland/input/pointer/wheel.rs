@@ -117,7 +117,9 @@ impl App {
     pub(in crate::wayland::input) fn stop_glide_under(&mut self, index: usize, position: (f64, f64)) {
         let Some(tree) = self.client.scene().surface(&self.surfaces[index].surface_id) else { return };
         let path = layout::hit::hit_path(tree, crate::geometry::LogicalPoint::from_position(position));
-        if let Some((_, signal, _)) = scroll_holder(&path) {
+        let moving = path.iter().filter(|node| layout::node::scroll_target(&node.tweens).is_some());
+        let gliding: Vec<_> = moving.filter_map(|node| scroll_of(node)).collect();
+        for (signal, _) in gliding {
             self.client.stop_scroll(&signal);
         }
     }
@@ -258,6 +260,27 @@ mod tests {
         assert!(Fingers::feed(&mut state, 3050, Some(Wheel), moved(39.0), false).is_none());
         assert!(state.is_none(), "a wheel notch ends finger tracking");
         assert!(Fingers::feed(&mut state, 3060, Some(Wheel), None, true).is_none(), "and never flings");
+    }
+
+    #[test]
+    fn a_press_on_a_resting_row_stops_the_list_gliding_around_it() {
+        let mut wire = crate::wayland::test_support::Wire::new(
+            r#"list = scroll("list")
+            return panel { id = "bar", layer = "top", output = "TEST", width = 200, height = 100, child = column {
+                width = 200, height = 100, scroll = list, children = {
+                    row { width = 200, height = 40, scroll = scroll("row"), children = {
+                        rect { width = 60, height = 40, on_click = function() end } } },
+                    rect { width = 200, height = 900 } } } }"#,
+        );
+        wire.app.set_surface_size(0, (200, 100));
+        wire.app.client.re_resolve_if_dirty();
+        let list: mlua::AnyUserData = wire.app.client.lua().load("return list").eval().unwrap();
+        wire.app.coast(&crate::lua::signal::from_userdata(&list).unwrap(), 400.0);
+        let gliding = |app: &App| app.client.scene().surface("bar@TEST").unwrap().animating();
+        assert!(gliding(&wire.app));
+        let press = PointerEventKind::Press { time: 0, button: BTN_LEFT, serial: 1 };
+        wire.app.pointer_event(0, (30.0, 20.0), &press, false);
+        assert!(!gliding(&wire.app));
     }
 
     #[test]
