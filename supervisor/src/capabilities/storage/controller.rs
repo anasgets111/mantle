@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::StreamExt;
-use inotify::{Inotify, WatchMask, Watches};
+use inotify::{EventMask, Inotify, WatchMask, Watches};
 use serde_json::{Map, Value};
 use shared::{debug, info, warn};
 use tokio::sync::mpsc::UnboundedSender;
@@ -37,6 +37,8 @@ struct Store {
     defaults: Value,
     /// The file as this shell last read or wrote it; any other content is someone else's write.
     on_disk: Option<Map<String, Value>>,
+    /// The file its path leads to; a symlink's writes are reported under that name.
+    target: Option<PathBuf>,
     /// The parse error last logged, so a file left broken logs once.
     error: Option<String>,
     /// `Some` while the first read is in flight: the writes made meanwhile, `null` deleting, to
@@ -78,12 +80,23 @@ impl StorageController {
                         // A nameless event is a queue overflow, which may have hidden any store's write.
                         let named = guard
                             .stores
-                            .keys()
-                            .map(PathBuf::from)
-                            .filter(|path| event.name.is_none() || path.file_name() == event.name.as_deref());
+                            .iter()
+                            .map(|(key, store)| (PathBuf::from(key), store))
+                            .filter(|(path, store)| {
+                                event.name.is_none()
+                                    || path.file_name() == event.name.as_deref()
+                                    || store.target.as_deref().and_then(Path::file_name) == event.name.as_deref()
+                            })
+                            .map(|(path, _)| path);
                         for path in named {
                             let (stores, signal_tx) = (Arc::clone(&stores), signal_tx.clone());
-                            tokio::task::spawn_blocking(move || sync(&stores, &path, false, &signal_tx));
+                            // A new file is still empty; its `CLOSE_WRITE` follows. A new link has none.
+                            let created = event.mask.contains(EventMask::CREATE);
+                            tokio::task::spawn_blocking(move || {
+                                if !created || relinked(&stores, &path) {
+                                    sync(&stores, &path, false, &signal_tx);
+                                }
+                            });
                         }
                     }
                 });
@@ -118,11 +131,10 @@ impl StorageController {
         let changed = {
             let mut guard = self.stores.lock().expect("storage state mutex poisoned");
             let Some(store) = guard.stores.get_mut(&key) else {
-                let watches = guard.watches.clone();
                 let store = Store { defaults: defaults.clone(), pending: Some(Map::new()), ..Store::default() };
                 guard.stores.insert(key, store);
                 let this = self.clone();
-                tokio::task::spawn_blocking(move || this.land(watches, &path));
+                tokio::task::spawn_blocking(move || this.land(&path));
                 return;
             };
             store.defaults = defaults.clone();
@@ -139,9 +151,9 @@ impl StorageController {
     /// The first read of `path`: the file, then its defaults, then the writes made while it read,
     /// so a write wins over the file. Reads again while a watch event flags it stale. Pushes once,
     /// even for a broken file.
-    fn land(&self, mut watches: Option<Watches>, path: &Path) {
-        watch(watches.as_mut(), path);
+    fn land(&self, path: &Path) {
         let changed = loop {
+            watch(&self.stores, path, true);
             let disk = load(path);
             let mut guard = self.stores.lock().expect("storage state mutex poisoned");
             let Some(store) = guard.stores.get_mut(&*path.to_string_lossy()) else { return };
@@ -266,12 +278,13 @@ fn sync(stores: &Mutex<Stores>, path: &Path, save: bool, signal_tx: &UnboundedSe
             return;
         }
     }
+    // Before the read, so an edit after it is an event, also where a link leads by now.
+    watch(stores, path, false);
     let disk = load(path);
-    let (contents, mut watches) = {
+    let contents = {
         let mut guard = stores.lock().expect("storage state mutex poisoned");
-        let Stores { stores, watches } = &mut *guard;
         // Loaded above, and a store never goes back to loading.
-        let Some(store) = stores.get_mut(&*key) else { return };
+        let Some(store) = guard.stores.get_mut(&*key) else { return };
         let disk = match disk {
             Ok(disk) => disk,
             Err(err) => return log_parse_error(store, path, err),
@@ -295,9 +308,9 @@ fn sync(stores: &Mutex<Stores>, path: &Path, save: bool, signal_tx: &UnboundedSe
         if current || !(save || fixed) {
             return;
         }
-        (store.values.clone(), watches.clone())
+        store.values.clone()
     };
-    watch(watches.as_mut(), path);
+    watch(stores, path, true);
     let saved = serde_json::to_vec_pretty(&contents).map_err(std::io::Error::other).and_then(|mut json| {
         json.push(b'\n');
         shared::write_atomic(path, &json)
@@ -310,14 +323,35 @@ fn sync(stores: &Mutex<Stores>, path: &Path, save: bool, signal_tx: &UnboundedSe
     }
 }
 
-/// Creates `path`'s directory and watches it for writes that land on a name, again at each save in
-/// case the directory was recreated. Our temporary's name never matches a declared file.
-fn watch(watches: Option<&mut Watches>, path: &Path) {
-    let Some(dir) = path.parent() else { return };
-    let mask = WatchMask::CLOSE_WRITE | WatchMask::MOVED_TO;
-    let watched = std::fs::create_dir_all(dir).and_then(|()| watches.map_or(Ok(()), |w| w.add(dir, mask).map(drop)));
-    if let Err(err) = watched {
-        warn!("cannot watch {}: {err}", dir.display());
+/// Whether `path` is a symlink that leads elsewhere than when it was last watched.
+fn relinked(stores: &Mutex<Stores>, path: &Path) -> bool {
+    let target = path.is_symlink().then(|| std::fs::canonicalize(path).ok()).flatten();
+    let guard = stores.lock().expect("storage state mutex poisoned");
+    target.is_some() && guard.stores.get(&*path.to_string_lossy()).is_some_and(|store| store.target != target)
+}
+
+/// Watches `path`'s directory for writes that land on a name, again at each sync in case it was recreated
+/// or a link was pointed elsewhere. Our temporary's name never matches a declared file. A symlink's writes
+/// land in its target's directory, so that is watched too. Only a first read or a save may `create` a
+/// missing directory: an event must not undo its removal.
+fn watch(stores: &Mutex<Stores>, path: &Path, create: bool) {
+    let target = std::fs::canonicalize(path).ok();
+    let mut watches = {
+        let mut guard = stores.lock().expect("storage state mutex poisoned");
+        if let Some(store) = guard.stores.get_mut(&*path.to_string_lossy()) {
+            store.target.clone_from(&target);
+        }
+        guard.watches.clone()
+    };
+    let mask = WatchMask::CLOSE_WRITE | WatchMask::MOVED_TO | WatchMask::CREATE;
+    for dir in [Some(path), target.as_deref()].into_iter().flatten().filter_map(Path::parent) {
+        let made = if create { std::fs::create_dir_all(dir) } else { Ok(()) };
+        let watched = made.and_then(|()| watches.as_mut().map_or(Ok(()), |w| w.add(dir, mask).map(drop)));
+        if let Err(err) = watched
+            && (create || err.kind() != std::io::ErrorKind::NotFound)
+        {
+            warn!("cannot watch {}: {err}", dir.display());
+        }
     }
 }
 
@@ -529,6 +563,96 @@ mod tests {
         std::fs::write(&file, r#"{"theme":"frappe"}"#).unwrap();
         within(rx.recv()).await.unwrap();
         assert_eq!(controller.snapshot().contents[&path]["theme"], json!("frappe"));
+    }
+
+    #[tokio::test]
+    async fn an_external_write_to_a_symlinks_target_is_pushed() {
+        let (dir, dotfiles) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (link, target) = (dir.path().join("state.json"), dotfiles.path().join("real.json"));
+        std::fs::write(&target, r#"{"theme":"mocha"}"#).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let path = link.to_string_lossy().into_owned();
+        let (controller, mut rx) = controller();
+        opened(&controller, &path, json!({})).await;
+        within(rx.recv()).await.unwrap();
+
+        std::fs::write(&target, r#"{"theme":"latte"}"#).unwrap();
+        within(rx.recv()).await.unwrap();
+        assert_eq!(controller.snapshot().contents[&path]["theme"], json!("latte"));
+        shared::write_atomic(&link, br#"{"theme":"frappe"}"#).unwrap();
+        within(rx.recv()).await.unwrap();
+        assert_eq!(controller.snapshot().contents[&path]["theme"], json!("frappe"), "another shell's save");
+    }
+
+    /// A store at `state.json`, first a link or a plain file, that `relink` turns into a link to its second
+    /// argument while the shell runs: the new target's edits show and the next set is saved there.
+    async fn follows_a_new_link(linked: bool, relink: fn(&Path, &Path)) {
+        let (dir, dotfiles) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (file, old, new) =
+            (dir.path().join("state.json"), dir.path().join("old.json"), dotfiles.path().join("new.json"));
+        std::fs::write(if linked { &old } else { &file }, r#"{"theme":"mocha"}"#).unwrap();
+        if linked {
+            std::os::unix::fs::symlink(&old, &file).unwrap();
+        }
+        std::fs::write(&new, r#"{"theme":"latte"}"#).unwrap();
+        let path = file.to_string_lossy().into_owned();
+        let (controller, _rx) = controller();
+        opened(&controller, &path, json!({})).await;
+
+        let shows = async |theme: &str| {
+            poll_until(|| (controller.snapshot().contents[&path]["theme"] == json!(theme)).then_some(())).await;
+        };
+        relink(&file, &new);
+        shows("latte").await;
+        std::fs::write(&new, r#"{"theme":"frappe"}"#).unwrap();
+        shows("frappe").await;
+        controller.set(&path, "dnd", json!(true));
+        controller.flush().await;
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&new).unwrap()).unwrap();
+        assert_eq!(saved, json!({ "theme": "frappe", "dnd": true }));
+    }
+
+    #[tokio::test]
+    async fn a_link_pointed_at_another_file_is_followed() {
+        follows_a_new_link(true, |file, new| {
+            let swap = file.with_extension("swap");
+            std::os::unix::fs::symlink(new, &swap).unwrap();
+            std::fs::rename(&swap, file).unwrap();
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_plain_file_replaced_by_a_link_is_followed() {
+        follows_a_new_link(false, |file, new| {
+            std::fs::remove_file(file).unwrap();
+            std::os::unix::fs::symlink(new, file).unwrap();
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_removed_directory_stays_removed_until_the_next_save() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("shell");
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("state.json");
+        std::fs::write(&file, r#"{"theme":"mocha"}"#).unwrap();
+        let path = file.to_string_lossy().into_owned();
+        let (controller, _rx) = controller();
+        opened(&controller, &path, json!({})).await;
+
+        std::fs::remove_dir_all(&dir).unwrap();
+        // The event's sync finds the file gone; one more waits for it to end.
+        poll_until(|| controller.stores.lock().unwrap().stores[&path].target.is_none().then_some(())).await;
+        sync(&controller.stores, &file, false, &controller.signal_tx);
+        assert!(!dir.exists());
+
+        controller.set(&path, "theme", json!("latte"));
+        controller.flush().await;
+        assert!(std::fs::read_to_string(&file).unwrap().contains("latte"));
+        std::fs::write(&file, r#"{"theme":"frappe"}"#).unwrap();
+        poll_until(|| (controller.snapshot().contents[&path]["theme"] == json!("frappe")).then_some(())).await;
     }
 
     #[tokio::test(start_paused = true)]
