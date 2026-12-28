@@ -28,6 +28,13 @@ pub(super) struct HyprlandWorkspace {
     windows: u32,
 }
 
+impl HyprlandWorkspace {
+    /// Whether `at` points here. Not by `name` alone, which two workspaces can share.
+    fn is(&self, at: &WorkspaceRef) -> bool {
+        (self.id, &self.address, &self.name) == (at.id, &at.address, &at.name)
+    }
+}
+
 /// One `j/monitors` entry: connector, shown workspace, and focus.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,10 +128,13 @@ pub(super) fn fullscreen_mode<'de, D: serde::Deserializer<'de>>(deserializer: D)
 }
 
 /// Workspace representative: mapped, classed, and most recently focused.
-pub(super) fn standing_client<'a>(clients: &'a [HyprlandClient], workspace: &str) -> Option<&'a HyprlandClient> {
+pub(super) fn standing_client<'a>(
+    clients: &'a [HyprlandClient],
+    workspace: &HyprlandWorkspace,
+) -> Option<&'a HyprlandClient> {
     clients
         .iter()
-        .filter(|client| client.mapped && client.workspace.name == workspace && !client.class.is_empty())
+        .filter(|client| client.mapped && workspace.is(&client.workspace) && !client.class.is_empty())
         .min_by_key(|client| client.focus_history_id)
 }
 
@@ -139,9 +149,9 @@ pub(super) fn workspace_rows(
         .filter_map(|workspace| {
             let id = workspace_id(workspace.id, &workspace.address, &workspace.name)?;
             let monitor = monitors.iter().find(|monitor| monitor.name == workspace.monitor);
-            let is_active = monitor.is_some_and(|monitor| monitor.active_workspace.name == workspace.name);
+            let is_active = monitor.is_some_and(|monitor| workspace.is(&monitor.active_workspace));
             let is_focused = is_active && monitor.is_some_and(|monitor| monitor.focused);
-            let standing = standing_client(clients, &workspace.name);
+            let standing = standing_client(clients, workspace);
             let app_id = standing.map(|client| client.class.clone());
             let window_id = standing.map(|client| client.address.clone());
             Some(WorkspaceRow {
@@ -174,7 +184,7 @@ pub(super) fn special_list(
         .iter()
         .filter(|workspace| is_special(&workspace.name))
         .map(|workspace| {
-            let standing = standing_client(clients, &workspace.name);
+            let standing = standing_client(clients, workspace);
             SpecialWorkspace {
                 name: workspace.name.clone(),
                 populated: workspace.windows > 0,
@@ -373,7 +383,7 @@ mod tests {
 
     fn workspace(id: i64, name: &str, monitor: &str, windows: u32) -> serde_json::Value {
         serde_json::json!({
-            "address": name, "id": id, "type": "normal", "name": name, "monitor": monitor, "monitorID": 0, "windows": windows,
+            "address": id.to_string(), "id": id, "type": "normal", "name": name, "monitor": monitor, "monitorID": 0, "windows": windows,
             "hasfullscreen": false, "lastwindow": "0x0", "lastwindowtitle": "", "ispersistent": false
         })
     }
@@ -459,6 +469,22 @@ mod tests {
         assert!(!row(1).is_active && !row(1).is_focused);
         assert!(row(5).is_active && row(5).is_focused, "shown on the focused monitor");
         assert_eq!(rows.iter().filter(|row| row.is_focused).count(), 1);
+    }
+
+    #[test]
+    fn two_workspaces_with_one_name_keep_their_own_active_mark_and_window() {
+        let mut showing = monitor("DP-1", 4, true);
+        showing["activeWorkspace"]["name"] = "web".into();
+        let mut window = client("firefox", "Hyprland Wiki", 1, 0, false);
+        window["workspace"]["name"] = "web".into();
+        let rows = workspace_rows(
+            &workspaces(serde_json::json!([workspace(1, "web", "DP-1", 1), workspace(4, "web", "DP-1", 0)])),
+            &monitors(serde_json::json!([showing])),
+            &clients(serde_json::json!([window])),
+        );
+
+        assert_eq!(rows.iter().map(|row| row.is_active).collect::<Vec<_>>(), [false, true]);
+        assert_eq!(rows.iter().map(|row| row.app_id.as_deref()).collect::<Vec<_>>(), [Some("firefox"), None]);
     }
 
     #[test]
