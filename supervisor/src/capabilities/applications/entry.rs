@@ -148,8 +148,9 @@ pub fn flag(group: &Group, key: &str) -> bool {
 
 /// Splits `Exec` into a command and arguments, applying its quoting rules and dropping field codes.
 ///
-/// Quoting is double-quote only, with backslash escapes inside. Single quotes are literal here,
-/// unlike in shells; treating them as quoting would split `Exec=foo 'a b'` into three arguments.
+/// Quoting is double-quote only. A backslash takes the next character literally, outside quotes
+/// too, as GLib does and older Wine's launchers need. Single quotes are literal here, unlike in
+/// shells; treating them as quoting would split `Exec=foo 'a b'` into three arguments.
 ///
 /// Returns `None` when field-code removal leaves no command, which is malformed rather than empty.
 pub fn tokenize_exec(exec: &str) -> Option<(String, Vec<String>)> {
@@ -163,12 +164,9 @@ pub fn tokenize_exec(exec: &str) -> Option<(String, Vec<String>)> {
 
     while let Some(ch) = chars.next() {
         match ch {
-            '\\' if quoted => {
-                // Inside quotes, backslash escapes the next character. Push it verbatim: escaping
-                // a non-listed character means the literal character either way.
-                if let Some(escaped) = chars.next() {
-                    current.push(escaped);
-                }
+            '\\' => {
+                current.push(chars.next().unwrap_or('\\'));
+                started = true;
             }
             '"' => {
                 quoted = !quoted;
@@ -285,14 +283,22 @@ Comment[sr_RS@latin]=
     }
 
     /// A Wine launcher writes `\\\\` for each backslash of its Windows path: the value layer
-    /// halves it, then `Exec`'s quoting halves it again.
+    /// halves it, then `Exec`'s quoting halves it again. Wine before 11 quotes no path and escapes
+    /// its spaces instead.
     #[test]
     fn parse_entry_decodes_value_escapes_before_exec_quoting() {
         let entry = parse_entry("[Desktop Entry]\nName=a\\sb\\\\n\nExec=wine \"C:\\\\\\\\x\" \\q\n", &[]).unwrap();
         assert_eq!(entry.main.get("Name").map(String::as_str), Some("a b\\n"));
         assert_eq!(
             tokenize_exec(&entry.main["Exec"]),
-            Some(("wine".to_string(), vec![r"C:\x".to_string(), r"\q".to_string()]))
+            Some(("wine".to_string(), vec![r"C:\x".to_string(), "q".to_string()]))
+        );
+
+        let unquoted = format!("[Desktop Entry]\nExec={}\n", r"wine C:\\\\Start\\ Menu\\\\a.lnk");
+        let entry = parse_entry(&unquoted, &[]).unwrap();
+        assert_eq!(
+            tokenize_exec(&entry.main["Exec"]),
+            Some(("wine".to_string(), vec![r"C:\Start Menu\a.lnk".to_string()]))
         );
     }
 
@@ -311,6 +317,7 @@ Comment[sr_RS@latin]=
             ("prog %z", argv("prog", &["%z"])),
             (r#"prog "" %f"#, argv("prog", &[""])),
             ("prog --file=%f", argv("prog", &["--file="])),
+            (r"prog a\ b end\", argv("prog", &["a b", r"end\"])),
             ("%f", None),
             ("   ", None),
             (r#""""#, None),
