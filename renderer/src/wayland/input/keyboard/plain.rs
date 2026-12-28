@@ -385,7 +385,16 @@ impl App {
             self.focus.text_field.as_ref().filter(|old| {
                 scene.surface(&old.surface_id).is_some_and(|tree| layout::hit::contains_node(tree, old.id))
             });
+        let left = alive.map(|old| (old.surface_id.clone(), old.id)).filter(|(surface_id, id)| {
+            let scope = self.keyboard_focus_scope();
+            next.as_ref().is_none_or(|next| next.id != *id)
+                && super::focus::autofocus_in_scope(&self.scoped_trees(&scope))
+                    .is_some_and(|control| (&control.surface_id, control.id) == (surface_id, *id))
+        });
         swap_drafts(&mut self.focus.parked_drafts, alive, next.as_mut());
+        if left.is_some() {
+            self.focus.left_autofocus = left;
+        }
         self.mark_focused_text_field_changed();
         if let Some(ref next_field) = next {
             self.mark_field_input_changed(&next_field.surface_id);

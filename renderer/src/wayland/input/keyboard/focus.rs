@@ -53,6 +53,9 @@ pub(in crate::wayland) struct Focus {
     pub(in crate::wayland) armed_control: Option<(String, layout::scene::NodeId)>,
     /// The plain field Escape last cancelled, which `autofocus` skips until the keyboard re-enters or it hides.
     pub(in crate::wayland) cancelled_field: Option<(String, layout::scene::NodeId)>,
+    /// The `autofocus` field left for another field: skipped while that one is still there, and resumed
+    /// with its draft once it is not. Ends as `cancelled_field` does.
+    pub(in crate::wayland) left_autofocus: Option<(String, layout::scene::NodeId)>,
     /// The surface `keyboard_interactivity` armed while no surface here held the keyboard; its focus
     /// waits for `enter` (#130).
     pub(in crate::wayland) awaiting_keyboard: Option<String>,
@@ -78,6 +81,7 @@ impl Focus {
             control: None,
             armed_control: None,
             cancelled_field: None,
+            left_autofocus: None,
             awaiting_keyboard: None,
             visible: false,
         }
@@ -366,6 +370,10 @@ impl App {
             }
             return;
         }
+        if self.focus.left_autofocus.take().is_some_and(|left| Some(left) == candidate) {
+            self.focus_control(Some(control));
+            return;
+        }
         let (surface_id, id) = (control.surface_id.clone(), control.id);
         let seed = super::plain::initial_text_of(self.client.scene().surface(&surface_id), id, self.client.lua());
         debug!("{surface_id}'s `autofocus` textfield takes the keyboard");
@@ -381,23 +389,27 @@ impl App {
     }
 
     /// Arm a newly appearing `autofocus` field or control under existing focus (ADR-0112), unless a plain
-    /// field is typing or a press just stopped that same field. A different field is new; masked
-    /// focus wins as on `enter`.
+    /// field is typing, or a press just stopped that same field or one it was left for. A different field is
+    /// new; masked focus wins as on `enter`.
     pub(in crate::wayland) fn arm_autofocus_if_unfocused(&mut self, scope: &[String]) {
         if self.focus.secure_claims_keys() || self.focus.keyboard.is_none() {
             return;
         }
         self.prune_text_field_focus();
+        let typing = self.focus.text_field.as_ref().is_some_and(|field| field.typing);
+        if typing && self.focus.left_autofocus.is_none() {
+            return;
+        }
+        let candidate = autofocus_in_scope(&self.scoped_trees(scope));
+        self.focus.left_autofocus.take_if(|(at, id)| {
+            !candidate.as_ref().is_some_and(|control| control.surface_id == *at && control.id == *id)
+        });
         if let Some(field) = self.focus.text_field.as_ref() {
-            if field.typing {
-                return;
-            }
-            let trees = self.scoped_trees(scope);
             let same_field = matches!(
-                autofocus_in_scope(&trees),
+                candidate,
                 Some(control) if control.kind == ControlKind::Plain && control.id == field.id
             );
-            if same_field {
+            if typing || same_field || self.focus.left_autofocus.is_some() {
                 return;
             }
         }
@@ -410,6 +422,7 @@ impl App {
     pub(in crate::wayland) fn arm_autofocus_on_interactivity(&mut self, surface_id: &str) {
         let scope = self.scope_of(surface_id);
         self.focus.cancelled_field.take_if(|(cancelled, _)| scope.contains(cancelled));
+        self.focus.left_autofocus.take_if(|(left, _)| scope.contains(left));
         let typing = self.focus.text_field.as_ref().is_some_and(|f| f.typing && scope.contains(&f.surface_id));
         if should_arm_autofocus(self.focus.secure_claims_keys(), typing, self.focus.control.as_ref()) {
             self.arm_autofocus(&scope);

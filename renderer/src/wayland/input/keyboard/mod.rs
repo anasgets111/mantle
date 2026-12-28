@@ -299,7 +299,7 @@ impl KeyboardHandler for App {
         if self.focus.held_secure.is_some() && self.focus.text_field.as_ref().is_some_and(|field| !field.typing) {
             self.focus_text_field(None);
         }
-        (self.focus.armed_control, self.focus.cancelled_field) = (None, None);
+        (self.focus.armed_control, self.focus.cancelled_field, self.focus.left_autofocus) = (None, None, None);
         if focus::should_arm_autofocus(secure_armed, typing_restored, self.focus.control.as_ref()) {
             self.arm_autofocus(&scope);
         }

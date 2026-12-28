@@ -534,34 +534,6 @@ mod tests {
         assert!(!settle_focus_after_turn(&mut app), "no search without the keyboard");
     }
 
-    /// ADR-0102 decision 2: Escape with `on_cancel` leaves the field, and an `on_demand` panel's upkeep
-    /// must not hand it the keys back before the next `enter` (#146).
-    #[test]
-    fn escape_on_an_on_demand_panel_stays_unfocused_until_the_next_enter() {
-        let (mut app, _dir, mut queue, mock) = bar_with_field(false);
-        let escape = parse_combo("Escape").unwrap().0;
-        assert_eq!(app.inject_key("bar@TEST", &escape, (false, false)), Ok(()));
-        turn(&mut app, "");
-        assert_eq!(app.lua_log(), ["a:"], "no second `on_change` from a re-arm");
-        assert!(!is_focused(&app, "a"));
-        enter(&mut app, &mut queue, &mock, "bar@TEST");
-        assert_eq!(app.lua_log(), ["a:", "a:"], "the next `enter` arms it as before");
-    }
-
-    /// A cancelled field hidden, or in a popup closed, arms again when shown, as it always did.
-    #[test]
-    fn a_cancelled_field_shown_again_arms_its_autofocus() {
-        for (in_popup, holder) in [(false, "bar@TEST"), (true, "menu")] {
-            let (mut app, _dir, _queue, _mock) = bar_with_field(in_popup);
-            let escape = parse_combo("Escape").unwrap().0;
-            assert_eq!(app.inject_key(holder, &escape, (false, false)), Ok(()));
-            for code in ["open:set(false)", "open:set(true)"] {
-                turn(&mut app, code);
-            }
-            assert_eq!(app.lua_log(), ["a:", "a:"], "{holder}");
-        }
-    }
-
     /// The panel the cases below drive: a hidden node, a `Join` row that shows the prompt, a plain field and
     /// a password field, 20 px each. `shown`, `busy` and `open` show the prompt, disable it and show the panel.
     #[derive(Clone, Copy)]
@@ -652,6 +624,14 @@ mod tests {
     /// The panel with an `autofocus` plain field, and `password` in the password field's place.
     fn auto_with(password: &str) -> Bar<'_> {
         Bar { password, ..AUTO }
+    }
+
+    /// A popup under the panel that shows with the prompt and holds `child`.
+    fn popup(child: &str) -> String {
+        format!(
+            r#"popup {{ id = "menu", parent = "bar", anchor_rect = {{ x = 0, y = 0, width = 10, height = 10 }},
+                width = 100, height = 40, grab = false, visible = shown, child = {child} }}"#
+        )
     }
 
     impl Bar<'_> {
@@ -939,5 +919,46 @@ mod tests {
         turn(&mut app, "busy:set(false)");
         assert_eq!(app.focus.secure.as_ref().map(|field| field.surface_id.as_str()), Some("other@TEST"));
         assert_eq!(app.lua_log(), [""; 0]);
+    }
+
+    /// Left for another field, the `autofocus` one waits as if clicked away from, and resumes its draft once
+    /// that field is gone. Shown again, it starts anew: `on_change` hears the empty text.
+    #[test]
+    fn the_autofocus_field_keeps_its_draft_while_a_second_field_has_the_keys() {
+        let second = |more: &str| format!("field {{ on_change = function() end, {more} }}");
+        let built = format!(
+            "column {{ children = shown:map(function(s) return {{ s and {} or nil }} end) }}",
+            second("on_submit = function() shown:set(false) end")
+        );
+        let (plain, disabled, cancelled) =
+            (second(""), second("disabled = busy"), second("on_cancel = function() end"));
+        let hiding = Bar { plain: "autofocus = true, visible = shown,", password: &plain, ..BAR };
+        let popup = popup(&plain);
+        let in_popup = Bar { password: "nil", popup: &popup, ..AUTO };
+        check(&[
+            ("a click past it", hiding, &[SHOW, Enter, X, Click(PASSWORD), Click(EMPTY), Y], &["", "x"], ""),
+            ("shown again", hiding, &[SHOW, Enter, X, Click(PASSWORD), Click(EMPTY), HIDE, SHOW], &["", "x", ""], ""),
+            ("turned on again", hiding, &[SHOW, Enter, X, Click(PASSWORD), Click(EMPTY), OFF, ON], &["", "x", ""], ""),
+            ("submit removes the second", auto_with(&built), &[SHOW, Enter, X, TAB, RETURN, Y], &["", "x", "xy"], ""),
+            ("the second is disabled", auto_with(&disabled), &[Enter, X, TAB, CHECK, Y], &["", "x", "xy"], ""),
+            ("the second's popup closes", in_popup, &[SHOW, Enter, X, TAB, HIDE, Y], &["", "x", "xy"], ""),
+            ("Escape leaves the second", auto_with(&cancelled), &[Enter, X, TAB, ESCAPE, Y], &["", "x", "xy"], ""),
+        ]);
+    }
+
+    /// ADR-0102 decision 2: an `on_demand` panel's upkeep must not hand the field Escape left the keys back
+    /// before the next `enter` (#146). Hidden, or in a popup closed, it arms again when shown.
+    #[test]
+    fn a_field_escape_left_waits_for_the_next_enter_or_to_be_shown_again() {
+        let popup = popup("field { autofocus = true, on_cancel = function() end, on_change = add }");
+        let in_popup = Bar { password: "nil", popup: &popup, ..BAR };
+        let plain = "autofocus = true, visible = shown, on_cancel = function() end,";
+        let bar = Bar { plain, password: "nil", ..BAR };
+        check(&[
+            ("it waits", bar, &[SHOW, Enter, ESCAPE, A], &[""], ""),
+            ("the next enter", bar, &[SHOW, Enter, ESCAPE, Enter, A], &["", "", "a"], ""),
+            ("shown again", bar, &[SHOW, Enter, ESCAPE, HIDE, SHOW, A], &["", "", "a"], ""),
+            ("its popup shown again", in_popup, &[SHOW, Enter, ESCAPE, HIDE, SHOW, A], &["", "", "a"], ""),
+        ]);
     }
 }
