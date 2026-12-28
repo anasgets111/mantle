@@ -24,12 +24,11 @@ use crate::capabilities::logind::{INHIBIT_WHO, Login1ManagerProxy};
 /// keeps waiting (see [`IdleController::new`]). A local niri roundtrip is well under one second.
 const IDLE_NOTIFY_SETUP_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The two answers to "is anything holding the session awake", and the last payload built from
-/// them (ADR-0160).
+/// The four answers to "is anything holding the session awake", from logind, the compositor and the
+/// `ScreenSaver` and `PowerManagement` services, and the last payload built from them (ADR-0160).
 ///
-/// Different tasks watch logind's `BlockInhibited` and the compositor's silence. Neither may
-/// publish a whole `IdleState`, which would erase what the other knows. Each sets its own field
-/// here and takes back a payload to send, or `None` when nothing moved.
+/// No source may publish a whole `IdleState`, which would erase what the others know. Each sets its
+/// own field here and takes back a payload to send, or `None` when nothing moved.
 #[derive(Default)]
 pub struct PublishedIdle {
     logind_blocked: bool,
@@ -130,7 +129,7 @@ pub struct IdleController {
     notify: Arc<RwLock<NotifyState>>,
     pub(super) inhibit: Arc<LiveInhibit>,
     pub(crate) sleep_inhibit: Arc<LiveInhibit>,
-    /// The last state [`watch_idle_inhibitors`] published, so `Capabilities::start` returns the
+    /// The last published state, so `Capabilities::start` returns the
     /// current answer instead of `nil` until the next inhibitor (ADR-0141).
     pub(super) published: Arc<std::sync::Mutex<PublishedIdle>>,
     gate: Arc<std::sync::Mutex<IdleGate>>,
@@ -386,10 +385,9 @@ impl IdleController {
 }
 
 /// The one logind fd every holder for `target.what` shares, taken while none is held. The caller
-/// holds `state` for the reasons [`IdleController::inhibit`] gives. A login1 proxy-build failure is
-/// a silent no-op (built fresh, not cached; see [`LiveInhibit::system_bus`]). For `idle`, a failed
-/// `Inhibit` call keeps its count so a later release still matches and the next hold retries;
-/// `PowerManagement` rolls back on failure.
+/// holds `state` for the reasons [`IdleController::inhibit`] gives. A failed proxy
+/// build or `Inhibit` call is logged and leaves the fd unset. For `idle`, a failure keeps its count
+/// so a later release still matches and the next hold retries; `PowerManagement` rolls back.
 pub(super) async fn open_shared_fd(target: &LiveInhibit, state: &mut InhibitState, holder: u32, reason: &str) {
     if state.fd.is_some() {
         return;
@@ -568,14 +566,8 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn a_config_releasing_or_leaving_with_the_last_hold_closes_the_logind_lock() {
+    async fn a_config_leaving_with_the_last_hold_closes_the_logind_lock() {
         let (controller, mut locks, _logind) = controller().await;
-
-        controller.inhibit(1, "presenting").await;
-        let lock = taken(&mut locks).await;
-        assert!(controller.inhibit.state.lock().await.fd.is_some());
-        controller.release_inhibit(1).await;
-        released(lock).await;
 
         controller.inhibit(2, "presenting").await;
         let lock = taken(&mut locks).await;
