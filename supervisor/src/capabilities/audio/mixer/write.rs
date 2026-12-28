@@ -13,7 +13,7 @@ use crate::capabilities::audio::{master, profile, route};
 use super::devices::DeviceRoute;
 use super::state::{
     AudioCommand, DEFAULT_AUDIO_SINK_KEY, DEFAULT_AUDIO_SOURCE_KEY, DEFAULT_CONFIGURED_AUDIO_SINK_KEY,
-    DEFAULT_CONFIGURED_AUDIO_SOURCE_KEY, DefaultDevice, MixerState, TARGET_OBJECT_KEY,
+    DEFAULT_CONFIGURED_AUDIO_SOURCE_KEY, DefaultDevice, MixerState, TARGET_NODE_KEY, TARGET_OBJECT_KEY,
 };
 
 /// The `type_` a `default.audio.*` or `default.configured.audio.*` metadata value carries. Read straight off `pw-metadata`'s own
@@ -258,7 +258,7 @@ fn with_pod(object: &pw::spa::pod::Value, what: std::fmt::Arguments, send: impl 
 }
 
 /// Writes `target.object` for stream `id` in the `default` metadata, how WirePlumber moves a
-/// stream; `None` deletes it and the stream follows the default again. Named by `node.name`, which
+/// stream; `None` deletes it and `target.node`, which another mixer may have set, and the stream follows the default again. Named by `node.name`, which
 /// WirePlumber matches as it does `object.serial`.
 fn write_app_target(state: &Rc<RefCell<MixerState>>, id: u32, device: Option<u32>) {
     let state = state.borrow();
@@ -280,6 +280,9 @@ fn write_app_target(state: &Rc<RefCell<MixerState>>, id: u32, device: Option<u32
         return;
     };
     metadata.set_property(id, TARGET_OBJECT_KEY, None, name);
+    if name.is_none() {
+        metadata.set_property(id, TARGET_NODE_KEY, None, None);
+    }
 }
 
 /// Writes `audio:set_default_sink/source(id)`. Metadata names devices by `node.name`, so an id

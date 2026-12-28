@@ -241,6 +241,10 @@ pub(super) const DEFAULT_AUDIO_SINK_KEY: &str = "default.audio.sink";
 /// The `default` metadata key WirePlumber reads a stream's chosen device from.
 pub(super) const TARGET_OBJECT_KEY: &str = "target.object";
 
+/// The older key for the same choice, by node id. WirePlumber falls back to it when
+/// [`TARGET_OBJECT_KEY`] is unset, and PulseAudio mixers write both.
+pub(super) const TARGET_NODE_KEY: &str = "target.node";
+
 /// Metadata key naming the default input device; same JSON shape as the sink key.
 pub(super) const DEFAULT_AUDIO_SOURCE_KEY: &str = "default.audio.source";
 

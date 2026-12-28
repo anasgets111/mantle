@@ -874,6 +874,63 @@ mod tests {
         });
     }
 
+    /// A `pw-cat` stream on the private daemon at `dir`, with its id and the sink's.
+    fn stream(dir: &std::path::Path, mixer: &mut Mixer) -> (Daemon, u32, u32) {
+        let child = Command::new("pw-cat")
+            // The mixer lists only streams with a pid; no process has this one.
+            .args(["--playback", "--raw", "--properties", "{ application.process.id = 2147483647 }", "/dev/zero"])
+            .env("PIPEWIRE_RUNTIME_DIR", dir)
+            .envs(NO_BUS)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("pw-cat runs");
+        let player = Daemon(child);
+        let audio = until(&mut mixer.published, |audio| audio.apps.len() == 1 && audio.sinks.len() == 1);
+        (player, audio.apps[0].id, audio.sinks[0].id)
+    }
+
+    /// Polls the `default` metadata until its `target.*` keys and values, oldest first, are `wanted`.
+    fn until_pins(dir: &std::path::Path, wanted: &[(&str, &str)]) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let output = Command::new("pw-metadata")
+                .env("PIPEWIRE_RUNTIME_DIR", dir)
+                .envs(NO_BUS)
+                .output()
+                .expect("pw-metadata runs");
+            assert!(output.status.success());
+            let text = String::from_utf8(output.stdout).unwrap();
+            // `update: id:46 key:'target.node' value:'33' type:'Spa:Id'`
+            let quoted = text.lines().map(|line| line.split('\'').collect::<Vec<_>>());
+            let pins: Vec<(&str, &str)> =
+                quoted.filter(|line| line.len() > 3 && line[1].starts_with("target.")).map(|l| (l[1], l[3])).collect();
+            if pins == wanted {
+                return;
+            }
+            assert!(Instant::now() < deadline, "the metadata holds {pins:?}, not {wanted:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// A PulseAudio mixer such as pavucontrol sets both keys, and WirePlumber falls back to `target.node`.
+    #[test]
+    fn returning_a_stream_to_the_default_clears_both_of_its_pins() {
+        let dir = tempfile::tempdir().unwrap();
+        let _pipewire = daemon(dir.path());
+        let mut mixer = mixer(dir.path());
+        let (_player, app, sink) = stream(dir.path(), &mut mixer);
+        let (app_id, sink_id) = (app.to_string(), sink.to_string());
+        for (key, value) in [("target.node", sink_id.as_str()), ("target.object", "test-sink")] {
+            let mut set = Command::new("pw-metadata");
+            set.args([&app_id, key, value]).env("PIPEWIRE_RUNTIME_DIR", dir.path()).envs(NO_BUS).stdout(Stdio::null());
+            assert!(set.status().expect("pw-metadata runs").success());
+        }
+        until_pins(dir.path(), &[("target.node", &sink_id), ("target.object", "test-sink")]);
+        mixer.commands.send(AudioCommand::SetAppTarget { id: app, device: None }).unwrap();
+        until_pins(dir.path(), &[]);
+    }
+
     /// A loopback declared before PipeWire starts appears once it does, as a sink by its name.
     #[test]
     fn a_loopback_declared_before_pipewire_starts_appears_once_it_does() {
