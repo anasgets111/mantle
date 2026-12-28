@@ -271,6 +271,7 @@ impl App {
         // Whatever this paint commits answers a deferred repaint, and it asks for its own callback.
         self.surfaces[index].paint_deferred = false;
         self.surfaces[index].frame_pending = false;
+        let uncommitted = std::mem::take(&mut self.surfaces[index].uncommitted);
         let mut animating = self.frames_wanted(index);
         let fading = self.step_mask_slots(&surface_id, Instant::now());
         let tree = self.client.scene().surface(&surface_id);
@@ -321,11 +322,11 @@ impl App {
             tracked.dirty = false;
             tracked.stale = next_stale(owed, tracked.stale, None);
             tracked.last_painted = Some((paint_key, list));
-            // An owed paint with no tween still commits, so double-buffered state staged for it (the
-            // blur region) lands; it asks for no callback, so idle stays idle.
+            // With no tween it still commits staged double-buffered state (the blur region of an owed
+            // paint, `uncommitted`), and asks for no callback, so idle stays idle.
             let surface = if animating || fading {
                 tracked.request_frame(&self.queue_handle, animating)
-            } else if owed {
+            } else if owed || uncommitted {
                 tracked.role.wl_surface()
             } else {
                 None

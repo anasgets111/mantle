@@ -146,6 +146,7 @@ impl App {
         surface.set_input_region(Some(region.wl_region()));
         // `set_input_region` copies the contents, so dropping the region here is sufficient.
         self.surfaces[index].last_input_region = Some(regions);
+        self.surfaces[index].uncommitted = true;
     }
 
     fn region_of(&self, index: usize, rects: &[crate::geometry::PhysicalRect]) -> Option<Region> {
@@ -564,5 +565,35 @@ mod tests {
         assert_ne!(wl_ids(&app)[0], old);
         assert_eq!(app.surfaces[0].map_state, MapState::AwaitingConfigure);
         assert_eq!(app.focus.control.as_ref().map(|c| c.surface_id.as_str()), Some("flip@TEST"));
+    }
+
+    /// Double-buffered state sent under an unchanged list has no paint to commit it.
+    #[test]
+    fn state_that_changes_no_pixel_is_committed_once() {
+        let panel = r##"on = state("on", true)
+            return panel { id = "bar", layer = "top", output = "TEST", width = 100, height = 32,
+                child = rect { width = 100, height = 32, background = "#ffffff", hittable = on } }"##;
+        let window = r#"on = state("on", true)
+            local min = on:map(function(on) return { width = on and 10 or 20, height = 10 } end)
+            return window { id = "win", min_size = min, child = rect { width = 100, height = 32 } }"#;
+        for config in [panel, window] {
+            let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(config);
+            app.set_surface_size(0, (100, 32));
+            app.map_on_configure(0);
+            app.client.re_resolve_if_dirty();
+            app.apply_resolved_surface_state();
+            app.painted_for_test(0);
+            app.paint_surface(0);
+            queue.roundtrip(&mut app).unwrap();
+            let wl = app.surfaces[0].role.wl_surface().unwrap().id().protocol_id();
+            let before = mock.commits_for(wl);
+            resolve_lua(&mut app, "on:set(false)");
+            for _ in 0..2 {
+                app.paint_surface(0);
+                queue.roundtrip(&mut app).unwrap();
+                assert_eq!(mock.commits_for(wl), before + 1, "{}", app.surfaces[0].surface_id);
+            }
+            assert!(app.egl.is_none(), "nothing is drawn for it");
+        }
     }
 }

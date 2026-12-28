@@ -235,6 +235,7 @@ impl App {
         if let Some(app_id) = update.app_id {
             window.set_app_id(app_id);
         }
+        let hinted = update.min_size.is_some() || update.max_size.is_some();
         // Minimum before maximum avoids a transient inverted pair and `invalid_size`; the parser
         // already rejects the final pairing.
         if let Some(min_size) = update.min_size {
@@ -246,6 +247,7 @@ impl App {
         if let Some(decorations) = update.decorations {
             window.request_decoration_mode(Some(decorations.into()));
         }
+        self.surfaces[index].uncommitted |= hinted;
         // No configure follows an inset change; before the first one there is no geometry to frame.
         if update.geometry_inset.is_some()
             && self.surfaces[index].map_state == MapState::Mapped

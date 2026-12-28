@@ -323,6 +323,8 @@ pub(super) struct TrackedSurface {
     pub(super) last_blur_region: Vec<crate::geometry::PhysicalRect>,
     /// The input region last sent, `None` before this `wl_surface` was sent one (ADR-0261).
     pub(super) last_input_region: Option<Vec<crate::geometry::PhysicalRect>>,
+    /// Double-buffered state was sent that no list shows, so the next paint commits even if it draws nothing.
+    pub(super) uncommitted: bool,
     /// This surface's keyboard-shortcuts inhibitor, only while it asks (`App::sync_shortcuts_inhibitor`).
     pub(super) shortcuts_inhibitor: Option<ZwpKeyboardShortcutsInhibitorV1>,
     /// Hover signals currently hovered or awaiting a pointer-leave crossing on this surface, paired
@@ -351,6 +353,7 @@ impl TrackedSurface {
             blur_effect: None,
             last_blur_region: Vec::new(),
             last_input_region: None,
+            uncommitted: false,
             shortcuts_inhibitor: None,
             last_hover: Vec::new(),
         }
