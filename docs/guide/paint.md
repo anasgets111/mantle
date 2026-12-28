@@ -652,7 +652,8 @@ a translucent `background`; the `background` alpha only decides how much of the 
 shows through.
 
 **`source_blur`.** The blur is baked into the decoded pixels, which are stored cropped to the box
-under `fit = "cover"`, so it is exact there. Under `"contain"` or `"stretch"` the stored pixels
+under `fit = "cover"`, so it is exact there unless the file is smaller than its box: the picture is
+then enlarged and the blur with it. Under `"contain"` or `"stretch"` the stored pixels
 are rescaled and the blur with them. Animations ignore it. Changing it re-decodes; under `async = true`, or for an SVG, the image draws nothing until that lands, and `retain` does not cover it (the `source` did not change). See
 [image](../nodes/image.md).
 
