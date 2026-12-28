@@ -19,6 +19,10 @@ pub(super) const DESKTOP_FPS: f32 = 30.0;
 /// glass shows up to 1 / this late.
 pub(super) const DESKTOP_IDLE_FPS: f32 = 4.0;
 
+/// How long a moving read holds its captures back, which it could not use. One still moving after this
+/// captures at its rate, as a slow or endless move may leave time for two.
+const HOLD: Duration = Duration::from_millis(250);
+
 /// Where the surface covers a pixel this opaquely (of 255), nothing behind it shows and the desktop
 /// there is unknown. The unmix divides by what is left, 8% here, so a pixel past this reads noise.
 const OPAQUE: u8 = 235;
@@ -54,8 +58,12 @@ pub(super) struct Read {
     /// `presented` per request, unmixed against.
     pub(super) requests: u32,
     changed: Vec<u32>,
+    /// `requests` when it was first placed or last moved.
+    placed: u32,
     /// Every [`SAMPLE_STEP`]th byte of the last capture.
     sample: Vec<u8>,
+    /// When it began to move, until a capture lands that it can use.
+    pub(super) moving: Option<Instant>,
 }
 
 impl Read {
@@ -67,6 +75,16 @@ impl Read {
     /// wrong, multiplied by 1 / (1 - alpha): a pixel is unmixed once it has outlasted one request.
     fn steady(&self, pixel: usize) -> bool {
         self.requests.wrapping_sub(self.changed[pixel]) >= 2
+    }
+
+    /// Whether enough was requested since it was placed for a capture to be of use, unless paints changed it.
+    pub(super) fn outlasted_its_move(&self) -> bool {
+        self.requests.wrapping_sub(self.placed) >= 2
+    }
+
+    /// Whether a capture landing now shows any pixel to unmix.
+    pub(super) fn usable(&self) -> bool {
+        self.changed.is_empty() || (0..self.changed.len()).any(|pixel| self.steady(pixel))
     }
 
     /// Records `presented` as replacing `was`; a different size starts every pixel over.
@@ -96,16 +114,20 @@ impl Read {
     }
 
     /// Takes what the read this replaces knew: its paints, and its last capture where the read
-    /// lies as it did (a moved one would read as still over a uniform wallpaper).
-    pub(super) fn inherit(&mut self, old: Read) {
+    /// lies as it did (a moved one would read as still over a uniform wallpaper). Whether it moved.
+    fn inherit(&mut self, old: Read) -> bool {
         let same = (old.clip, old.origin, old.step) == (self.clip, self.origin, self.step) && old.region == self.region;
         (self.presented, self.was, self.requests, self.changed) = (old.presented, old.was, old.requests, old.changed);
+        (self.moving, self.placed) = (old.moving, old.placed);
         if same {
             self.sample = old.sample;
         } else {
             // A capture in flight for the old region would unmix into the new one.
             self.changed.fill(self.requests);
+            self.placed = self.requests;
+            self.moving.get_or_insert_with(Instant::now);
         }
+        !same
     }
 
     /// Unmixes a capture of `size` in `stride`-byte rows into `known`, the desktop at the read's own
@@ -247,6 +269,17 @@ pub(super) fn stage(
 }
 
 impl CaptureRegistry {
+    /// Puts `read` where `old` was. A move restarts its source's pacing, for at most [`HOLD`].
+    fn place(&mut self, node: NodeId, mut read: Read, old: Option<Read>) {
+        if old.is_some_and(|old| read.inherit(old))
+            && read.moving.is_some_and(|since| since.elapsed() < HOLD)
+            && let Some(source) = self.sources.get_mut(&node)
+        {
+            source.last_request = Some(Instant::now());
+        }
+        self.desktops.insert(node, read);
+    }
+
     /// Reads back what this paint drew over each placed desktop read in `list`, before its swap:
     /// what the next capture there shows of this surface, which the unmix takes out.
     ///
@@ -308,7 +341,7 @@ impl App {
             let target = CaptureTarget::Output(output.clone());
             self.capture_cache.set_target(node, target.clone());
             let (origin, step) = ((x0 - rx, y0 - ry), 1.0 / scale);
-            let mut read = Read {
+            let read = Read {
                 target,
                 region,
                 clip,
@@ -318,12 +351,11 @@ impl App {
                 was: vec![],
                 requests: 2,
                 changed: vec![],
+                placed: 2,
                 sample: vec![],
+                moving: None,
             };
-            if let Some(old) = old {
-                read.inherit(old);
-            }
-            self.captures.desktops.insert(node, read);
+            self.captures.place(node, read, old);
         }
     }
 
@@ -402,7 +434,9 @@ mod tests {
             was: Vec::new(),
             requests: 2,
             changed: vec![0; width],
+            placed: 0,
             sample: Vec::new(),
+            moving: None,
         }
     }
 
@@ -500,5 +534,120 @@ mod tests {
         land(&mut w, None);
         assert_eq!(w.source().live, Some(DESKTOP_IDLE_FPS), "the same pixels again");
         assert!(w.app.capture_cache.poll().is_empty(), "stage nothing");
+    }
+
+    /// Only a paint places a desktop read, and a panel sliding by its `margin` draws the same list.
+    #[test]
+    fn a_panel_that_moves_repaints_only_if_it_reads_the_desktop() {
+        for (effect, repaints) in [(r#"{ shader = { source = "/s.frag", input = "desktop" } }"#, true), ("nil", false)]
+        {
+            let (mut app, _dir, _queue, _mock) = App::test_app_with_wire(&format!(
+                r#"top = state("top", -96)
+                return panel {{ id = "bar", layer = "top", output = "TEST", width = 100, height = 32,
+                    anchor = {{ top = true }}, margin = top:map(function(top) return {{ top = top }} end),
+                    child = rect {{ width = 40, height = 20, effect = {effect} }} }}"#
+            ));
+            app.map_on_configure(0);
+            app.apply_resolved_surface_state();
+            app.painted_for_test(0);
+            app.surfaces[0].stale = None;
+            app.client.lua().load("top:set(8)").exec().unwrap();
+            assert!(app.client.re_resolve_if_dirty());
+            app.apply_resolved_surface_state();
+            assert_eq!(app.surfaces[0].stale.is_some(), repaints, "{effect}");
+        }
+    }
+
+    /// A 2x1 read at `x` on `TEST`.
+    fn read_at(x: f32) -> Read {
+        let region = LogicalRect { x, y: 0.0, width: 2.0, height: 1.0 };
+        Read { target: CaptureTarget::Output("TEST".into()), region, ..bare(vec![0; 8], 2) }
+    }
+
+    /// A wlr desktop source at the live rate, its read at x = 0 and captured there.
+    fn desktop_wire() -> super::super::tests::Wire {
+        use super::super::tests::{ID, Wire, capture_node};
+        let read = read_at(0.0);
+        let node =
+            CaptureNode { region: Some(read.region), ..capture_node(ID, read.target.clone(), Some(DESKTOP_FPS)) };
+        let mut w = Wire::with(Protocol::Wlr, &node);
+        w.app.captures.desktops.insert(ID, read);
+        let source = w.source_mut();
+        (source.desktop, source.captured) = (Some(Vec::new()), true);
+        source.proto = Some(Proto::Wlr(WlrProto { region: node.region, ..Default::default() }));
+        w
+    }
+
+    /// Moves the read to `x` as a paint there does, its source last asked for a frame a second ago.
+    fn slide(w: &mut super::super::tests::Wire, x: f32) {
+        use super::super::tests::ID;
+        let old = w.app.captures.desktops.remove(&ID);
+        let source = w.source_mut();
+        source.region = Some(read_at(x).region);
+        source.last_request = Some(Instant::now() - Duration::from_secs(1));
+        w.app.captures.place(ID, read_at(x), old);
+        w.app.request_when_due(ID);
+        w.settle();
+    }
+
+    /// A read just placed or moved needs two captures, and an idle output has no damage for either. One whose
+    /// paints change every pixel waits for the damage they make, also after a move.
+    #[test]
+    fn only_the_two_captures_after_a_move_do_not_wait_for_damage() {
+        use super::super::tests::{ID, XRGB, id};
+        let copies = |moves: bool, new: bool, animated: bool| {
+            let mut w = desktop_wire();
+            if new {
+                w.app.captures.desktops.remove(&ID);
+                w.source_mut().captured = false;
+                w.app.captures.place(ID, Read { placed: 2, ..read_at(0.0) }, None);
+            }
+            if moves {
+                slide(&mut w, 5.0);
+            }
+            [(); 3].map(|()| {
+                let source = w.source_mut();
+                (source.unread, source.last_request) = (None, None);
+                w.app.request_when_due(ID);
+                w.settle();
+                let read = w.app.captures.desktops.get_mut(&ID).unwrap();
+                if animated {
+                    read.changed.fill(read.requests);
+                }
+                let frame = id(w.wlr().frame.as_ref());
+                w.send(frame, 0, &[XRGB, 2, 1, 8]);
+                w.send(frame, 6, &[]);
+                w.wlr().buffer.as_mut().unwrap().canvas_for_test()[..8].fill(40);
+                w.send(frame, 2, &[0, 0, 0]);
+                w.requests(frame)[0].0
+            })
+        };
+        let seen = [(false, false, true), (true, false, false), (true, false, true), (false, true, true)]
+            .map(|(moves, new, animated)| copies(moves, new, animated));
+        assert_eq!(seen, [[2, 2, 2], [0, 0, 2], [0, 0, 2], [0, 0, 2]]);
+    }
+
+    /// Captures of a sliding read are of no use, so it asks once it has been still for a period, on the
+    /// loop's own deadline. One that goes on moving asks all the same.
+    #[test]
+    fn a_sliding_read_captures_once_still_for_a_period_or_after_moving_too_long() {
+        use super::super::tests::ID;
+        let mut w = desktop_wire();
+        for x in 1..4 {
+            slide(&mut w, x as f32);
+            assert!(!w.source().in_flight, "still sliding at {x}");
+        }
+        let last = w.source().last_request;
+        assert_eq!(w.app.captures.next_request_deadline(), next_request_at(last, DESKTOP_FPS));
+        w.source_mut().last_request = last.map(|last| last - Duration::from_secs(1));
+        w.app.request_due_captures();
+        assert!(w.source().in_flight, "still for a period");
+
+        let mut w = desktop_wire();
+        slide(&mut w, 1.0);
+        let read = w.app.captures.desktops.get_mut(&ID).unwrap();
+        read.moving = read.moving.map(|since| since - HOLD);
+        slide(&mut w, 2.0);
+        assert!(w.source().in_flight, "moving for too long");
     }
 }

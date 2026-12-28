@@ -736,7 +736,13 @@ fn land_ready_frame(captures: &mut CaptureRegistry, cache: &mut CaptureCache, id
         match (source.desktop.as_mut(), captures.desktops.get_mut(id)) {
             // A settled desktop drops to the idle rate; the repaint a change causes restores it.
             (Some(known), Some(read)) => {
-                match desktop::stage(cache, *id, negotiated, known, read) {
+                let staged = desktop::stage(cache, *id, negotiated, known, read);
+                // Of no use yet as the read was just placed or moved, so the next is a plain `copy` too: an idle
+                // output has no damage to wait for. Of no use as paints change it, the next waits for the damage
+                // they make: `copy` redraws all of Hyprland's output.
+                source.captured = read.outlasted_its_move();
+                read.moving = read.moving.filter(|_| !read.usable());
+                match staged {
                     // Held for the paint that shows it: a covered surface gets no frame callback.
                     (true, _) => source.unread = Some(Vec::new()),
                     (_, false) => source.live = Some(desktop::DESKTOP_IDLE_FPS),

@@ -480,6 +480,16 @@ impl App {
         if update.exclusive.is_some() || update.size.is_some() {
             self.apply_exclusive_zone(index);
         }
+        // Only a paint places a desktop read on the output, and a move changes no list.
+        if update.margin.is_some()
+            && let Some((_, list)) = &self.surfaces[index].last_painted
+        {
+            let mut reads = Vec::new();
+            list.desktop_reads(layout::paint::UNCLIPPED, &mut reads);
+            if !reads.is_empty() {
+                self.surfaces[index].mark_stale();
+            }
+        }
         // ponytail: never under the pointer, whose hover the drop ends and the replacement starts
         // again, so a mode following that hover would remap without bound; such a flip, a click
         // inside the panel included, waits for the next click. Upgrade: carry hover across the remap,
