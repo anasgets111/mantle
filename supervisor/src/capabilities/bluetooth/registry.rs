@@ -180,6 +180,15 @@ fn spawn_device_signal_forwarder(
     })
 }
 
+/// BlueZ's objects by path: zbus returns them in random order, and the first adapter wins.
+async fn managed_objects(
+    object_manager: &zbus::fdo::ObjectManagerProxy<'static>,
+) -> zbus::fdo::Result<Vec<<zbus::fdo::ManagedObjects as IntoIterator>::Item>> {
+    let mut objects: Vec<_> = object_manager.get_managed_objects().await?.into_iter().collect();
+    objects.sort_by(|(a, _), (b, _)| a.as_str().cmp(b.as_str()));
+    Ok(objects)
+}
+
 /// Tracks every adapter and device BlueZ holds now, from one `GetManagedObjects()` (ADR-0030).
 pub(super) async fn hydrate(
     object_manager: &zbus::fdo::ObjectManagerProxy<'static>,
@@ -188,7 +197,7 @@ pub(super) async fn hydrate(
     events: &UnboundedSender<BluetoothSignal>,
 ) {
     let connection = object_manager.inner().connection();
-    match object_manager.get_managed_objects().await {
+    match managed_objects(object_manager).await {
         Ok(objects) => {
             for (path, interfaces) in objects {
                 let has = |name: &str| interfaces.keys().any(|k| k.as_str() == name);
@@ -240,7 +249,7 @@ pub(super) fn spawn_object_manager_forwarder(
                     if args.interfaces().iter().any(|i| i.as_str() == "org.bluez.Adapter1") {
                         let path: OwnedObjectPath = args.object_path().to_owned().into();
                         if release_adapter(&adapter, &path, &events) {
-                            match object_manager.get_managed_objects().await {
+                            match managed_objects(&object_manager).await {
                                 Ok(objects) => {
                                     for (candidate, interfaces) in objects {
                                         if candidate != path && interfaces.keys().any(|name| name.as_str() == "org.bluez.Adapter1") {

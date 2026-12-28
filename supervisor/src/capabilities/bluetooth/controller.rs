@@ -782,6 +782,21 @@ pub(crate) mod tests {
         assert_eq!(within(registrations.recv()).await.as_deref(), Some("KeyboardDisplay"));
     }
 
+    /// zbus returns BlueZ's objects in random order, new each call.
+    #[tokio::test]
+    async fn the_first_adapter_by_path_is_used_on_every_start() {
+        let bus = private_bus().await;
+        let (calls, _received) = tokio::sync::mpsc::unbounded_channel();
+        let bluez = serve_bluez(&bus, &[], calls.clone()).await;
+        bluez.object_server().at("/org/bluez/hci1", FakeAdapter(calls, AtomicBool::default())).await.unwrap();
+        let object_manager = bind_object_manager(&bus.connection().await).await.unwrap();
+        for _ in 0..16 {
+            let (controller, _receiver) = controller();
+            within(hydrate(&object_manager, &controller.devices, &controller.adapter, &controller.events)).await;
+            assert_eq!(controller.adapter().unwrap().inner().path().as_str(), "/org/bluez/hci0");
+        }
+    }
+
     /// Lua's actions reach BlueZ through `dispatch`; a MAC nobody tracks, arguments of the wrong
     /// shape and an unknown action reach nothing.
     #[tokio::test]
