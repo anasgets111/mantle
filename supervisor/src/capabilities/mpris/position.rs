@@ -34,17 +34,18 @@ fn monotonic_micros() -> i64 {
 /// Firefox and zen answer `Position` in whole seconds while their `Seeked` carries microseconds
 /// (busctl: `439000000` against `Seeked` `439069817`). Believing it puts the clock up to a second
 /// behind after every play/pause. The last reading is kept with its stamp under an unchanged
-/// `play_state`, so a re-sent `Metadata` compares equal and is not pushed; a changed one publishes
-/// where the last reading had got to, restamped so extrapolation restarts from now.
+/// `play_state` and `rate`, so a re-sent `Metadata` compares equal and is not pushed; a change to
+/// either publishes where the last reading had got to, restamped so extrapolation restarts from now.
 pub(super) fn resolve_position(
     read: zbus::Result<i64>,
     previous: Option<&PlayerState>,
     same_track: bool,
     play_state: PlayState,
+    rate: f64,
     bus_name: &str,
 ) -> (Option<i64>, i64) {
     let last = previous.map(|p| (p.position, p.position_updated_at));
-    let settled = previous.is_some_and(|p| p.play_state == play_state);
+    let settled = previous.is_some_and(|p| p.play_state == play_state && p.rate == rate);
     let now = monotonic_micros();
     let reached = previous.filter(|_| same_track).and_then(|p| reached(p, now));
     match read {
@@ -222,12 +223,30 @@ mod tests {
             ),
         ];
         for (label, read, previous, same_track, play_state, want_position, want_stamp) in cases {
-            let (position, updated_at) = resolve_position(read, previous.as_ref(), same_track, play_state, "test");
+            let rate = previous.as_ref().map_or(1.0, |previous| previous.rate);
+            let (position, updated_at) =
+                resolve_position(read, previous.as_ref(), same_track, play_state, rate, "test");
             assert_eq!(position, want_position, "{label}");
             match want_stamp {
                 Some(stamp) => assert_eq!(updated_at, stamp, "{label}"),
                 None => assert_ne!(updated_at, 42, "{label}: a believed reading carries the moment it was taken"),
             }
         }
+    }
+
+    /// A client multiplies all the time since the stamp by the rate beside it.
+    #[test]
+    fn a_new_rate_publishes_where_the_old_one_had_got_to() {
+        let stamp = monotonic_micros() - 60_000_000;
+        let doubled = PlayerState {
+            play_state: PlayState::Playing,
+            rate: 2.0,
+            position_updated_at: stamp,
+            ..previous_at(10_000_000)
+        };
+        let read = |rate| resolve_position(Ok(129_500_000), Some(&doubled), true, PlayState::Playing, rate, "test");
+        assert_eq!(read(2.0), (Some(10_000_000), stamp));
+        let (position, updated_at) = read(1.0);
+        assert!(position >= Some(130_000_000) && updated_at >= stamp + 60_000_000, "{position:?} at {updated_at}");
     }
 }

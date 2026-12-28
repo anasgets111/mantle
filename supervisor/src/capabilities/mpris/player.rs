@@ -142,8 +142,9 @@ async fn resync(
     // Keeping the previous track's fields is by definition the same-track case.
     let same_track = new_identity.as_ref().is_none_or(|new| previous.as_ref().is_some_and(|p| &p.identity == new));
     let raw_position = property(player.inner(), "Position").await;
+    let rate = props.rate.filter(|v| v.is_finite() && *v > 0.0).or(previous_state.map(|s| s.rate)).unwrap_or(1.0);
     let (position, position_updated_at) =
-        resolve_position(raw_position, previous_state, same_track, play_state, bus_name);
+        resolve_position(raw_position, previous_state, same_track, play_state, rate, bus_name);
     // An unread property keeps the previous value; a first resync starts from these.
     let first =
         || Resynced { state: PlayerState { volume: 100.0, rate: 1.0, ..Default::default() }, ..Default::default() };
@@ -164,7 +165,7 @@ async fn resync(
         state.loop_status = parse_loop_status(&status);
     }
     state.shuffle = props.shuffle.unwrap_or(state.shuffle);
-    state.rate = props.rate.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(state.rate);
+    state.rate = rate;
     state.minimum_rate = props.minimum_rate.filter(|v| v.is_finite()).unwrap_or(state.minimum_rate);
     state.maximum_rate = props.maximum_rate.filter(|v| v.is_finite()).unwrap_or(state.maximum_rate);
     (state.position, state.position_updated_at) = (position, position_updated_at);
