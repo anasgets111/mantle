@@ -1,5 +1,5 @@
-//! One PAM conversation as `mantle.lock` and `mantle.polkit` show it (ADR-0381): the prompt PAM
-//! waits on, its info and error lines, and the one answer typed before its prompt arrived.
+//! One PAM conversation as `mantle.lock`, `mantle.polkit` and `mantle.greeter` show it (ADR-0381): the
+//! prompt PAM waits on, its info and error lines, and the one answer typed before its prompt arrived.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 

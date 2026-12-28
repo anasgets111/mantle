@@ -39,8 +39,8 @@ pub(crate) fn username_for(uid: u32) -> Result<String, String> {
     }
 }
 
-/// A running conversation: the lock's worker or polkit's helper. Dropping it ends the conversation,
-/// by SIGTERM to the worker or by closing the helper's socket, never by answering.
+/// A running conversation: the lock's worker, polkit's helper or greetd's login. Dropping it never
+/// answers: the worker gets SIGTERM, the helper's socket closes, and the next job cancels the login.
 pub struct Conversation {
     answers: UnboundedSender<shared::Zeroizing<Vec<u8>>>,
     frozen: Arc<Notify>,
@@ -277,7 +277,7 @@ struct ReportOnDrop {
 
 impl ReportOnDrop {
     /// Sends the outcome this conversation owes, or nothing for a cancelled one. `label` names the
-    /// caller because the two paths log under their own names.
+    /// caller because each path logs under its own name.
     fn finish(&mut self, ended: Exchange, label: &str) {
         let outcome = match ended {
             Exchange::Verdict(outcome) => outcome,

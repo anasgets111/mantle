@@ -23,8 +23,7 @@ pub const PASSWORD: &str = "password";
 /// The fingerprint conversation beside it (ADR-0382), on [`FINGERPRINT_SERVICE`] only.
 pub const FINGERPRINT: &str = "fingerprint";
 
-/// Admin PAM service-stack directory. A constant lets [`pam_service_in`] tests use a temporary
-/// directory.
+/// Admin PAM service-stack directory.
 const PAM_CONFIG_DIR: &str = "/etc/pam.d";
 
 /// PAM 1.7+ vendor stack directory, where a package (not an admin) installs a stack.
@@ -68,9 +67,7 @@ pub fn fingerprint_installed() -> bool {
 }
 
 /// Relays every PAM message to the Supervisor and blocks for the answer to each prompt (ADR-0241,
-/// ADR-0381). Blocking `std::io`, not `shared::framing`: `nonstick` calls these synchronously from
-/// FFI, with no async context to `.await` in. The received `secret` moves without a copy into the
-/// `OsString` nonstick takes.
+/// ADR-0381). The received `secret` moves without a copy into the `OsString` nonstick takes.
 ///
 /// ponytail: nonstick copies that `OsString` into PAM's `char*` and drops it unscrubbed; upgrade by
 /// patching nonstick to zeroize its answers.
