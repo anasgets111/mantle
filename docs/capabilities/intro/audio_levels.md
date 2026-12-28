@@ -40,8 +40,8 @@ moved by 1 point or more, so a silent or steady device costs no pushes.
   `set_level_meters` again from `mantle.audio:on_change`, which runs no meter twice.
 - A metered device keeps running: a sink no longer suspends when nothing plays, since its monitor
   is being read.
-- Metering a microphone reads it, so `mantle.privacy` lists the Supervisor among
-  `microphone_users`. A sink's monitor is not listed.
+- Metering a microphone reads it, but `mantle.privacy` leaves Mantle's own meters out of
+  `microphone_users`.
 - `peak` is linear in full scale, while `volume` is cubic. A sink's monitor carries its streams
   before the sink's own volume, unless the sink sets `monitor.channel-volumes` as Mantle's null
   sinks do, so turning a hardware sink down need not lower its peak.
