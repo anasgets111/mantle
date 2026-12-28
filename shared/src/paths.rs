@@ -136,7 +136,7 @@ fn config_dir_from(
     home: Option<OsString>,
 ) -> io::Result<PathBuf> {
     // It names the config directory itself; `$XDG_CONFIG_HOME` names its parent.
-    if let Some(dir) = explicit {
+    if let Some(dir) = explicit.filter(|dir| !dir.is_empty()) {
         return Ok(PathBuf::from(dir));
     }
 
@@ -285,6 +285,7 @@ mod tests {
                 Some("/home/someone"),
                 Some("/home/someone/.config/mantle"),
             ),
+            ("an empty explicit directory counts as unset", Some(""), Some("/xdg"), None, Some("/xdg/mantle")),
             // No variables means an error rather than a guess.
             ("no variable at all is an error", None, None, None, None),
         ];
