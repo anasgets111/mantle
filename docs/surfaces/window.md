@@ -283,7 +283,6 @@ end)
 
 local GRIP = 8
 local function grip(edge, cursor, props)
-    props.background = "#00000000"
     props.cursor = cursor
     props.visible = floating
     props.on_press = function(_, button)
@@ -325,9 +324,8 @@ return {
 }
 ```
 
-The `rect` root stacks its children, so the grips lie over the band's edges: a transparent
-`background` makes each one claim input ([input region](index.md#input-region)), and `visible =
-floating` removes them when the window is maximized, fullscreen or tiled. The shadow itself is not
+The `rect` root stacks its children, so the grips lie over the band's edges: `on_press` makes each
+one claim input ([input region](index.md#input-region)), and `visible = floating` removes them when the window is maximized, fullscreen or tiled. The shadow itself is not
 content and takes no pointer input. Corner grips are more of the same, sized `GRIP * 2` and listed
 after the edges.
 
