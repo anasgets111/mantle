@@ -180,8 +180,8 @@ impl BluetoothAgent {
     /// Puts the request on screen and returns whether it went up. An uninvited device's request
     /// stays down, and so does a `"service"` request from a device that is not tracked and paired:
     /// BlueZ asks for any untrusted device, and the card says it is paired. Nothing replaces a
-    /// prompt already showing, except that a request BlueZ waits on replaces a code display, which
-    /// has no answer to lose.
+    /// prompt already showing, except that a code display, which has no answer to lose, gives way to a
+    /// request BlueZ waits on and to a new code for the same device.
     async fn show(
         &self,
         kind: PairingKind,
@@ -199,7 +199,10 @@ impl BluetoothAgent {
         let id = crate::capabilities::next_request_id();
         {
             let mut slot = self.prompts.lock().expect("mutex poisoned");
-            let free = slot.as_ref().is_none_or(|current| current.ready && current.reply.is_none() && reply.is_some());
+            let free = slot.as_ref().is_none_or(|current| {
+                let new_code = current.request.mac == mac && current.request.code != code;
+                current.ready && current.reply.is_none() && (reply.is_some() || new_code)
+            });
             if !free {
                 return false;
             }
@@ -669,6 +672,28 @@ mod tests {
 
         assert!(rejected(result));
         assert!(prompts.lock().unwrap().is_some(), "the prompt already waiting stays");
+    }
+
+    /// BlueZ offers a legacy keyboard a new PIN after a mistyped one, within the same `Pair`.
+    #[tokio::test]
+    async fn a_new_code_replaces_the_devices_old_one_and_a_repeat_keeps_it() {
+        let (caller, _agent, prompts, _signals) = agent_pair(true, DeviceRegistry::default()).await;
+        let proxy = agent1_proxy(&caller).await;
+        let shown = || prompts.lock().unwrap().as_ref().unwrap().request.clone();
+
+        proxy.call::<_, _, ()>("DisplayPinCode", &(dummy_device_path(), "111111")).await.unwrap();
+        proxy.call::<_, _, ()>("DisplayPinCode", &(dummy_device_path(), "222222")).await.unwrap();
+        assert_eq!(shown().code.as_deref(), Some("222222"));
+
+        let id = shown().id;
+        proxy.call::<_, _, ()>("DisplayPasskey", &(dummy_device_path(), 222222u32, 1u16)).await.unwrap();
+        assert_eq!(shown().id, id, "a key typed on the device repeats the code");
+        proxy.call::<_, _, ()>("DisplayPasskey", &(dummy_device_path(), 333333u32, 0u16)).await.unwrap();
+        assert_eq!(shown().code.as_deref(), Some("333333"));
+
+        *prompts.lock().unwrap() = Some(PendingPrompt::display("AA:AA:AA:AA:AA:AA"));
+        assert!(rejected(proxy.call::<_, _, ()>("DisplayPinCode", &(dummy_device_path(), "444444")).await));
+        assert_eq!(shown().mac, "AA:AA:AA:AA:AA:AA", "another device's code stays");
     }
 
     #[test]
