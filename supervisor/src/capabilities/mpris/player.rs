@@ -75,16 +75,6 @@ struct Resynced {
     trackid: Option<String>,
 }
 
-fn resolved_player_identity(read: Option<String>, previous: Option<&PlayerState>, bus_name: &str) -> String {
-    match read {
-        Some(identity) => truncate_utf8_bytes(&identity, MAX_METADATA_TEXT_BYTES),
-        None => {
-            debug!("Identity unread for {bus_name}; keeping the last known value this round");
-            previous.map(|state| state.identity.clone()).unwrap_or_default()
-        }
-    }
-}
-
 /// Builds every `PlayerState` field from what `changes` holds and a live `Position`, folding in
 /// `previous` for track identity caching (`album_art_path`/`length`, ADR-0036). Reads both
 /// interfaces whole first when `changes` asks for it. Always succeeds; a property never read
@@ -124,8 +114,6 @@ async fn resync(
             previous_state.map(|s| s.play_state).unwrap_or_default()
         }
     };
-    // `props.identity` is MediaPlayer2.Identity, not the TrackIdentity key below.
-    let player_identity = resolved_player_identity(props.identity, previous_state, bus_name);
     // Optional and absent on several players: unread means "I have none", not a stale value.
     let desktop_entry = truncate_utf8_bytes(&props.desktop_entry.unwrap_or_default(), MAX_METADATA_TEXT_BYTES);
 
@@ -150,7 +138,11 @@ async fn resync(
         || Resynced { state: PlayerState { volume: 100.0, rate: 1.0, ..Default::default() }, ..Default::default() };
     let Resynced { mut state, identity, trackid } = previous.unwrap_or_else(first);
     state.id = player_id(bus_name).to_string();
-    state.identity = player_identity;
+    // MediaPlayer2.Identity, not the TrackIdentity key.
+    match props.identity {
+        Some(identity) => state.identity = truncate_utf8_bytes(&identity, MAX_METADATA_TEXT_BYTES),
+        None => debug!("Identity unread for {bus_name}; keeping the last known value this round"),
+    }
     state.play_state = play_state;
     state.can_go_next = props.can_go_next.unwrap_or(state.can_go_next);
     state.can_go_previous = props.can_go_previous.unwrap_or(state.can_go_previous);
@@ -412,11 +404,7 @@ fn spawn_player_forwarder(
             if track_changed {
                 let _ = collections_refresh.send(());
             }
-            if unchanged {
-                continue;
-            }
-
-            if events.send(()).is_err() {
+            if !unchanged && events.send(()).is_err() {
                 break;
             }
         }

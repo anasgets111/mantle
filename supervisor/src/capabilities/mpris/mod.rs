@@ -1,10 +1,11 @@
 //! Media players (`mantle.mpris`, ADR-0036).
 //!
 //! Supervisor-owned session-bus MPRIS discovery and zero-polling progress state, so `mpris.players`
-//! survives Renderer crash/reload like idle/lock authority (ADR-0010). Capture position once with
-//! a monotonic timestamp and interpolate elapsed time client-side; read live position only when
-//! seeking. Hand-written proxies (`proxies.rs`), a live `HashMap<bus_name, entry>` registry with
-//! one forwarder per player (`player.rs`) fed by a task taking its signals (`changes.rs`),
+//! survives Renderer crash/reload like idle/lock authority (ADR-0010). Position is read on each
+//! player event, and once more 100 ms after a status change, never on a timer while playing; clients
+//! extrapolate from its monotonic timestamp. Hand-written proxies (`proxies.rs`), a live
+//! `HashMap<bus_name, entry>` registry with one forwarder per player (`player.rs`) fed by a task
+//! taking its signals (`changes.rs`),
 //! controller dispatch (`controller.rs`), and pure parsing/comparison helpers in `metadata.rs` and
 //! `position.rs`, unit-testable without a live D-Bus connection, make the boundaries explicit.
 //!

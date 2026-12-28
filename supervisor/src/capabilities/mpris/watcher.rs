@@ -64,12 +64,6 @@ fn player_owner_rule() -> zbus::Result<zbus::MatchRule<'static>> {
         .build())
 }
 
-/// Forgets registrations that have run to the end, so `pending` holds only those in flight and not
-/// one entry per player name seen.
-fn drop_finished(pending: &mut HashMap<String, JoinHandle<()>>) {
-    pending.retain(|_, task| !task.is_finished());
-}
-
 /// Binds `org.freedesktop.DBus`, subscribes to `NameOwnerChanged`, scans with
 /// [`discover_existing`], then starts the forwarder over that live subscription. Bind or
 /// subscribe failure logs and disables discovery.
@@ -104,14 +98,15 @@ pub(super) async fn spawn_discovery(
     let mut found = discover_existing(&dbus_proxy, &registry).await;
     // Registrations in flight, each its own task: one player that never answers takes about 100 s
     // of call timeouts. Its departure cancels it.
-    let mut pending = HashMap::new();
+    let mut pending = HashMap::<String, JoinHandle<()>>::new();
     // ponytail: at most MAX_PLAYERS registrations run at once, however many player names a client
     // owns; 8 that never answer stall the rest until they time out or leave, as 8 names held by one
     // client do. A waiting name is never refused for the ones in flight. Upgrade: a per-owner limit.
     let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(super::MAX_PLAYERS));
     crate::task::spawn(async move {
         loop {
-            drop_finished(&mut pending);
+            // Else it grows by one entry per player name seen.
+            pending.retain(|_, task| !task.is_finished());
             for name in found.drain(..) {
                 let (connection, registry, events) = (connection.clone(), registry.clone(), events.clone());
                 let (bus_name, permits) = (name.clone(), permits.clone());
