@@ -12,7 +12,7 @@ local BAR = 56
 local HEADER = 64
 
 local frame = mantle.screens:map(function(screens)
-    return layout.metrics(screens[1])
+    return layout.metrics(layout.screen(screens))
 end)
 local code_size = frame:map(function(m) return m.font end)
 local line_px = frame:map(function(m) return m.line end)

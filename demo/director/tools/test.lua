@@ -1,6 +1,6 @@
 -- Checks the director's pure-Lua planning: `lua demo/director/tools/test.lua`. Every edit in
--- `takes.lua` replays to its target with and without typed planning, the template and every module prune, and
--- malformed markers raise.
+-- `takes.lua` replays to its target with and without typed planning, the template and every module prune,
+-- malformed markers raise, and the stage is the recorded monitor.
 
 local dir = (arg[0]:match("^(.*)/tools/[^/]*$") or ".") .. "/"
 package.path = dir .. "?.lua;" .. package.path
@@ -79,5 +79,20 @@ for what, bad in pairs({
 }) do
     assert(not pcall(takes.prune, bad, {}), what .. " did not raise")
 end
+
+-- The stage is the monitor the take records, not the first one.
+local layout, getenv, monitor = require("layout"), os.getenv, nil
+---@diagnostic disable-next-line: duplicate-set-field
+os.getenv = function(name)
+    if name == "MANTLE_DEMO_MONITOR" then return monitor end
+    return getenv(name)
+end
+local screens = { { name = "A", width = 3440, height = 1440 }, { name = "B", width = 1920, height = 1080 } }
+for want, set in pairs({ B = "B", A = "" }) do
+    monitor = set
+    local shown = layout.popup("overview", layout.stage(screens)).output
+    assert(shown == want, "MANTLE_DEMO_MONITOR=" .. set .. " captures " .. shown)
+end
+os.getenv = getenv
 
 print("director planning: ok")

@@ -1,7 +1,7 @@
 -- The demo shell's files: stage sources, each edit's plan, the snapshots and wallpapers it starts from.
 
-local syntax, edits, session, takes, run, panes = require("lua_syntax"), require("edits"), require("session"),
-    require("takes"), require("run"), require("panes")
+local syntax, edits, session, takes, run, panes, layout = require("lua_syntax"), require("edits"), require("session"),
+    require("takes"), require("run"), require("panes"), require("layout")
 
 local M = {}
 
@@ -55,7 +55,7 @@ end
 -- Wide enough that `fit = "cover"` never upscales on a screen narrower than the art's aspect; the
 -- 300 px copy is the picker tile and what `palette.quantize` decodes.
 local function render_wallpapers(done)
-    local screen = mantle.screens:get()[1] or { width = 1920, height = 1080 }
+    local screen = layout.screen(mantle.screens:get()) or { width = 1920, height = 1080 }
     local width = tostring(math.max(screen.width, math.ceil(screen.height * WALLPAPER_ASPECT)))
     local sizes = { [""] = width, ["thumbs/"] = "300" }
     local pending = 0

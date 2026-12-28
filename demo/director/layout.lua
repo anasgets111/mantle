@@ -146,7 +146,16 @@ function M.popup(name, screen)
     return out
 end
 
--- Popup `name`'s box as a signal over the first screen, laid out against all of it while the
+-- The one of `screens` a take records, MANTLE_DEMO_MONITOR's, else the first.
+function M.screen(screens)
+    local name = os.getenv("MANTLE_DEMO_MONITOR")
+    for _, s in ipairs(screens or {}) do
+        if s.name == name then return s end
+    end
+    return screens and screens[1]
+end
+
+-- Popup `name`'s box as a signal over the recorded screen, laid out against all of it while the
 -- director's `stage_full` is set. It sets it in its own shell and the demo's with the pane off
 -- and every popup closed: a surface's margin and size do not animate.
 function M.placed(name)
@@ -155,9 +164,9 @@ function M.placed(name)
     end)
 end
 
--- The first of `screens` as layout reads it, `full` or beside the pane.
+-- The recorded one of `screens` as layout reads it, `full` or beside the pane.
 function M.stage(screens, full)
-    local s = screens and screens[1]
+    local s = M.screen(screens)
     return s and { width = s.width, height = s.height, name = s.name, full = full } or { full = full }
 end
 
