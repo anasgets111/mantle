@@ -3,9 +3,13 @@
 use mlua::{Lua, Value, Variadic};
 use shared::log::Level;
 
-/// `print`'s join, so a `print` becomes `log.info` unchanged.
+/// `print`'s join, so a `print` becomes `log.info` unchanged. Lossy, since `string.sub` cuts bytes.
 fn message(args: Variadic<Value>) -> mlua::Result<String> {
-    Ok(args.iter().map(Value::to_string).collect::<mlua::Result<Vec<_>>>()?.join("\t"))
+    let text = |arg: &Value| match arg {
+        Value::String(text) => Ok(text.to_string_lossy()),
+        other => other.to_string(),
+    };
+    Ok(args.iter().map(text).collect::<mlua::Result<Vec<_>>>()?.join("\t"))
 }
 
 /// `log.<name>` at `level`; `log.error`'s doc is the one they share.
@@ -69,4 +73,16 @@ pub fn register(lua: &Lua) -> mlua::Result<()> {
     level!(lua, warn, Level::Warn,)?;
     level!(lua, info, Level::Info,)?;
     level!(lua, debug, Level::Debug(1),)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_string_cut_inside_a_character_logs_instead_of_raising() {
+        let lua = Lua::new();
+        let args = lua.load(r"return 'a\xff', 1, nil").eval::<Variadic<Value>>().unwrap();
+        assert_eq!(message(args).unwrap(), "a\u{fffd}\t1\tnil");
+    }
 }
