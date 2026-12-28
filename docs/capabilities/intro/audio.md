@@ -117,7 +117,7 @@ mantle.audio:on_change(function(audio, previous)
     osd:set({ text = text, n = osd:get().n + 1 })
 end)
 
-local osd = panel {
+return panel {
     id = "osd",
     layer = "overlay",
     anchor = { bottom = true },
@@ -128,7 +128,6 @@ local osd = panel {
     background = "#1E1E2ECC",
     child = text { content = osd:map(function(entry) return entry.text end), font_size = 16 },
 }
-return osd
 ```
 
 See also: [Volume OSD](../cookbook/volume-osd.md) recipe.
