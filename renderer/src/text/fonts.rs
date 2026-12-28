@@ -129,7 +129,7 @@ fn load_file(db: &mut Database, registered: &[FaceInfo], path: &Path, loaded_pat
 /// policy, not a designer's pick. With Font Awesome installed, `:charset=1f600` resolves to it
 /// rather than to an emoji face. A shell that cares names the family in its chain.
 pub fn covering_file(ch: char) -> Option<PathBuf> {
-    answer(ask(&format!(":charset={:x}", ch as u32))).map(|(path, _)| path)
+    answer(ask(&format!(":charset={:x}", ch as u32))).map(|(path, ..)| path)
 }
 
 /// Loads `path`, the file [`covering_file`] answered for `ch`. `true` when the database gained a
@@ -218,17 +218,17 @@ pub(crate) fn load_chain(
         let (resolved_family, path) = match registered_family(registered, name) {
             Some(family) => (family.to_string(), None),
             None => {
-                let Some((path, resolved)) = fc_match(name, asked) else {
+                let Some((path, face_index, resolved)) = fc_match(name, asked) else {
                     debug!(2; "font chain: {name:?} -> no installed match, skipped");
                     continue;
                 };
                 match registered_family(registered, &resolved) {
                     Some(family) => (family.to_string(), None),
-                    None => (resolved, Some(path)),
+                    None => (resolved, Some((path, face_index))),
                 }
             }
         };
-        let Some(path) = path else {
+        let Some((path, index_in_file)) = path else {
             // Every file of the family, variants included: the config listed the ones it wants.
             debug!(2; "font chain: {name:?} -> registered files ({resolved_family:?})");
             registered
@@ -248,14 +248,20 @@ pub(crate) fn load_chain(
                 warn!("font chain: {name:?} resolved to {path:?}, skipped: {reason}");
                 continue;
             }
-            loaded_paths.insert(path);
+            loaded_paths.insert(path.clone());
         }
 
-        set_generic(db, name, &resolved_family);
+        // The name Fontique registers the face under: `resolved_family` may be another fontconfig lists.
+        let family = db
+            .faces()
+            .find(|face| face.index == index_in_file && face_path(face) == path)
+            .and_then(|face| face.families.first())
+            .map_or_else(|| resolved_family.clone(), |(family, _)| family.clone());
+        set_generic(db, name, &family);
         if primary_family.is_none() {
             let asked = if index == 0 { ahead.take() } else { None }.unwrap_or_else(|| ask_variants(name));
             load_variants(db, name, asked, &resolved_family, loaded_paths, registered);
-            primary_family = Some(resolved_family);
+            primary_family = Some(family);
         }
     }
 
@@ -305,7 +311,7 @@ fn load_variants(
     registered: &[FaceInfo],
 ) {
     for ((variant, _), asked) in VARIANTS.into_iter().zip(asked) {
-        let Some((path, family)) = fc_match(name, asked) else {
+        let Some((path, _, family)) = fc_match(name, asked) else {
             continue;
         };
         if !family.eq_ignore_ascii_case(resolved_family) || loaded_paths.contains(&path) {
@@ -357,8 +363,8 @@ fn system_primary(db: &Database) -> Option<String> {
     Some(db.face(id)?.families.first()?.0.clone())
 }
 
-/// Reads `asked`, the `fc-match` started for `name`, and returns the file it resolved to plus the family fontconfig
-/// actually gave back, or `None` if that doesn't count as a hit.
+/// Reads `asked`, the `fc-match` started for `name`, and returns the file it resolved to, the face's
+/// index in it, and the family fontconfig actually gave back, or `None` if that doesn't count as a hit.
 ///
 /// fontconfig substitutes rather than failing: `fc-match "ZZ No Such Family"` still exits 0 and
 /// returns a real font, so a nonempty result alone can't tell a hit from a miss. The check is
@@ -369,8 +375,8 @@ fn system_primary(db: &Database) -> Option<String> {
 /// ponytail: one `fc-match` subprocess per chain entry, roughly three at startup, run side by side; a
 /// subprocess adds no crate. Linking libfontconfig directly (the `fontconfig-parser` crate fontdb's
 /// own `fontconfig` feature already pulls in) is the fix if that ever shows up in a profile.
-fn fc_match(name: &str, asked: Option<Asked>) -> Option<(PathBuf, String)> {
-    let (path, families) = answer(asked)?;
+fn fc_match(name: &str, asked: Option<Asked>) -> Option<Match> {
+    let (path, index, families) = answer(asked)?;
 
     // A chain entry may be a whole fontconfig pattern, `Family:weight=bold`: the family is the part
     // before the colon.
@@ -381,8 +387,11 @@ fn fc_match(name: &str, asked: Option<Asked>) -> Option<(PathBuf, String)> {
     } else {
         families.split(',').find(|family| family.trim().eq_ignore_ascii_case(family_asked))?
     };
-    Some((path, resolved.trim().to_string()))
+    Some((path, index, resolved.trim().to_string()))
 }
+
+/// A file, a face's index in it, and its families as `fc-match` lists them, or the one that matched.
+type Match = (PathBuf, u32, String);
 
 #[cfg(test)]
 use memo::{Asked, answer, ask};
@@ -398,7 +407,7 @@ mod memo {
 
     use super::*;
 
-    type Answer = Option<(PathBuf, String)>;
+    type Answer = Option<Match>;
     /// The `fonts.conf` in force and the pattern.
     type Question = (Option<PathBuf>, String);
     static ANSWERS: LazyLock<Mutex<HashMap<Question, Answer>>> = LazyLock::new(Mutex::default);
@@ -432,18 +441,21 @@ fn start_match(pattern: &str) -> Option<Child> {
     if let Some(file) = FONTCONFIG_FILE.with_borrow(Clone::clone) {
         command.env("FONTCONFIG_FILE", file);
     }
-    let command = command.args(["-f", "%{file}\t%{family}\n", pattern]);
+    let command = command.args(["-f", "%{file}\t%{index}\t%{family}\n", pattern]);
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()
 }
 
-fn read_match(asked: Option<Child>) -> Option<(PathBuf, String)> {
+fn read_match(asked: Option<Child>) -> Option<Match> {
     let output = asked?.wait_with_output().ok()?;
     if !output.status.success() {
         return None;
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let (file, families) = stdout.lines().next()?.split_once('\t')?;
-    (!file.is_empty()).then(|| (PathBuf::from(file), families.to_string()))
+    let (file, rest) = stdout.lines().next()?.split_once('\t')?;
+    let (index, families) = rest.split_once('\t')?;
+    // The upper half numbers a variable font's named instance.
+    let index = index.parse::<u32>().ok()? & 0xffff;
+    (!file.is_empty()).then(|| (PathBuf::from(file), index, families.to_string()))
 }
 
 /// True if `fc-match` is reachable at all -- gates this module's tests and `text::shaping`'s:
@@ -515,6 +527,22 @@ mod tests {
 
     fn fixture(path: &str) -> PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join(path)
+    }
+
+    /// The family Fontique knows the face by, asked for by the short name fontconfig also lists, and by
+    /// itself: its hyphen is where a fontconfig pattern's size starts.
+    #[test]
+    fn a_family_is_found_by_its_short_name_and_with_a_hyphen_in_it() {
+        if !fc_match_available() {
+            eprintln!("fc-match not available, skip");
+            return;
+        }
+        FONTCONFIG_FILE.set(Some(fixture("aliased/fonts.conf")));
+        for name in ["Mantle Test NF"] {
+            let mut resolved = resolve_chain(&[TEST_FAMILY], &[]);
+            let hit = load_chain(&mut resolved.db, &[name], &mut resolved.loaded_paths, &[]);
+            assert_eq!(hit.as_deref(), Some("Mantle-Test Symbols"), "{name}");
+        }
     }
 
     /// Each family's first face, in database order: the order shaping falls back in.

@@ -407,6 +407,21 @@ mod tests {
     use super::super::*;
     use super::*;
 
+    fn fixture_fonts(config: &str) -> Option<WorkerFonts> {
+        let config = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures").join(config);
+        fonts::FONTCONFIG_FILE.set(Some(config));
+        fonts::fc_match_available().then(|| WorkerFonts::new(&["Noto Sans"], &[], Arc::default()))
+    }
+
+    #[test]
+    fn a_font_named_by_its_short_name_shapes_the_text() {
+        let Some(mut fonts) = fixture_fonts("aliased/fonts.conf") else { return };
+        let family = fonts.family_for(Some(&"Mantle Test NF".into()), &AtomicU64::new(0), &Mutex::default());
+        let (result, ..) = shape(&mut fonts, &family, &req("A", 20.0), true);
+        let face = fonts.db.face(result.shaped[0].glyphs[0].face).unwrap();
+        assert!(fonts::face_path(face).ends_with("aliased/aliased.ttf"), "drawn in {:?}", face.families);
+    }
+
     #[test]
     fn a_ligature_continuation_does_not_add_advance_twice() {
         if !fonts::fc_lists("Noto Sans") {
