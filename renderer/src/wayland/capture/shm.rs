@@ -50,7 +50,7 @@ impl NegotiatedBuffer {
     }
 
     /// Reverses the landed rows in place: a `y_invert` capture arrives bottom-up, and every
-    /// consumer (staging, the desktop unmix) reads top-down.
+    /// consumer (the picture upload, the desktop unmix) reads top-down.
     pub(super) fn flip_rows(&mut self) {
         let (height, stride) = (self.height as usize, self.stride as usize);
         if let Some(canvas) = self.pool.canvas(&self.buffer) {

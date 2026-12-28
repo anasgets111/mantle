@@ -275,8 +275,7 @@ mod tests {
                 paint(&mut w);
             }
             let out = w.requests(manager).len();
-            w.app.client.lua().load("region:set({ x = 9, y = 0, width = 8, height = 8 })").exec().unwrap();
-            assert!(w.app.client.re_resolve_if_dirty());
+            w.app.run_lua("region:set({ x = 9, y = 0, width = 8, height = 8 })");
             paint(&mut w);
             if in_flight {
                 assert_eq!(w.requests(manager).len(), out, "{label}: one at a time");

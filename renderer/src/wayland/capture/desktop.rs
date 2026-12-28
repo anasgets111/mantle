@@ -195,9 +195,6 @@ fn unmix(c: &[u8; 4], f: &[u8; 4], d: &mut [u8; 4]) -> bool {
 /// one edge pixel spreads; upgrade path: interpolate between the edges.
 fn filled(known: &[u8], width: usize) -> Vec<u8> {
     let mut out = known.to_vec();
-    if width == 0 {
-        return out;
-    }
     // Distance to each pixel's pick; MAX until it has one.
     let mut far: Vec<u32> = known.as_chunks::<4>().0.iter().map(|p| if p[3] == 0 { u32::MAX } else { 0 }).collect();
     if !far.contains(&u32::MAX) {
@@ -367,12 +364,8 @@ impl App {
         // `output = "active"` names none: the compositor's pick is the output the surface entered.
         let entered = || layer.as_ref()?.wl_surface().data::<SurfaceData<()>>()?.outputs().next();
         let output = output.clone().or_else(entered)?;
-        let (index, info) = self
-            .output_state
-            .outputs()
-            .enumerate()
-            .find(|(_, candidate)| *candidate == output)
-            .and_then(|(index, output)| Some((index, self.output_state.info(&output)?)))?;
+        let index = self.output_state.outputs().position(|candidate| candidate == output)?;
+        let info = self.output_state.info(&output)?;
         let (width, height) = info.logical_size?;
         let (size, output_size) = (surface.configured_size, (width as f32, height as f32));
         let origin = super::super::layer::layer_origin(spec, (size.0 as f32, size.1 as f32), output_size);
@@ -551,8 +544,7 @@ mod tests {
             app.apply_resolved_surface_state();
             app.painted_for_test(0);
             app.surfaces[0].stale = None;
-            app.client.lua().load("top:set(8)").exec().unwrap();
-            assert!(app.client.re_resolve_if_dirty());
+            app.run_lua("top:set(8)");
             app.apply_resolved_surface_state();
             assert_eq!(app.surfaces[0].stale.is_some(), repaints, "{effect}");
         }

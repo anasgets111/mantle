@@ -100,8 +100,7 @@ impl CaptureRegistry {
         self.ensure_dmabuf_back(qh, id)
     }
 
-    /// Re-checks `id`'s already-negotiated dma-buf shape (the routine per-frame path once
-    /// negotiation has run once): a no-op unless the back slot has never been allocated.
+    /// Makes `id`'s back slot match its negotiated dma-buf shape, allocating only when it does not.
     /// `true` means this frame uses the dma-buf slot. While its allocation awaits `created`, ext
     /// still gets `true` and finds no `back()`, so it skips the frame and the params handler
     /// requests it; wlr gets `false` and copies this frame through shm, which its per-frame

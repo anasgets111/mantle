@@ -254,19 +254,13 @@ mod tests {
             if again {
                 assert_eq!(w.requests(frame(&w))[0], (1, b), "the next frame reuses the buffer");
             }
+            if live == Some(0.001) {
+                w.source_mut().live = Some(f32::INFINITY);
+                w.app.request_due_captures();
+                w.settle();
+                assert_eq!(w.requests(s).len(), 2, "the loop requests a due source");
+            }
         }
-
-        // A capped source waits for the loop, which requests it once the cap allows.
-        let mut w = Wire::new(Protocol::Ext, Some(0.001));
-        offer(&mut w, 4, 2);
-        let s = session(&w);
-        w.send(frame(&w), 3, &[]);
-        w.read();
-        assert_eq!(w.requests(s).len(), 1, "not before its cap");
-        w.source_mut().live = Some(f32::INFINITY);
-        w.app.request_due_captures();
-        w.settle();
-        assert_eq!(w.requests(s).len(), 2, "the loop requests a due source");
     }
 
     /// A `live = false` capture takes a new picture when its source resizes, once the last one is read.
