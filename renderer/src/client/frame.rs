@@ -110,12 +110,10 @@ impl RendererClient {
             }
             // A bare `mantle call`/`set`/`toggle`: what this generation answers for.
             SupervisorFrame::ListDeclared { id, declared } => {
-                let outcome = match declared {
-                    Declared::Actions => CallOutcome::Returned(lua::action::names(self.lua())),
-                    Declared::States => {
-                        CallOutcome::Returned(serde_json::json!(lua::signal::declared_states(self.lua())))
-                    }
-                };
+                let outcome = CallOutcome::Returned(match declared {
+                    Declared::Actions => lua::action::names(self.lua()),
+                    Declared::States => serde_json::json!(lua::signal::declared_states(self.lua())),
+                });
                 if let Err(err) = self.commands.frames().send(RendererFrame::CallResult(CallResult { id, outcome })) {
                     error!("failed to answer a `mantle` listing: {err}");
                 }

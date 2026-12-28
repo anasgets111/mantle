@@ -7,7 +7,6 @@ use mlua::{Lua, Value};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::CellId;
-use super::budget::PassDeadline;
 
 /// A `computed`'s own cell, which its readers depend on instead of its sources: a write to a source
 /// reaches them only when it changes the output. The id is counted, never an address a dead
@@ -561,23 +560,16 @@ pub(crate) fn add_unique(frame: &mut Vec<CellId>, cells: &[CellId]) {
 pub(crate) struct EvaluationMemo<'lua> {
     lua: &'lua Lua,
     owner: bool,
-    incremented: bool,
     /// Closing keeps the answers for a follow-up pass instead of dropping them.
     carries: bool,
 }
 
 impl<'lua> EvaluationMemo<'lua> {
     pub(crate) fn enter(lua: &'lua Lua) -> Self {
-        let in_pass = lua.app_data_ref::<PassDeadline>().is_some_and(|slot| slot.0.is_some());
-        let (owner, incremented) = if in_pass {
-            (false, false)
-        } else {
-            let mut table = crate::lua::app_data_or_default::<MemoTable>(lua);
-            let owner = table.depth == 0;
-            table.depth += 1;
-            (owner, true)
-        };
-        Self { lua, owner, incremented, carries: false }
+        let mut table = crate::lua::app_data_or_default::<MemoTable>(lua);
+        let owner = table.depth == 0 && table.pass_opened.is_none();
+        table.depth += 1;
+        Self { lua, owner, carries: false }
     }
 
     /// [`Self::enter`] for `RendererClient`'s pass, which starts from the answers the last one
@@ -649,9 +641,7 @@ impl<'lua> EvaluationMemo<'lua> {
 
 impl Drop for EvaluationMemo<'_> {
     fn drop(&mut self) {
-        if self.incremented
-            && let Ok(Some(mut table)) = self.lua.try_app_data_mut::<MemoTable>()
-        {
+        if let Ok(Some(mut table)) = self.lua.try_app_data_mut::<MemoTable>() {
             table.depth = table.depth.saturating_sub(1);
             if self.owner {
                 let answers = std::mem::take(&mut table.map);

@@ -348,12 +348,8 @@ fn sample_shape() -> serde_json::Value {
         use serde_json::Value;
         match from {
             Value::Object(fields) => {
-                if !into.is_object() {
-                    *into = Value::Object(serde_json::Map::new());
-                }
-                let Value::Object(into) = into else { return };
                 for (field, value) in fields {
-                    merge(into.entry(field.as_str()).or_insert(Value::Null), value);
+                    merge(&mut into[field.as_str()], value);
                 }
             }
             Value::Array(items) => {

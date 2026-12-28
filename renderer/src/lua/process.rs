@@ -13,8 +13,7 @@ use std::rc::Rc;
 use mlua::{Function, Lua, Table, Value};
 use shared::ProcessStream;
 
-use super::luacats::{As, lua_class, lua_fn, spelled};
-use crate::layout::node::prop::{Keyword, keywords};
+use super::luacats::{As, lua_class, lua_fn, spelled, union};
 
 use super::capability::CommandSender;
 use crate::lua::call_logged;
@@ -103,21 +102,14 @@ impl ProcessRegistry {
     }
 }
 
-keywords! {
-    /// Which pipe an `on_line` line came from; the wire keeps `shared::ProcessStream`.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    enum Stream {
-        Stdout,
-        Stderr,
-    }
-}
+spelled!(ProcessStream => union(&[ProcessStream::Stdout, ProcessStream::Stderr].map(stream_name)));
 
+/// Which pipe an `on_line` line came from.
 fn stream_name(stream: ProcessStream) -> &'static str {
     match stream {
-        ProcessStream::Stdout => Stream::Stdout,
-        ProcessStream::Stderr => Stream::Stderr,
+        ProcessStream::Stdout => "stdout",
+        ProcessStream::Stderr => "stderr",
     }
-    .name()
 }
 
 /// Opaque userdata returned to Lua.
@@ -159,7 +151,7 @@ pub fn register(lua: &Lua, registry: ProcessRegistry) -> mlua::Result<()> {
             /// Already split: `"a b"` is one argument. `nil` is none; a hole or a named key raises.
             args: Option<As<Table, Vec<String>>>,
             /// Once per line, newline stripped, cut at 64 KiB. Accumulate here and decode in `on_exit`.
-            on_line: fn(line: String, stream: Stream),
+            on_line: fn(line: String, stream: ProcessStream),
             /// `nil` when a signal ended it or it failed to spawn.
             on_exit: fn(code: Option<i32>),
         ) -> ProcessHandle {
