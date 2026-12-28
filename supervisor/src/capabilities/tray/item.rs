@@ -130,12 +130,9 @@ pub(super) async fn fetch_tray_item_base(
     previous: &TrayItem,
     text_only: bool,
 ) -> TrayItem {
+    let id = item_id(unique_name.as_str(), object_path.as_str());
     let Ok(mut all) = get_props(item, text_only).await else {
-        let mut kept = TrayItem { menu: None, ..previous.clone() };
-        if kept.id.is_empty() {
-            kept.id = item_id(unique_name.as_str(), object_path.as_str());
-        }
-        return kept;
+        return TrayItem { id, menu: None, ..previous.clone() };
     };
     let (got_name, got_tooltip) = (all.id.is_some() && all.title.is_some(), all.tool_tip.is_some());
     // Every string below is whatever application owns this item; cap each on the way in
@@ -163,7 +160,6 @@ pub(super) async fn fetch_tray_item_base(
         }
         return kept;
     }
-    let id = item_id(unique_name.as_str(), object_path.as_str());
     let stem = icon_filename_stem(&id);
 
     let previous_paths = [&previous.icon_path, &previous.attention_icon_path, &previous.overlay_icon_path];

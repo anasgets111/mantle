@@ -78,12 +78,8 @@ pub(super) struct ResolvedRegistration {
 /// Resolves `service` plus the message sender into [`ResolvedRegistration`] (ADR-0031). Only the
 /// well-known branch performs `GetNameOwner` I/O.
 ///
-/// Keep the well-known name as `destination`, not the looked-up owner (ADR-0072). Not because the
-/// owner rejects reads -- it answers them -- but because a Chromium process holds several
-/// connections and only the one owning the registered name exports the object; the others answer
-/// "Object does not exist" at every path. Addressing the registered name lets the bus pick, so we
-/// never have to be right about which connection it is (ADR-0168). The lookup still supplies
-/// identity, which keys the registry and cleanup.
+/// A well-known name stays the `destination`: only one of a Chromium process's connections exports the
+/// object, the one owning that name (ADR-0072, ADR-0168).
 pub(super) async fn resolve_registration(
     connection: &zbus::Connection,
     service: &str,

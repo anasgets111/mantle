@@ -301,6 +301,8 @@ pub(super) async fn fetch_menu_via(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex};
+
     use zbus::zvariant::serialized::Context;
     use zbus::zvariant::{Array, Dict, LE, Str, StructureBuilder, Value, to_bytes};
 
@@ -474,14 +476,6 @@ mod tests {
         assert!(parse(&visible, 0).is_some());
     }
 
-    fn byte_array_value(bytes: &[u8]) -> Value<'_> {
-        let mut array = Array::new(&Signature::U8);
-        for &byte in bytes {
-            array.append(Value::U8(byte)).expect("append u8");
-        }
-        Value::Array(array)
-    }
-
     #[test]
     fn parse_menu_node_rejects_non_png_and_oversized_icon_data() {
         init_test_spool();
@@ -489,7 +483,7 @@ mod tests {
         oversized.extend_from_slice(b"\x89PNG\r\n\x1a\n");
         oversized.resize(MAX_MENU_ICON_BYTES + 1, 0);
         for (case, bytes) in [("not a png", b"not-a-png".to_vec()), ("oversized", oversized)] {
-            let value = menu_node_value(11, vec![("icon-data", byte_array_value(&bytes))], vec![]);
+            let value = menu_node_value(11, vec![("icon-data", Value::from(bytes))], vec![]);
             let item = parse_menu_node(&value, 0, &mut { MAX_MENU_NODES }, "test_app").expect("must parse");
             assert_eq!(item.icon_name, None, "{case}");
         }
@@ -505,10 +499,10 @@ mod tests {
         png.resize(512 * 1024, 1);
         let child = menu_node_value(
             2,
-            vec![("x-unknown", byte_array_value(&huge)), ("icon-data", byte_array_value(&png))],
+            vec![("x-unknown", Value::from(huge.clone())), ("icon-data", Value::from(png.clone()))],
             Vec::new(),
         );
-        let root = menu_node_value(1, vec![("icon-data", byte_array_value(&huge))], vec![child]);
+        let root = menu_node_value(1, vec![("icon-data", Value::from(huge.clone()))], vec![child]);
         let encoded = to_bytes(Context::new_dbus(LE, 0), &root).unwrap();
 
         let (node, _) = encoded.deserialize_with_seed(Node { depth: 0, budget: &mut { MAX_MENU_NODES } }).unwrap();
@@ -521,7 +515,7 @@ mod tests {
     }
 
     struct CapturingMenu {
-        depths: std::sync::Mutex<Vec<i32>>,
+        depths: Arc<Mutex<Vec<i32>>>,
         child_count: i32,
     }
 
@@ -534,25 +528,26 @@ mod tests {
             _names: Vec<String>,
         ) -> (u32, super::super::proxies::RawMenuLayout) {
             self.depths.lock().unwrap().push(depth);
-            let children: Vec<Value<'static>> = (1..=self.child_count)
+            let children = (1..=self.child_count)
                 .map(|id| {
                     Value::from((
                         id,
                         std::collections::HashMap::<String, Value<'static>>::new(),
                         Vec::<Value<'static>>::new(),
                     ))
+                    .try_into()
+                    .unwrap()
                 })
                 .collect();
-            let raw_children = children.into_iter().map(|v| v.try_into().unwrap()).collect();
-            (1, (0, std::collections::HashMap::new(), raw_children))
+            (1, (0, std::collections::HashMap::new(), children))
         }
     }
 
     #[tokio::test]
     async fn fetch_menu_via_caps_at_max_menu_nodes_minus_one_and_passes_full_depth() {
         let bus = crate::capabilities::test_support::private_bus().await;
-        let menu_obj =
-            CapturingMenu { depths: std::sync::Mutex::new(Vec::new()), child_count: (MAX_MENU_NODES + 5) as i32 };
+        let depths = Arc::new(Mutex::new(Vec::new()));
+        let menu_obj = CapturingMenu { depths: depths.clone(), child_count: (MAX_MENU_NODES + 5) as i32 };
         let app = bus.builder().serve_at("/MenuBar", menu_obj).unwrap().build().await.unwrap();
         let conn = bus.connection().await;
         let dest = zbus::names::BusName::from(app.unique_name().unwrap().clone()).into();
@@ -563,17 +558,6 @@ mod tests {
         let fetched = fetch_menu_via(&proxy, "stem", usize::MAX).await.unwrap();
         assert_eq!(fetched.len(), MAX_MENU_NODES - 1);
 
-        let depths = app
-            .object_server()
-            .interface::<_, CapturingMenu>("/MenuBar")
-            .await
-            .unwrap()
-            .get()
-            .await
-            .depths
-            .lock()
-            .unwrap()
-            .clone();
-        assert_eq!(depths, vec![-1], "zero budget skips GetLayout; non-zero asks for full depth (-1)");
+        assert_eq!(*depths.lock().unwrap(), [-1], "zero budget skips GetLayout; non-zero asks for full depth (-1)");
     }
 }
