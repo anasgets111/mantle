@@ -358,6 +358,8 @@ const fn before_slot(arity: usize) -> usize {
 /// A `Delayed`'s held value or a `Pulse`'s last-seen one, after the source; then a pending value.
 const HELD_SLOT: usize = FIRST_SOURCE_SLOT + 1;
 const PENDING_SLOT: usize = HELD_SLOT + 1;
+/// The write clock at a `Delayed` or `Pulse`'s last read, for [`held::follow_unread`].
+const READ_AT_SLOT: usize = PENDING_SLOT + 1;
 
 /// A derived signal's userdata, with `func` and `sources` as user values rather than Rust fields
 /// (see [`SignalKind::Computed`]).
@@ -383,8 +385,8 @@ fn new_derived(
 
 /// Every live computed by its output cell, for [`DirtyFlag::take_scope`] to run again.
 const COMPUTEDS: &str = "mantle.signal.computeds";
-/// Every live `delay` by its own cell, for [`held::follow_unread`].
-const DELAYS: &str = "mantle.signal.delays";
+/// Every live `delay` and `pulse` by its own cell, for [`held::follow_unread`].
+const HELD: &str = "mantle.signal.held";
 
 /// The weak table named `key`, created on first use.
 fn registry(lua: &Lua, key: &str) -> mlua::Result<mlua::Table> {

@@ -1,6 +1,6 @@
 //! `delay` and `pulse`: signals driven by a clock rather than a write. Each keeps only its clock
 //! in Rust and the values it holds as user values on its userdata (see `SignalKind::Delayed`);
-//! a read arms a wake, which the poll loop turns into a write of the signal's own cell. A `delay`
+//! a read arms a wake, which the poll loop turns into a write of the signal's own cell. Each
 //! is also read once per turn after its source changes, so it counts a change nothing read.
 
 use std::cell::Cell;
@@ -10,8 +10,8 @@ use mlua::{Lua, Value};
 
 use super::tracking::current_clock;
 use super::{
-    CellId, CpuBudget, DELAYS, FIRST_SOURCE_SLOT, HELD_SLOT, PENDING_SLOT, Signal, SignalKind, equality::compare,
-    note_read, registry, source_at, untracked, written_since,
+    CellId, CpuBudget, FIRST_SOURCE_SLOT, HELD, HELD_SLOT, PENDING_SLOT, READ_AT_SLOT, Signal, SignalKind,
+    equality::compare, note_read, registry, source_at, untracked, write_clock, written_since,
 };
 
 /// The same table or an equal one: a source that builds its table anew each read has not changed.
@@ -63,9 +63,11 @@ pub fn take_due_wake(lua: &Lua, now: Instant) -> Vec<CellId> {
 /// The write clock at the last [`follow_unread`].
 struct Followed(u64);
 
-/// Reads each `delay` whose source or wake was written since the last call, so one nothing reads
-/// still sees each change and counts its hold from it. Once per turn, after the `on_change`
-/// handlers. A raise is left to a reader's pass to report.
+/// Reads each `delay` and `pulse` whose source or wake was written since the last call and its own
+/// last read, so one nothing reads still sees each change and counts from it. One a handler read is
+/// skipped: a source building a table [`compare`] gives up on would read as changed again, and re-arm
+/// at every wake. Once per turn, after the `on_change` handlers. A raise is left to a reader's pass to
+/// report.
 // ponytail: a hold counts from the turn that saw the write, and a change reverted within one turn
 // is unseen; sampling in the writer would need a Lua handle every writer lacks.
 pub fn follow_unread(lua: &Lua) {
@@ -74,18 +76,18 @@ pub fn follow_unread(lua: &Lua) {
     if current_clock() == since {
         return;
     }
-    let Ok(delays) = registry(lua, DELAYS) else { return };
-    let written = delays
-        .pairs::<u64, mlua::AnyUserData>()
-        .filter_map(Result::ok)
-        .filter(|(own, ud)| watched(ud, CellId(*own)).is_ok_and(|cells| written_since(since, &cells)));
+    let Ok(held) = registry(lua, HELD) else { return };
+    let written = held.pairs::<u64, mlua::AnyUserData>().filter_map(Result::ok).filter(|(own, ud)| {
+        let read_at = ud.nth_user_value::<Option<u64>>(READ_AT_SLOT).ok().flatten().unwrap_or(0);
+        watched(ud, CellId(*own)).is_ok_and(|cells| written_since(since.max(read_at), &cells))
+    });
     for (_, ud) in written.collect::<Vec<_>>() {
         let _ = untracked(lua, || super::read(lua, &ud));
     }
     lua.set_app_data(Followed(current_clock()));
 }
 
-/// A `delay`'s own cell, which its wake writes, and its source's.
+/// A `delay` or `pulse`'s own cell, which its wake writes, and its source's.
 fn watched(ud: &mlua::AnyUserData, own: CellId) -> mlua::Result<[CellId; 2]> {
     let source = match source_at(ud, FIRST_SOURCE_SLOT)? {
         Signal(SignalKind::Derived(source)) => match &source.borrow::<Signal>()?.0 {
@@ -119,6 +121,7 @@ pub(super) fn read_delayed(
     due.set(at);
     ud.set_nth_user_value(HELD_SLOT, cell.held)?;
     ud.set_nth_user_value(PENDING_SLOT, pending)?;
+    ud.set_nth_user_value(READ_AT_SLOT, write_clock(lua))?;
     Ok(answer)
 }
 
@@ -138,6 +141,7 @@ pub(super) fn read_pulse(
     let open = cell.fire(fresh, hold, crate::lua::timer::now(lua), |at| arm_wake(lua, at, own));
     until.set(cell.until);
     ud.set_nth_user_value(HELD_SLOT, cell.seen)?;
+    ud.set_nth_user_value(READ_AT_SLOT, write_clock(lua))?;
     Ok(Value::Boolean(open))
 }
 
@@ -172,8 +176,10 @@ impl PulseCell {
     /// which is what `restart()` does to a running `SequentialAnimation`. The window is not
     /// re-armed once it has closed, so a source that holds its new value pulses once.
     fn fire(&mut self, fresh: Value, hold: Duration, now: Instant, arm: impl FnOnce(Instant)) -> bool {
-        if !same(&fresh, &self.seen, self.until.is_some_and(|until| now >= until)) {
-            self.seen = fresh;
+        let unchanged = same(&fresh, &self.seen, self.until.is_some_and(|until| now >= until));
+        // Kept even when unchanged, so the turn's next read of a table `compare` gives up on is this one.
+        self.seen = fresh;
+        if !unchanged {
             self.until = Some(now + hold);
         }
         if let Some(until) = self.until.filter(|until| now < *until) {
@@ -254,13 +260,13 @@ mod tests {
         lua.set_app_data(crate::lua::timer::SimClock(deadline));
         let woke = take_due_wake(&lua, deadline);
         assert_eq!(woke.len(), 2);
-        // The wake's turn reads `held` in `follow_unread`, then in its reader's pass, under one memo.
+        // The wake's turn reads both in `follow_unread`, then in their readers' pass, under one memo.
         woke.into_iter().for_each(|cell| _ = super::super::note_write(cell));
         let memo = super::super::EvaluationMemo::enter(&lua);
         follow_unread(&lua);
         assert_eq!(lua.load("return held:get().n").eval::<i64>().unwrap(), 3, "the new value is adopted");
-        drop(memo);
         assert!(!lua.load("return flash:get()").eval::<bool>().unwrap(), "the window closes");
+        drop(memo);
         assert!(next_wake_deadline(&lua).is_none(), "and nothing is armed again");
     }
 
@@ -300,6 +306,61 @@ mod tests {
         assert!(!held(), "the change reverted at 2100 was dropped");
         turn(t0 + ms(2900), "");
         assert!(held(), "the hold counts from the write at 2200");
+    }
+
+    #[test]
+    fn an_unread_pulse_counts_each_change_from_the_turn_it_lands() {
+        let (lua, _dirty) = lua_with_state();
+        lua.load(r#"open = state("open", false) flash = pulse(open, 300)"#).exec().unwrap();
+        let (t0, ms) = (Instant::now(), Duration::from_millis);
+        let turn = |at, write: &str| {
+            lua.load(write).exec().unwrap();
+            lua.set_app_data(crate::lua::timer::SimClock(at));
+            take_due_wake(&lua, at).into_iter().for_each(|cell| _ = super::super::note_write(cell));
+            follow_unread(&lua);
+        };
+        let flash = || lua.load("return flash:get()").eval::<bool>().unwrap();
+        turn(t0, "open:set(true)");
+        turn(t0 + ms(400), "");
+        assert!(!flash(), "the window closed unread, and a later read opens none");
+        assert!(next_wake_deadline(&lua).is_none(), "and nothing is armed again");
+        turn(t0 + ms(500), "open:set(false)");
+        turn(t0 + ms(1000), "open:set(true)");
+        assert!(flash(), "the unread close was seen, so opening again is a change");
+    }
+
+    /// `on_change` handlers read before `follow_unread`, outside its memo, so each builds its own table.
+    #[test]
+    fn a_hold_over_tables_it_cannot_compare_ends_when_only_a_handler_reads_it() {
+        for clock in ["pulse", "delay"] {
+            let (lua, _dirty) = lua_with_state();
+            lua.load(format!(
+                r#"src, runs = state("src", {{ {{}} }}), 0
+                local copy = src:map(function(v) return {{ v[1] }} end)
+                {clock}(copy, 300):map(function(v) return v end):on_change(function() runs = runs + 1 end)"#
+            ))
+            .exec()
+            .unwrap();
+            let mut now = Instant::now();
+            let turn = |now| {
+                lua.set_app_data(crate::lua::timer::SimClock(now));
+                take_due_wake(&lua, now).into_iter().for_each(|cell| _ = super::super::note_write(cell));
+                super::super::run_state_handlers(&lua);
+                follow_unread(&lua);
+            };
+            turn(now);
+            // Whatever the first reads opened runs out before the change under test.
+            for _ in 0..2 {
+                now += Duration::from_millis(300);
+                turn(now);
+            }
+            assert!(next_wake_deadline(&lua).is_none(), "{clock} settles after it is built");
+            lua.load("src:set({ { 1 } }) runs = 0").exec().unwrap();
+            turn(now);
+            turn(next_wake_deadline(&lua).expect("the change arms a wake"));
+            assert!(next_wake_deadline(&lua).is_none(), "{clock} arms nothing again");
+            assert!(lua.globals().get::<i64>("runs").unwrap() > 0, "{clock} ran its handler");
+        }
     }
 
     #[test]
