@@ -571,15 +571,23 @@ mod tests {
     #[derive(Clone, Copy)]
     enum Step<'a> {
         Enter,
+        /// A left click this far down the panel.
+        Click(f64),
         /// A key pressed on the keyboard, held until the next one.
         Key(&'a str),
         /// The held key repeats, if it still does.
         Repeat,
+        Lua(&'a str),
     }
     use Step::*;
 
+    /// How far down the panel each node is.
+    const PASSWORD: f64 = 50.0;
+
     const A: Step = Key("a");
     const TAB: Step = Key("Tab");
+
+    const SHOW: Step = Lua("shown:set(true)");
 
     /// What a case is called, its panel, what happens to it, then all that Lua logged and the password field
     /// with the keys: its target's name, else its capability, and how many characters it holds.
@@ -643,6 +651,11 @@ mod tests {
         };
         match step {
             Enter => enter(app, queue, mock, "bar@TEST"),
+            Click(y) => {
+                let button = 0x110;
+                app.pointer_event(0, (10.0, y), &PointerEventKind::Press { time: 0, button, serial: 1 }, false);
+                app.pointer_event(0, (10.0, y), &PointerEventKind::Release { time: 1, button, serial: 2 }, false);
+            }
             Key(name) => press(app, queue, key(name)),
             Repeat => {
                 if let Some((_, due)) = &mut app.repeating {
@@ -650,6 +663,7 @@ mod tests {
                 }
                 app.fire_due_repeat();
             }
+            Lua(code) => app.client.lua().load(code).exec().unwrap(),
         }
     }
 
@@ -678,5 +692,20 @@ mod tests {
             ("on to the plain field", BAR, &[Enter, TAB, Repeat, A], &["a"], ""),
             ("and past it", BAR, &[Enter, TAB, Repeat, Repeat, A], &[], ""),
         ]);
+    }
+
+    #[test]
+    fn a_callback_that_hides_the_prompt_can_give_a_field_the_keys() {
+        let bar = Bar {
+            plain: r#"focus_target = focus_target("search"),"#,
+            password: r#"(function()
+                local function cancel() shown:set(false) focus_target("search"):request() end
+                return column { children = {
+                    rect { width = 100, height = 20, on_click = cancel },
+                    password("lock", { visible = shown, on_cancel = cancel }) } }
+            end)()"#,
+            ..BAR
+        };
+        check(&[("a button's on_click", bar, &[SHOW, Enter, Click(PASSWORD), A], &["a"], "")]);
     }
 }

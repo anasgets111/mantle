@@ -219,6 +219,8 @@ impl App {
         else {
             return;
         };
+        // The callback may have hidden the prompt that holds the keys; one still shown keeps them.
+        self.prune_secure_focus_after_resolve();
         if !self.keyboard_focus_scope().contains(&surface_id)
             || !self.surface_is_live(&surface_id)
             || self.focus.secure.is_some()
