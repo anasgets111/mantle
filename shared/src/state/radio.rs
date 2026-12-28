@@ -20,17 +20,9 @@ pub enum RadioKind {
 impl RadioKind {
     /// The kind for a kernel rfkill type id; `None` for `0` (all) and types this list lacks.
     pub fn from_type(ty: u8) -> Option<Self> {
-        Some(match ty {
-            1 => Self::Wlan,
-            2 => Self::Bluetooth,
-            3 => Self::Uwb,
-            4 => Self::Wimax,
-            5 => Self::Wwan,
-            6 => Self::Gps,
-            7 => Self::Fm,
-            8 => Self::Nfc,
-            _ => return None,
-        })
+        [Self::Wlan, Self::Bluetooth, Self::Uwb, Self::Wimax, Self::Wwan, Self::Gps, Self::Fm, Self::Nfc]
+            .into_iter()
+            .find(|kind| *kind as u8 == ty)
     }
 }
 
