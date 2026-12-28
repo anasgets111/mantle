@@ -18,7 +18,9 @@ pub fn dispatch(controller: &AndroidConnectController, envelope: &shared::Comman
         let result = match &action {
             AndroidConnectAction::Broadcast => proxy.broadcast_identity().await,
             AndroidConnectAction::Ring { id } => proxy.ring_device(id).await,
-            AndroidConnectAction::Ping { id, message } => proxy.send_ping(id, message.as_deref().unwrap_or("")).await,
+            AndroidConnectAction::Ping { id, message } => {
+                proxy.send_ping(id, message.as_deref().unwrap_or("Ping!")).await
+            }
             AndroidConnectAction::SendClipboard { id, text } => proxy.send_clipboard(id, text).await,
             AndroidConnectAction::ShareClipboard { id } => proxy.share_clipboard(id).await,
             AndroidConnectAction::SendFiles { id, files } => {
@@ -544,10 +546,11 @@ mod tests {
         std::fs::write(&file, "x").unwrap();
         let file = file.to_str().unwrap();
         let sent = format!("send_files:phone-123:{file}");
-        let table: [(&str, Vec<serde_json::Value>, &str); 9] = [
+        let table: [(&str, Vec<serde_json::Value>, &str); 10] = [
             ("broadcast", vec![], "broadcast"),
             ("ring", vec!["phone-123".into()], "ring:phone-123"),
             ("ping", vec!["phone-123".into(), "hi".into()], "ping:phone-123:hi"),
+            ("ping", vec!["phone-123".into()], "ping:phone-123:Ping!"),
             ("send_clipboard", vec!["phone-123".into(), "text".into()], "send_clipboard:phone-123:text"),
             ("share_clipboard", vec!["phone-123".into()], "share_clipboard:phone-123"),
             ("unmount", vec!["phone-123".into()], "unmount:phone-123"),
