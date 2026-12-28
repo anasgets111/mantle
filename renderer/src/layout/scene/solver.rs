@@ -458,7 +458,8 @@ pub(super) fn forget_solver_nodes(node: &mut ResolvedNode) {
 
 /// An unallocated content axis grows to span its leavers' last rects (ADR-0150): they take no room
 /// in the flow, but a parent collapsing under a lone leaver would clip its exit away. Allocated,
-/// fixed and `Fill` axes already have their own bounds.
+/// fixed and `Fill` axes already have their own bounds, and a declared maximum still caps the hold: the
+/// solver lets a minimum beat it.
 ///
 /// Its own frame, like [`new_solver_node`], for the `taffy::Style` it clones.
 pub(super) fn hold_leavers(
@@ -481,10 +482,12 @@ pub(super) fn hold_leavers(
     });
     let mut solver_style = tree.style(id).map_err(taffy_failed)?.clone();
     if content.0 {
-        solver_style.min_size.width = length(style.min_width.unwrap_or(0.0).max(right + style.padding.right));
+        let held = (right + style.padding.right).min(style.max_width.unwrap_or(f32::INFINITY));
+        solver_style.min_size.width = length(style.min_width.unwrap_or(0.0).max(held));
     }
     if content.1 {
-        solver_style.min_size.height = length(style.min_height.unwrap_or(0.0).max(bottom + style.padding.bottom));
+        let held = (bottom + style.padding.bottom).min(style.max_height.unwrap_or(f32::INFINITY));
+        solver_style.min_size.height = length(style.min_height.unwrap_or(0.0).max(held));
     }
     tree.set_style(id, solver_style).map_err(taffy_failed)
 }

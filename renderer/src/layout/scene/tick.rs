@@ -1172,6 +1172,30 @@ mod tests {
         assert_eq!((column.rect.width, column.rect.height), (8.0, 8.0), "only its padding once the card is gone");
     }
 
+    /// The hold stops at the parent's own cap, so a scrolled list neither bursts past it nor loses
+    /// its offset while rows leave.
+    #[test]
+    fn a_capped_parent_holds_its_leavers_only_up_to_its_max_height() {
+        let (mut scene, lua, shaping, surface) = applied(
+            r##"rows = {}
+               for i = 1, 10 do rows[i] = rect { id = "r" .. i, width = 10, height = 40,
+                   animate = { exit = { duration = 60000, opacity = 0 } } } end
+               kids = state("kids", rows)
+               return panel { id = "bar", child = column { max_height = 200, scroll = scroll("s"), children = kids } }"##,
+        );
+        for (code, leaving, scrolled) in [
+            (r#"scroll("s"):scroll_to(100)"#, 0, 100.0),
+            ("kids:set({ table.unpack(rows, 1, 9) })", 1, 100.0),
+            ("kids:set({})", 10, 0.0),
+        ] {
+            lua.load(code).exec().unwrap();
+            apply_at(&mut scene, std::slice::from_ref(&surface), full(), &shaping, &lua).unwrap();
+            let column = &scene.surface("bar@TEST").unwrap().children[0];
+            assert_eq!(column.children.iter().filter(|child| child.leaving).count(), leaving, "{code}");
+            assert_eq!((column.rect.height, column.scrolled), (200.0, scrolled), "{code}");
+        }
+    }
+
     /// ADR-0152: an endless sequence drives its property between passes and keeps asking for
     /// frames; a counted one plays out, rests on its last frame, and is not started again by a
     /// pass that resolves for some unrelated reason.
