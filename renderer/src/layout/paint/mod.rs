@@ -639,8 +639,14 @@ fn grow(rect: LogicalRect, by: f32) -> LogicalRect {
 
 /// Where `area`, painted around a node's box `rect`, lands as that node's shadow: offset, and
 /// scaled about the box's centre until the box has grown by `spread` a side. For a box that is
-/// CSS's spread; for other content it is Qt's `shadowScale` (ADR-0254).
+/// CSS's spread; for other content it is Qt's `shadowScale` (ADR-0254). Nothing scales a point, so a
+/// zero-size box grows by a positive `spread` itself. One closed on a single axis casts nothing: a
+/// drawer at height 0 would keep a line of shadow.
 pub(crate) fn shadow_rect(rect: LogicalRect, area: LogicalRect, shadow: node::Shadow) -> LogicalRect {
+    if shadow.spread > 0.0 && [rect.width, rect.height, area.width, area.height].iter().all(|size| *size <= 0.0) {
+        let point = LogicalRect { x: rect.x + shadow.offset.0, y: rect.y + shadow.offset.1, width: 0.0, height: 0.0 };
+        return grow(point, shadow.spread);
+    }
     let axis = |start: f32, size: f32, from: f32, span: f32, offset: f32| {
         let k = if size > 0.0 { ((size + 2.0 * shadow.spread) / size).max(0.0) } else { 1.0 };
         let centre = start + size / 2.0;

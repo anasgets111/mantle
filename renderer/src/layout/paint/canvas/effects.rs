@@ -40,14 +40,20 @@ pub(super) fn paint_shadow(
     own: &Radii,
     knockout: bool,
 ) {
-    let LogicalRect { x, y, width, height } = shadow_rect(rect, rect, shadow);
+    let cast = shadow_rect(rect, rect, shadow);
+    // The gradient is at half strength on a box with no area.
+    if cast.is_empty() {
+        return;
+    }
+    let LogicalRect { x, y, width, height } = cast;
     let (feather, color, clear) = shadow_gradient(shadow);
     // A signed distance past half the box is positive everywhere, so the gradient would paint nothing.
     // The gradient has one radius, so unequal corners cast the shadow of their mean.
     let radius = spread_radius(own.0.iter().sum::<f32>() / 4.0, shadow.spread).min(width.min(height) / 2.0);
     let paint = Paint::box_gradient(x, y, width, height, radius, feather, color, clear);
-    let reach = grow(LogicalRect { x, y, width, height }, feather / 2.0);
-    let path = if knockout { knocked_out(rect, own, reach) } else { box_path(reach, &Radii::default()) };
+    let reach = grow(cast, feather / 2.0);
+    let path =
+        if knockout && !rect.is_empty() { knocked_out(rect, own, reach) } else { box_path(reach, &Radii::default()) };
     canvas.fill_path(&path, &paint);
 }
 
@@ -1220,6 +1226,39 @@ mod tests {
         let effect = r##"background = "#FF0000FF", radius = 999, shadows = { { offset = { y = 16 } } }"##;
         let Some(px) = paint_effect(effect) else { return };
         assert!(near(px[5], (0, 0, 0)), "the circle's shadow below it: {px:?}");
+    }
+
+    /// A shadow box with no area draws nothing, as CSS's does: a closed drawer's, or one its negative
+    /// spread closes.
+    #[test]
+    fn a_shadow_with_no_area_paints_nothing() {
+        let column: Vec<(usize, usize)> = (0..64).map(|y| (32, y)).collect();
+        for (height, shadow) in [(0, "blur = 8"), (0, "blur = 8, spread = 4"), (8, "blur = 8, spread = -4")] {
+            let at = |shadows: &str| {
+                let src = format!(
+                    r##"return panel {{ id = "bar", width = 64, height = 64, background = "#FFFFFFFF", padding = 16,
+                        child = rect {{ width = 32, height = {height}, background = "#FF0000FF", {shadows} }} }}"##
+                );
+                paint_with_gl(&src, (64, 64), &column)
+            };
+            let Some(plain) = at("") else { return };
+            assert_eq!(at(&format!("shadows = {{ {{ {shadow} }} }}")), Some(plain), "{shadow}");
+        }
+    }
+
+    /// CSS spreads a point into a box, which makes a glow dot of a zero-size one.
+    #[test]
+    fn a_spread_shadow_grows_out_of_a_zero_size_box() {
+        for background in ["", r##"background = "#FF0000FF","##] {
+            let src = format!(
+                r##"return panel {{ id = "bar", width = 64, height = 64, background = "#FFFFFFFF", padding = 32,
+                    child = rect {{ width = 0, height = 0, {background} shadows = {{ {{ spread = 10, offset = {{ x = 4 }} }} }} }} }}"##
+            );
+            let points = [(36, 32), (28, 24), (44, 40), (23, 32), (49, 32), (36, 19)];
+            let Some(px) = paint_with_gl(&src, (64, 64), &points) else { return };
+            assert!(px[..3].iter().all(|&p| near(p, (0, 0, 0))), "26..46 x 22..42 is solid: {px:?}");
+            assert!(px[3..].iter().all(|&p| near(p, (255, 255, 255))), "and nothing past it: {px:?}");
+        }
     }
 
     /// ADR-0254: `effect.blur` spreads the box past its edge, premultiplied: a red edge fades to
