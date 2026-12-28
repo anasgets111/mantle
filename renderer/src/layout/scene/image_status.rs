@@ -4,10 +4,23 @@ use mlua::Lua;
 use shared::debug;
 
 use super::{NodeId, ResolvedNode, Scene};
-use crate::image::{Loaded, Natural};
+use crate::image::{self, Loaded, Natural};
 use crate::layout::node::{self, LayoutError, PaintStyle};
-use crate::layout::paint::DrawnImage;
 use crate::lua::signal::{Signal, image_status};
+
+/// One `image` node's source that this paint found decoded or failed. `layout::scene` moves a
+/// node onto a ready source, which is how a `retain` cover ends and a `transition` begins
+/// (ADR-0183), and reports both outcomes through `image_status`.
+///
+/// Reported from the draw rather than inferred from `ImageCache::poll`, because only the draw asks
+/// the cache with the node's exact key: a path-keyed cue fires for a failed decode, never fires for
+/// an already-cached source, and cannot tell a thumbnail's landing from the full-size image's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DrawnImage {
+    pub node: NodeId,
+    pub source: String,
+    pub loaded: image::Loaded,
+}
 
 /// What paint last found for each bound image: the source it drew and the outcome.
 pub(super) type Loads = HashMap<NodeId, (String, Loaded)>;

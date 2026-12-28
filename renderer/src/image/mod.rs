@@ -297,7 +297,7 @@ enum Slot {
     Failed,
 }
 
-/// What a draw's exact slot holds, for `image_status` (`layout::paint::DrawnImage`).
+/// What a draw's exact slot holds, for `image_status` (`layout::scene::DrawnImage`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Loaded {
     /// Decoded, with the source's own size when known.

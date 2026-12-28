@@ -19,9 +19,9 @@ use crate::image::capture::CaptureCache;
 use crate::image::{self, Fit, ImageCache, ImageRequest, Load};
 use crate::layout::node;
 use crate::layout::paint::shader;
-use crate::layout::scene::NodeId;
+use crate::layout::scene::DrawnImage;
 #[cfg(test)]
-use crate::layout::scene::ResolvedNode;
+use crate::layout::scene::{NodeId, ResolvedNode};
 use crate::text::atlas::{TextDraw, TextPainter};
 
 #[cfg(test)]
@@ -63,20 +63,6 @@ impl std::ops::AddAssign for RepaintSplit {
 pub fn paint_tree(painter: &mut TextPainter, images: &mut ImageCache, root: &ResolvedNode, scale: f32) {
     // Without shaders a cross takes the two-draw fallback.
     tests::paint_list(painter, images, &build(root, scale, None), scale, None);
-}
-
-/// One `image` node's source that this paint found decoded or failed. `layout::scene` moves a
-/// node onto a ready source, which is how a `retain` cover ends and a `transition` begins
-/// (ADR-0183), and reports both outcomes through `image_status`.
-///
-/// Reported from the draw rather than inferred from `ImageCache::poll`, because only the draw asks
-/// the cache with the node's exact key: a path-keyed cue fires for a failed decode, never fires for
-/// an already-cached source, and cannot tell a thumbnail's landing from the full-size image's.
-#[derive(Debug, Clone, PartialEq)]
-pub struct DrawnImage {
-    pub node: NodeId,
-    pub source: String,
-    pub loaded: image::Loaded,
 }
 
 /// The GL context and the compiled config shaders, for the runs that need them (ADR-0184). Absent

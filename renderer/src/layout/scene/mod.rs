@@ -23,6 +23,7 @@ mod tick;
 pub use census::ResolveSplit;
 pub(crate) use census::timing_on;
 use census::{census_walk, close, open_span};
+pub use image_status::DrawnImage;
 pub(crate) use resolved::{LayoutStyle, SubtreeMemo};
 pub use resolved::{ResolvedNode, contains_node, path_to_node};
 pub use scroll::WheelScroll;
@@ -41,7 +42,6 @@ use crate::layout::node::DroppedValues;
 use crate::layout::node::{
     self, Align, Dissolve, EdgeInsets, LayoutError, MoveSpec, MoveTween, PaintStyle, PropMap, SizeMode, Tween,
 };
-use crate::layout::paint::DrawnImage;
 use crate::layout::secure_submit::lock_stays_authenticatable;
 use crate::lua::location::Site;
 use crate::lua::nodes::VirtualNode;

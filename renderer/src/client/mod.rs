@@ -457,7 +457,7 @@ impl RendererClient {
     pub fn note_drawn_images(
         &mut self,
         instance_id: &str,
-        drawn: &[crate::layout::paint::DrawnImage],
+        drawn: &[crate::layout::scene::DrawnImage],
         now: std::time::Instant,
     ) {
         self.scene.note_drawn_images(instance_id, drawn, now);
