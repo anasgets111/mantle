@@ -49,8 +49,8 @@ pub(crate) struct Supervisor {
 
     /// Persistent `$XDG_RUNTIME_DIR/mantle/session-locked-$WAYLAND_DISPLAY` marker (ADR-0060).
     locked_flag: lock::SessionLockedFlag,
-    /// logind half of the same fact (ADR-0138), publishing `loginctl show-session`'s `LockedHint`
-    /// whenever the marker changes.
+    /// logind half of the same fact (ADR-0138), publishing `loginctl show-session`'s `LockedHint` once a
+    /// lock is confirmed or ends; the marker is set when one is asked for.
     session_bridge: lock::logind::SessionBridge,
     /// Last snapshot per capability, replayed to each new generation by [`Supervisor::hydrate`]. Its
     /// revision counts published snapshots for the memory report (ADR-0305).
@@ -181,24 +181,17 @@ impl Supervisor {
         supervisor
     }
 
+    fn push_own(&mut self, capability: Capability, state: &impl serde::Serialize) {
+        let generation_id = self.authoritative.generation_id;
+        push_snapshot(&self.registry, generation_id, &mut self.last_snapshots, capability, state);
+    }
+
     fn push_polkit_state(&mut self) {
-        push_snapshot(
-            &self.registry,
-            self.authoritative.generation_id,
-            &mut self.last_snapshots,
-            Capability::Polkit,
-            &self.polkit.snapshot(),
-        );
+        self.push_own(Capability::Polkit, &self.polkit.snapshot());
     }
 
     pub(crate) fn push_greeter_state(&mut self) {
-        push_snapshot(
-            &self.registry,
-            self.authoritative.generation_id,
-            &mut self.last_snapshots,
-            Capability::Greeter,
-            &self.greeter.snapshot(),
-        );
+        self.push_own(Capability::Greeter, &self.greeter.snapshot());
     }
 
     /// Applies what greetd answered; `true` stops the loop, because greetd runs an accepted session

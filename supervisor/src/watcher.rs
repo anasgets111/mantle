@@ -129,19 +129,6 @@ fn hash_file(path: &Path) -> Option<u64> {
 /// How often to re-add the root once the config tree has vanished; see the module comment.
 const REWATCH_RETRY: Duration = Duration::from_secs(1);
 
-/// Drops every watch and hash once the root is gone, and returns when to try re-adding it.
-fn lose_root(
-    watches: &mut Watches,
-    wd_to_dir: &mut HashMap<WatchDescriptor, PathBuf>,
-    hashes: &mut HashMap<PathBuf, u64>,
-) -> tokio::time::Instant {
-    for (wd, _) in wd_to_dir.drain() {
-        let _ = watches.remove(wd);
-    }
-    hashes.clear();
-    tokio::time::Instant::now() + REWATCH_RETRY
-}
-
 /// Watches `dir`'s tree for `.lua` and `.frag` changes, debounced by `debounce`, and emits one `()` per settled
 /// burst. See the module comment for irrelevant events.
 pub fn spawn_watcher(dir: &Path, debounce: Duration) -> io::Result<mpsc::UnboundedReceiver<()>> {
@@ -176,7 +163,8 @@ pub fn spawn_watcher(dir: &Path, debounce: Duration) -> io::Result<mpsc::Unbound
                                 // every hashed path is about an inode that is gone.
                                 // ponytail: a symlinked root repointed while its old target stays
                                 // put reports nothing. Upgrade: watch the root's parent for its name.
-                                rewatch_at = Some(lose_root(&mut watches, &mut wd_to_dir, &mut hashes));
+                                forget_subtree(&mut watches, &mut wd_to_dir, &mut hashes, &root);
+                                rewatch_at = Some(tokio::time::Instant::now() + REWATCH_RETRY);
                                 continue;
                             }
                             if event.mask.contains(EventMask::IGNORED) {
@@ -192,7 +180,8 @@ pub fn spawn_watcher(dir: &Path, debounce: Duration) -> io::Result<mpsc::Unbound
                                 // the overflow, or out of watches. Retry as for a root reported gone.
                                 if let Err(err) = watch_tree(&mut watches, &mut wd_to_dir, &root) {
                                     warn!("cannot re-watch {} after an inotify overflow: {err}; retrying", root.display());
-                                    rewatch_at = Some(lose_root(&mut watches, &mut wd_to_dir, &mut hashes));
+                                    forget_subtree(&mut watches, &mut wd_to_dir, &mut hashes, &root);
+                                    rewatch_at = Some(tokio::time::Instant::now() + REWATCH_RETRY);
                                 }
                                 deadline.bump(debounce);
                                 continue;

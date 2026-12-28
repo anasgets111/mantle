@@ -1,5 +1,5 @@
 //! `mantle init`: writes `.luarc.json` pointing lua-language-server at stubs, and a starter
-//! `shell.lua` only when absent. It never writes the config.
+//! `shell.lua` when absent or with `--force`.
 
 use std::io;
 use std::path::{Path, PathBuf};

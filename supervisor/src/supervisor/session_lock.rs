@@ -12,7 +12,6 @@ use crate::generation::RESTART_COOLDOWN;
 use crate::pam;
 use crate::pam::conversation::Heard;
 use crate::send_frame_logged;
-use crate::snapshot::push_snapshot;
 use crate::supervisor::Supervisor;
 
 /// Waits between fingerprint attempts after a resume. The short ones outlast a reader that is still
@@ -235,13 +234,7 @@ impl Supervisor {
     /// Pushes lock state and revision from the loop, since `main` builds its controller
     /// (ADR-0052 decision 4).
     pub(crate) fn push_lock_state(&mut self) {
-        push_snapshot(
-            &self.registry,
-            self.authoritative.generation_id,
-            &mut self.last_snapshots,
-            Capability::Lock,
-            &self.lock.snapshot(),
-        );
+        self.push_own(Capability::Lock, &self.lock.snapshot());
     }
 
     /// Starts the lock's worker for this session's user, in `mode`.
@@ -639,8 +632,8 @@ mod tests {
         assert!(!supervisor.lock.snapshot().active && !marked(dir.path()));
     }
 
-    /// Option (b): a lock asked for while the screen animates out after a correct password keeps the
-    /// session locked, with a fresh prompt; once the unlock is sent, it locks again after it lands.
+    /// A lock asked for while the screen animates out after a correct password keeps the session
+    /// locked, with a fresh prompt; once the unlock is sent, it locks again after it lands.
     #[tokio::test]
     async fn a_lock_asked_during_the_unlock_animation_keeps_the_session_locked() {
         let bus = private_bus().await;

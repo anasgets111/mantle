@@ -297,14 +297,10 @@ pub fn parse<I: IntoIterator<Item = String>>(argv: I) -> Result<Args, String> {
     if follow && !matches!(command, Command::Log { .. }) {
         return Err("--follow is only meaningful with `log`".to_string());
     }
-    if detach && !matches!(command, Command::Run) {
-        return Err("--detach is only meaningful when starting the shell".to_string());
-    }
-    if profile.is_some() && !matches!(command, Command::Run) {
-        return Err("--profile is only meaningful when starting the shell".to_string());
-    }
-    if verbose > 0 && !matches!(command, Command::Run) {
-        return Err("-v is only meaningful when starting the shell".to_string());
+    for (given, option) in [(detach, "--detach"), (profile.is_some(), "--profile"), (verbose > 0, "-v")] {
+        if given && command != Command::Run {
+            return Err(format!("{option} is only meaningful when starting the shell"));
+        }
     }
     if pid.is_some()
         && !matches!(
