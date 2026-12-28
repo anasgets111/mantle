@@ -448,8 +448,7 @@ fn composite(
 }
 
 /// `content` and its `blurred` copy through `effect.shader` into a scratch the size of `area`, the
-/// box `rect` seen through it, and transparent outside `shader.area`; `None` when the program or a
-/// target is missing.
+/// box `rect` seen through it, and transparent outside `shader.area`; `None` when the program or a target is missing.
 fn shaded(
     painter: &mut TextPainter,
     walk: &mut Walk<'_, '_>,
@@ -1622,6 +1621,27 @@ mod tests {
         let ring = r##"ring = { width = 8, color = "#0000FFFF" }"##;
         let px = at("", ring, &[(32, 54), (32, 58)]).unwrap();
         assert!(near(px[0], (255, 0, 0)) && near(px[1], (255, 255, 255)), "a ring past the padding: {px:?}");
+    }
+
+    /// `mantle_sdf` follows a scoop: outside the box's shape in the cut-away corner, up to the radius.
+    #[test]
+    fn a_shader_measures_a_scooped_corner() {
+        let frag = "void main() { fragColor = vec4(mantle_sdf(v_uv * u_size) / 12.0, 0.0, 0.0, 1.0); }";
+        let body = r##"background = "#FFFFFFFF", radius = 12, corner_shape = "scoop""##;
+        // Half a pixel in from the corner point both ways is 0.71 px from it, so 11.29 px outside.
+        let Some(px) = paint_shader(frag, body, &[(16, 16), (47, 47), (32, 32), (32, 16)]) else { return };
+        assert!(px[..2].iter().all(|&p| near(p, (240, 0, 0))), "in the scoop: {px:?}");
+        assert!(px[2..].iter().all(|&p| near(p, (0, 0, 0))), "in the shape: {px:?}");
+
+        // Past the corner point the arc's ends are nearest: 17.5 by 5.5 px away, then 5.5 by 7.5.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("far.frag");
+        std::fs::write(&path, frag.replace("12.0", "24.0")).unwrap();
+        let effect = format!(r#"effect = {{ shader = {{ source = "{}", padding = 12 }} }}, {body}"#, path.display());
+        let px = paint_effect_at(&effect, &[(10, 10), (10, 20), (53, 53), (32, 10)]).unwrap();
+        for (px, far) in px.iter().zip([195, 99, 195, 58]) {
+            assert!(near(*px, (far, 0, 0)), "{far}: {px:?}");
+        }
     }
 
     /// #117. `opacity` fades the program's output, not its input: alpha the program adds over a

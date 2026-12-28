@@ -62,6 +62,13 @@ float mantle_sdf(vec2 p) {
         float l = pow(pow(c.x, n) + pow(c.y, n), 1.0 / n);
         d = (l - e) * pow(max(l, 1e-4), n - 1.0) / length(pow(max(c, 1e-4), vec2(n - 1.0)));
     }
+    // A scoop's reach is negative: its circle, centred on the corner point, is cut out of the box, and
+    // outside the box the nearest of it is the arc's ends.
+    if (e < 0.0) {
+        vec2 o = q - e;
+        d = max(o.x, o.y) > 0.0 ? min(length(vec2(max(o.x - e, 0.0), o.y)), length(vec2(o.x, max(o.y - e, 0.0))))
+                                : max(d, -e - length(o));
+    }
     return d;
 }
 "#;
