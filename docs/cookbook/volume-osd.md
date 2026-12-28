@@ -119,6 +119,6 @@ Bind the volume keys to anything that changes the default sink, for example
 | :--- | :--- |
 | Brightness too | A second `on_change` on `mantle.brightness` writing `{ volume = brightness.percent, muted = false, n = osd:get().n + 1 }` into the same state |
 | Show above 100% | Drop `math.min` from `percent`, and size the fill `math.floor(entry.volume / 1.5) .. "%"`: the track is then 150% |
-| Top of the screen | `anchor = { top = true }`, `margin = { top = 80 }` and `from = { y = -12 }` |
+| Top of the screen | `anchor = { top = true }`, `margin = { top = 68 }`, `padding = { top = 12 }`, and `-12` for `12` in both the `translate` map and its `from` |
 | Every monitor | Remove `output = "active"` |
 | Longer on screen | `pulse(osd, 3000)` and `pulse(osd, 3200)` |
