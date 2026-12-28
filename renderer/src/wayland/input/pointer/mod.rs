@@ -200,19 +200,10 @@ impl App {
                 // Both press-time handlers run inside one window so `toplevel(id)` requests
                 // queued by either are sent with this press's serial.
                 crate::lua::toplevel::begin_press(self.client.lua(), position);
-                if runs
-                    && let (Some(target), Some(name)) = (hit.press, pointer_button_name(button))
-                    && let Err((what, e)) = call_on_click(
-                        self.client.lua(),
-                        "on_press",
-                        &target.handler,
-                        target.rect,
-                        name,
-                        target.at,
-                        self.modifiers_held(),
-                    )
-                {
-                    crate::lua::report_raised(&target.handler, format!("{instance_id}: {what}"), &e);
+                if runs && let (Some(target), Some(name)) = (hit.press, pointer_button_name(button)) {
+                    let (lua, held) = (self.client.lua(), self.modifiers_held());
+                    let outcome = call_on_click(lua, &target.handler, target.rect, name, target.at, held);
+                    crate::lua::warn_raised(&target.handler, outcome, format_args!("{instance_id}: on_press"));
                 }
                 // Left `on_drag` holds until release (ADR-0116 decision 1); other buttons stay
                 // free for clicks, and fields drag nothing just as they click nothing.
@@ -421,11 +412,8 @@ impl App {
         if phase == DragPhase::End {
             self.drag = None;
         }
-        if let Err((what, e)) =
-            call_on_drag(self.client.lua(), &handler, rect, local, phase, self.modifiers_held(), velocity)
-        {
-            crate::lua::report_raised(&handler, format!("{instance_id}: {what}"), &e);
-        }
+        let outcome = call_on_drag(self.client.lua(), &handler, rect, local, phase, self.modifiers_held(), velocity);
+        crate::lua::warn_raised(&handler, outcome, format_args!("{instance_id}: on_drag"));
     }
 
     /// Set the cursor only when it changes; motion arrives per pixel and each `set_shape` would add
@@ -541,11 +529,8 @@ impl App {
         }
         // `signal:set()` marks its own dirty flag (ADR-0044 decision 5); this call need not.
         crate::lua::focus::begin_callback(self.client.lua(), instance_id, keyboard);
-        if let Err((what, e)) =
-            call_on_click(self.client.lua(), "on_click", on_click, rect, button, local, self.modifiers_held())
-        {
-            crate::lua::report_raised(on_click, format!("{instance_id}: {what}"), &e);
-        }
+        let outcome = call_on_click(self.client.lua(), on_click, rect, button, local, self.modifiers_held());
+        crate::lua::warn_raised(on_click, outcome, format_args!("{instance_id}: on_click"));
         crate::lua::focus::end_callback(self.client.lua());
     }
 }

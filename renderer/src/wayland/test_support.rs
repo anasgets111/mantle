@@ -167,7 +167,11 @@ fn push_wire_msg(buf: &mut Vec<u8>, object_id: u32, opcode: u16, payload: &[u8])
     buf.extend_from_slice(payload);
 }
 
-fn spawn_mock_wayland_server(mut stream: UnixStream, wire: Option<(WireLog, RectLog, Arc<AtomicU32>, InhibitLog)>) {
+fn spawn_mock_wayland_server(
+    mut stream: UnixStream,
+    with_wire: bool,
+    (requests, rects, lock_id, inhibits): (WireLog, RectLog, Arc<AtomicU32>, InhibitLog),
+) {
     std::thread::spawn(move || {
         let mut req = [0u8; 24]; // `wl_display.get_registry(2)` + `wl_display.sync(3)`
         if stream.read_exact(&mut req).is_err() {
@@ -193,7 +197,7 @@ fn spawn_mock_wayland_server(mut stream: UnixStream, wire: Option<(WireLog, Rect
             (15, "zwp_text_input_manager_v3", 1),
         ];
         let mut reply = Vec::new();
-        for &(name, iface, version) in &all_globals[..if wire.is_some() { all_globals.len() } else { 4 }] {
+        for &(name, iface, version) in &all_globals[..if with_wire { all_globals.len() } else { 4 }] {
             let mut payload = name.to_ne_bytes().to_vec();
             push_wire_str(&mut payload, iface);
             payload.extend_from_slice(&version.to_ne_bytes());
@@ -204,11 +208,6 @@ fn spawn_mock_wayland_server(mut stream: UnixStream, wire: Option<(WireLog, Rect
         if stream.write_all(&reply).is_err() {
             return;
         }
-        let Some((requests, rects, lock_id, inhibits)) = wire else {
-            let mut discard = [0u8; 256];
-            while matches!(stream.read(&mut discard), Ok(n) if n > 0) {}
-            return;
-        };
         let (mut lock_mgr_id, mut inhibit_mgr_id) = (None, None);
         let (mut activation_id, mut token_id) = (None, None);
         let mut hdr = [0u8; 8];
@@ -269,24 +268,19 @@ fn spawn_mock_wayland_server(mut stream: UnixStream, wire: Option<(WireLog, Rect
 }
 
 impl App {
-    fn build_test_app(
-        source: &str,
-        with_wire: bool,
-    ) -> (Self, tempfile::TempDir, EventQueue<App>, Option<MockWayland>) {
+    fn build_test_app(source: &str, with_wire: bool) -> (Self, tempfile::TempDir, EventQueue<App>, MockWayland) {
         let (client_stream, server_stream) = UnixStream::pair().unwrap();
         let (outbound_tx, outbound) = tokio::sync::mpsc::unbounded_channel();
-        let mock = with_wire.then(|| MockWayland {
+        let mock = MockWayland {
             requests: Arc::default(),
             rects: Arc::default(),
             lock_id: Arc::default(),
             inhibits: Arc::default(),
             writer: Mutex::new(server_stream.try_clone().unwrap()),
             outbound: Mutex::new(outbound),
-        });
-        spawn_mock_wayland_server(
-            server_stream,
-            mock.as_ref().map(|m| (m.requests.clone(), m.rects.clone(), m.lock_id.clone(), m.inhibits.clone())),
-        );
+        };
+        let logs = (mock.requests.clone(), mock.rects.clone(), mock.lock_id.clone(), mock.inhibits.clone());
+        spawn_mock_wayland_server(server_stream, with_wire, logs);
         let conn = Connection::from_socket(client_stream).unwrap();
         let (globals, mut event_queue) = registry_queue_init::<App>(&conn).unwrap();
         let qh = event_queue.handle();
@@ -300,7 +294,7 @@ impl App {
         let (dir, _path, client, _rx) = crate::client::tests::client_for(source);
         let mut app = App::new(conn, &globals, &qh, mandatory, client, ShapingHandle::spawn(), outbound_tx, 0, waker);
 
-        if mock.is_some() {
+        if with_wire {
             event_queue.roundtrip(&mut app).unwrap();
         }
         assert!(crate::client::tests::run_startup(&mut app.client));
@@ -333,7 +327,6 @@ impl App {
     pub(in crate::wayland) fn test_app_with_wire(
         source: &str,
     ) -> (Self, tempfile::TempDir, EventQueue<App>, MockWayland) {
-        let (app, dir, queue, mock) = Self::build_test_app(source, true);
-        (app, dir, queue, mock.unwrap())
+        Self::build_test_app(source, true)
     }
 }

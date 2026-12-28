@@ -731,9 +731,8 @@ mod tests {
     #[test]
     fn autofocus_resets_a_typed_draft_to_the_fields_seed_or_empty() {
         let lua = Lua::new();
-        let mut seeded = plain_textfield(&lua);
-        std::rc::Rc::make_mut(&mut seeded.properties)
-            .insert("initial_text", Value::String(lua.create_string("hi").unwrap()));
+        let seed = Value::String(lua.create_string("hi").unwrap());
+        let seeded = with_property(plain_textfield(&lua), "initial_text", seed);
         let plain = plain_textfield(&lua);
         let (seeded_id, plain_id) = (seeded.id, plain.id);
         let tree = tree_with(&lua, vec![seeded, plain]);
@@ -768,17 +767,15 @@ mod tests {
 
     #[test]
     fn request_finds_only_a_visible_focusable_field_or_control_and_restores_a_field_caret() {
-        use super::super::tests::{button, with_property};
+        use super::super::tests::button;
         let lua = Lua::new();
         crate::lua::focus::register(&lua).unwrap();
         let handle = Value::UserData(lua.load("return focus_target('search')").eval().unwrap());
-        let mut hidden = plain_textfield(&lua);
+        let mut hidden = with_property(plain_textfield(&lua), "focus_target", handle.clone());
         hidden.visible = false;
-        std::rc::Rc::make_mut(&mut hidden.properties).insert("focus_target", handle.clone());
-        let mut masked = textfield(&lua, Some(secure_submit_table(&lua, "lock", "authenticate")));
-        std::rc::Rc::make_mut(&mut masked.properties).insert("focus_target", handle.clone());
-        let mut shown = plain_textfield(&lua);
-        std::rc::Rc::make_mut(&mut shown.properties).insert("focus_target", handle);
+        let masked = textfield(&lua, Some(secure_submit_table(&lua, "lock", "authenticate")));
+        let masked = with_property(masked, "focus_target", handle.clone());
+        let shown = with_property(plain_textfield(&lua), "focus_target", handle);
         let id = shown.id;
         let tree = tree_with(&lua, vec![hidden, masked, shown]);
         let requested = |tree: &layout::ResolvedNode, name: &str| {

@@ -300,7 +300,7 @@ mod tests {
         let path = layout::hit::hit_path(&root, at);
         let target =
             press_target(&path, at, 0, on_press).expect("the bar carries on_press; its icon child is transparent");
-        call_on_click(&lua, "on_press", &target.handler, target.rect, "right", target.at, [false; 4]).unwrap();
+        call_on_click(&lua, &target.handler, target.rect, "right", target.at, [false; 4]).unwrap();
         assert_eq!(*seen.borrow(), vec![(40.0, "right".to_string(), 10.0)]);
         let bare = hit_node(&lua, "column", (0.0, 0.0, 100.0, 32.0), false);
         assert!(press_target(&[&bare], at, 0, on_press).is_none());

@@ -588,7 +588,7 @@ impl App {
     fn surface_escape_handler(&self, repeat: bool) -> Option<(String, Function)> {
         let plain = self.focus.text_field.as_ref().filter(|field| self.text_field_takes_keys(field)).map(|field| {
             let composing = self.text_input.composing(&field.surface_id, field.id).is_some();
-            focus::plain_escape(field.escape, !field.buffer.is_empty(), composing, field.callbacks.on_cancel.is_some())
+            (field.escape, !field.buffer.is_empty(), composing, field.callbacks.on_cancel.is_some())
         });
         let secure = self.focus.secure.as_ref().map(|field| {
             let cancels = self

@@ -244,27 +244,23 @@ fn secure_focus_accepts_keys(control: Option<&FocusedControl>, field: Option<&Fo
 }
 
 /// Whether this Escape press reaches the surface: a fresh press without Ctrl, and no focused field with
-/// something to do. Plain `(has text, composing, has on_cancel)`; secure `(buffer non-empty, has on_cancel)`.
+/// something to do. Plain `(escape, has text, composing, has on_cancel)`, where `Blur` always acts and
+/// `Pass` never does, so the key reaches `on_key` and `on_escape` with the draft intact; secure
+/// `(buffer non-empty, has on_cancel)`.
 pub(super) fn surface_gets_escape(
     repeat: bool,
     ctrl: bool,
-    plain: Option<(bool, bool, bool)>,
+    plain: Option<(Escape, bool, bool, bool)>,
     secure: Option<(bool, bool)>,
 ) -> bool {
     !repeat
         && !ctrl
-        && !plain.is_some_and(|(text, composing, cancels)| text || composing || cancels)
+        && !plain.is_some_and(|(escape, text, composing, cancels)| match escape {
+            Escape::Clear => text || composing || cancels,
+            Escape::Blur => true,
+            Escape::Pass => composing,
+        })
         && !secure.is_some_and(|(filled, cancels)| filled || cancels)
-}
-
-/// [`surface_gets_escape`]'s `plain` tuple for a field whose Escape follows `escape`: `Blur` always
-/// acts, `Pass` never does, so the key reaches `on_key` and `on_escape` with the draft intact.
-pub(super) fn plain_escape(escape: Escape, text: bool, composing: bool, cancels: bool) -> (bool, bool, bool) {
-    match escape {
-        Escape::Clear => (text, composing, cancels),
-        Escape::Blur => (true, composing, cancels),
-        Escape::Pass => (false, composing, false),
-    }
 }
 
 /// `on_escape` of the first popup in `scope` (focused surface first, then popups deepest-first) that
@@ -776,10 +772,13 @@ mod tests {
             (false, false, None, None, true),
             (true, false, None, None, false),
             (false, true, None, None, false),
-            (false, false, Some((true, false, false)), None, false),
-            (false, false, Some((false, true, false)), None, false),
-            (false, false, Some((false, false, true)), None, false),
-            (false, false, Some((false, false, false)), None, true),
+            (false, false, Some((Escape::Clear, true, false, false)), None, false),
+            (false, false, Some((Escape::Clear, false, true, false)), None, false),
+            (false, false, Some((Escape::Clear, false, false, true)), None, false),
+            (false, false, Some((Escape::Clear, false, false, false)), None, true),
+            (false, false, Some((Escape::Blur, false, false, false)), None, false),
+            (false, false, Some((Escape::Pass, true, false, true)), None, true),
+            (false, false, Some((Escape::Pass, false, true, false)), None, false),
             (false, false, None, Some((true, false)), false),
             (false, false, None, Some((false, true)), false),
             (false, false, None, Some((false, false)), true),

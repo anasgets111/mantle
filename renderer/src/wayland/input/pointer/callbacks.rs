@@ -2,24 +2,18 @@
 
 use super::*;
 
-/// Call `on_click` or `on_press`, as `event` says, with its node rect in surface logical coordinates
+/// Call `on_click` or `on_press` with its node rect in surface logical coordinates
 /// (ADR-0050 decision 3), the button, and `position` as a node-local pointer like `on_drag`'s. The
-/// rect round-trips to popup `anchor_rect` through Lua. Error labels distinguish building the
-/// engine's argument from a raised config handler.
+/// rect round-trips to popup `anchor_rect` through Lua.
 pub(in crate::wayland::input) fn call_on_click(
     lua: &Lua,
-    event: &str,
     handler: &Function,
     rect: LogicalRect,
     button: &str,
     local: crate::geometry::LogicalPoint,
     modifiers: [bool; 4],
-) -> Result<(), (String, mlua::Error)> {
-    let unbuilt = |what| move |e| (format!("could not build {event}'s {what} argument"), e);
-    let rect = rect_table(lua, rect).map_err(unbuilt("rect"))?;
-    let pointer = local_pointer_table(lua, local).map_err(unbuilt("pointer"))?;
-    let modifiers = modifiers_table(lua, modifiers).map_err(unbuilt("modifiers"))?;
-    handler.call::<()>((rect, button, pointer, modifiers)).map_err(|e| (format!("{event} raised, ignoring it"), e))
+) -> mlua::Result<()> {
+    handler.call((rect_table(lua, rect)?, button, local_pointer_table(lua, local)?, modifiers_table(lua, modifiers)?))
 }
 
 /// Call `on_drag` with the rect, pointer in node-local coordinates, gesture phase (ADR-0116
@@ -33,15 +27,10 @@ pub(super) fn call_on_drag(
     phase: DragPhase,
     modifiers: [bool; 4],
     (vx, vy): (f64, f64),
-) -> Result<(), (&'static str, mlua::Error)> {
-    let rect_argument = rect_table(lua, rect).map_err(|e| ("could not build on_drag's rect argument", e))?;
-    let pointer = local_pointer_table(lua, local).map_err(|e| ("could not build on_drag's pointer argument", e))?;
-    let modifiers = modifiers_table(lua, modifiers).map_err(|e| ("could not build on_drag's modifiers argument", e))?;
-    let velocity = local_pointer_table(lua, crate::geometry::LogicalPoint { x: vx as f32, y: vy as f32 })
-        .map_err(|e| ("could not build on_drag's velocity argument", e))?;
-    on_drag
-        .call::<()>((rect_argument, pointer, phase.name(), modifiers, velocity))
-        .map_err(|e| ("on_drag raised, ignoring it", e))
+) -> mlua::Result<()> {
+    let velocity = local_pointer_table(lua, crate::geometry::LogicalPoint { x: vx as f32, y: vy as f32 })?;
+    let modifiers = modifiers_table(lua, modifiers)?;
+    on_drag.call((rect_table(lua, rect)?, local_pointer_table(lua, local)?, phase.name(), modifiers, velocity))
 }
 
 #[cfg(test)]
@@ -86,7 +75,6 @@ mod tests {
             .unwrap();
         call_on_click(
             &lua,
-            "on_click",
             &seen,
             LogicalRect { x: 12.0, y: 4.0, width: 40.0, height: 24.0 },
             "right",
