@@ -14,9 +14,12 @@ use shared::debug;
 /// client scan.
 #[derive(Debug, Clone, Deserialize)]
 pub(super) struct HyprlandWorkspace {
-    /// Absent on specials since 0.57; the name is the key that every version and kind has.
+    /// Absent on named workspaces and specials since 0.57.
     #[serde(default)]
     pub(super) id: Option<i64>,
+    /// Since 0.57: what `name:` finds a named workspace by. A rename changes `name` alone.
+    #[serde(default)]
+    address: String,
     #[serde(default)]
     pub(super) name: String,
     #[serde(default)]
@@ -42,14 +45,25 @@ pub(super) struct HyprlandMonitor {
     focused: bool,
 }
 
-/// `{ "id": 3, "name": "3" }`, the monitor/client workspace reference. A special has no `id` since
-/// 0.57.
+/// `{ "address": "3", "id": 3, "name": "3" }`, the monitor/client workspace reference, its fields as
+/// in [`HyprlandWorkspace`].
 #[derive(Debug, Clone, Default, Deserialize)]
 pub(super) struct WorkspaceRef {
     #[serde(default)]
     id: Option<i64>,
     #[serde(default)]
+    address: String,
+    #[serde(default)]
     name: String,
+}
+
+/// The id both payloads give a workspace: Hyprland's in decimal, or `name:<address>` for a named
+/// workspace on 0.57 and later, which has none. `None` for a special.
+fn workspace_id(id: Option<i64>, address: &str, name: &str) -> Option<String> {
+    if is_special(name) || is_special(address) {
+        return None;
+    }
+    id.map(|id| id.to_string()).or_else(|| (!address.is_empty()).then(|| format!("name:{address}")))
 }
 
 /// One `j/clients` entry or `j/activewindow`. `mapped` defaults to `true` because `activewindow`
@@ -122,20 +136,18 @@ pub(super) fn workspace_rows(
 ) -> Vec<WorkspaceRow> {
     workspaces
         .iter()
-        .filter(|workspace| !is_special(&workspace.name))
         .filter_map(|workspace| {
-            let id = workspace.id?;
+            let id = workspace_id(workspace.id, &workspace.address, &workspace.name)?;
             let monitor = monitors.iter().find(|monitor| monitor.name == workspace.monitor);
             let is_active = monitor.is_some_and(|monitor| monitor.active_workspace.name == workspace.name);
             let is_focused = is_active && monitor.is_some_and(|monitor| monitor.focused);
             let standing = standing_client(clients, &workspace.name);
             let app_id = standing.map(|client| client.class.clone());
             let window_id = standing.map(|client| client.address.clone());
-            let number = id.to_string();
             Some(WorkspaceRow {
-                id: id.to_string(),
-                number: u32::try_from(id).ok().filter(|&number| number > 0),
-                name: (workspace.name != number && !workspace.name.is_empty()).then(|| workspace.name.clone()),
+                number: workspace.id.and_then(|id| u32::try_from(id).ok()).filter(|&number| number > 0),
+                name: (workspace.name != id && !workspace.name.is_empty()).then(|| workspace.name.clone()),
+                id,
                 output: (!workspace.monitor.is_empty()).then(|| workspace.monitor.clone()),
                 is_active,
                 is_focused,
@@ -224,7 +236,7 @@ pub(super) fn window_rows(
             id: client.address.clone(),
             title: client.title.clone(),
             app_id: client.class.clone(),
-            workspace_id: client.workspace.id.filter(|_| !is_special(&client.workspace.name)).map(|id| id.to_string()),
+            workspace_id: workspace_id(client.workspace.id, &client.workspace.address, &client.workspace.name),
             output: monitors.iter().find(|monitor| monitor.id == client.monitor).map(|monitor| monitor.name.clone()),
             focused: active_address.is_some_and(|address| address == client.address),
             floating: Some(client.floating),
@@ -480,6 +492,32 @@ mod tests {
         assert_eq!((rows[0].number, rows[0].name.as_deref()), (None, Some("notes")));
         assert_eq!(rows[3].output, None, "`derive_state` drops a row with no output");
         assert!(!rows[3].is_active);
+    }
+
+    /// Since 0.57 a named workspace has no `id`, only the `address` that `name:` finds it by; a rename
+    /// changes its `name` alone.
+    #[test]
+    fn a_named_workspace_without_an_id_is_listed_and_goes_by_its_address() {
+        let chat = serde_json::json!({ "address": "chat", "type": "normal", "name": "Chat room" });
+        let mut listed = chat.clone();
+        listed["monitor"] = "DP-1".into();
+        listed["windows"] = 1.into();
+        let mut showing = monitor("DP-1", 1, true);
+        showing["activeWorkspace"] = chat.clone();
+        let mut window = client("kitty", "~", 1, 0, false);
+        window["workspace"] = chat;
+        let monitors = monitors(serde_json::json!([showing]));
+        let clients = clients(serde_json::json!([window]));
+
+        let rows =
+            workspace_rows(&workspaces(serde_json::json!([listed, workspace(1, "1", "DP-1", 0)])), &monitors, &clients);
+
+        assert_eq!(rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["name:chat", "1"]);
+        assert_eq!((rows[0].number, rows[0].name.as_deref()), (None, Some("Chat room")));
+        assert_eq!(rows[0].app_id.as_deref(), Some("kitty"));
+        let state = crate::capabilities::workspaces::controller::derive_state(&rows, None);
+        assert_eq!(state.outputs[0].active_workspace, "name:chat");
+        assert_eq!(window_rows(&clients, &monitors, None)[0].workspace_id.as_deref(), Some("name:chat"));
     }
 
     fn focused_window(json: &str) -> Option<ActiveClient> {

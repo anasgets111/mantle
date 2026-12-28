@@ -8492,6 +8492,8 @@ dropped (issue #1).
 Specials keep their own list (ADR-0119). On Hyprland a numbered workspace's id is its number, so
 focusing an unlisted number still creates it.
 
+Amendment: from Hyprland 0.57 a named workspace's id is `name:<address>`, which a rename leaves alone and which needs no read.
+
 ## 0351. Multiline is a `textfield` mode, and `submit_key` picks the submit chord
 
 Notes, comment boxes and chat input need a field that wraps and takes newlines.

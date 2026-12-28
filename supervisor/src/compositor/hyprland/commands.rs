@@ -25,13 +25,16 @@ pub(super) fn named_selector(name: &str) -> String {
     format!("\"name:{}\"", lua_escape(name))
 }
 
-/// Sends `build(selector)`: a number as [`workspace_selector`] writes it, a named workspace's name
-/// from a fresh `j/workspaces`.
+/// Sends `build(selector)`: a number as [`workspace_selector`] writes it, a `name:` id as it is, a
+/// negative id's name from a fresh `j/workspaces`.
 pub(super) fn dispatch_to_workspace(
     id: &str,
     capability: &'static str,
     build: impl FnOnce(&str) -> String + Send + 'static,
 ) {
+    if let Some(address) = id.strip_prefix("name:") {
+        return dispatch(build(&named_selector(address)), capability);
+    }
     let parsed = match workspace_selector(id) {
         Some(Ok(selector)) => return dispatch(build(&selector), capability),
         Some(Err(parsed)) => parsed,

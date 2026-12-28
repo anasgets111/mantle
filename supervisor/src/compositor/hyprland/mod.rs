@@ -12,9 +12,10 @@
 //!
 //! - `id` is Hyprland's workspace id in decimal, opaque to configs. A positive id is the workspace's
 //!   number, also `number`, and goes into [`focus_command`] as the plain decimal `workspace_selector`
-//!   writes, so focusing a new number creates it. Named workspaces have negative ids and no `number`; Hyprland reads a negative number as a
-//!   relative move, so [`named_selector`] swaps in `"name:<name>"`. `name` is set only when it
-//!   differs from the number.
+//!   writes, so focusing a new number creates it. A named workspace has no `number`: since 0.57 it has
+//!   no Hyprland id either and goes by `name:<address>`; before, its id is negative, which Hyprland
+//!   reads as a relative move, so [`named_selector`] swaps in `"name:<name>"`. `name` is set only when
+//!   it differs from the number.
 //! - Per-output active is `activeWorkspace`; focused is the active workspace of the monitor with
 //!   `focused: true`, matching niri's `is_active`/`is_focused` split.
 //! - `populated` is `windows`; `app_id` is the `class` of the lowest `focusHistoryID` (`0` focused,
@@ -546,6 +547,7 @@ mod tests {
             Hyprland.focus_workspace("3");
             Hyprland.focus_workspace("-98");
             Hyprland.focus_workspace("-5");
+            Hyprland.focus_workspace("name:chat");
             Hyprland.focus_workspace("bad");
             Hyprland.focus_window("0xa");
             Hyprland.close_window("0xa");
@@ -603,6 +605,7 @@ mod tests {
                 "j/workspaces",
                 r#"dispatch hl.dsp.focus({ workspace = "name:chat" })"#,
                 "j/workspaces",
+                r#"dispatch hl.dsp.focus({ workspace = "name:chat" })"#,
                 r#"dispatch hl.dsp.focus({ window = "address:0xa" })"#,
                 r#"dispatch hl.dsp.window.close({ window = "address:0xa" })"#,
                 r#"dispatch hl.dsp.window.fullscreen({ window = "address:0xa" })"#,

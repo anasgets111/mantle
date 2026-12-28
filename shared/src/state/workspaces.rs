@@ -63,8 +63,9 @@ pub struct OutputWorkspaces {
 pub struct WorkspaceEntry {
     /// Opaque string, only passed back to actions such as `"focus"`. Hyprland's workspace id in
     /// decimal, so a numbered workspace's id is its number and focusing an unlisted number
-    /// creates it; named workspaces have negative ids. niri's id in decimal; sway's workspace
-    /// name; mango's tag on its output, `"<output>:<tag>"` (`"DP-1:3"`).
+    /// creates it; a named workspace's is `"name:<name>"`, or negative before Hyprland 0.57. niri's
+    /// id in decimal; sway's workspace name; mango's tag on its output, `"<output>:<tag>"`
+    /// (`"DP-1:3"`).
     pub id: String,
     /// The number a keybind targets: niri's 1-based position on the output, renumbered on
     /// reorder; Hyprland's workspace number; sway's leading number; mango's tag number. `nil` for

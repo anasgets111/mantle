@@ -29,12 +29,20 @@ impl StatePublisher {
 
     /// `false` once no one listens, so a reader loop that owns no other publisher can stop.
     pub fn publish(&mut self, mut windows: Vec<WindowEntry>) -> bool {
-        // Numeric, so "10" follows "2"; the cast puts Hyprland's negative named ids after every number.
-        windows.sort_by_key(|window| {
-            window.workspace_id.as_deref().and_then(|id| id.parse::<i64>().ok()).map_or(u64::MAX, |id| id as u64)
-        });
+        windows.sort_by(|a, b| workspace_order(a).cmp(&workspace_order(b)));
         let current = WindowsState { source: self.source.to_string(), windows };
         publish(&self.state, &self.events, current)
+    }
+}
+
+/// Numeric, so "10" follows "2"; the cast puts the negative ids Hyprland gave named workspaces before
+/// 0.57 after every number. Its `name:` ids since follow by id, then every other window.
+fn workspace_order(window: &WindowEntry) -> (u8, u64, &str) {
+    let id = window.workspace_id.as_deref().unwrap_or_default();
+    match id.parse::<i64>() {
+        Ok(number) => (0, number as u64, ""),
+        Err(_) if id.starts_with("name:") => (1, 0, id),
+        Err(_) => (2, 0, ""),
     }
 }
 
@@ -172,13 +180,17 @@ mod tests {
     #[test]
     fn publish_orders_by_workspace_and_keeps_each_backends_own_order_within_one() {
         let (mut publisher, _rx) = publisher();
+        let named = |id, workspace: &str| WindowEntry { workspace_id: Some(workspace.to_string()), ..entry(id, None) };
         let entries = [
+            named("9", "name:mail"),
+            entry("4", None),
+            named("7", "name:chat"),
+            named("10", "name:mail"),
             entry("6", Some(-1337)),
             entry("5", Some(10)),
             entry("3", Some(2)),
             entry("1", Some(1)),
             entry("2", Some(1)),
-            entry("4", None),
         ];
 
         publisher.publish(entries.to_vec());
@@ -186,8 +198,8 @@ mod tests {
         let state = publisher.state.lock().unwrap().clone();
         assert_eq!(
             state.windows.iter().map(|window| window.id.as_str()).collect::<Vec<_>>(),
-            ["1", "2", "3", "5", "6", "4"],
-            "input order within workspace 1, 10 after 2, a named workspace after the numbers, none last"
+            ["1", "2", "3", "5", "6", "7", "9", "10", "4"],
+            "input order within a workspace, 10 after 2, named workspaces after the numbers and apart, none last"
         );
     }
 
