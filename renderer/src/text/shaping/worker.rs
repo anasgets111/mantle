@@ -263,7 +263,10 @@ pub(super) fn shape(
         let line_width = if trimmed.is_empty() { 0.0 } else { (metrics.advance - metrics.hanging_advance).max(0.0) };
         width = width.max(line_width);
         let mut placed = Vec::new();
-        let mut pen = metrics.inline_min_coord + metrics.offset;
+        // Not `metrics.offset`, which right-aligns a right-to-left line in the wrap width: callers
+        // place the line by `width`. The space it wrapped at hangs left of its words.
+        let hanging = if layout.is_rtl() { metrics.hanging_advance } else { 0.0 };
+        let mut pen = metrics.inline_min_coord - hanging;
         for run in line.runs() {
             let key = (run.font().data.id(), run.font().index);
             let face = fonts.faces.get(&key).copied();
@@ -420,6 +423,29 @@ mod tests {
         let (result, ..) = shape(&mut fonts, &family, &req("A", 20.0), true);
         let face = fonts.db.face(result.shaped[0].glyphs[0].face).unwrap();
         assert!(fonts::face_path(face).ends_with("aliased/aliased.ttf"), "drawn in {:?}", face.families);
+    }
+
+    /// Callers place a right-to-left row by its width, so its words start at 0 whatever it wrapped at.
+    #[test]
+    fn a_right_to_left_rows_words_span_its_width_at_any_wrap_width() {
+        let Some(mut fonts) = fixture_fonts("shots/fonts/fonts.conf") else { return };
+        let text = "اول ثاني ثالث رابع خامس";
+        for (max_width, wraps) in [(None, false), (Some(2000.0), false), (Some(120.0), true)] {
+            let request = ShapeRequest { max_width, ..req(text, 20.0) };
+            let (result, ..) = shape(&mut fonts, "Noto Sans", &request, true);
+            assert_eq!(result.shaped.len() > 1, wraps, "{max_width:?}");
+            for (line, range) in result.shaped.iter().zip(result.line_ranges.iter()) {
+                let words = || line.glyphs.iter().filter(|glyph| range.contains(&(glyph.start as usize)));
+                let left = words().map(|glyph| glyph.x).fold(f32::MAX, f32::min);
+                let right = words().map(|glyph| glyph.x + glyph.advance).fold(f32::MIN, f32::max);
+                assert!(line.rtl && left.abs() < 0.1, "{max_width:?}: row {range:?} starts at {left}");
+                assert!(
+                    (right - line.width).abs() < 0.1,
+                    "{max_width:?}: {range:?} ends at {right}, not {}",
+                    line.width
+                );
+            }
+        }
     }
 
     #[test]
