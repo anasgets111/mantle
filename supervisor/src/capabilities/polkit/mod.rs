@@ -72,13 +72,9 @@ impl PolkitController {
             let _ = reply.send(Err(AgentError::Cancelled));
             return false;
         }
-        let Some(request_id) = super::next_request_id() else {
-            let _ = reply.send(Err(AgentError::Cancelled));
-            return false;
-        };
         self.state = PolkitState {
             active: true,
-            request_id,
+            request_id: super::next_request_id(),
             message: call.message,
             action_id: call.action_id,
             icon_name: call.icon_name,
@@ -135,9 +131,8 @@ impl PolkitController {
             warn!("select_identity({uid}) names no identity challenge {:?} offered; ignoring it", pending.cookie);
             return false;
         }
-        let Some(request_id) = super::next_request_id() else { return false };
         pending.dialogue.stop(&mut self.state);
-        self.state.request_id = request_id;
+        self.state.request_id = super::next_request_id();
         self.state.identity = uid;
         self.state.error.clear();
         true

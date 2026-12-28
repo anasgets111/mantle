@@ -68,7 +68,7 @@ impl NetworkController {
             if vpn.waiting.contains_key(uuid) {
                 return;
             }
-            let Some(attempt) = crate::capabilities::next_request_id() else { return };
+            let attempt = crate::capabilities::next_request_id();
             vpn.waiting.insert(uuid.into(), attempt.clone());
             vpn.error = None;
             attempt

@@ -135,7 +135,7 @@ impl SecretAgent {
             return Err(AgentError::NoSecrets("nothing to ask, or nobody to ask".into()));
         }
         let text = |key: &str| read::<String>(connection.get("connection"), key).unwrap_or_default();
-        let id = crate::capabilities::next_request_id().ok_or(AgentError::NoSecrets("request ids ran out".into()))?;
+        let id = crate::capabilities::next_request_id();
         let (reply, answered) = oneshot::channel();
         {
             let mut vpn = self.vpn.lock().expect("mutex poisoned");

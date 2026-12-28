@@ -39,11 +39,10 @@ pub fn truncate_utf8_bytes(input: &str, max_bytes: usize) -> String {
 }
 
 /// The next agent prompt's request ID, unique across agents.
-/// ponytail: after 2^64-2 requests, refuse more until Supervisor restarts; never reuse an id.
-pub(crate) fn next_request_id() -> Option<String> {
+pub(crate) fn next_request_id() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
-    NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1)).ok().map(|id| id.to_string())
+    NEXT.fetch_add(1, Ordering::Relaxed).to_string()
 }
 
 /// Whether `header`'s sender owns the well-known `name`. Stock bus policies let any process of the

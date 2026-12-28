@@ -196,7 +196,7 @@ impl BluetoothAgent {
             debug!("refused a {kind:?} request from {mac}: not invited, or an unknown service device");
             return false;
         }
-        let Some(id) = crate::capabilities::next_request_id() else { return false };
+        let id = crate::capabilities::next_request_id();
         {
             let mut slot = self.prompts.lock().expect("mutex poisoned");
             let free = slot.as_ref().is_none_or(|current| current.ready && current.reply.is_none() && reply.is_some());

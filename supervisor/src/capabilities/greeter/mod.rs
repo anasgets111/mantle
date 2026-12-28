@@ -95,9 +95,8 @@ impl GreeterController {
         match action {
             // The name stays out of the log: people type passwords into that field.
             GreeterAction::Login { user } => {
-                let Some(request_id) = super::next_request_id() else { return false };
                 self.reset();
-                (self.state.user, self.state.request_id) = (user, request_id);
+                (self.state.user, self.state.request_id) = (user, super::next_request_id());
                 true
             }
             GreeterAction::Begin => self.begin(),
