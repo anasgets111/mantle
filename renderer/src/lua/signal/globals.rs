@@ -266,9 +266,12 @@ enum SlotKind {
     Geometry,
 }
 
+fn slot(lua: &Lua, kind: SlotKind, name: String, make: impl FnOnce() -> Signal) -> Signal {
+    crate::lua::app_data_or_default::<SlotRegistry>(lua).0[kind as usize].entry(name).or_insert_with(make).clone()
+}
+
 fn focus_slot(lua: &Lua, kind: SlotKind, name: String, dirty: &DirtyFlag) -> SignalOf<bool> {
-    let mut registry = crate::lua::app_data_or_default::<SlotRegistry>(lua);
-    SignalOf::new(registry.0[kind as usize].entry(name).or_insert_with(|| Signal::new_focused(dirty.clone())).clone())
+    SignalOf::new(slot(lua, kind, name, || Signal::new_focused(dirty.clone())))
 }
 
 /// Writes every `has_selection` signal: true for `held`, the name of the focused field with a
@@ -611,9 +614,7 @@ pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
         /// engine writes it on pointer motion, and only while something reads it. One name, one signal, across reloads. Read-only.
         /// [docs](https://anasgets111.github.io/mantle/guide/input.html#pointer-position)
         fn pointer(lua, name: String) -> SignalOf<Option<crate::geometry::LogicalPoint>> {
-            let mut registry = crate::lua::app_data_or_default::<SlotRegistry>(lua);
-            let signal = registry.0[SlotKind::Pointer as usize].entry(name).or_insert_with(|| Signal::new_pointer(pointer_dirty.clone()));
-            Ok(SignalOf::new(signal.clone()))
+            Ok(SignalOf::new(slot(lua, SlotKind::Pointer, name, || Signal::new_pointer(pointer_dirty.clone()))))
         }
     )?;
     lua_fn!(
@@ -662,12 +663,7 @@ pub fn register(lua: &Lua, dirty: DirtyFlag) -> mlua::Result<()> {
             /// Bind the result as a `row`, `column` or `list`'s `scroll`. One name, one signal, across reloads.
             name: String,
         ) -> ScrollSignal {
-            Ok(ScrollSignal(
-                crate::lua::app_data_or_default::<SlotRegistry>(lua).0[SlotKind::Scroll as usize]
-                    .entry(name)
-                    .or_insert_with(|| Signal::new_scroll(scroll_dirty.clone()))
-                    .clone(),
-            ))
+            Ok(ScrollSignal(slot(lua, SlotKind::Scroll, name, || Signal::new_scroll(scroll_dirty.clone()))))
         }
     )
 }

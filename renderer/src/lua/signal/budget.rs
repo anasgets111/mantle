@@ -109,8 +109,8 @@ const CHECK_EVERY_N_INSTRUCTIONS: u32 = 1000;
 /// [`CpuBudget::enter`] wraps dependency resolution, so it bounds body recursion
 /// and chains (`s:map(f):map(g):...`). A 200-link chain reaches depth 200 with Rust depth 1 if the
 /// deadline wraps only the closure; 5000 links abort with `fatal runtime error: stack overflow`,
-/// beyond the CPU hook because the chain does no Lua work. 32 leaves headroom; scene measurements
-/// set both constants.
+/// beyond the CPU hook because the chain does no Lua work. 32 leaves headroom, sized with
+/// `layout::scene::MAX_TREE_DEPTH`, which records the measurement.
 const MAX_SIGNAL_NESTING_DEPTH: usize = 32;
 
 /// Shared error for hook and [`CpuBudget::check_not_exceeded`] gates.

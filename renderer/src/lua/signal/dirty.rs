@@ -155,7 +155,7 @@ impl DirtyFlag {
     /// subsequent layout pass, preventing double-evaluation. Standalone calls evaluate under
     /// their own memo and drop it immediately.
     pub fn take_scope(&self, lua: &Lua) -> DirtyScope {
-        let (mut cells, marked, taken_at) = {
+        let (mut cells, mut instances, taken_at) = {
             let mut state = self.0.borrow_mut();
             if !state.all && state.cells.is_empty() && state.instances.is_empty() {
                 return DirtyScope::Clean;
@@ -170,16 +170,9 @@ impl DirtyFlag {
         rerun_computeds(lua, &cells);
         cells.extend(outputs_written_since(taken_at));
         self.0.borrow_mut().taken_at = current_clock();
-        let tracker = lua.app_data_ref::<ReadTracker>();
-        let mut instances = marked;
-        if let Some(tracker) = tracker {
-            for cell_id in cells {
-                if let Some(readers) = tracker.cell_readers.get(&cell_id) {
-                    for reader in readers {
-                        instances.insert(reader.to_string());
-                    }
-                }
-            }
+        if let Some(tracker) = lua.app_data_ref::<ReadTracker>() {
+            let readers = cells.iter().filter_map(|cell| tracker.cell_readers.get(cell)).flatten();
+            instances.extend(readers.map(|reader| reader.to_string()));
         }
         if instances.is_empty() { DirtyScope::Clean } else { DirtyScope::Instances(instances.into_iter().collect()) }
     }

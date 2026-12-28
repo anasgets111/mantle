@@ -190,7 +190,7 @@ pub(super) struct ComputedUndo {
     inputs: Vec<CellId>,
 }
 
-/// Values already produced during the current outermost [`Signal::get_value`](super::Signal::get_value).
+/// Values already produced in the open pass, or outside one in the outermost evaluation ([`EvaluationMemo`]).
 #[derive(Default)]
 pub(crate) struct MemoTable {
     pub(crate) map: FxHashMap<CellId, mlua::Result<Value>>,

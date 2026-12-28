@@ -1,5 +1,5 @@
 //! `delay` and `pulse`: signals driven by a clock rather than a write. Each keeps only its clock
-//! in Rust and the values it holds as user values on its userdata (see `SignalKind::Delayed`);
+//! in Rust and the values it holds as user values on its userdata (see `SignalKind::Computed`);
 //! a read arms a wake, which the poll loop turns into a write of the signal's own cell. Each
 //! is also read once per turn after its source changes, so it counts a change nothing read.
 
