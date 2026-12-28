@@ -253,6 +253,8 @@ impl App {
                     warn!("{surface_id}: a single-line field refuses focus_target(\"{name}\"):set_text's newline");
                     continue;
                 }
+                // A seed still waiting for the surface is older than this.
+                self.focus.pending_seeds.retain(|(seeded, _)| *seeded != id);
                 self.set_draft(&surface_id, id, &text);
             }
         }
@@ -744,6 +746,27 @@ mod tests {
             assert!(store_draft(&mut Parked::default(), Some(&mut field), "calendar@eDP-1", id, &seed));
             assert_eq!((field.buffer.as_str(), field.selection), (expected, (expected.len(), expected.len())));
         }
+    }
+
+    /// The seed of a field whose surface is not live yet waits, and a `set_text` from meanwhile is newer.
+    #[test]
+    fn text_set_while_opening_a_surface_outlives_the_fields_waiting_seed() {
+        let (mut app, _dir, _queue, _mock) = App::test_app_with_wire(
+            r#"open = state("open", false)
+            return panel { id = "form", layer = "top", output = "TEST", width = 200, height = 40, visible = open,
+                child = textfield { width = 100, height = 20, initial_text = "seed", focus_target = focus_target("f"),
+                    on_change = function() end } }"#,
+        );
+        app.client.lua().load(r#"open:set(true) focus_target("f"):set_text("new")"#).exec().unwrap();
+        assert!(app.client.re_resolve_if_dirty());
+        for turn in 0..2 {
+            app.apply_seeds();
+            app.apply_text_requests();
+            app.apply_resolved_surface_state();
+            let drafts: Vec<_> = app.focus.parked_drafts.values().map(|(text, _)| text.as_str()).collect();
+            assert_eq!(drafts, ["new"], "turn {turn}");
+        }
+        assert!(app.focus.pending_seeds.is_empty());
     }
 
     #[test]
