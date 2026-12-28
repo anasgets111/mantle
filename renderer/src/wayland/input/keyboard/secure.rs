@@ -184,10 +184,10 @@ impl App {
         self.mark_focused_secure_submit_changed();
         if let Some(ref next_field) = next {
             self.mark_field_input_changed(&next_field.surface_id);
-            let shown = (next_field.surface_id.clone(), next_field.id, next_field.target.action);
-            if !self.focus.shown_secure.contains(&shown) {
-                self.focus.shown_secure.push(shown);
+            if !self.focus.shown_secure.iter().any(|field| field.is_at(next_field)) {
+                self.focus.shown_secure.push(next_field.clone());
             }
+            self.focus.held_secure = None;
         }
         retarget_secure_submit(&mut self.focus.secure.0, next);
         self.follow_secure_mask();
@@ -211,22 +211,30 @@ impl App {
         }
     }
 
-    /// Ask [`focus_on_enter`] over scoped trees; called both on `enter` and when trees change under
-    /// an existing focus.
+    /// The held field once it is typable, and until then only a field that was not shown `before`, else
+    /// [`focus_on_enter`] over scoped trees; called both on `enter` and when trees change under an
+    /// existing focus.
     pub(super) fn field_the_scope_declares(
         &self,
         scope: &[String],
         current: Option<&FocusedField>,
+        before: &[FocusedField],
     ) -> Option<FocusedField> {
         let trees = self.scoped_trees(scope);
-        focus_on_enter(&trees, current)
+        let Some(held) = &self.focus.held_secure else { return focus_on_enter(&trees, current) };
+        if let Some(target) = self.typable_target(held) {
+            return Some(FocusedField { target: target.clone(), ..held.clone() });
+        }
+        focus_on_enter(&trees, None).filter(|field| !before.iter().any(|shown| shown.is_at(field)))
+    }
+
+    /// What the node of `field` submits to now; `None` while it is disabled.
+    fn typable_target(&self, field: &FocusedField) -> Option<&node::SecureSubmitTarget> {
+        super::focus::secure_target_at(self.client.scene().surface(&field.surface_id)?, field.id)
     }
 
     /// The `secure_submit` fields shown on the live surfaces of `scope`, disabled ones too.
-    pub(super) fn shown_secure_fields(
-        &self,
-        scope: &[String],
-    ) -> Vec<(String, layout::scene::NodeId, shared::SecureAction)> {
+    pub(super) fn shown_secure_fields(&self, scope: &[String]) -> Vec<FocusedField> {
         let mut found = Vec::new();
         for (surface_id, tree) in self.scoped_trees(scope).into_iter().filter(|(id, _)| self.surface_is_live(id)) {
             let mut stack = vec![tree];
@@ -235,12 +243,49 @@ impl App {
                     continue;
                 }
                 if let Some(node::PaintStyle::TextField { target: Some(target), .. }) = &node.paint {
-                    found.push((surface_id.to_owned(), node.id, target.action));
+                    found.push(FocusedField { surface_id: surface_id.to_owned(), id: node.id, target: target.clone() });
                 }
-                stack.extend(node.content_children());
+                stack.extend(node.content_children().rev());
             }
         }
         found
+    }
+
+    /// Keeps the hold on its field while that is among `shown`, else moves it to the first one there for the
+    /// same request, else ends it. `network`/`connect` and `lock` targets have no name to tell two requests
+    /// apart, so a typable field counts only if the held one is gone from `scope`: one merely hidden there is
+    /// another row's. Returns whether it ended.
+    pub(super) fn follow_held_secure(&mut self, scope: &[String], shown: &[FocusedField]) -> bool {
+        let Some(held) = self.focus.held_secure.take() else { return false };
+        let same_node = |field: &&FocusedField| (&field.surface_id, field.id) == (&held.surface_id, held.id);
+        self.focus.held_secure = if shown.iter().any(|field| same_node(&field)) {
+            Some(held)
+        } else {
+            let hidden = self
+                .scoped_trees(scope)
+                .iter()
+                .any(|(id, tree)| *id == held.surface_id && layout::hit::contains_node(tree, held.id));
+            let mut same = shown.iter().filter(|field| held.target.matches_declared(&field.target));
+            same.find(|field| !hidden || self.typable_target(field).is_none())
+                .map(|field| FocusedField { target: held.target.clone(), ..field.clone() })
+        };
+        let ended = self.focus.held_secure.is_none();
+        if ended {
+            // A key pressed for this field must not repeat into another one or `on_key`.
+            self.repeating = None;
+        }
+        ended
+    }
+
+    /// Whether the held field, or the one it was rebuilt as, is still disabled for its check on some surface.
+    /// Without the keyboard here nothing ends a hold before the next `enter`.
+    pub(in crate::wayland::input) fn held_secure_is_checked(&self) -> bool {
+        let everywhere: Vec<String> = self.surfaces.iter().map(|tracked| tracked.surface_id.clone()).collect();
+        self.focus.held_secure.as_ref().is_some_and(|held| {
+            self.shown_secure_fields(&everywhere)
+                .iter()
+                .any(|field| held.target.matches_declared(&field.target) && self.typable_target(field).is_none())
+        })
     }
 
     /// Arm a newly visible sole `secure_submit` when the tree changes under existing focus. Enter
@@ -255,12 +300,23 @@ impl App {
             return;
         }
         let shown = self.shown_secure_fields(scope);
+        if self.follow_held_secure(scope, &shown) {
+            self.restore_typing_control_on_enter(scope);
+        }
         let before = std::mem::replace(&mut self.focus.shown_secure, shown);
-        let Some(field) = self.field_the_scope_declares(scope, None) else {
+        let Some(field) = self.field_the_scope_declares(scope, None, &before) else {
             return;
         };
-        let seen = before.contains(&(field.surface_id.clone(), field.id, field.target.action));
-        if seen && self.focus.control.as_ref().is_some_and(|control| control.kind != super::focus::ControlKind::Masked)
+        // Armed when it was disarmed, a held field only gets back what it had, even as another node.
+        let held = self
+            .focus
+            .held_secure
+            .as_ref()
+            .is_some_and(|held| (&held.surface_id, held.id) == (&field.surface_id, field.id));
+        let seen = held || before.iter().any(|shown| shown.is_at(&field));
+        if seen
+            && !held
+            && self.focus.control.as_ref().is_some_and(|control| control.kind != super::focus::ControlKind::Masked)
         {
             return;
         }
@@ -274,6 +330,24 @@ impl App {
             field.surface_id, field.target.action
         );
         self.focus_secure_submit(Some(field));
+        if !seen {
+            self.move_control_to_secure();
+        }
+    }
+
+    /// Moves control focus off the button or plain field that held it when the secure field armed
+    /// unasked, or neither would take the keys.
+    pub(super) fn move_control_to_secure(&mut self) {
+        if let Some(field) = self.focus.secure.as_deref().filter(|_| self.focus.control.is_some()) {
+            let (surface_id, id) = (field.surface_id.clone(), field.id);
+            self.set_control_focus(Some(FocusedControl { surface_id, id, kind: super::focus::ControlKind::Masked }));
+        }
+    }
+
+    /// Disarms a field that is hidden or gone; the plain field it covered goes on typing.
+    fn drop_gone_secure(&mut self) {
+        self.focus_secure_submit(None);
+        self.restore_typing_control_on_enter(&self.keyboard_focus_scope());
     }
 
     /// Drop stale secure focus and scrub its half-typed secret before every keystroke; all
@@ -288,7 +362,7 @@ impl App {
         debug!(
             2; "the focused secure_submit field is no longer the one receiving keys; dropping it and scrubbing its buffer"
         );
-        self.focus_secure_submit(None);
+        self.drop_gone_secure();
     }
 
     pub(in crate::wayland) fn prune_secure_focus_after_resolve(&mut self) {
@@ -299,7 +373,19 @@ impl App {
                 .surface(&field.surface_id)
                 .and_then(|tree| super::focus::secure_target_at(tree, field.id));
             if !declared.is_some_and(|target| field.target.matches_declared(target)) {
-                self.focus_secure_submit(None);
+                let armed = field.clone();
+                let scope = self.keyboard_focus_scope();
+                self.focus.held_secure = Some(armed.clone());
+                self.follow_held_secure(&scope, &self.shown_secure_fields(&scope));
+                // Another field that is typable already means the armed one hid or was replaced, not that its
+                // answer is being checked.
+                let replaced = |held: &FocusedField| held.id != armed.id && self.typable_target(held).is_some();
+                if self.focus.held_secure.as_ref().is_none_or(replaced) {
+                    self.focus.held_secure = None;
+                    self.drop_gone_secure();
+                } else {
+                    self.focus_secure_submit(None);
+                }
             } else if field.target.action.binds_request()
                 && field.target.name.as_ref() != self.client.request_ids.get(&field.target.action.capability())
             {
@@ -316,7 +402,7 @@ impl App {
         let gone = self.focus.secure.as_ref().is_some_and(|field| !self.surface_is_live(&field.surface_id));
         if gone {
             debug!(2; "the surface holding the focused secure_submit field is gone; dropping it and scrubbing its buffer");
-            self.focus_secure_submit(None);
+            self.drop_gone_secure();
             // No `leave` follows either, so no press held there may be released into what is left
             // (`focus_secure_submit` clears `repeating`). Not `keyboard_lost`: the keyboard may stay
             // on a parent, with its modifiers still held.

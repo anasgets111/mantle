@@ -1821,6 +1821,7 @@ The 45-second timeout backstops completion; it does not poll.
    broke its grab. ADR-0087
    supersedes this bar-wide workaround.
 5. Arm a newly visible sole secure field when focus exists, but never steal an explicitly selected field.
+   Amended: revealing the field takes the keys from a selected one; enabling a shown field does not.
 
 ADR-0087 puts this prompt on its own focused surface; popup focus-scope behavior remains useful.
 Passwords never reach Lua callbacks.

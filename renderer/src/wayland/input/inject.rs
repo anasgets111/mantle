@@ -168,10 +168,15 @@ impl App {
         if self.focus.secure.is_some() {
             return Err("a `secure_submit` field holds the keyboard".to_string());
         }
+        // A hold left from a check that is over silences nothing here; the next `enter` still needs it.
+        let over = if self.held_secure_is_checked() { None } else { self.focus.held_secure.take() };
         let focus = self.focus.keyboard.replace(surface_id.to_string());
         let held = std::mem::replace(&mut self.held, Held { ctrl, shift, ..Held::default() });
         let result = self.keeping_foreign_focus(surface_id, deliver);
         self.focus.keyboard = focus;
+        if over.is_some() {
+            self.focus.held_secure = over;
+        }
         // The scope moved back, and `focus_visible` follows it.
         self.sync_focused();
         self.held = held;
@@ -577,6 +582,8 @@ mod tests {
     #[derive(Clone, Copy)]
     enum Step<'a> {
         Enter,
+        /// The keyboard arrives with this key right behind it, in one turn.
+        EnterTyping(&'a str),
         Leave,
         /// A left click this far down the panel.
         Click(f64),
@@ -584,19 +591,27 @@ mod tests {
         Key(&'a str),
         /// The held key repeats, if it still does.
         Repeat,
+        /// Text an input method commits.
+        Ime(&'a str),
         Lua(&'a str),
     }
     use Step::*;
 
     /// How far down the panel each node is.
+    const JOIN: f64 = 10.0;
     const PLAIN: f64 = 30.0;
     const PASSWORD: f64 = 50.0;
+    const BELOW: f64 = 70.0;
     const EMPTY: f64 = 190.0;
 
     const A: Step = Key("a");
     const TAB: Step = Key("Tab");
     const ESCAPE: Step = Key("Escape");
+    const RETURN: Step = Key("Return");
     const BACKTAB: Step = Key("ISO_Left_Tab");
+    const X: Step = Key("x");
+    const Y: Step = Key("y");
+    const Z: Step = Key("z");
 
     const SHOW: Step = Lua("shown:set(true)");
     const HIDE: Step = Lua("shown:set(false)");
@@ -605,6 +620,8 @@ mod tests {
     /// `keyboard_interactivity`; turned on, it arms `autofocus` with no keyboard here yet.
     const OFF: Step = Lua("mode:set('none')");
     const ON: Step = Lua("mode:set('on_demand')");
+    const CHECK: Step = Lua("busy:set(true)");
+    const CHECKED: Step = Lua("busy:set(false)");
 
     /// What a case is called, its panel, what happens to it, then all that Lua logged and the password field
     /// with the keys: its target's name, else its capability, and how many characters it holds.
@@ -630,6 +647,11 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong}");
+    }
+
+    /// The panel with an `autofocus` plain field, and `password` in the password field's place.
+    fn auto_with(password: &str) -> Bar<'_> {
+        Bar { password, ..AUTO }
     }
 
     impl Bar<'_> {
@@ -668,6 +690,10 @@ mod tests {
         };
         match step {
             Enter => enter(app, queue, mock, "bar@TEST"),
+            EnterTyping(name) => {
+                enter(app, queue, mock, "bar@TEST");
+                press(app, queue, key(name));
+            }
             Leave => leave(app, queue, "bar@TEST"),
             Click(y) => {
                 let button = 0x110;
@@ -680,6 +706,9 @@ mod tests {
                     *due = std::time::Instant::now();
                 }
                 app.fire_due_repeat();
+            }
+            Ime(text) => {
+                app.apply_ime_edit((0, 0), Some(text));
             }
             Lua(code) => app.client.lua().load(code).exec().unwrap(),
         }
@@ -746,10 +775,169 @@ mod tests {
             ("Tab goes on to a button", BAR, &[SHOW, Enter, Click(PLAIN), BACKTAB, A], &[], ""),
             ("the password field's name changes", named, &[SHOW, Enter, Click(PLAIN), A], &["a"], ""),
             ("a click on the waiting autofocus field", AUTO, &[OFF, ON, SHOW, Click(PLAIN), Enter, A], &["", "a"], ""),
+            ("not one that only waited", AUTO, &[OFF, ON, SHOW, Enter, A], &[""], "lock:1"),
             ("until a click elsewhere", BAR, &[SHOW, Enter, Click(PLAIN), Click(EMPTY), A], &[], "lock:1"),
+            ("until the prompt shows again", BAR, &[SHOW, Enter, Click(PLAIN), HIDE, SHOW, A], &[], "lock:1"),
             ("chosen again beside it", BAR, &[SHOW, Enter, Click(PLAIN), HIDE, SHOW, Click(PLAIN), A], &["a"], ""),
             ("until the keyboard is back", BAR, &[SHOW, Enter, Click(PLAIN), Leave, Enter, A], &[], "lock:1"),
             ("until the panel shows again", BAR, &[SHOW, Enter, Click(PLAIN), CLOSE, OPEN, Enter, A], &[], "lock:1"),
         ]);
+    }
+
+    #[test]
+    fn a_password_field_that_appears_takes_the_keys_and_gives_them_back() {
+        check(&[
+            ("from the row that showed it", BAR, &[Enter, Click(JOIN), A, Key("space")], &["row"], "lock:2"),
+            ("from a field", BAR, &[Enter, Click(PLAIN), X, SHOW, A], &["x"], "lock:1"),
+            // Shift+Tab goes on from the field to the row, which shows the prompt again.
+            (
+                "back once it hides",
+                BAR,
+                &[Enter, Click(PLAIN), SHOW, HIDE, Y, BACKTAB, RETURN],
+                &["y", "row"],
+                "lock:0",
+            ),
+            (
+                "or during a check",
+                BAR,
+                &[Enter, Click(PLAIN), SHOW, CHECK, HIDE, Y, BACKTAB, RETURN],
+                &["y", "row"],
+                "",
+            ),
+            ("but not to a field Tab left", BAR, &[SHOW, Enter, Click(PLAIN), X, TAB, HIDE, Y], &["x"], ""),
+            ("not when only enabled", BAR, &[SHOW, CHECK, Enter, Click(PLAIN), A, CHECKED, X], &["a", "ax"], ""),
+        ]);
+    }
+
+    /// `z` is typed while the password field is disabled, its last answer being checked: no plain field gets it,
+    /// and the password field has the keys back afterwards.
+    #[test]
+    fn a_password_field_being_checked_keeps_the_keys_from_plain_fields() {
+        let (first, second) = (Click(PASSWORD), Click(BELOW));
+        let both_busy = auto_with(
+            r#"column { children = {
+                password("lock", { disabled = busy, on_cancel = function() add("first") end }),
+                password("lock", { disabled = busy, on_cancel = function() add("second") end }) } }"#,
+        );
+        let one_busy = auto_with(
+            r#"column { children = {
+                password("first", { disabled = busy }), password("second", {}) } }"#,
+        );
+        // Inserting the spinner gives the field, which has no `id`, another node.
+        let rebuilt = auto_with(
+            r#"column { children = busy:map(function(b)
+                local field = password("lock", { visible = shown, disabled = b })
+                return b and { rect { width = 10, height = 10 }, field } or { field } end) }"#,
+        );
+        let stand_in = auto_with(
+            r#"column { children = {
+                password("lock", { visible = busy:map(function(b) return not b end) }),
+                password("lock", { visible = busy, disabled = true }) } }"#,
+        );
+        check(&[
+            ("armed, no autofocus", BAR, &[SHOW, Enter, CHECK, Z, CHECKED, A], &[], "lock:1"),
+            ("armed", AUTO, &[SHOW, Enter, CHECK, Z, Ime("z"), CHECKED, A], &[], "lock:1"),
+            ("reached by Tab", AUTO, &[SHOW, Enter, Click(PLAIN), X, TAB, CHECK, Z, CHECKED, A], &["x"], "lock:1"),
+            ("over the plain field", BAR, &[Enter, Click(PLAIN), X, SHOW, CHECK, Z, CHECKED, A], &["x"], "lock:1"),
+            ("a button keeps the focus", BAR, &[SHOW, Enter, Click(JOIN), CHECK, Z, CHECKED, A], &["row"], "lock:0"),
+            ("interactivity turns on", AUTO, &[SHOW, Enter, CHECK, OFF, ON, Enter, Z, CHECKED, A], &[], "lock:1"),
+            // Both for the same thing: Escape tells which one has the keys.
+            ("two fields", both_busy, &[Enter, second, CHECK, Z, CHECKED, ESCAPE], &["", "second"], "lock:0"),
+            ("two fields, one busy", one_busy, &[Enter, first, CHECK, Z, CHECKED, A], &[""], "first:1"),
+            ("other pressed", one_busy, &[Enter, first, CHECK, second, CHECKED, Leave, Enter, A], &["", "", "a"], ""),
+            ("rebuilt", rebuilt, &[SHOW, Enter, CHECK, Z, CHECKED, A], &[], "lock:1"),
+            ("rebuilt, Tab on a button", rebuilt, &[SHOW, Enter, CHECK, TAB, CHECKED, A], &[], "lock:0"),
+            ("a disabled field stands in", stand_in, &[Enter, CHECK, Z, CHECKED, A], &[], "lock:1"),
+        ]);
+    }
+
+    /// The check ends, or something else takes the keys; `z` is held down since the check.
+    #[test]
+    fn a_password_field_being_checked_lets_the_keys_go() {
+        let polkit = auto_with(
+            r#"column { children = {
+                password("lock", { disabled = busy }), password("polkit", { visible = shown }) } }"#,
+        );
+        check(&[
+            ("a click on the plain field", BAR, &[SHOW, Enter, CHECK, Z, Click(PLAIN), Repeat, A], &["a"], ""),
+            // The click on the row stopped the `autofocus` field, so only `enter` arms it again.
+            (
+                "hidden while the keyboard is away",
+                AUTO,
+                &[Enter, Click(JOIN), CHECK, Leave, HIDE, EnterTyping("a")],
+                &["", "row", "", "a"],
+                "",
+            ),
+            (
+                "hidden once the keyboard is back",
+                AUTO,
+                &[Enter, Click(JOIN), CHECK, Leave, Enter, Z, HIDE, Repeat, A],
+                &["", "row", "", "a"],
+                "",
+            ),
+            ("another prompt, pressed", polkit, &[Enter, SHOW, Click(BELOW), CHECK, Click(PLAIN), A], &["a"], ""),
+            ("another prompt appears", polkit, &[Enter, CHECK, SHOW, A], &[], "polkit:1"),
+            ("another prompt, from a button", polkit, &[Enter, CHECK, TAB, SHOW, A], &[], "polkit:1"),
+        ]);
+    }
+
+    /// One field per network, only the selected one shown: the next is another request, not the first rebuilt.
+    #[test]
+    fn a_password_field_of_another_row_takes_the_keys_from_the_row_that_showed_it() {
+        let networks = |to: &str, children: &str| {
+            format!(
+                r#"(function()
+                    local selected = state("selected", "a")
+                    local function network(name)
+                        local row = rect {{ width = 100, height = 20, accessible_name = name,
+                            on_click = function() add(name) selected:set(name) end }}
+                        local function answer(shown)
+                            return password({to}, {{ visible = shown, disabled = name == "a" and busy }}) end
+                        return column {{ children = {children} }}
+                    end
+                    return column {{ children = {{ network("a"), network("b") }} }}
+                end)()"#
+            )
+        };
+        let hidden = "{ row, answer(selected:map(function(s) return s == name end)) }";
+        let built = "selected:map(function(s) return s == name and { row, answer(true) } or { row } end)";
+        let named = networks("name", built);
+        let unnamed_hidden = networks(r#""network""#, hidden);
+        let unnamed_built = networks(r#""network""#, built);
+        let with = |password| Bar { password, ..BAR };
+        let row_b = 90.0;
+        check(&[
+            ("named", with(&named), &[Enter, CHECK, Click(row_b), X], &["b"], "b:1"),
+            ("unnamed, hidden", with(&unnamed_hidden), &[Enter, CHECK, Click(row_b), X], &["b"], "network:1"),
+            ("unnamed, no check", with(&unnamed_built), &[Enter, TAB, RETURN, X], &["b"], "network:1"),
+        ]);
+    }
+
+    /// The same prompt stands on every output.
+    #[test]
+    fn the_keyboard_moving_to_another_copy_of_a_checked_password_field_types_in_no_plain_field() {
+        let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(
+            r#"log, busy = {}, state("busy", false)
+            local function bar(id) return panel { id = id, layer = "top", output = "TEST", width = 200, height = 80,
+                keyboard_interactivity = "on_demand", child = column { children = {
+                    textfield { width = 100, height = 20, autofocus = true, on_change = function(t) log[#log + 1] = t end },
+                    textfield { width = 100, height = 20, disabled = busy,
+                        secure_submit = { capability = "lock", action = "authenticate" } } } } } end
+            return { bar("bar"), bar("other") }"#,
+        );
+        for index in 0..2 {
+            app.set_surface_size(index, (200, 80));
+            app.map_on_configure(index);
+        }
+        app.client.re_resolve_if_dirty();
+        enter(&mut app, &mut queue, &mock, "bar@TEST");
+        turn(&mut app, "busy:set(true)");
+        leave(&mut app, &queue, "bar@TEST");
+        enter(&mut app, &mut queue, &mock, "other@TEST");
+        crate::wayland::main_loop::settle_focus_after_turn(&mut app);
+        press(&mut app, &queue, parse_combo("z").unwrap().0);
+        turn(&mut app, "busy:set(false)");
+        assert_eq!(app.focus.secure.as_ref().map(|field| field.surface_id.as_str()), Some("other@TEST"));
+        assert_eq!(app.lua_log(), [""; 0]);
     }
 }

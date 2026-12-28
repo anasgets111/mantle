@@ -31,8 +31,14 @@ pub(in crate::wayland) struct Focus {
     /// [`App::focus_secure_submit`], which [`SecureSlot`] enforces.
     pub(in crate::wayland) secure: SecureSlot,
     /// The `secure_submit` fields under the keyboard when last looked at, disabled ones too. One among them
-    /// never takes the keys from a control (ADR-0085 decision 5); its `name` may be bound, so it is no part of this.
-    pub(in crate::wayland) shown_secure: Vec<(String, layout::scene::NodeId, shared::SecureAction)>,
+    /// never takes the keys from a control (ADR-0085 decision 5); its `name` may be bound, so it does not
+    /// count there ([`FocusedField::is_at`]).
+    pub(in crate::wayland) shown_secure: Vec<FocusedField>,
+    /// The `secure_submit` field disarmed while still shown, as one disabled while its answer is checked:
+    /// no plain field takes a key unasked until it hides, arms again, another prompt appears or the user
+    /// picks a field. Its target is the one it was disarmed with, which finds it again when it is rebuilt or
+    /// the keyboard moves to its copy ([`App::follow_held_secure`]).
+    pub(in crate::wayland) held_secure: Option<FocusedField>,
     /// Focused plain `textfield` and its draft, the unmasked half (ADR-0092). Focused by a press or
     /// otherwise; sole-field `enter` fallback cannot serve multiple reply boxes.
     ///
@@ -55,11 +61,17 @@ pub(in crate::wayland) struct Focus {
 }
 
 impl Focus {
+    /// Whether a `secure_submit` field has the keys, or holds them while its answer is checked.
+    pub(in crate::wayland) fn secure_claims_keys(&self) -> bool {
+        self.secure.is_some() || self.held_secure.is_some()
+    }
+
     pub(in crate::wayland) fn new() -> Self {
         Self {
             keyboard: None,
             secure: SecureSlot::EMPTY,
             shown_secure: Vec::new(),
+            held_secure: None,
             text_field: None,
             parked_drafts: HashMap::new(),
             pending_seeds: Vec::new(),
@@ -372,7 +384,7 @@ impl App {
     /// field is typing or a press just stopped that same field. A different field is new; masked
     /// focus wins as on `enter`.
     pub(in crate::wayland) fn arm_autofocus_if_unfocused(&mut self, scope: &[String]) {
-        if self.focus.secure.is_some() || self.focus.keyboard.is_none() {
+        if self.focus.secure_claims_keys() || self.focus.keyboard.is_none() {
             return;
         }
         self.prune_text_field_focus();
@@ -399,7 +411,7 @@ impl App {
         let scope = self.scope_of(surface_id);
         self.focus.cancelled_field.take_if(|(cancelled, _)| scope.contains(cancelled));
         let typing = self.focus.text_field.as_ref().is_some_and(|f| f.typing && scope.contains(&f.surface_id));
-        if should_arm_autofocus(self.focus.secure.is_some(), typing, self.focus.control.as_ref()) {
+        if should_arm_autofocus(self.focus.secure_claims_keys(), typing, self.focus.control.as_ref()) {
             self.arm_autofocus(&scope);
         }
         if self.focus.keyboard.is_none() && self.focus.control.as_ref().is_some_and(|c| scope.contains(&c.surface_id)) {
@@ -427,6 +439,8 @@ impl App {
     /// Focus `control`: a masked field through its secure target, anything else as a control.
     fn take_control(&mut self, Control { focus, masked }: Control) {
         if let Some(target) = masked {
+            // As a press does: the plain field left behind stops typing.
+            self.focus_text_field(None);
             self.focus_secure_submit(Some(FocusedField { surface_id: focus.surface_id.clone(), id: focus.id, target }));
             self.set_control_focus(Some(focus));
         } else {

@@ -118,6 +118,13 @@ pub(in crate::wayland) struct FocusedField {
     pub(in crate::wayland) target: node::SecureSubmitTarget,
 }
 
+impl FocusedField {
+    /// Whether `other` is this node with this action, whatever its `name` says now.
+    fn is_at(&self, other: &Self) -> bool {
+        (&self.surface_id, self.id, self.target.action) == (&other.surface_id, other.id, other.target.action)
+    }
+}
+
 /// One key event's action for a focused `textfield`; borrow the SCTK `KeyEvent` text, avoiding
 /// another allocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -261,9 +268,12 @@ impl KeyboardHandler for App {
         // Not over a plain field whose press brought the keyboard: `leave` cleared both marks of an older one.
         let pressed = self.focus.text_field.as_ref().is_some_and(|field| field.click.is_some())
             || !armed_unasked && self.focus.control.as_ref().is_some_and(|c| c.kind == focus::ControlKind::Plain);
-        let chosen = pressed && self.focus.secure.is_none() && self.restore_typing_control_on_enter(&scope);
-        let next = if chosen { None } else { self.field_the_scope_declares(&scope, self.focus.secure.as_deref()) };
-        self.focus.shown_secure = self.shown_secure_fields(&scope);
+        let shown = self.shown_secure_fields(&scope);
+        self.follow_held_secure(&scope, &shown);
+        let before = std::mem::replace(&mut self.focus.shown_secure, shown);
+        let chosen = pressed && !self.focus.secure_claims_keys() && self.restore_typing_control_on_enter(&scope);
+        let next =
+            if chosen { None } else { self.field_the_scope_declares(&scope, self.focus.secure.as_deref(), &before) };
         match (&self.focus.keyboard, &next) {
             (None, _) => debug!(2; "keyboard focus entered an untracked surface; not tracking it"),
             (Some(id), Some(field)) => debug!(
@@ -277,11 +287,18 @@ impl KeyboardHandler for App {
             ),
         }
         // Always disarm when nothing is found, or keys remain addressed to the previous field.
-        let secure_armed = next.is_some();
         self.focus_secure_submit(next);
+        let secure_armed = self.focus.secure_claims_keys();
+        if armed_unasked {
+            self.move_control_to_secure();
+        }
         // ADR-0112: absent masked focus or an already-typing plain field, scope `autofocus` takes
         // keys; focus-follows-mouse may enter repeatedly, so a typing field keeps its draft.
         let typing_restored = !secure_armed && self.restore_typing_control_on_enter(&scope);
+        // A field a press stopped would keep `autofocus` from arming once the held field hides.
+        if self.focus.held_secure.is_some() && self.focus.text_field.as_ref().is_some_and(|field| !field.typing) {
+            self.focus_text_field(None);
+        }
         (self.focus.armed_control, self.focus.cancelled_field) = (None, None);
         if focus::should_arm_autofocus(secure_armed, typing_restored, self.focus.control.as_ref()) {
             self.arm_autofocus(&scope);

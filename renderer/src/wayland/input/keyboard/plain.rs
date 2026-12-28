@@ -394,6 +394,9 @@ impl App {
             old.surface_id == next.surface_id && old.id == next.id && old.selection != next.selection
         });
         self.focus.text_field = next;
+        if self.focus.text_field.as_ref().is_some_and(|field| field.typing) && self.focus.held_secure.take().is_some() {
+            self.repeating = None;
+        }
         self.invalidate_text_input_focus();
         if moved {
             self.text_input.note_other_change();
@@ -447,7 +450,7 @@ impl App {
         plain_field_takes_keys(
             field.typing,
             self.keyboard_focus_scope().contains(&field.surface_id),
-            self.focus.secure.is_some(),
+            self.focus.secure_claims_keys(),
         )
     }
 
