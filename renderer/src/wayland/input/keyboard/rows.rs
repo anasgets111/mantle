@@ -118,7 +118,10 @@ impl App {
                 row_motion(rows, motion, (field.selection.1, field.upstream), goal, (view.align, view.width))
             })
         });
-        let (Some(((to, upstream), goal)), Some(field)) = (resolved, self.focus.text_field.as_mut()) else {
+        let Some(field) = self.focus.text_field.as_mut() else { return KeyAction::Ignore };
+        let Some(((to, upstream), goal)) = resolved else {
+            // The key goes up to `on_key`, which ends the typing run as in `apply_plain_key`.
+            field.history.break_typing();
             return KeyAction::Ignore;
         };
         (field.goal_x, field.upstream) = (goal.map(|x| (x, fonts)), upstream);

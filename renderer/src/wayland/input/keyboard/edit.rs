@@ -345,7 +345,7 @@ impl FocusedTextField {
                 {
                     self.history.record(snapshot, typed.then_some(self.selection.1));
                 }
-                // `apply_plain_key` ends the run for an ignored key that is no bare modifier.
+                // `apply_plain_key` and `resolve_row_motion` end the run for an ignored key that is no bare modifier.
                 if !typed && !matches!(action, KeyAction::Ignore) {
                     self.history.break_typing();
                 }

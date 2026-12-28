@@ -482,37 +482,19 @@ mod tests {
         )
     }
 
-    /// An `on_demand` `bar` holding the keyboard, its `autofocus` field armed: in a column shown by
-    /// `open`, or in a `grab = false` popup shown by `open`.
-    fn bar_with_field(in_popup: bool) -> (App, tempfile::TempDir, EventQueue<App>, MockWayland) {
-        let field = r#"textfield { width = 100, height = 20, autofocus = true, on_cancel = function() end,
-            focused = focused("a"), on_change = function(t) log[#log + 1] = "a:" .. t end }"#;
-        let hidden = format!("column {{ visible = open, children = {{ {field} }} }}");
-        let (in_bar, in_menu) = if in_popup { ("nil", field) } else { (hidden.as_str(), "nil") };
-        let (mut app, dir, mut queue, mock) = App::test_app_with_wire(&format!(
-            r#"open, log = state("open", false), {{}}
-            return {{ panel {{ id = "bar", layer = "top", output = "TEST", width = 200, height = 40,
-                keyboard_interactivity = "on_demand", child = {in_bar} }},
-              popup {{ id = "menu", parent = "bar", anchor_rect = {{ x = 0, y = 0, width = 10, height = 10 }},
-                width = 100, height = 40, grab = false, visible = open, child = {in_menu} }} }}"#
-        ));
-        let bar = app.surfaces.iter().position(|s| s.surface_id == "bar@TEST").unwrap();
-        app.set_surface_size(bar, (200, 40));
-        app.map_on_configure(bar);
-        turn(&mut app, "open:set(true)");
-        enter(&mut app, &mut queue, &mock, "bar@TEST");
-        assert_eq!(app.lua_log(), ["a:"]);
-        (app, dir, queue, mock)
-    }
-
-    /// Shift before a capital keeps the typing run; a key the field leaves to the config ends it.
+    /// Shift before a capital keeps the typing run; a key the field leaves to the config ends it, as Up does
+    /// on a multiline field's first row.
     #[test]
     fn a_modifier_keeps_an_undo_step_and_any_other_unused_key_ends_it() {
-        for (between, undone) in [("Shift_L", "a:"), ("Down", "a:a"), ("F5", "a:a")] {
-            let (mut app, _dir, _queue, _mock) = bar_with_field(false);
+        for (multiline, between, undone) in
+            [(false, "Shift_L", ""), (false, "Down", "a"), (false, "F5", "a"), (true, "Up", "a")]
+        {
+            let field = format!("multiline = {multiline}, on_change = function(t) log[#log + 1] = t end");
+            let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(&field_with_on_key(&field));
+            enter(&mut app, &mut queue, &mock, "bar@TEST");
             let steps = ["a", between, "b", "ctrl+z"].map(|key| shared::InputStep::Key(key.into())).to_vec();
             app.inject_input(&shared::Inject { surface: "bar".into(), steps }).unwrap();
-            assert_eq!(app.lua_log(), ["a:", "a:a", "a:ab", undone], "{between}");
+            assert_eq!(app.lua_log().last().map(String::as_str), Some(undone), "{between}");
         }
     }
 
@@ -521,17 +503,17 @@ mod tests {
     #[test]
     fn a_resolve_drops_a_hidden_field_and_the_turn_end_searches_only_under_the_keyboard() {
         use crate::wayland::main_loop::{settle_focus_after_resolve, settle_focus_after_turn};
-        let (mut app, _dir, _queue, _mock) = bar_with_field(false);
-        assert!(app.focus.control.is_some());
+        let (mut app, _dir) = launcher(r#""on_demand""#);
+        assert!(!settle_focus_after_turn(&mut app), "no search without the keyboard");
+        app.focus.keyboard = Some("launcher@TEST".into());
+        turn(&mut app, "open:set(true)");
+        assert!(is_focused(&app, "a"));
         app.client.lua().load("open:set(false)").exec().unwrap();
         assert!(app.client.re_resolve_if_dirty());
         assert!(app.focus.control.is_some(), "a resolve alone moves no focus");
         settle_focus_after_resolve(&mut app);
         assert!(app.focus.control.is_none());
         assert!(settle_focus_after_turn(&mut app), "the keyboard is here and no secure field holds it");
-
-        let (mut app, _dir) = launcher(r#""on_demand""#);
-        assert!(!settle_focus_after_turn(&mut app), "no search without the keyboard");
     }
 
     /// The panel the cases below drive: a hidden node, a `Join` row that shows the prompt, a plain field and
