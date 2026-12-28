@@ -64,6 +64,12 @@ impl ResolvedNode {
         self
     }
 
+    /// This node with the raw property `key` set.
+    pub(crate) fn with(mut self, key: &'static str, value: Value) -> Self {
+        std::rc::Rc::make_mut(&mut self.properties).insert(key, value);
+        self
+    }
+
     /// This node with `padding` on every edge.
     pub(crate) fn with_padding(mut self, padding: f64) -> Self {
         let props = PropMap::from_iter([("padding", Value::Number(padding))]);
@@ -420,10 +426,9 @@ impl ResolvedNode {
         self.tweens.iter().any(|tween| !tween.resting) || self.movement.is_some()
     }
 
-    /// Whether any visible node in this tree is mid-tween, which is what asks the compositor for
-    /// another frame callback (`wayland::surface::App::paint_surface`). A hidden node's subtree is
-    /// frozen (ADR-0124), tweens included: nothing advances them, so counting them would arm a
-    /// callback chain that never ends. They wait there and the thaw's resolve settles them.
+    /// Whether any visible node in this tree is mid-tween, which selects the trees `Scene::tick`
+    /// advances. A hidden node's subtree is frozen (ADR-0124), tweens included, so they do not
+    /// count: they wait there and the thaw's resolve settles them.
     pub fn animating(&self) -> bool {
         self.visible
             && (self.tweening() || self.dissolve.is_some() || self.children.iter().any(ResolvedNode::animating))

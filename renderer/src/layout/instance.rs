@@ -8,17 +8,16 @@ use crate::layout::node::{SizeMode, SurfaceSpec};
 use crate::layout::scene::LogicalSize;
 use shared::warn;
 
-/// One `(panel, output)` pair (`CONTEXT.md`, Surface instance). `instance_id` is the shared id
+/// One mapped surface (`CONTEXT.md`, Surface instance). `instance_id` is the shared id
 /// space for Lua, the retained scene and Wayland (ADR-0038).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SurfaceInstance {
-    /// `"bar@DP-1"` for a `panel`; the bare declared id (`"settings"`) for a `window`, with no
-    /// output to qualify it. Keys `Scene`'s surface map.
+    /// `"bar@DP-1"` for a per-output `panel` or `lock`; the bare declared id (`"settings"`) for a
+    /// `window`, `popup` or `active` panel. Keys `Scene`'s surface map.
     pub instance_id: String,
     /// `"bar"`: what the surface `id` field reads off the node, pairing it to its `VirtualNode`.
     pub declared_id: String,
-    /// The output this instance lives on, or empty for a `window` (a toplevel has no
-    /// `output`; the compositor places it).
+    /// The output this instance lives on, or empty where the id is bare.
     pub output: String,
     /// The size this instance resolves its tree against. Seeded from the output's logical size at
     /// startup, replaced per instance by `RendererClient::set_instance_size` once the compositor
@@ -309,14 +308,10 @@ pub(crate) mod tests {
         }
     }
 
-    fn lock(id: &str) -> SurfaceSpec {
-        SurfaceSpec::Lock(id.to_string())
-    }
-
     #[test]
     fn a_lock_expands_to_one_instance_per_output_with_no_filter_to_pass_first() {
         let outputs = [output("eDP-1", 1920.0, 1080.0), output("DP-1", 3840.0, 2160.0)];
-        let instances = expand_instances(&[lock("screen-lock")], &outputs);
+        let instances = expand_instances(&[SurfaceSpec::Lock("screen-lock".to_string())], &outputs);
 
         assert_eq!(
             instances.iter().map(|i| i.instance_id.as_str()).collect::<Vec<_>>(),

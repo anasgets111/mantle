@@ -265,9 +265,6 @@ fn descend<'a>(
     // Children are cut where paint cuts them: to the box under `clip = "box"`, else to the shape.
     let cuts_to_box = matches!(&node.paint, Some(PaintStyle::Box { clip: ClipShape::Box, .. }));
     let reach = !node.clips_children() || if cuts_to_box { rect.contains(point) } else { contains };
-    if !contains && !reach {
-        return false;
-    }
     path.push(node);
     let child_hit =
         reach && node.painted_children().rev().any(|child| descend(child, point, rect.x, rect.y, hittable, path));
@@ -291,11 +288,6 @@ pub(crate) mod tests {
                 crate::layout::node::Blend::Normal,
             ));
         }
-        node
-    }
-
-    fn with(mut node: ResolvedNode, key: &'static str, value: Value) -> ResolvedNode {
-        std::rc::Rc::make_mut(&mut node.properties).insert(key, value);
         node
     }
 
@@ -369,15 +361,12 @@ pub(crate) mod tests {
             "row",
             (0.0, 0.0, 100.0, 20.0),
             vec![
-                with(
-                    ResolvedNode::test(
-                        "column",
-                        (0.0, 0.0, 50.0, 20.0),
-                        vec![ResolvedNode::test("text", (0.0, 0.0, 30.0, 20.0), vec![])],
-                    ),
-                    "on_click",
-                    function(&lua),
-                ),
+                ResolvedNode::test(
+                    "column",
+                    (0.0, 0.0, 50.0, 20.0),
+                    vec![ResolvedNode::test("text", (0.0, 0.0, 30.0, 20.0), vec![])],
+                )
+                .with("on_click", function(&lua)),
                 ResolvedNode::test("column", (50.0, 0.0, 50.0, 20.0), vec![]),
             ],
         );
@@ -388,16 +377,16 @@ pub(crate) mod tests {
         assert_eq!(cursor_under(&[], point, &shaping), CursorIcon::Default, "off every node");
 
         let submit =
-            with(ResolvedNode::test("column", (0.0, 0.0, 50.0, 20.0), vec![]), "submits_secure", Value::Boolean(true));
+            ResolvedNode::test("column", (0.0, 0.0, 50.0, 20.0), vec![]).with("submits_secure", Value::Boolean(true));
         let point = LogicalPoint { x: 10.0, y: 10.0 };
         assert_eq!(
             cursor_under(&hit_path(&submit, point), point, &shaping),
             CursorIcon::Pointer,
             "submits_secure = true"
         );
-        let wheel = with(ResolvedNode::test("column", (0.0, 0.0, 50.0, 20.0), vec![]), "on_wheel", function(&lua));
+        let wheel = ResolvedNode::test("column", (0.0, 0.0, 50.0, 20.0), vec![]).with("on_wheel", function(&lua));
         assert_eq!(cursor_under(&hit_path(&wheel, point), point, &shaping), CursorIcon::Pointer, "on_wheel only");
-        let leaf = with(ResolvedNode::test("icon", (0.0, 0.0, 16.0, 16.0), vec![]), "on_drag", function(&lua));
+        let leaf = ResolvedNode::test("icon", (0.0, 0.0, 16.0, 16.0), vec![]).with("on_drag", function(&lua));
         assert_eq!(cursor_under(&hit_path(&leaf, point), point, &shaping), CursorIcon::Pointer, "a leaf, on_drag only");
     }
 
@@ -405,21 +394,16 @@ pub(crate) mod tests {
     fn an_explicit_cursor_beats_what_the_node_is_and_the_innermost_one_wins() {
         let shaping = ShapingHandle::spawn();
         let lua = mlua::Lua::new();
-        let disabled = with(
-            with(ResolvedNode::test("column", (0.0, 0.0, 50.0, 20.0), vec![]), "on_click", function(&lua)),
-            "cursor",
-            Value::String(lua.create_string("not-allowed").unwrap()),
-        );
+        let disabled = ResolvedNode::test("column", (0.0, 0.0, 50.0, 20.0), vec![])
+            .with("on_click", function(&lua))
+            .with("cursor", Value::String(lua.create_string("not-allowed").unwrap()));
         let field = ResolvedNode::test("textfield", (0.0, 0.0, 50.0, 20.0), vec![]);
-        let handle = with(
-            ResolvedNode::test(
-                "row",
-                (0.0, 0.0, 100.0, 20.0),
-                vec![disabled, ResolvedNode::test("row", (50.0, 0.0, 50.0, 20.0), vec![field])],
-            ),
-            "cursor",
-            Value::String(lua.create_string("grab").unwrap()),
-        );
+        let handle = ResolvedNode::test(
+            "row",
+            (0.0, 0.0, 100.0, 20.0),
+            vec![disabled, ResolvedNode::test("row", (50.0, 0.0, 50.0, 20.0), vec![field])],
+        )
+        .with("cursor", Value::String(lua.create_string("grab").unwrap()));
         let point = LogicalPoint { x: 10.0, y: 10.0 };
         assert_eq!(cursor_under(&hit_path(&handle, point), point, &shaping), CursorIcon::NotAllowed);
         let point = LogicalPoint { x: 60.0, y: 10.0 };
@@ -598,7 +582,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_hittable_false_overlay_passes_the_pointer_to_the_sibling_under_it() {
-        let set = |node, value| with(node, "hittable", Value::Boolean(value));
+        let set = |node: ResolvedNode, value| node.with("hittable", Value::Boolean(value));
         let tree = |over: ResolvedNode| {
             let under = solid("under", (0.0, 0.0, 50.0, 32.0), vec![]);
             ResolvedNode::test("panel", (0.0, 0.0, 100.0, 32.0), vec![under, over])
@@ -626,9 +610,9 @@ pub(crate) mod tests {
     #[test]
     fn a_transparent_container_only_blocks_siblings_where_its_children_or_own_properties_claim_input() {
         let lua = mlua::Lua::new();
-        let child = with(ResolvedNode::test("hit", (80.0, 0.0, 20.0, 20.0), vec![]), "on_click", function(&lua));
+        let child = ResolvedNode::test("hit", (80.0, 0.0, 20.0, 20.0), vec![]).with("on_click", function(&lua));
         let wrapper = ResolvedNode::test("wrap", (0.0, 0.0, 100.0, 20.0), vec![child]);
-        let under = with(ResolvedNode::test("under", (0.0, 0.0, 100.0, 20.0), vec![]), "on_click", function(&lua));
+        let under = ResolvedNode::test("under", (0.0, 0.0, 100.0, 20.0), vec![]).with("on_click", function(&lua));
         let root = ResolvedNode::test("panel", (0.0, 0.0, 100.0, 20.0), vec![under.clone(), wrapper]);
         assert_eq!(kinds(&hit_path(&root, LogicalPoint { x: 90.0, y: 10.0 })), ["panel", "wrap", "hit"]);
         assert_eq!(kinds(&hit_path(&root, LogicalPoint { x: 10.0, y: 10.0 })), ["panel", "under"]);
@@ -636,20 +620,15 @@ pub(crate) mod tests {
         crate::lua::signal::register(&lua, crate::lua::signal::DirtyFlag::new()).unwrap();
         let (scroll, ptr, drop_h): (Value, Value, Value) =
             lua.load(r#"return scroll("s"), pointer("p"), drop_hover("d")"#).eval().unwrap();
-        let control = with(
-            with(ResolvedNode::test("ctrl", (0.0, 0.0, 100.0, 20.0), vec![]), "on_key", function(&lua)),
-            "accessible_name",
-            Value::String(lua.create_string("Grid").unwrap()),
-        );
+        let control = ResolvedNode::test("ctrl", (0.0, 0.0, 100.0, 20.0), vec![])
+            .with("on_key", function(&lua))
+            .with("accessible_name", Value::String(lua.create_string("Grid").unwrap()));
         for over in [
-            with(ResolvedNode::test("scroll", (0.0, 0.0, 100.0, 20.0), vec![]), "scroll", scroll),
-            with(ResolvedNode::test("ptr", (0.0, 0.0, 100.0, 20.0), vec![]), "pointer", ptr),
-            with(ResolvedNode::test("drop", (0.0, 0.0, 100.0, 20.0), vec![]), "drop_hover", drop_h),
-            with(
-                ResolvedNode::test("cur", (0.0, 0.0, 100.0, 20.0), vec![]),
-                "cursor",
-                Value::String(lua.create_string("grab").unwrap()),
-            ),
+            ResolvedNode::test("scroll", (0.0, 0.0, 100.0, 20.0), vec![]).with("scroll", scroll),
+            ResolvedNode::test("ptr", (0.0, 0.0, 100.0, 20.0), vec![]).with("pointer", ptr),
+            ResolvedNode::test("drop", (0.0, 0.0, 100.0, 20.0), vec![]).with("drop_hover", drop_h),
+            ResolvedNode::test("cur", (0.0, 0.0, 100.0, 20.0), vec![])
+                .with("cursor", Value::String(lua.create_string("grab").unwrap())),
             control,
         ] {
             let want = over.kind;

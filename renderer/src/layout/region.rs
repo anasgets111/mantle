@@ -708,15 +708,13 @@ mod tests {
             "the cards, at their surface-local positions, and not the column"
         );
 
-        let mut catcher = region_node(5, "column", (0.0, 0.0, 120.0, 520.0), None, Vec::new());
-        std::rc::Rc::make_mut(&mut catcher.properties)
-            .insert("on_click", Value::Function(lua.create_function(|_, ()| Ok(())).unwrap()));
+        let catcher = region_node(5, "column", (0.0, 0.0, 120.0, 520.0), None, Vec::new())
+            .with("on_click", Value::Function(lua.create_function(|_, ()| Ok(())).unwrap()));
         let root = region_node(6, "panel", (0.0, 0.0, 120.0, 520.0), None, vec![catcher]);
         assert_eq!(overlay_input_regions(&root), [PhysicalRect { x0: 0, y0: 0, x1: 120, y1: 520 }]);
 
-        let mut zone = region_node(50, "rect", (0.0, 0.0, 120.0, 40.0), None, Vec::new());
-        std::rc::Rc::make_mut(&mut zone.properties)
-            .insert("on_drop", Value::Function(lua.create_function(|_, ()| Ok(())).unwrap()));
+        let zone = region_node(50, "rect", (0.0, 0.0, 120.0, 40.0), None, Vec::new())
+            .with("on_drop", Value::Function(lua.create_function(|_, ()| Ok(())).unwrap()));
         let root = region_node(51, "panel", (0.0, 0.0, 120.0, 520.0), None, vec![zone]);
         let zone = [PhysicalRect { x0: 0, y0: 0, x1: 120, y1: 40 }];
         assert_eq!(overlay_input_regions(&root), zone, "an unpainted drop zone claims its box: drags need it");
@@ -726,8 +724,8 @@ mod tests {
         assert!(overlay_input_regions(&root).is_empty(), "a row with no handler is as transparent as a rect");
 
         let label = region_node(9, "rect", (10.0, 10.0, 50.0, 20.0), solid_paint(), Vec::new());
-        let mut submit = region_node(10, "row", (0.0, 0.0, 120.0, 40.0), None, vec![label]);
-        std::rc::Rc::make_mut(&mut submit.properties).insert("submits_secure", Value::Boolean(true));
+        let submit = region_node(10, "row", (0.0, 0.0, 120.0, 40.0), None, vec![label])
+            .with("submits_secure", Value::Boolean(true));
         let root = region_node(11, "panel", (0.0, 0.0, 120.0, 40.0), None, vec![submit]);
         assert_eq!(
             overlay_input_regions(&root),
@@ -736,10 +734,9 @@ mod tests {
         );
 
         let card = region_node(12, "rect", (10.0, 10.0, 50.0, 20.0), solid_paint(), Vec::new());
-        let mut root = region_node(13, "panel", (0.0, 0.0, 120.0, 40.0), solid_paint(), vec![card]);
+        let root = region_node(13, "panel", (0.0, 0.0, 120.0, 40.0), solid_paint(), vec![card]);
         assert_eq!(overlay_input_regions(&root), [PhysicalRect { x0: 10, y0: 10, x1: 60, y1: 30 }]);
-        std::rc::Rc::make_mut(&mut root.properties)
-            .insert("on_wheel", Value::Function(lua.create_function(|_, ()| Ok(())).unwrap()));
+        let root = root.with("on_wheel", Value::Function(lua.create_function(|_, ()| Ok(())).unwrap()));
         assert_eq!(
             overlay_input_regions(&root),
             [PhysicalRect { x0: 0, y0: 0, x1: 120, y1: 40 }],
@@ -763,23 +760,19 @@ mod tests {
 
     #[test]
     fn a_hittable_false_subtree_claims_no_input_until_a_descendant_re_enables_it() {
-        let set = |node: &mut ResolvedNode, value| {
-            std::rc::Rc::make_mut(&mut node.properties).insert("hittable", Value::Boolean(value));
-        };
+        let set = |node: ResolvedNode, value| node.with("hittable", Value::Boolean(value));
         let back = region_node(1, "rect", (0.0, 0.0, 20.0, 20.0), solid_paint(), Vec::new());
-        let mut front = region_node(2, "rect", (30.0, 0.0, 20.0, 20.0), solid_paint(), Vec::new());
-        let mut layer = region_node(3, "column", (0.0, 0.0, 50.0, 20.0), solid_paint(), vec![back]);
-        set(&mut layer, false);
+        let front = region_node(2, "rect", (30.0, 0.0, 20.0, 20.0), solid_paint(), Vec::new());
+        let layer = region_node(3, "column", (0.0, 0.0, 50.0, 20.0), solid_paint(), vec![back]);
+        let mut layer = set(layer, false);
         let root = region_node(4, "panel", (0.0, 0.0, 50.0, 20.0), None, vec![layer.clone()]);
         assert!(overlay_input_regions(&root).is_empty());
-        set(&mut front, true);
-        layer.children.push(front);
+        layer.children.push(set(front, true));
         let root = region_node(4, "panel", (0.0, 0.0, 50.0, 20.0), None, vec![layer]);
         assert_eq!(overlay_input_regions(&root), [PhysicalRect { x0: 30, y0: 0, x1: 50, y1: 20 }]);
         let card = region_node(5, "rect", (0.0, 0.0, 20.0, 20.0), solid_paint(), Vec::new());
-        let mut root = region_node(6, "panel", (0.0, 0.0, 50.0, 20.0), None, vec![card]);
-        set(&mut root, false);
-        assert!(overlay_input_regions(&root).is_empty());
+        let root = region_node(6, "panel", (0.0, 0.0, 50.0, 20.0), None, vec![card]);
+        assert!(overlay_input_regions(&set(root, false)).is_empty());
     }
 
     /// The whole `compositor_blur` path from Lua to the rects the compositor is handed (ADR-0195), on the
@@ -836,7 +829,7 @@ mod tests {
             (
                 "top",
                 crate::geometry::PhysicalRect { x0: 0, y0: 0, x1: 1920, y1: 1080 },
-                "the painted ground claims the surface and the walk stops there",
+                "the painted ground claims the surface and covers the handler's box",
             ),
         ] {
             let (_dir, _, mut client, _rx) = client_for(&format!(

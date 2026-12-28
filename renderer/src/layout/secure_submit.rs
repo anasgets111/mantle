@@ -1,6 +1,6 @@
 //! `secure_submit` tree analysis (`CONTEXT.md`, Secure submit). Input routing consumes these
 //! predicates; `wayland::input` arms the keyboard, `wayland::lock` grants the lock, and
-//! `crate::socket` vetoes unsafe reloads.
+//! `Scene::apply_locked` vetoes unsafe reloads.
 
 use crate::layout::instance::SurfaceInstance;
 use crate::layout::node::{self, SecureSubmitTarget};
@@ -19,10 +19,10 @@ fn unlocks_the_session(target: &SecureSubmitTarget) -> bool {
 /// destination. This is not admission: `tree_can_authenticate` uses [`sole_secure_submit`] so focus
 /// and lock admission cannot diverge.
 ///
-/// Only `socket`'s capability startup wants this reading. A prompt declared once and revealed by a
-/// pushed value must register its agent before it is shown, or the capability that would ask for the
-/// password is not running to ask (ADR-0070 decision 5). Everything that arms a keyboard wants
-/// [`typable_secure_submit_targets`] instead.
+/// Only `client::resolve::start_secure_submit_capabilities` wants this reading. A prompt declared once
+/// and revealed by a pushed value must register its agent before it is shown, or the capability that
+/// would ask for the password is not running to ask (ADR-0070 decision 5). Everything that arms a
+/// keyboard wants [`typable_secure_submit_targets`] instead.
 pub(crate) fn secure_submit_targets(tree: &ResolvedNode) -> Vec<SecureSubmitTarget> {
     targets(tree, |_| true)
 }
@@ -58,17 +58,11 @@ fn targets(tree: &ResolvedNode, descend: impl Fn(&ResolvedNode) -> bool) -> Vec<
     found
 }
 
-/// The sole destination in the keyboard-focus scope, if exactly one is declared, with its surface
-/// id. Focus moved here from pointer-only secure focus so a lock field is typable as
-/// soon as the compositor grants keyboard focus. Two destinations have no non-arbitrary password
-/// owner (`submit_frame_for`, ADR-0050 decision 4), so zero or many leave focus for a press.
+/// The sole reachable destination ([`typable_secure_submit_targets`]) in the keyboard-focus scope, if
+/// exactly one is shown, with its surface id. Two have no non-arbitrary password owner
+/// (`submit_frame_for`, ADR-0050 decision 4), so zero or many leave focus for a press.
 /// Scope it over the focused surface and its shown popups: niri gives a grabbing popup the keyboard
-/// only when its parent already held it. Surface-only scope made the network password prompt
-/// untypable while its popup was open, then typable after reopening the panel.
-///
-/// Sole among the *reachable* ones ([`typable_secure_submit_targets`]): a surface that declares one
-/// prompt per panel and shows one at a time offers exactly one destination at a time, and a hidden
-/// one neither counts as the sole field nor makes two.
+/// only when its parent already held it, so a surface-only scope leaves an open popup's prompt untypable.
 pub(crate) fn sole_secure_submit_in_scope<'a>(
     scope: &[(&'a str, &ResolvedNode)],
 ) -> Option<(&'a str, SecureSubmitTarget)> {
