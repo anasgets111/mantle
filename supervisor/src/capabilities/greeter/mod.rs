@@ -53,8 +53,8 @@ impl GreeterController {
         Self { state, dialogue, sessions, greetd: None, events_tx, events, started_tx, started }
     }
 
-    /// The config named `greeter`: reads the session files and takes greetd's `socket`. Again on
-    /// each reload, which must not disturb a login.
+    /// The config named `greeter`: reads the session files and takes greetd's `socket`. Again for
+    /// a replacement Renderer, which must not disturb a login.
     pub fn open(&mut self, socket: Option<PathBuf>) {
         let data_dirs = std::env::var("XDG_DATA_DIRS").ok();
         // Never the greeter's own data directory: it could offer a session of its own.
