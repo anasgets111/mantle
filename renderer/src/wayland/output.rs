@@ -240,6 +240,8 @@ impl App {
         }
         // Before `create_surfaces`, which reads the scene for a new surface's `visible`.
         self.client.set_instances(reconcile.instances);
+        // For when `shell.lua` fails below: only a pass gives the added instances their trees.
+        self.client.mark_dirty();
         self.create_surfaces(qh, &specs, &reconcile.added);
         if self.client.reevaluate() {
             self.apply_pending(qh, departing);
@@ -439,5 +441,33 @@ mod tests {
                   "model": "TEST", "description": "Dell Inc. DELL U2720Q 1234 (DP-1)" },
             ])
         );
+    }
+
+    /// The new instances' trees come from the config still applied, or a hidden panel would map blank
+    /// and take every click.
+    #[test]
+    fn an_output_added_while_the_config_is_broken_gets_resolved_surfaces() {
+        let (mut app, dir, mut queue, mock) = App::test_app_with_wire(
+            r#"local function p(id, visible) return panel { id = id, layer = "top", output = "all", width = 100,
+                    height = 32, visible = visible, child = rect {} } end
+                return { p("bar", true), p("launcher", false) }"#,
+        );
+        for id in ["bar@TEST", "launcher@TEST"] {
+            app.destroy_surface_by_id(id);
+        }
+        app.client.re_resolve_if_dirty();
+        std::fs::write(dir.path().join("shell.lua"), "error('mid-edit')").unwrap();
+        // `mode` 1 (current, width, height, mHz), then `done` 2: the mock's output becomes a screen.
+        let output = app.output_state.outputs().next().unwrap().id().protocol_id();
+        mock.send(output, 1, &[1u32, 1920, 1080, 60_000].map(u32::to_ne_bytes).concat());
+        mock.send(output, 2, &[]);
+        queue.roundtrip(&mut app).unwrap();
+        assert_eq!(app.surfaces.len(), 2);
+        app.client.re_resolve_if_dirty();
+        app.apply_resolved_surface_state();
+        for (surface, shown) in app.surfaces.iter().zip([true, false]) {
+            assert!(app.client.scene().surface(&surface.surface_id).is_some(), "{}", surface.surface_id);
+            assert_eq!(surface.role.wl_surface().is_some(), shown, "{}", surface.surface_id);
+        }
     }
 }
