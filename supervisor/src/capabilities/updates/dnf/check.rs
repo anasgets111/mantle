@@ -2,11 +2,12 @@
 //! `~/.cache/libdnf5`) under no system lock.
 
 use std::collections::HashMap;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use shared::state::updates::UpdateCandidate;
 
-use super::super::backend::{nonzero, run};
+use super::super::backend::{RUN_TIMEOUT, SYNC_TIMEOUT, nonzero, run_for};
 
 /// Space-separated because no field holds a space. dnf4 adds its own newline, leaving blank lines.
 const UPGRADE_FORMAT: &str = "%{name} %{arch} %{evr} %{repoid} %{downloadsize} %{installsize}\n";
@@ -14,13 +15,13 @@ const INSTALLED_FORMAT: &str = "%{name} %{arch} %{evr}\n";
 
 /// Upgrades with their installed versions. `--refresh` matches pacman's sync on every check.
 pub fn outdated() -> Result<Vec<UpdateCandidate>, String> {
-    let upgrades = parse_upgrades(&repoquery(&["--refresh", "--upgrades", "--qf", UPGRADE_FORMAT])?)?;
+    let upgrades = parse_upgrades(&repoquery(&["--refresh", "--upgrades", "--qf", UPGRADE_FORMAT], SYNC_TIMEOUT)?)?;
     if upgrades.is_empty() {
         return Ok(Vec::new());
     }
     let mut arguments = vec!["--installed", "--qf", INSTALLED_FORMAT];
     arguments.extend(upgrades.iter().map(|(_, candidate)| candidate.name.as_str()));
-    let installed = repoquery(&arguments)?;
+    let installed = repoquery(&arguments, RUN_TIMEOUT)?;
     Ok(with_installed(upgrades, &installed))
 }
 
@@ -28,12 +29,14 @@ pub fn outdated() -> Result<Vec<UpdateCandidate>, String> {
 /// successful answer; a repo that fails to refresh fails the check, as in pacman's. `-y` installs
 /// nothing here: it accepts the keys the repo files name for signed metadata, which the user's own
 /// cache does not have and no one can be asked about.
-fn repoquery(arguments: &[&str]) -> Result<String, String> {
-    run(
+fn repoquery(arguments: &[&str], limit: Duration) -> Result<String, String> {
+    run_for(
         Command::new("dnf")
             .args(["repoquery", "--quiet", "-y", "--latest-limit=1", "--setopt=skip_if_unavailable=False"])
-            .args(arguments),
+            .args(arguments)
+            .stdin(Stdio::null()),
         nonzero,
+        limit,
     )
 }
 

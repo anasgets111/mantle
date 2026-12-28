@@ -5,15 +5,11 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::path::Path;
 use std::process::Command;
-use std::time::Duration;
 
 use shared::state::updates::UpdateCandidate;
 
-use super::super::backend::{run, run_for};
+use super::super::backend::{SYNC_TIMEOUT, run, run_for};
 use super::Programs;
-
-/// A first sync downloads every repo db, ~11 MiB on Arch: room for a slow link.
-const SYNC_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// Syncs `db_path` and lists what an upgrade would bring in from the repos.
 pub fn outdated(programs: &Programs, db_path: &Path, lock: &File) -> Result<Vec<UpdateCandidate>, String> {

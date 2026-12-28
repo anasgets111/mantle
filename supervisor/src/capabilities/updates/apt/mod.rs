@@ -5,9 +5,12 @@ pub mod check;
 pub mod install;
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
-use super::backend::{Backend, CheckReport, InstallCommand, InstallStep, nonzero, private_lists, run};
+use super::backend::{
+    Backend, CheckReport, InstallCommand, InstallStep, RUN_TIMEOUT, SYNC_TIMEOUT, nonzero, private_lists, run_for,
+};
 
 /// The full upgrade both the check simulates and the install runs: new dependencies, such as a
 /// kernel ABI package, come in, and nothing is removed.
@@ -46,14 +49,17 @@ impl Backend for AptBackend {
         ];
 
         // A repo that fails to refresh fails the check, as in pacman's, not old lists read as current.
-        run_private("apt-get", &private, &["-q", "update", "--error-on=any"])?;
+        run_private("apt-get", &private, &["-q", "update", "--error-on=any"], SYNC_TIMEOUT)?;
         let mut packages =
-            check::parse_simulation(&run_private("apt-get", &private, &[&["-s"], &UPGRADE[..]].concat())?);
+            check::parse_simulation(&run_private("apt-get", &private, &[&["-s"], &UPGRADE[..]].concat(), RUN_TIMEOUT)?);
         if !packages.is_empty() {
             let wanted: Vec<String> =
                 packages.iter().map(|package| format!("{}={}", package.name, package.new_version)).collect();
             let wanted: Vec<&str> = wanted.iter().map(String::as_str).collect();
-            check::fill_sizes(&mut packages, &run_private("apt-cache", &private, &[&["show"], &wanted[..]].concat())?);
+            check::fill_sizes(
+                &mut packages,
+                &run_private("apt-cache", &private, &[&["show"], &wanted[..]].concat(), RUN_TIMEOUT)?,
+            );
         }
         Ok(CheckReport { packages, aur_error: None })
     }
@@ -85,6 +91,11 @@ fn prefixed(option: &str, path: &Path) -> std::ffi::OsString {
 }
 
 /// `program` with the private options, then `arguments`.
-fn run_private(program: &str, private: &[std::ffi::OsString], arguments: &[&str]) -> Result<String, String> {
-    run(Command::new(program).args(private).args(arguments), nonzero)
+fn run_private(
+    program: &str,
+    private: &[std::ffi::OsString],
+    arguments: &[&str],
+    limit: Duration,
+) -> Result<String, String> {
+    run_for(Command::new(program).args(private).args(arguments).stdin(Stdio::null()), nonzero, limit)
 }

@@ -85,7 +85,10 @@ pub fn detect() -> Option<Box<dyn Backend>> {
 
 /// Longest one package-manager command may run. A hung mirror or stuck db lock gets its whole
 /// process group killed instead of leaving a blocked thread and child behind.
-const RUN_TIMEOUT: Duration = Duration::from_secs(120);
+pub(super) const RUN_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// [`RUN_TIMEOUT`] for a command that downloads package lists, tens of MB at first: room for a slow link.
+pub(super) const SYNC_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// From SIGTERM to SIGKILL for a command past its limit. `fakeroot` ends its `faked` daemon, which
 /// is in a group of its own, only when it gets to run its exit trap.
