@@ -192,7 +192,7 @@ fn watch_video_devices(dev_root: &Path, devices: &[PathBuf]) -> Option<VideoWatc
         }
     };
     let mut watches = inotify.watches();
-    let dir = match watches.add(dev_root, WatchMask::CREATE | WatchMask::DELETE) {
+    let dir = match watches.add(dev_root, WatchMask::CREATE | WatchMask::ATTRIB | WatchMask::DELETE) {
         Ok(dir) => dir,
         Err(err) => {
             warn!("failed to watch {}; cameras plugged in later won't be detected: {err}", dev_root.display());
@@ -261,7 +261,8 @@ fn classify_batch(watch: &mut VideoWatch, events: &[std::io::Result<inotify::Eve
         } else if let Some(name) = event.name.as_deref().and_then(|n| n.to_str()).filter(|n| is_video_name(n)) {
             let path = watch.root.join(name);
             watch.devices.retain(|device| *device != path);
-            if event.mask.contains(EventMask::CREATE) {
+            // A new node is root's until udev grants access, which is the `ATTRIB`; watching needs to read it.
+            if event.mask.intersects(EventMask::CREATE | EventMask::ATTRIB) {
                 watch_device(&mut watch.watches, &path);
                 watch.devices.push(path);
             }
@@ -400,6 +401,21 @@ mod tests {
             settle(true).await;
             std::fs::remove_file(&node).unwrap();
         }
+    }
+
+    /// devtmpfs creates a node only root can read, and udev grants access afterwards.
+    #[tokio::test]
+    async fn a_camera_is_watched_once_it_becomes_readable() {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let dev = tempfile::tempdir().unwrap();
+        let mut watch = watch_video_devices(dev.path(), &[]);
+        let node = dev.path().join("video0");
+        std::fs::File::options().write(true).create_new(true).mode(0o0).open(&node).unwrap();
+        assert!(matches!(within(next_device_event(&mut watch)).await, DeviceEvent::Opened), "the create");
+        std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(matches!(within(next_device_event(&mut watch)).await, DeviceEvent::Opened), "the grant");
+        let _held = std::fs::File::open(&node).unwrap();
+        assert!(matches!(within(next_device_event(&mut watch)).await, DeviceEvent::Opened), "the app's open");
     }
 
     /// ADR-0137 regression: no webcam used to end the task, taking microphone and screencast down.
