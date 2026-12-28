@@ -84,18 +84,23 @@ pub(crate) fn surface_specs(output: &LoadOutput) -> Result<Vec<SurfaceSpec>, Loa
 // slow evaluation blocks Wayland dispatch (ADR-0039), configure handling, and `app.exit`; `while
 // true do end` wedges the process. Upgrade by extending ADR-0021's hook over
 // `Loader::evaluate_file`.
-/// Evaluates `shell.lua` and parses its surfaces. A failure leaves the scene still up the named states it had.
+/// Evaluates `shell.lua` and parses its surfaces. A failure leaves the scene still up the named
+/// states and the globals it had.
 pub(crate) fn evaluate_and_specs(
     loader: &Loader,
     shell_lua_path: &Path,
 ) -> Result<(LoadOutput, Vec<SurfaceSpec>), LoaderError> {
     let states = signal::save_states(loader.lua())?;
+    let globals = loader.save_engine_globals()?;
     let evaluated = loader.evaluate_file(shell_lua_path).and_then(|output| {
         let specs = surface_specs(&output)?;
         Ok((output, specs))
     });
     if evaluated.is_err() {
         signal::restore_states(loader.lua(), states);
+        for (name, value) in globals {
+            loader.lua().globals().raw_set(name, value)?;
+        }
     }
     evaluated
 }

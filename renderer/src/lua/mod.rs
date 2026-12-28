@@ -149,6 +149,9 @@ fn point_package_path_at(lua: &Lua, config_dir: &std::path::Path) -> mlua::Resul
     lua.globals().get::<Table>("package")?.set("path", format!("{dir}/?.lua;{dir}/?/init.lua"))
 }
 
+/// Registry key of the globals as they were before the first evaluation.
+const ENGINE_GLOBALS: &str = "mantle.engine_globals";
+
 /// Owns one generation's Lua VM. Each `Loader::evaluate` call freshly evaluates `source`; it is not
 /// incremental.
 pub struct Loader {
@@ -256,6 +259,7 @@ impl Loader {
     /// marks a file path (`lua_Debug.source`); without it Lua renders `[string "..."]` and
     /// truncates the path before the filename.
     fn evaluate_named(&self, source: &str, name: &str) -> Result<LoadOutput, LoaderError> {
+        self.restore_engine_globals()?;
         self.forget_config_modules()?;
         // Callbacks belong to the tree this evaluation replaces (`lua::idle`'s module doc).
         if let Some(idle) = self.idle.borrow().as_ref() {
@@ -302,6 +306,35 @@ impl Loader {
     /// namespace field; `process` is a global.
     pub(crate) fn register_idle(&self, registry: idle::IdleRegistry) {
         *self.idle.borrow_mut() = Some(registry);
+    }
+
+    /// Copies the globals before the first evaluation and writes them back before each later one, so
+    /// a config that assigned over `text` or `type` works again once it stops. Globals only the
+    /// config set stay.
+    fn restore_engine_globals(&self) -> mlua::Result<()> {
+        let globals = self.lua.globals();
+        let (from, to) = match self.lua.named_registry_value::<Option<Table>>(ENGINE_GLOBALS)? {
+            Some(engine) => (engine, globals),
+            None => {
+                let engine = self.lua.create_table()?;
+                self.lua.set_named_registry_value(ENGINE_GLOBALS, &engine)?;
+                (globals, engine)
+            }
+        };
+        from.for_each(|name: Value, value: Value| to.raw_set(name, value))
+    }
+
+    /// What [`Self::restore_engine_globals`] is about to overwrite, `nil` included; nothing before the
+    /// first evaluation.
+    fn save_engine_globals(&self) -> mlua::Result<Vec<(Value, Value)>> {
+        let Some(engine) = self.lua.named_registry_value::<Option<Table>>(ENGINE_GLOBALS)? else {
+            return Ok(Vec::new());
+        };
+        let globals = self.lua.globals();
+        engine
+            .pairs::<Value, Value>()
+            .map(|pair| pair.and_then(|(name, _)| Ok((name.clone(), globals.raw_get(name)?))))
+            .collect()
     }
 
     /// Drops config-owned `package.loaded` modules, preserving the standard library (ADR-0047
@@ -509,6 +542,28 @@ pub(crate) mod tests {
             1,
             "the second evaluation stacked a second copy of the callback on the same threshold"
         );
+    }
+
+    #[test]
+    fn a_re_evaluation_gets_back_the_engine_globals_the_last_one_overwrote() {
+        let (dir, loader) = engine_loader();
+        loader.evaluate("text, mantle, type, package, mine = 'x', nil, 1, {}, 'kept' return {}").unwrap();
+        loader
+            .evaluate(
+                r#"assert(mine == "kept" and type(mantle) == "table")
+                local base = text
+                function text(p) return base(p) end
+                wrapper, print = text, nil
+                return panel { id = "bar", layer = "top", child = text { content = "hi" } }"#,
+            )
+            .unwrap();
+        // The scene still up after a failed save keeps calling the config's own.
+        let path = dir.path().join("shell.lua");
+        for broken in ["text = 1 error('broken')", "return { lock { id = 'a' }, lock { id = 'b' } }"] {
+            std::fs::write(&path, broken).unwrap();
+            assert!(surfaces::evaluate_and_specs(&loader, &path).is_err());
+            assert!(loader.lua().load("return text == wrapper and print == nil").eval::<bool>().unwrap(), "{broken}");
+        }
     }
 
     fn accent(output: &LoadOutput) -> String {
