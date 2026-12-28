@@ -49,20 +49,13 @@ impl NegotiatedBuffer {
         Some((&self.widened, width * 4))
     }
 
-    /// Reverses the landed rows and their `damage` in place: a `y_invert` capture arrives
-    /// bottom-up, and every consumer (staging, the desktop unmix) reads top-down.
-    pub(super) fn flip_rows(&mut self, damage: &mut [DamageRect]) {
+    /// Reverses the landed rows in place: a `y_invert` capture arrives bottom-up, and every
+    /// consumer (staging, the desktop unmix) reads top-down.
+    pub(super) fn flip_rows(&mut self) {
         let (height, stride) = (self.height as usize, self.stride as usize);
         if let Some(canvas) = self.pool.canvas(&self.buffer) {
             flip_rows(canvas, stride, height);
         }
-        flip_damage(damage, self.height);
-    }
-}
-
-fn flip_damage(damage: &mut [DamageRect], height: u32) {
-    for d in damage {
-        d.y = height.saturating_sub(d.y.saturating_add(d.height));
     }
 }
 

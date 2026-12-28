@@ -73,6 +73,8 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, NodeId> for App {
         let Some(CaptureSource { proto: Some(Proto::Wlr(wlr)), captured, live, .. }) = source else { return };
         // The compositor answers `copy_with_damage` once the output changes since its last frame for this
         // client, which may be never: only a live source that has its picture can wait.
+        // ponytail: wlroots keeps that damage per output, so of two live captures of one, the second can stay
+        // a change behind until the next. Upgrade path: take it back and `copy` when the first lands.
         let copy = if *captured && live.is_some() {
             zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1::copy_with_damage
         } else {
@@ -147,9 +149,6 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, NodeId> for App {
                 };
                 copy(proxy, negotiated.buffer.wl_buffer());
             }
-            Event::Damage { x, y, width, height } => {
-                wlr.damage.push(DamageRect { x, y, width, height });
-            }
             Event::Flags { flags } => {
                 wlr.y_invert = matches!(flags, WEnum::Value(f) if f.contains(zwlr_screencopy_frame_v1::Flags::YInvert));
             }
@@ -160,7 +159,7 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, NodeId> for App {
                     && !wlr.dmabuf_active
                     && let Some(buffer) = wlr.buffer.as_mut()
                 {
-                    buffer.flip_rows(&mut wlr.damage);
+                    buffer.flip_rows();
                 }
                 // After the row flip: the transform turns the buffer as its rows now run.
                 let transform = state.landing_wlr_transform(id).unwrap_or(Transform::Normal);
@@ -171,6 +170,8 @@ impl Dispatch<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1, NodeId> for App {
             Event::Failed => {
                 fail_frame(&mut state.captures, id);
             }
+            // `Damage` is not this buffer's: wlroots names the output's, whatever the region, and only what
+            // changed since the last frame of any capture of that output. Each frame is read whole.
             _ => {}
         }
     }
@@ -223,6 +224,18 @@ mod tests {
             w.send(next, 6, &[]);
             assert_eq!(w.requests(next), [(2, b)], "the negotiated buffer is reused, once something changed");
         }
+    }
+
+    /// wlroots names the output's damage, not the region's, and one capture's frame uses up another's.
+    #[test]
+    fn a_landed_frame_is_read_whole_whatever_damage_it_names() {
+        let mut w = Wire::new(Protocol::Wlr, Some(f32::INFINITY));
+        let f = frame(&mut w);
+        w.send(f, 0, &[XRGB, 2, 2, 8]);
+        w.send(f, 6, &[]);
+        w.send(f, 4, &[500, 500, 1, 1]);
+        w.send(f, 2, &[0, 0, 0]);
+        assert_eq!(w.source().unread, Some(vec![]));
     }
 
     /// Gives the source a `width` x `height` region and the mock's output `transform`.

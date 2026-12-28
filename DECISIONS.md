@@ -6197,6 +6197,12 @@ wait for an output change. A screen that is off fails every frame, and wlroots s
 when it comes back. A changed desktop read also waits for the paint that shows it, so a surface
 the compositor sends no frame callback stops capturing.
 
+Amendment: decision 5 holds for ext alone; a wlr frame uploads whole. wlroots reports the output's damage,
+not offset to a `region`, and since the last frame of any of this client's captures of that output, so a
+region preview froze or refreshed the wrong part. Costs a full upload per wlr shm frame. Two live captures of
+one wlroots output still share that damage, so the second can stay one change behind until the output changes
+again.
+
 ## 0249. `palette.quantize` extracts dominant colours in the Renderer
 
 Quickshell's `ColorQuantizer` parity, for theming from a wallpaper or album art.

@@ -128,7 +128,6 @@ struct WlrProto {
     frame: Option<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1>,
     negotiating: Option<(u32, u32, u32, wl_shm::Format)>,
     buffer: Option<NegotiatedBuffer>,
-    damage: Vec<DamageRect>,
     /// wlr-screencopy names one fourcc per frame, no modifier list (`(width, height, fourcc)`);
     /// consumed at `BufferDone`.
     dmabuf_format: Option<(u32, u32, u32)>,
@@ -630,7 +629,6 @@ fn destroy_frame(proto: Option<&mut Proto>) {
             ext.frame.take().iter().for_each(ext_image_copy_capture_frame_v1::ExtImageCopyCaptureFrameV1::destroy);
         }
         Some(Proto::Wlr(wlr)) => {
-            wlr.damage.clear();
             wlr.frame.take().iter().for_each(zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1::destroy);
         }
         None => {}
@@ -696,7 +694,7 @@ fn land_ready_frame(captures: &mut CaptureRegistry, cache: &mut CaptureCache, id
         }
         Some(Proto::Wlr(wlr)) => {
             wlr.frame = None;
-            (wlr.dmabuf_active, std::mem::take(&mut wlr.damage), &mut wlr.buffer)
+            (wlr.dmabuf_active, Vec::new(), &mut wlr.buffer)
         }
         None => return,
     };
