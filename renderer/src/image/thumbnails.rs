@@ -14,6 +14,10 @@ use std::path::{Path, PathBuf};
 /// Spec sizes, smallest first, as (directory name, longest edge).
 const SIZES: [(&str, u32); 4] = [("normal", 128), ("large", 256), ("x-large", 512), ("xx-large", 1024)];
 
+/// The `Software` Mantle signs with. [`UNTURNED`] thumbnails ignored the photo's EXIF orientation.
+const SOFTWARE: &str = "Mantle/2";
+const UNTURNED: &str = "Mantle";
+
 /// Smallest spec size covering `box_px`'s longer edge, or `None` for a wallpaper-sized box.
 pub fn size_for(box_px: (u32, u32)) -> Option<(&'static str, u32)> {
     let longest = box_px.0.max(box_px.1);
@@ -108,6 +112,7 @@ impl Slot {
         if text.iter().any(|chunk| {
             (chunk.keyword == "Thumb::URI" && chunk.text != self.uri)
                 || (chunk.keyword == "Thumb::Size" && chunk.text.trim() != size)
+                || (chunk.keyword == "Software" && chunk.text == UNTURNED)
         }) {
             return None;
         }
@@ -139,7 +144,7 @@ impl Slot {
                 .add_text_chunk("Thumb::MTime".to_string(), self.mtime_secs.to_string())
                 .map_err(io::Error::other)?;
             encoder.add_text_chunk("Thumb::Size".to_string(), self.size.to_string()).map_err(io::Error::other)?;
-            encoder.add_text_chunk("Software".to_string(), "Mantle".to_string()).map_err(io::Error::other)?;
+            encoder.add_text_chunk("Software".to_string(), SOFTWARE.to_string()).map_err(io::Error::other)?;
             let mut writer = encoder.write_header().map_err(io::Error::other)?;
             writer.write_image_data(rgba).map_err(io::Error::other)?;
             writer.finish().map_err(io::Error::other)?;
@@ -196,6 +201,28 @@ mod tests {
         std::fs::File::options().write(true).open(&source).unwrap().set_modified(bumped).unwrap();
         let later = Slot::for_file(&cache, &source, (100, 100)).unwrap();
         assert!(later.read_valid().is_none());
+    }
+
+    /// Mantle signed these `Mantle` while it ignored EXIF orientation, so one may lie sideways.
+    #[test]
+    fn a_thumbnail_from_before_photos_were_turned_upright_is_made_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("wall.png");
+        std::fs::write(&source, "x").unwrap();
+        let slot = Slot::for_file(&dir.path().join("cache"), &source, (100, 100)).unwrap();
+        std::fs::create_dir_all(slot.path.parent().unwrap()).unwrap();
+        let signed = |software: &str| {
+            let mut encoder = png::Encoder::new(std::fs::File::create(&slot.path).unwrap(), 1, 1);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.add_text_chunk("Thumb::MTime".into(), slot.mtime_secs.to_string()).unwrap();
+            encoder.add_text_chunk("Software".into(), software.into()).unwrap();
+            encoder.write_header().unwrap().write_image_data(&[1, 2, 3, 255]).unwrap();
+            slot.read_valid()
+        };
+        assert!(signed("GNOME::ThumbnailFactory").is_some());
+        assert!(signed("Mantle").is_none());
+        slot.write(&[1, 2, 3, 255], 1, 1).unwrap();
+        assert!(slot.read_valid().is_some());
     }
 
     #[test]

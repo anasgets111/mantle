@@ -4,6 +4,8 @@ use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex};
 
+use ::image::ImageDecoder;
+use ::image::metadata::Orientation;
 use shared::{debug, error};
 
 use super::budget::{Budget, Charge, Permit};
@@ -504,7 +506,18 @@ fn decode_raster(
 /// the whole file for its markers, so it runs on a worker and only for a bound `status`.
 fn header_size(path: &Path) -> Option<Natural> {
     refuse_irregular(path).ok()?;
-    plausible(::image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_dimensions().ok()?)
+    let mut decoder = ::image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_decoder().ok()?;
+    let (width, height) = decoder.dimensions();
+    let turned = matches!(
+        orientation(&mut decoder),
+        Orientation::Rotate90 | Orientation::Rotate270 | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH
+    );
+    plausible(if turned { (height, width) } else { (width, height) })
+}
+
+/// How the file's EXIF says to turn its pixels upright; unreadable EXIF is none.
+fn orientation(decoder: &mut impl ImageDecoder) -> Orientation {
+    decoder.orientation().unwrap_or(Orientation::NoTransforms)
 }
 
 /// A reported source size only when both edges are in `1..=MAX_DECODE_EDGE`.
@@ -550,7 +563,7 @@ pub(crate) fn refuse_irregular(path: &Path) -> std::io::Result<()> {
     Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a regular file"))
 }
 
-/// Decodes one raster file under `max_edge`, charging its pixels to `charge`.
+/// Decodes one raster file under `max_edge`, upright, charging its pixels to `charge`.
 ///
 /// `max_edge` is [`MAX_DECODE_EDGE`] for a source file, whose size nothing here gets to choose.
 /// A caller that already knows what the file is allowed to be passes that instead, and the limit
@@ -578,22 +591,25 @@ pub(super) fn decode_within_limits<'a>(
     limits.max_image_width = Some(max_edge);
     limits.max_image_height = Some(max_edge);
     reader.limits(limits);
-    let decoder = reader.into_decoder().map_err(|err| err.to_string())?;
-    let need = ::image::ImageDecoder::total_bytes(&decoder);
+    let mut decoder = reader.into_decoder().map_err(|err| err.to_string())?;
+    let need = decoder.total_bytes();
     // One decode may have the whole pool but not more than it, which keeps the pool a ceiling:
     // an 8192x8192 16-bit source would otherwise be admitted alone at 512 MiB.
     if need > DECODE_POOL_BYTES {
         return Err(format!("decodes to {need} bytes, past the {DECODE_POOL_BYTES}-byte pool budget"));
     }
     // Refused on `need` alone, so a source at the ceiling still decodes alone; see `Budget`.
-    let (width, height) = ::image::ImageDecoder::dimensions(&decoder);
+    let (width, height) = decoder.dimensions();
     let permit = charge.take(2 * need + 4 * u64::from(width) * u64::from(height));
     // Re-asked after the wait, not only before it: waiting is what this added, and an entry can be
     // evicted while a worker sits in `acquire`. Cheap to ask, a whole decode to get wrong.
     if !still_wanted() {
         return Err("evicted while waiting for decode budget".to_string());
     }
-    Ok((::image::DynamicImage::from_decoder(decoder).map_err(|err| err.to_string())?, permit))
+    let orientation = orientation(&mut decoder);
+    let mut image = ::image::DynamicImage::from_decoder(decoder).map_err(|err| err.to_string())?;
+    image.apply_orientation(orientation);
+    Ok((image, permit))
 }
 
 #[cfg(test)]
@@ -726,6 +742,27 @@ mod tests {
                 assert!(off <= Some(1), "{box_px:?} is off by {off:?}");
             }
         }
+    }
+
+    /// A phone stores a portrait photo as a landscape one plus a tag saying to turn it.
+    #[test]
+    fn a_jpeg_with_an_orientation_tag_decodes_and_reports_its_size_upright() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("phone.jpg");
+        let halves = ::image::GrayImage::from_fn(16, 8, |x, _| ::image::Luma([if x < 8 { 0 } else { 255 }]));
+        let mut jpeg = std::io::Cursor::new(Vec::new());
+        halves.write_to(&mut jpeg, ::image::ImageFormat::Jpeg).unwrap();
+        // An APP1 segment after the start marker: a TIFF directory of one entry, Orientation = 6.
+        let mut exif = b"\xff\xe1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0".to_vec();
+        exif.extend([0; 4]);
+        jpeg.get_mut().splice(2..2, exif);
+        std::fs::write(&path, jpeg.into_inner()).unwrap();
+
+        let (pixels, width, height, natural) =
+            decode_raster(&path, (100, 100), false, false, None, Charge::Free, &|| true).unwrap();
+        assert_eq!((width, height, natural), (8, 16, Some((8, 16))));
+        assert!(pixels[0] < 20 && pixels[pixels.len() - 4] > 235, "the stored left half is the top");
+        assert_eq!(header_size(&path), Some((8, 16)));
     }
 
     /// ADR-0187's 6024x3401 wallpaper, 78 MiB of RGBA. Solid colour keeps the fixture small and the
