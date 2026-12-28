@@ -249,7 +249,7 @@ impl KeyboardHandler for App {
         // Ignore already-held `raw`/`keysyms`. An enter may name a surface destroyed after the
         // compositor sent it (`visible` flip or output change); `None` is not an error.
         self.focus.keyboard = self.surface_id_for(surface).map(str::to_string);
-        self.focus.awaiting_keyboard = None;
+        let armed_unasked = self.focus.awaiting_keyboard.take().is_some();
         self.prune_control_focus();
         self.sync_focused();
         // Redraw the caret of a field whose keyboard returned (ADR-0108; see `leave`).
@@ -258,7 +258,12 @@ impl KeyboardHandler for App {
         // (see [`App::keyboard_focus_scope`]).
         let scope = self.keyboard_focus_scope();
         // A scope with exactly one `secure_submit` becomes typable without a click.
-        let next = self.field_the_scope_declares(&scope, self.focus.secure.as_deref());
+        // Not over a plain field whose press brought the keyboard: `leave` cleared both marks of an older one.
+        let pressed = self.focus.text_field.as_ref().is_some_and(|field| field.click.is_some())
+            || !armed_unasked && self.focus.control.as_ref().is_some_and(|c| c.kind == focus::ControlKind::Plain);
+        let chosen = pressed && self.focus.secure.is_none() && self.restore_typing_control_on_enter(&scope);
+        let next = if chosen { None } else { self.field_the_scope_declares(&scope, self.focus.secure.as_deref()) };
+        self.focus.shown_secure = self.shown_secure_fields(&scope);
         match (&self.focus.keyboard, &next) {
             (None, _) => debug!(2; "keyboard focus entered an untracked surface; not tracking it"),
             (Some(id), Some(field)) => debug!(
@@ -291,6 +296,7 @@ impl KeyboardHandler for App {
         _surface: &wl_surface::WlSurface,
         _serial: u32,
     ) {
+        let scope = self.keyboard_focus_scope();
         // Clear unconditionally: protocol orders old-surface leave before new-surface enter.
         let left = self.focus.keyboard.take().unwrap_or_else(|| "an untracked surface".to_string());
         self.invalidate_text_input_focus();
@@ -301,6 +307,7 @@ impl KeyboardHandler for App {
         if let Some(field) = self.focus.text_field.as_mut() {
             field.history.clear();
         }
+        self.forget_press_in(&scope);
         // Keep the plain draft (ADR-0108): OnDemand/focus-follows-mouse temporarily removes the
         // keyboard, not the reply. It stops keys/caret until focus returns.
         self.mark_focused_text_field_changed();
@@ -422,6 +429,14 @@ impl App {
         self.surfaces.iter().any(|tracked| tracked.surface_id == instance_id && tracked.role.wl_surface().is_some())
     }
 
+    /// Once the keyboard is gone from `scope`: a press there did not bring the next `enter`. One on another
+    /// surface may have taken the keyboard to it, so its mark stays for that `enter`.
+    pub(in crate::wayland) fn forget_press_in(&mut self, scope: &[String]) {
+        if let Some(field) = self.focus.text_field.as_mut() {
+            field.click.take_if(|_| scope.contains(&field.surface_id));
+        }
+    }
+
     /// The surfaces a keystroke arriving now can reach: whichever surface holds keyboard focus,
     /// followed by every popup currently shown under it. Empty when nothing here holds the
     /// keyboard, or when the compositor's focus names a surface this process no longer tracks.
@@ -435,7 +450,7 @@ impl App {
     }
 
     /// `focused` and every popup shown under it: the scope a keystroke would reach if it held the keyboard.
-    fn scope_of(&self, focused: &str) -> Vec<String> {
+    pub(in crate::wayland) fn scope_of(&self, focused: &str) -> Vec<String> {
         let Some(index) = self.surfaces.iter().position(|tracked| tracked.surface_id == focused) else {
             return Vec::new();
         };

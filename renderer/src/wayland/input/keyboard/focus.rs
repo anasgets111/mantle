@@ -30,6 +30,9 @@ pub(in crate::wayland) struct Focus {
     /// keyboard focus (ADR-0050 decision 4). `None` means no frame; writes go through
     /// [`App::focus_secure_submit`], which [`SecureSlot`] enforces.
     pub(in crate::wayland) secure: SecureSlot,
+    /// The `secure_submit` fields under the keyboard when last looked at, disabled ones too. One among them
+    /// never takes the keys from a control (ADR-0085 decision 5); its `name` may be bound, so it is no part of this.
+    pub(in crate::wayland) shown_secure: Vec<(String, layout::scene::NodeId, shared::SecureAction)>,
     /// Focused plain `textfield` and its draft, the unmasked half (ADR-0092). Focused by a press or
     /// otherwise; sole-field `enter` fallback cannot serve multiple reply boxes.
     ///
@@ -56,6 +59,7 @@ impl Focus {
         Self {
             keyboard: None,
             secure: SecureSlot::EMPTY,
+            shown_secure: Vec::new(),
             text_field: None,
             parked_drafts: HashMap::new(),
             pending_seeds: Vec::new(),

@@ -293,6 +293,13 @@ mod tests {
         KeyboardHandler::enter(app, &conn, &qh, &keyboard, &surface, 0, &[], &[]);
     }
 
+    fn leave(app: &mut App, queue: &EventQueue<App>, surface_id: &str) {
+        let (conn, qh, keyboard) = (app.conn.clone(), queue.handle(), app.keyboard.clone().unwrap());
+        let tracked = app.surfaces.iter().find(|s| s.surface_id == surface_id);
+        let surface = tracked.and_then(|s| s.role.wl_surface()).unwrap().clone();
+        KeyboardHandler::leave(app, &conn, &qh, &keyboard, &surface, 0);
+    }
+
     /// One main-loop turn's focus upkeep and protocol state after `code`.
     fn turn(app: &mut App, code: &str) {
         app.client.lua().load(code).exec().unwrap();
@@ -385,14 +392,12 @@ mod tests {
             app.map_on_configure(index);
         }
         let bar = app.surfaces.iter().position(|surface| surface.surface_id == "bar@TEST").unwrap();
-        for leave in [false, true] {
+        for leaves in [false, true] {
             enter(&mut app, &mut queue, &mock, "drawer@TEST");
             let at = |app: &mut App, kind| app.pointer_event(bar, (50.0, 20.0), &kind, false);
             at(&mut app, PointerEventKind::Press { time: 0, button: 0x110, serial: 7 });
-            if leave {
-                let (conn, qh, keyboard) = (app.conn.clone(), queue.handle(), app.keyboard.clone().unwrap());
-                let surface = app.surfaces[1 - bar].role.wl_surface().unwrap().clone();
-                KeyboardHandler::leave(&mut app, &conn, &qh, &keyboard, &surface, 8);
+            if leaves {
+                leave(&mut app, &queue, "drawer@TEST");
             }
             at(&mut app, PointerEventKind::Release { time: 9, button: 0x110, serial: 9 });
         }
@@ -567,10 +572,12 @@ mod tests {
 
     const BAR: Bar = Bar { panel: "", plain: "", password: PROMPT, popup: "nil" };
     const PROMPT: &str = r#"password("lock", { visible = shown, disabled = busy })"#;
+    const AUTO: Bar = Bar { plain: "autofocus = true,", ..BAR };
 
     #[derive(Clone, Copy)]
     enum Step<'a> {
         Enter,
+        Leave,
         /// A left click this far down the panel.
         Click(f64),
         /// A key pressed on the keyboard, held until the next one.
@@ -582,13 +589,22 @@ mod tests {
     use Step::*;
 
     /// How far down the panel each node is.
+    const PLAIN: f64 = 30.0;
     const PASSWORD: f64 = 50.0;
+    const EMPTY: f64 = 190.0;
 
     const A: Step = Key("a");
     const TAB: Step = Key("Tab");
     const ESCAPE: Step = Key("Escape");
+    const BACKTAB: Step = Key("ISO_Left_Tab");
 
     const SHOW: Step = Lua("shown:set(true)");
+    const HIDE: Step = Lua("shown:set(false)");
+    const CLOSE: Step = Lua("open:set(false)");
+    const OPEN: Step = Lua("open:set(true)");
+    /// `keyboard_interactivity`; turned on, it arms `autofocus` with no keyboard here yet.
+    const OFF: Step = Lua("mode:set('none')");
+    const ON: Step = Lua("mode:set('on_demand')");
 
     /// What a case is called, its panel, what happens to it, then all that Lua logged and the password field
     /// with the keys: its target's name, else its capability, and how many characters it holds.
@@ -652,6 +668,7 @@ mod tests {
         };
         match step {
             Enter => enter(app, queue, mock, "bar@TEST"),
+            Leave => leave(app, queue, "bar@TEST"),
             Click(y) => {
                 let button = 0x110;
                 app.pointer_event(0, (10.0, y), &PointerEventKind::Press { time: 0, button, serial: 1 }, false);
@@ -710,6 +727,29 @@ mod tests {
         check(&[
             ("a button's on_click", bar, &[SHOW, Enter, Click(PASSWORD), A], &["a"], ""),
             ("the field's on_cancel", bar, &[SHOW, Enter, ESCAPE, A], &["a"], ""),
+        ]);
+    }
+
+    /// ADR-0085 decision 5.
+    #[test]
+    fn a_plain_field_the_user_chose_keeps_the_keys_beside_a_shown_password_field() {
+        // A stored secret may be named after the label typed beside it.
+        let named = Bar {
+            password: r#"field { visible = shown,
+            secure_submit = { capability = "secrets", action = "store", name = label } }"#,
+            ..BAR
+        };
+        check(&[
+            ("chosen by Tab", BAR, &[SHOW, Enter, BACKTAB, A], &["a"], ""),
+            ("chosen by a click", BAR, &[SHOW, Enter, Click(PLAIN), A], &["a"], ""),
+            ("the click brings the keyboard", BAR, &[SHOW, Click(PLAIN), Enter, A], &["a"], ""),
+            ("Tab goes on to a button", BAR, &[SHOW, Enter, Click(PLAIN), BACKTAB, A], &[], ""),
+            ("the password field's name changes", named, &[SHOW, Enter, Click(PLAIN), A], &["a"], ""),
+            ("a click on the waiting autofocus field", AUTO, &[OFF, ON, SHOW, Click(PLAIN), Enter, A], &["", "a"], ""),
+            ("until a click elsewhere", BAR, &[SHOW, Enter, Click(PLAIN), Click(EMPTY), A], &[], "lock:1"),
+            ("chosen again beside it", BAR, &[SHOW, Enter, Click(PLAIN), HIDE, SHOW, Click(PLAIN), A], &["a"], ""),
+            ("until the keyboard is back", BAR, &[SHOW, Enter, Click(PLAIN), Leave, Enter, A], &[], "lock:1"),
+            ("until the panel shows again", BAR, &[SHOW, Enter, Click(PLAIN), CLOSE, OPEN, Enter, A], &[], "lock:1"),
         ]);
     }
 }

@@ -639,6 +639,7 @@ impl App {
     /// The only teardown; its order is ADR-0213's.
     pub(super) fn drop_role_object(&mut self, index: usize) {
         self.release_blur_effect(index);
+        let scope = self.scope_of(&self.surfaces[index].surface_id);
         // xdg-shell rejects a parent destroyed under live popups.
         self.drop_child_popups(index);
         self.release_bound(index);
@@ -657,6 +658,7 @@ impl App {
             self.keyboard_lost();
             self.set_control_focus(None);
             self.focus_secure_submit(None);
+            self.forget_press_in(&scope);
         }
         if self.focus.control.as_ref().is_some_and(|focus| focus.surface_id == self.surfaces[index].surface_id) {
             self.set_control_focus(None);

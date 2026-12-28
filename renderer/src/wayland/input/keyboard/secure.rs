@@ -184,6 +184,10 @@ impl App {
         self.mark_focused_secure_submit_changed();
         if let Some(ref next_field) = next {
             self.mark_field_input_changed(&next_field.surface_id);
+            let shown = (next_field.surface_id.clone(), next_field.id, next_field.target.action);
+            if !self.focus.shown_secure.contains(&shown) {
+                self.focus.shown_secure.push(shown);
+            }
         }
         retarget_secure_submit(&mut self.focus.secure.0, next);
         self.follow_secure_mask();
@@ -218,19 +222,48 @@ impl App {
         focus_on_enter(&trees, current)
     }
 
+    /// The `secure_submit` fields shown on the live surfaces of `scope`, disabled ones too.
+    pub(super) fn shown_secure_fields(
+        &self,
+        scope: &[String],
+    ) -> Vec<(String, layout::scene::NodeId, shared::SecureAction)> {
+        let mut found = Vec::new();
+        for (surface_id, tree) in self.scoped_trees(scope).into_iter().filter(|(id, _)| self.surface_is_live(id)) {
+            let mut stack = vec![tree];
+            while let Some(node) = stack.pop() {
+                if !node.visible || node.leaving {
+                    continue;
+                }
+                if let Some(node::PaintStyle::TextField { target: Some(target), .. }) = &node.paint {
+                    found.push((surface_id.to_owned(), node.id, target.action));
+                }
+                stack.extend(node.content_children());
+            }
+        }
+        found
+    }
+
     /// Arm a newly visible sole `secure_submit` when the tree changes under existing focus. Enter
     /// alone misses the network prompt: the bar receives its one `enter` when the panel opens, then
     /// a click sets `network.password_ssid` and reveals the field without moving focus. Changing
     /// layer `keyboard_interactivity` instead breaks the popup grab; niri dismissed that popup in
     /// the same frame the field armed. Only arm when empty; [`sole_secure_submit_in_scope`] refuses
-    /// to guess among several fields (ADR-0050 decision 4).
+    /// to guess among several fields (ADR-0050 decision 4), and one already
+    /// shown takes the keys from no control.
     pub(in crate::wayland) fn arm_secure_focus_if_the_scope_now_declares_one(&mut self, scope: &[String]) {
         if self.focus.secure.is_some() || self.focus.keyboard.is_none() {
             return;
         }
+        let shown = self.shown_secure_fields(scope);
+        let before = std::mem::replace(&mut self.focus.shown_secure, shown);
         let Some(field) = self.field_the_scope_declares(scope, None) else {
             return;
         };
+        let seen = before.contains(&(field.surface_id.clone(), field.id, field.target.action));
+        if seen && self.focus.control.as_ref().is_some_and(|control| control.kind != super::focus::ControlKind::Masked)
+        {
+            return;
+        }
         // Destroyed surfaces may retain `focus.keyboard` without a `leave`; arming would scrub and
         // re-arm on every pass.
         if !self.surface_is_live(&field.surface_id) {
