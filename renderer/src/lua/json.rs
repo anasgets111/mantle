@@ -31,17 +31,17 @@ fn decode(lua: &Lua, bytes: &[u8]) -> Result<Value, String> {
 /// array, so `{}` writes `[]`, while at most half its slots are holes; any other key makes it an
 /// object, whose keys must be strings.
 ///
-/// mlua refuses functions, userdata and threads, and keeps its own cycle check as a backstop.
-/// [`Walk`] first refuses what would pass silently or never end: NaN and infinity, which
-/// serde_json writes as `null`, nesting past what decode reads, a shared table expanding past
-/// [`MAX_VALUES`], a sparse array, and a decoded array given a named key.
+/// mlua refuses functions, userdata and threads. [`Walk`] refuses what would pass silently or never
+/// end: NaN and infinity, which serde_json writes as `null`, nesting past what decode reads, a
+/// shared table expanding past [`MAX_VALUES`], a sparse array, and an array given a named key.
 fn encode(lua: &Lua, value: Value) -> Result<String, String> {
-    let options = mlua::serde::de::Options::new().detect_mixed_tables(true).sort_keys(true);
+    let options = mlua::serde::de::Options::new().encode_empty_tables_as_array(true);
     serde_json::to_string(&to_json(lua, value, options)?).map_err(|err| err.to_string())
 }
 
 /// The one conversion of a config's value to JSON, behind [`Walk`]: capability arguments, states,
-/// `process.detach` options, `mantle call` answers and `json.encode`.
+/// `process.detach` options, `mantle call` answers and `json.encode`. `options` says whether `{}` is
+/// an array; every other table converts alike.
 pub fn to_json(lua: &Lua, value: Value, options: mlua::serde::de::Options) -> Result<serde_json::Value, String> {
     to_json_within(lua, value, options, usize::MAX)
 }
@@ -54,9 +54,8 @@ pub fn to_json_within(
     options: mlua::serde::de::Options,
     max_bytes: usize,
 ) -> Result<serde_json::Value, String> {
-    let mut walk = Walk { array_mt: lua.array_metatable(), path: Vec::new(), left: MAX_VALUES, max_bytes, bytes: 0 };
-    walk.reject_unencodable(&value)?;
-    lua.from_value_with(value, options).map_err(|err| err.to_string())
+    let array_mt = lua.array_metatable();
+    Walk { lua, options, array_mt, path: Vec::new(), left: MAX_VALUES, max_bytes, bytes: 0 }.convert(value)
 }
 
 /// Why a value past `max_bytes` of JSON is refused.
@@ -72,8 +71,11 @@ const MAX_DEPTH: usize = 127;
 /// ponytail: a 1Mi-value cap; raise it if a config legitimately encodes more.
 const MAX_VALUES: usize = 1 << 20;
 
-/// The pre-walk [`encode`] runs before handing a value to mlua.
-struct Walk {
+/// One [`to_json_within`]. Tables convert here, since mlua takes any table with a `#` for an array of
+/// that length and drops the rest; it converts everything else.
+struct Walk<'lua> {
+    lua: &'lua Lua,
+    options: mlua::serde::de::Options,
     array_mt: Table,
     /// The tables from the root to the current value, so a repeat is a cycle, not a shared table.
     path: Vec<*const std::ffi::c_void>,
@@ -83,50 +85,73 @@ struct Walk {
     bytes: usize,
 }
 
-impl Walk {
-    fn reject_unencodable(&mut self, value: &Value) -> Result<(), String> {
+impl Walk<'_> {
+    fn convert(&mut self, value: Value) -> Result<serde_json::Value, String> {
         self.left = self.left.checked_sub(1).ok_or_else(|| format!("more than {MAX_VALUES} values"))?;
-        match value {
-            Value::String(text) => {
-                self.bytes += text.as_bytes().len();
-                if self.bytes > self.max_bytes { Err(over_limit(self.max_bytes)) } else { Ok(()) }
-            }
-            Value::Number(n) if !n.is_finite() => Err(format!("{n} has no JSON form")),
-            Value::Table(table) => {
-                let at = table.to_pointer();
-                if self.path.contains(&at) {
-                    return Err("a table contains itself".into());
-                }
-                if self.path.len() == MAX_DEPTH {
-                    return Err(format!("tables nest deeper than {MAX_DEPTH}"));
-                }
-                self.path.push(at);
-                // mlua writes an all-integer-key table up to its highest index, so `{ [2^40] = 1 }`
-                // would allocate that many nulls. An integral float key past `i64` is an index to mlua too.
-                let (mut count, mut highest, mut array) = (0i64, 0i64, true);
-                for pair in table.pairs::<Value, Value>() {
-                    let (key, value) = pair.map_err(|err| err.to_string())?;
-                    match key {
-                        Value::Integer(index) if index >= 1 => (count, highest) = (count + 1, highest.max(index)),
-                        Value::Number(n) if n >= 1.0 && n.fract() == 0.0 => (count, highest) = (count + 1, i64::MAX),
-                        _ => array = false,
+        let table = match value {
+            Value::Table(table) => table,
+            Value::Number(n) if !n.is_finite() => return Err(format!("{n} has no JSON form")),
+            leaf => {
+                if let Value::String(text) = &leaf {
+                    self.bytes += text.as_bytes().len();
+                    if self.bytes > self.max_bytes {
+                        return Err(over_limit(self.max_bytes));
                     }
-                    self.reject_unencodable(&key)?;
-                    self.reject_unencodable(&value)?;
                 }
-                self.path.pop();
-                // mlua writes a table carrying decode's array metatable by `#` alone, dropping named keys.
-                if !array && table.metatable().as_ref() == Some(&self.array_mt) {
-                    return Err("a decoded array has a named key, which a JSON array cannot hold".into());
-                }
-                // ponytail: refuses arrays over half holes; stream the serialization to accept any density.
-                if array && highest > 2 * count {
-                    return Err(format!("an array with {count} values up to index {highest} is more than half holes"));
-                }
-                Ok(())
+                return self.lua.from_value_with(leaf, self.options).map_err(|err| err.to_string());
             }
-            _ => Ok(()),
+        };
+        let at = table.to_pointer();
+        if self.path.contains(&at) {
+            return Err("a table contains itself".into());
         }
+        if self.path.len() == MAX_DEPTH {
+            return Err(format!("tables nest deeper than {MAX_DEPTH}"));
+        }
+        self.path.push(at);
+        let (mut items, mut highest, mut fields) = (Vec::new(), 0i64, serde_json::Map::new());
+        for pair in table.pairs::<Value, Value>() {
+            let (key, value) = pair.map_err(|err| err.to_string())?;
+            let index = match key {
+                Value::Integer(index) if index >= 1 => Some(index),
+                // An integral float key past `i64`.
+                Value::Number(n) if n >= 1.0 && n.fract() == 0.0 => Some(i64::MAX),
+                _ => None,
+            };
+            let key = self.convert(key)?;
+            let value = self.convert(value)?;
+            match (index, key) {
+                (Some(index), _) => {
+                    highest = highest.max(index);
+                    items.push((index, value));
+                }
+                (None, serde_json::Value::String(key)) => _ = fields.insert(key, value),
+                (None, key) => return Err(format!("a table key must be a string or a positive integer, got {key}")),
+            }
+        }
+        self.path.pop();
+        let decoded = table.metatable().as_ref() == Some(&self.array_mt);
+        if !fields.is_empty() {
+            return match (decoded, items.is_empty()) {
+                (true, _) => Err("a decoded array has a named key, which a JSON array cannot hold".into()),
+                (_, false) => Err("a table has both list items and named keys, which JSON cannot hold".into()),
+                _ => Ok(serde_json::Value::Object(fields)),
+            };
+        }
+        if items.is_empty() && !decoded && !self.options.encode_empty_tables_as_array {
+            return Ok(serde_json::Value::Object(fields));
+        }
+        // Before the array is allocated: `{ [2^40] = 1 }` would ask for that many nulls.
+        // ponytail: refuses arrays over half holes; stream the serialization to accept any density.
+        let count = items.len() as i64;
+        if highest > 2 * count {
+            return Err(format!("an array with {count} values up to index {highest} is more than half holes"));
+        }
+        let mut array = vec![serde_json::Value::Null; highest as usize];
+        for (index, value) in items {
+            array[index as usize - 1] = value;
+        }
+        Ok(serde_json::Value::Array(array))
     }
 }
 
@@ -188,6 +213,25 @@ mod tests {
             .eval()
             .unwrap();
         assert!(same);
+    }
+
+    /// An action argument, a state or an answer loses nothing: what an array cannot hold raises.
+    #[test]
+    fn a_plain_conversion_keeps_every_key_or_refuses_the_table() {
+        let lua = lua_registered(register);
+        let json = |chunk: &str| to_json(&lua, lua.load(chunk).eval().unwrap(), Default::default());
+        for mixed in ["{ 'a', mode = 'x' }", "{ list = { 'a', 'b', mode = 'x' } }", "{ [0] = 'z', 'a' }"] {
+            assert!(json(mixed).is_err(), "{mixed}: {:?}", json(mixed));
+        }
+        for (chunk, expected) in [
+            ("{ [1] = 'a', [3] = 'c' }", serde_json::json!(["a", null, "c"])),
+            ("{ [1] = {}, [3] = { env = {} } }", serde_json::json!([{}, null, { "env": {} }])),
+            ("{}", serde_json::json!({})),
+            ("json.decode('[]')", serde_json::json!([])),
+            ("{ b = { 1, 2.5, true }, a = 'x' }", serde_json::json!({ "a": "x", "b": [1, 2.5, true] })),
+        ] {
+            assert_eq!(json(chunk), Ok(expected), "{chunk}");
+        }
     }
 
     /// A config polling an untrusted subprocess must get nil plus a message, never a raised error,
