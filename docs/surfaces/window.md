@@ -180,8 +180,8 @@ An app that draws its own frame asks the compositor to run the pointer: `topleve
 Compositors honour the pointer methods only for the serial of the press that started them, so a call from
 `on_click`, a timer or any other callback, on a hidden window, or on a press that landed on a
 different surface logs a warning and sends nothing. After a request the compositor owns the
-pointer and may send no release: the engine drops the drag and the armed click, so `on_drag` gets no
-`"end"` and `on_click` does not fire.
+pointer and may send no release: the engine ends the drag and the armed click at once, so `on_drag`
+gets its `"end"` and `on_click` does not fire.
 
 The state methods need no press and work from any callback. A request for a window that is not mapped
 yet is dropped; do not pair one with `move()` in the same press, as the move grab starts first.
