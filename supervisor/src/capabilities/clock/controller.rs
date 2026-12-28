@@ -106,8 +106,12 @@ async fn run_clock_task(
             let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
             let deadline = TimeSpec::from_duration(Duration::from_secs(next_boundary(now, interval)));
             let flags = TimerSetTimeFlags::TFD_TIMER_ABSTIME | TimerSetTimeFlags::TFD_TIMER_CANCEL_ON_SET;
-            if let Err(err) = timer.set(Expiration::OneShot(deadline), flags) {
-                return error!("cannot arm the clock timer: {err}");
+            match timer.set(Expiration::OneShot(deadline), flags) {
+                Ok(()) => {}
+                // The clock stepped, or the machine slept, since the timer was last read, as while
+                // parked. Reported once, so arm again for the time it is now.
+                Err(nix::errno::Errno::ECANCELED) => continue,
+                Err(err) => return error!("cannot arm the clock timer: {err}"),
             }
             tokio::select! {
                 // `wait` is `Ok` on expiry and on a clock step (`ECANCELED`); both push.
