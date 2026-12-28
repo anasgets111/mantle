@@ -141,7 +141,8 @@ fn set_muted(state: &Rc<RefCell<MixerState>>, id: u32, muted: Option<bool>) {
 /// `pw-cli set-param 59 Props '{ mute: true }'` but does nothing, while a stream write works;
 /// the volume lives on the `Device` `Route`, and node `channelVolumes` only mirrors it.
 /// Live `pw-cli set-param 49 Route '{ index: 2, device: 7, props: { channelVolumes: [...] },
-/// save: true }'` moved the volume. Use a known route, or node `Props` for virtual/null sinks.
+/// save: true }'` moved the volume. Use a known route, or node `Props` for virtual/null sinks and
+/// Pro Audio nodes.
 fn write_device_volume(
     state: &Rc<RefCell<MixerState>>,
     kind: DefaultDevice,
@@ -149,7 +150,7 @@ fn write_device_volume(
     channel_volumes: Option<Vec<f32>>,
     muted: Option<bool>,
 ) {
-    let route = state.borrow().device_entries(kind).get(&node_id).and_then(|entry| entry.route);
+    let route = state.borrow().device_entries(kind).get(&node_id).and_then(|entry| entry.volume_route());
     match route {
         Some(route) => write_device_route(state, node_id, route, channel_volumes, muted),
         None => write_node_props(state, node_id, channel_volumes, muted),
@@ -203,7 +204,7 @@ fn port_device(state: &MixerState, card_id: u32, index: i32) -> Option<i32> {
     let port = state.cards.get(&card_id)?.ports.get(&index)?;
     let live = |device| {
         let route = Some(DeviceRoute { device_id: card_id, profile_device: device });
-        state.sinks.values().chain(state.sources.values()).any(|entry| entry.route == route)
+        state.sinks.values().chain(state.sources.values()).any(|entry| entry.volume_route() == route)
     };
     port.devices.iter().copied().find(|&device| live(device))
 }

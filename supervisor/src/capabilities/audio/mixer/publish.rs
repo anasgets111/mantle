@@ -402,6 +402,12 @@ mod tests {
             [40.0, 40.0]
         );
         assert!(state.device_props(DefaultDevice::Source, 91).unwrap().mute);
+
+        // Switched to Pro Audio: the route above is left from the profile before.
+        state.sources.get_mut(&91).unwrap().routeless = true;
+        state.publish_audio();
+        let published = rx.try_recv().unwrap();
+        assert_eq!((published.sources[0].volume, published.sources[0].card), (Some(100.0), Some(80)));
     }
 
     #[test]

@@ -122,16 +122,26 @@ pub(super) struct DeviceEntry {
     pub(super) names: DeviceNames,
     /// Last raw `Props`, or `None` before the first `param`; writes scale its channels and toggle its mute.
     pub(super) props: Option<master::RawSinkProps>,
-    /// Hardware route, or `None` for a virtual/null node whose volume is node-owned.
+    /// The card and profile device, or `None` for a virtual/null node. The volume is on its
+    /// [`volume_route`](Self::volume_route).
     pub(super) route: Option<DeviceRoute>,
+    /// `device.routes` is `0`, as on a card's Pro Audio profile: no `Route` will ever carry this
+    /// node's volume, though it has a card and a profile device.
+    pub(super) routeless: bool,
 }
 
 impl DeviceEntry {
+    /// Where the volume and port live, or `None` when the node owns its volume. A routeless node
+    /// must not match a `Route` the card's previous profile left behind.
+    pub(super) fn volume_route(&self) -> Option<DeviceRoute> {
+        self.route.filter(|_| !self.routeless)
+    }
+
     pub(super) fn reported_props<'a>(
         &'a self,
         routes: &'a HashMap<(u32, i32), route::ActiveRoute>,
     ) -> Option<&'a master::RawSinkProps> {
-        self.route
+        self.volume_route()
             .and_then(|route| routes.get(&(route.device_id, route.profile_device)))
             .and_then(|route| route.props.as_ref())
             .or(self.props.as_ref())
@@ -167,7 +177,9 @@ pub(super) fn device_list(
                 muted: measured.is_some_and(|m| m.muted),
                 balance: measured.and_then(|m| m.balance),
                 icon: entry.names.icon.clone(),
-                port: entry.route.and_then(|route| routes.get(&(route.device_id, route.profile_device))?.port.clone()),
+                port: entry
+                    .volume_route()
+                    .and_then(|route| routes.get(&(route.device_id, route.profile_device))?.port.clone()),
                 bus: entry.names.bus.clone(),
                 form_factor: entry.names.form_factor.clone(),
                 channels: props.and_then(master::channel_levels),

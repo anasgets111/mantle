@@ -458,11 +458,13 @@ fn bind_device_node(
             }
             let Some(props) = info.props() else { return };
             let (route, Some(names)) = (parse_device_route(props), device_names(props)) else { return };
+            let routeless = props.get_prop("device.routes") == Some("0");
             let mut state_mut = state_for_info.borrow_mut();
             let Some(entry) = state_mut.device_entries_mut(kind).get_mut(&node_id) else { return };
-            if entry.names != names || entry.route != route {
+            if entry.names != names || entry.route != route || entry.routeless != routeless {
                 entry.names = names;
                 entry.route = route;
+                entry.routeless = routeless;
                 state_mut.publish_audio();
             }
         })
@@ -706,7 +708,7 @@ mod tests {
             context.objects = [ { factory = adapter args = {
                 factory.name = support.null-audio-sink node.name = test-sink media.class = Audio/Sink
                 audio.position = [ FL FR ]
-            } } ]",
+            } } { factory = metadata args = { metadata.name = default } } ]",
         )
         .unwrap();
         let child = Command::new("pipewire")
@@ -720,6 +722,7 @@ mod tests {
         Daemon(child)
     }
 
+    #[track_caller]
     fn until<T>(updates: &mut tokio::sync::mpsc::UnboundedReceiver<T>, done: impl Fn(&T) -> bool) -> T {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
@@ -840,6 +843,35 @@ mod tests {
 
         mixer.commands.send(AudioCommand::SetNullSinks(Vec::new())).unwrap();
         until(&mut mixer.published, |audio| audio.sinks.len() == 1 && !declared(audio));
+    }
+
+    /// A Pro Audio node names a card and a profile device, but no `Route` ever comes for it.
+    #[test]
+    fn a_device_without_routes_takes_its_volume_on_the_node() {
+        let dir = tempfile::tempdir().unwrap();
+        let _pipewire = daemon(dir.path());
+        let mut mixer = mixer(dir.path());
+        let serde_json::Value::Object(args) =
+            serde_json::json!({ "device.id": 90, "card.profile.device": 0, "device.routes": 0 })
+        else {
+            unreachable!()
+        };
+        let device = shared::action::VirtualDevice {
+            kind: shared::action::VirtualKind::NullSink,
+            name: "pro-output-0".to_string(),
+            description: None,
+            args,
+        };
+        until(&mut mixer.published, |audio| audio.sinks.len() == 1);
+        mixer.commands.send(AudioCommand::SetNullSinks(vec![device])).unwrap();
+        let pro = |audio: &AudioState| audio.sinks.iter().find(|sink| sink.card == Some(90)).cloned();
+        let ready = until(&mut mixer.published, |audio| pro(audio).is_some_and(|sink| sink.volume.is_some()));
+        let id = pro(&ready).unwrap().id;
+
+        mixer.commands.send(AudioCommand::SetVolume { id, volume: 0.5 }).unwrap();
+        until(&mut mixer.published, |audio| {
+            pro(audio).and_then(|sink| sink.volume).is_some_and(|volume| (volume - 50.0).abs() < 1.0)
+        });
     }
 
     /// A loopback declared before PipeWire starts appears once it does, as a sink by its name.
