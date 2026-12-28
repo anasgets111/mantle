@@ -64,7 +64,7 @@ return column {
             end),
             key = function(device) return device.mac end,
             each = function(device)
-                return button(device.name ~= "" and device.name or device.mac, function()
+                return button(device.name, function()
                     mantle.bluetooth:pair(device.mac)
                 end)
             end,

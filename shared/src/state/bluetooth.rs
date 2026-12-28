@@ -46,7 +46,7 @@ pub enum DeviceCategory {
 pub struct ConnectedDevice {
     /// MAC address, e.g. `"00:1A:7D:DA:71:11"`; every `bluetooth` action takes it.
     pub mac: String,
-    /// The device's advertised name, or empty.
+    /// Same as `DiscoveredDevice.name`.
     pub name: String,
     /// Battery percentage, or `nil` when the device reports none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -62,7 +62,7 @@ pub struct ConnectedDevice {
 pub struct PairedDevice {
     /// MAC address, the argument of `connect` and `forget`.
     pub mac: String,
-    /// The device's advertised name, or empty.
+    /// Same as `DiscoveredDevice.name`.
     pub name: String,
     pub category: DeviceCategory,
     /// BlueZ refuses every connection to or from the device until it is unblocked.
@@ -77,7 +77,8 @@ pub struct PairedDevice {
 pub struct DiscoveredDevice {
     /// MAC address, the argument of `pair`.
     pub mac: String,
-    /// Advertised name, often empty when the device broadcasts only an address.
+    /// The name the user gave the device, else the one it advertises, else its address with dashes,
+    /// `"00-1A-7D-DA-71-11"`.
     pub name: String,
     /// BlueZ refuses to pair with or connect to the device until it is unblocked.
     pub blocked: bool,
@@ -98,7 +99,7 @@ pub struct PairingRequest {
     pub id: String,
     /// The device's MAC address.
     pub mac: String,
-    /// The device's advertised name, or empty.
+    /// Same as `DiscoveredDevice.name`.
     pub name: String,
     /// Six-digit passkey for `"confirm"`, passkey or PIN for `"display"`, else `nil`.
     #[serde(skip_serializing_if = "Option::is_none")]
