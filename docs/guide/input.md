@@ -84,6 +84,7 @@ return panel {
     id = "bar",
     layer = "top",
     anchor = { top = true },
+    keyboard_interactivity = "on_demand", -- modifiers need keyboard focus
     child = rect {
         padding = 8,
         background = picked:map(function(on) return on and "#89b4fa" or "#313244" end),
