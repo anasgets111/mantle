@@ -396,9 +396,9 @@ impl Animatable {
     pub(super) fn to_value(&self, lua: &Lua) -> mlua::Result<Value> {
         Ok(match *self {
             Self::Number(n) => Value::Number(f64::from(n)),
-            // Three decimals: enough that a 147ms tween over a 6px meter never repeats a frame,
-            // and the shape `parse_percent` reads (`^\d+(\.\d+)?%$`, no exponent, no sign).
-            Self::Percent(p) => Value::String(lua.create_string(format!("{:.3}%", p * 100.0))?),
+            // In full, or a finished tween reads back short of its target and the next pass starts another.
+            // Rust prints no exponent, which `parse_percent` would refuse.
+            Self::Percent(p) => Value::String(lua.create_string(format!("{}%", f64::from(p) * 100.0))?),
             Self::Color(color) => Value::String(lua.create_string(hex_of(color))?),
             Self::Fields { keys, values } => {
                 let table = lua.create_table_with_capacity(0, keys.len())?;
@@ -578,7 +578,12 @@ mod tests {
         };
         let mid = pct("40%").lerp(&pct("60%"), 0.5, "width");
         let Value::String(text) = mid.to_value(&lua).unwrap() else { panic!("a percent writes back as a string") };
-        assert_eq!(text.to_str().unwrap(), "50.000%");
+        assert_eq!(text.to_str().unwrap(), "50%");
+        // Anything short of the target would start a tween over the difference on the next pass.
+        for third in [pct("33.333333333333%"), pct("66.6666%"), pct("0.0001%")] {
+            let back = third.to_value(&lua).unwrap();
+            assert_eq!(Animatable::from_value("width", Some(&back)).unwrap(), Some(third));
+        }
         let fill = Value::String(lua.create_string("fill").unwrap());
         assert_eq!(Animatable::from_value("width", Some(&fill)).unwrap(), None, "`Fill` is not an endpoint");
     }
