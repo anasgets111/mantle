@@ -107,13 +107,39 @@ asks the compositor. A refusal leaves the session unlocked and puts the reason i
 The field's keystrokes go to PAM and never reach Lua. Window previews have
 [a rule of their own](../nodes/capture.md#while-the-session-is-locked).
 
+## While a password is checked
+
+Dim the field or change a text from `authenticating`. Never bind `disabled` on the lock's field: a
+disabled field cannot take a password, so the shell refuses every update that leaves the lock
+without one, and the lock screen stops updating until the check ends. A second submit is already
+refused while `authenticating` is `true`.
+
+```lua
+local checking = mantle.lock:map(function(lock) return lock.authenticating end, false)
+
+return lock {
+    id = "lock",
+    child = column {
+        width = "fill", height = "fill", align_v = "center", spacing = 8,
+        children = {
+            textfield {
+                width = 300, height = 20, align_h = "center",
+                opacity = checking:map(function(on) return on and 0.5 or 1 end),
+                secure_submit = { capability = "lock", action = "authenticate" },
+            },
+            text { align_h = "center", content = checking:map(function(on) return on and "Checking…" or "" end) },
+        },
+    },
+}
+```
+
 ## How do I…
 
 | Task | Answer |
 | :--- | :--- |
 | Lock from a keybind | `action("lock", ...)` as in the example, then `mantle call lock` |
 | Show "wrong password" | Read `error` and `attempts` from `mantle.lock`, as the example's `hint` does |
-| Show that PAM is checking | Read `authenticating` |
+| Show that PAM is checking | Read `authenticating`, and [leave the field enabled](#while-a-password-is-checked) |
 | Animate the lock screen out | `set_unlock_animation` with the animation's length, and drive `opacity` or `scale` from `unlocking` ([lock capability](../capabilities/lock.md)) |
 | Animate it in | Drive the same property from `active`; `animate.from` covers the first frame |
 | Show the desktop wallpaper behind it | An `image` in the per-output `child`, keyed by `output` ([per-output content](panel.md#per-output-content)) |
@@ -125,6 +151,7 @@ The field's keystrokes go to PAM and never reach Lua. Window previews have
 
 | Trap | Fix |
 | :--- | :--- |
+| The lock screen freezes while a password is checked | Its field is `disabled` meanwhile. Never disable it; show `authenticating` by text or opacity ([example](#while-a-password-is-checked)) |
 | `mantle call lock` does nothing | Read `mantle.lock`'s `error`: the config declares no `lock`, or its tree lacks exactly one shown secure field |
 | Two secure fields in one lock tree make the lock refuse | One shown secure field per lock tree; hide the others |
 | A reload while locked is ignored | It removed the lock's password field; the running lock screen stays. Fix the file |
