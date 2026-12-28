@@ -196,18 +196,34 @@ pub fn spawn_watcher(dir: &Path, debounce: Duration) -> io::Result<mpsc::Unbound
                             };
                             let path = parent.join(name);
 
-                            if event.mask.contains(EventMask::ISDIR) {
-                                if event.mask.intersects(EventMask::CREATE | EventMask::MOVED_TO) {
+                            let arrived = event.mask.intersects(EventMask::CREATE | EventMask::MOVED_TO);
+                            // A new link to a directory comes without `ISDIR`.
+                            let linked = arrived && !event.mask.contains(EventMask::ISDIR) && path.is_dir();
+                            let removed = event.mask.intersects(EventMask::DELETE | EventMask::MOVED_FROM);
+                            // So does one that leaves.
+                            let unlinked = removed
+                                && !event.mask.contains(EventMask::ISDIR)
+                                && wd_to_dir.values().any(|dir| dir.starts_with(&path));
+                            if linked || unlinked || event.mask.contains(EventMask::ISDIR) {
+                                if arrived {
                                     // Watch new dirs; `mkdir -p a/b/c` may be non-empty.
                                     // ponytail: a write between CREATE and walk can slip past.
                                     // Upgrade: recursive `notify` watcher (`RecommendedWatcher`)
                                     // if more than a config directory justifies it.
-                                    if let Err(err) = watch_tree(&mut watches, &mut wd_to_dir, &path) {
+                                    // A link is walked from the root, as at startup: one back into the tree must
+                                    // not rename the directories it leads to.
+                                    let from = if linked { &root } else { &path };
+                                    if let Err(err) = watch_tree(&mut watches, &mut wd_to_dir, from) {
                                         warn!("cannot watch {}: {err}; changes inside it will not reload", path.display());
                                     }
-                                } else if event.mask.intersects(EventMask::DELETE | EventMask::MOVED_FROM)
-                                    && forget_subtree(&mut watches, &mut wd_to_dir, &mut hashes, &path)
+                                } else if removed
+                                    && (forget_subtree(&mut watches, &mut wd_to_dir, &mut hashes, &path) || unlinked)
                                 {
+                                    // The link may have led to a folder still in the tree, whose one
+                                    // watch was filed under the link.
+                                    if unlinked && let Err(err) = watch_tree(&mut watches, &mut wd_to_dir, &root) {
+                                        warn!("cannot re-watch {}: {err}; changes inside it may not reload", root.display());
+                                    }
                                     deadline.bump(debounce);
                                 }
                                 continue; // a directory itself is never a config file.
@@ -350,6 +366,62 @@ mod tests {
             write_until_triggered(&mut rx, &dir.path().join("widgets/clock.lua"), "return {}").await,
             "a .lua file inside a directory created after startup must trigger a reload"
         );
+    }
+
+    /// inotify reports a new link to a directory as a plain file.
+    #[tokio::test]
+    async fn a_directory_linked_in_after_startup_is_watched_through_the_link() {
+        let (dir, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut rx = spawn_watcher(dir.path(), SHORT_DEBOUNCE).unwrap();
+
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("m3")).unwrap();
+
+        assert!(
+            write_until_triggered(&mut rx, &outside.path().join("button.lua"), "return {}").await,
+            "an edit in a library linked in after startup must trigger a reload"
+        );
+    }
+
+    /// One watch covers a folder and a link to it, filed under whichever `read_dir` lists first.
+    #[tokio::test]
+    async fn removing_a_link_leaves_the_folder_it_led_to_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let widgets = dir.path().join("widgets");
+        let link = |n: u32| std::os::unix::fs::symlink("widgets", dir.path().join(format!("link{n}"))).unwrap();
+        let listed = || std::fs::read_dir(dir.path()).unwrap().map(|entry| entry.unwrap().path());
+        // The order is the filesystem's own, so links are added until it lists one of them first.
+        link(0);
+        std::fs::create_dir(&widgets).unwrap();
+        let first = (1..1000).find_map(|n| {
+            link(n);
+            listed().next().filter(|first| *first != widgets)
+        });
+        let first = first.expect("a link listed before the folder");
+        listed().filter(|path| *path != first && *path != widgets).for_each(|path| std::fs::remove_file(path).unwrap());
+        assert_eq!(listed().collect::<Vec<_>>(), [first.clone(), widgets.clone()]);
+        let mut rx = spawn_watcher(dir.path(), SHORT_DEBOUNCE).unwrap();
+
+        std::fs::remove_file(first).unwrap();
+        let _ = recv_within(&mut rx, WAIT).await;
+
+        assert!(
+            write_until_triggered(&mut rx, &widgets.join("clock.lua"), "return {}").await,
+            "an edit in the real folder must still trigger a reload"
+        );
+    }
+
+    #[tokio::test]
+    async fn removing_a_link_to_an_outside_directory_fires_a_trigger_and_stops_watching_it() {
+        let (dir, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let link = dir.path().join("m3");
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+        let mut rx = spawn_watcher(dir.path(), SHORT_DEBOUNCE).unwrap();
+
+        std::fs::remove_file(&link).unwrap();
+        assert!(recv_within(&mut rx, WAIT).await.is_some(), "its modules left the config");
+
+        std::fs::write(outside.path().join("button.lua"), "return {}").unwrap();
+        assert!(recv_within(&mut rx, WAIT).await.is_none(), "it is no longer part of the config");
     }
 
     #[tokio::test]
