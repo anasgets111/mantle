@@ -188,6 +188,14 @@ impl Tween {
         duration.mul_f64(f64::from(self.reversal.as_ref().map_or(1.0, |reversal| reversal.factor)))
     }
 
+    /// The `delay` this run keeps when a pass re-reads its entry as `fresh`. A delay only means
+    /// something before motion starts; taking a new one after that would rewind the run, as a
+    /// staggered card does when a newcomer shifts its index.
+    fn kept_delay(&self, fresh: Duration, now: Instant) -> Duration {
+        let moving = now.saturating_duration_since(self.started) >= self.spec.delay;
+        if moving { self.spec.delay } else { fresh }
+    }
+
     /// Time since the start less the spec's `delay`, zero through the delay.
     fn progressed(&self, now: Instant) -> Duration {
         now.saturating_duration_since(self.started).saturating_sub(self.spec.delay)
@@ -302,7 +310,11 @@ pub fn retarget(
                         _ => sequence.clone(),
                     };
                     Tween {
-                        spec: AnimationSpec { motion: Motion::Sequence(sequence), ..spec },
+                        spec: AnimationSpec {
+                            motion: Motion::Sequence(sequence),
+                            delay: prior.kept_delay(spec.delay, now),
+                            ..spec
+                        },
                         shown: None,
                         ..prior.clone()
                     }
@@ -334,12 +346,8 @@ pub fn retarget(
                     )
                 }
             };
-            // Against `now`, not against what the carried run was resting on: `advance` is the only
-            // other place this is decided, and a pass can both finish a run it never ticked and
-            // hand a played-out one a fresh `delay`. Carrying the old flag through either of those
-            // leaves the tree disagreeing with the clock -- a finished run still asking for frame
-            // callbacks, or a re-delayed one resting so hard that `animating` never asks for the
-            // first.
+            // Against `now`, not the carried flag: a pass can finish a run that `step`, the only other
+            // place this is decided, never ticked.
             tween.resting = tween.done(now);
             properties.insert(property, typed::to_value(&tween.at(now), lua)?);
             tweens.push(tween);
@@ -410,11 +418,7 @@ pub fn retarget(
                 // a spring still in its lead-in. Editing a constant takes the new spring at its parsed
                 // rest -- either way the run continues, it is the motion under it that changed.
                 let mut spec = spec;
-                // A delay only means something before motion starts; re-reading it after that would
-                // rewind the run, as a staggered card does when a newcomer shifts its index.
-                if now.saturating_duration_since(running.started) >= running.spec.delay {
-                    spec.delay = running.spec.delay;
-                }
+                spec.delay = running.kept_delay(spec.delay, now);
                 if let (Motion::Spring(fresh), Motion::Spring(prior)) = (&spec.motion, &running.spec.motion)
                     && fresh.constants == prior.constants
                 {
@@ -910,6 +914,25 @@ mod tests {
             let read = Animatable::from_value(property, Some(&empty)).unwrap();
             assert_eq!(read, Some(Animatable::Fields { keys: Axes::KEYS, values: [0.0; 4] }), "{property}");
         }
+    }
+
+    #[test]
+    fn a_pass_that_lengthens_the_delay_of_a_moving_keyframe_run_does_not_rewind_it() {
+        let lua = Lua::new();
+        let start = Instant::now();
+        let source = |delay: u32| {
+            format!(
+                "return {{ animate = {{ opacity = {{ duration = 200, delay = {delay}, easing = \"linear\", \
+                 loops = \"infinite\", keyframes = {{ 0, 1 }} }} }} }}"
+            )
+        };
+        let opacity = |shown: &Shown| Animatable::from_value("opacity", shown.1.get("opacity")).unwrap();
+        let running = pass(&lua, &(Vec::new(), PropMap::default()), &source(20), start);
+        let moved = pass(&lua, &running, &source(100), start + Duration::from_millis(120));
+        assert_eq!(opacity(&moved), Some(Animatable::Number(0.5)), "halfway stays halfway");
+        // Still in its lead-in, the run takes the new delay.
+        let waiting = pass(&lua, &running, &source(100), start + Duration::from_millis(10));
+        assert_eq!(waiting.0[0].spec.delay, Duration::from_millis(100));
     }
 
     #[test]
