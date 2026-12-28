@@ -883,6 +883,36 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_table_animates_to_what_its_property_reads_it_as() {
+        let lua = Lua::new();
+        let start = Instant::now();
+        let source = |property: &str, value: &str| {
+            format!("return {{ {property} = {value}, animate = {{ {property} = 100 }} }}")
+        };
+        for (property, from) in [
+            ("radius", "8"),
+            ("radius", "{ top_left = 12 }"),
+            ("scale", "2"),
+            ("translate", "{ x = 4 }"),
+            ("origin", "{ x = 1 }"),
+            ("border_color", r##""#ff0000""##),
+            ("padding", "{ top = 4 }"),
+        ] {
+            let rest = (Vec::new(), rect_props(&lua, &source(property, from)));
+            let (tweens, shown) = pass(&lua, &rest, &source(property, "{}"), start);
+            crate::layout::node::parse_transform(&shown).unwrap_or_else(|e| panic!("{property}: {e}"));
+            crate::layout::node::paint_style("rect", &shown).unwrap_or_else(|e| panic!("{property}: {e}"));
+            fields::common::padding.read(&shown).unwrap();
+            assert_eq!(tweens.is_empty(), property == "border_color", "{property}: only a colour has no tween");
+        }
+        for property in ["shift", "offset"] {
+            let empty = Value::Table(lua.create_table().unwrap());
+            let read = Animatable::from_value(property, Some(&empty)).unwrap();
+            assert_eq!(read, Some(Animatable::Fields { keys: Axes::KEYS, values: [0.0; 4] }), "{property}");
+        }
+    }
+
+    #[test]
     fn an_eased_tween_shortens_reversals_without_restarting_the_full_duration() {
         let lua = Lua::new();
         let start = Instant::now();

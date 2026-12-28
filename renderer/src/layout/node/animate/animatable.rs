@@ -260,12 +260,18 @@ impl Animatable {
                 }
                 Ok(parse_percent(&s).map(Self::Percent))
             }
+            // Its edges hold colours, an empty table's too.
+            Value::Table(_) if property == "border_color" => Ok(None),
             Value::Table(table) => {
                 let has = |key: &str| table.contains_key(key).unwrap_or(false);
                 let keys = [Axes::KEYS, CornersInput::KEYS]
                     .into_iter()
                     .find(|keys| keys.iter().any(|key| has(key)))
-                    .unwrap_or(EdgesInput::KEYS);
+                    .unwrap_or(match property {
+                        "radius" => CornersInput::KEYS,
+                        "scale" | "translate" | "origin" | "shift" | "offset" => Axes::KEYS,
+                        _ => EdgesInput::KEYS,
+                    });
                 // Any other key makes it another shape, such as a gradient (ADR-0255).
                 let known =
                     |key: &Value| matches!(key, Value::String(s) if keys.iter().any(|k| s.as_bytes() == k.as_bytes()));
