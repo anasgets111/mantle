@@ -101,7 +101,7 @@ pub(in crate::wayland) struct FocusedTextField {
     /// The x a run of Up and Down in a `multiline` field keeps to, field-local, and the font
     /// generation it was taken under.
     pub(super) goal_x: Option<(f32, u64)>,
-    /// A caret at a mid-word wrap belongs to the row it ends, not the next ([`crate::layout::field_rows::row_of`]).
+    /// A caret at a mid-word wrap belongs to the row it ends, not the next ([`crate::text::field_rows::row_of`]).
     pub(super) upstream: bool,
     pub(super) callbacks: PlainCallbacks,
     pub(super) escape: Escape,

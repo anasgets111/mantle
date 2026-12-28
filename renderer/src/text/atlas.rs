@@ -27,9 +27,9 @@ pub(crate) use pool::LAYER_BYTES;
 pub(crate) use pool::LAYER_PAINTS;
 use pool::{KeptLayer, KeptSource, PoolKey, Pooled};
 
-use crate::layout::field_rows;
 use crate::layout::node::{CaretStyle, Rgba, StyleRun, TextAlign, Typeface, font_runs};
 use crate::layout::paint::DrawCmd;
+use crate::text::field_rows;
 use crate::text::shaping::{FontFace, Glyph, ShapedLine, ShapingHandle, caret_thickness, caret_x, x_spans};
 
 use crate::geometry::{LogicalRect, snap_to_physical};

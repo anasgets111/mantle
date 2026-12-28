@@ -2,7 +2,7 @@
 //! row, the field's size following its draft, and the scroll that keeps the caret in view.
 
 use super::*;
-use crate::layout::field_rows;
+use crate::text::field_rows;
 
 /// `action` as a multiline field reads the key: Return inserts a newline unless it is `submit`'s
 /// chord, and the arrows and Home/End move by visual row, Ctrl+Home/End to the text's ends.

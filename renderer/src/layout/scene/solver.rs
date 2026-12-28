@@ -1,7 +1,7 @@
 use super::field::FieldDrafts;
 use super::{LayoutStyle, LogicalSize, ResolvedNode};
-use crate::layout::field_rows;
 use crate::layout::node::{self, Align, LayoutError, PaintStyle, PropMap, SizeMode};
+use crate::text::field_rows;
 use crate::text::shaping::{self, ShapingHandle};
 use taffy::TraversePartialTree;
 use taffy::prelude::{auto, length, line, span, zero};

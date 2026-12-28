@@ -49,7 +49,7 @@ pub enum FieldFocus<'a> {
         /// Focused node, stable across movement, resizing, and inserted siblings.
         id: NodeId,
         text: &'a str,
-        /// `(anchor, caret)` byte offsets into `text` and `upstream` ([`crate::layout::field_rows::row_of`])
+        /// `(anchor, caret)` byte offsets into `text` and `upstream` ([`crate::text::field_rows::row_of`])
         /// while the field takes keys, `None` when it does not, which is what hides the caret (ADR-0108).
         caret: Option<(usize, usize, bool)>,
         /// The blink's phase: off hides the bar alone, so the selection and the line's scroll to
@@ -728,7 +728,7 @@ fn draw_for(node: &ResolvedNode, rect: LogicalRect, scale: f32, opacity: f32, fo
                     ..*bar
                 },
                 wrap: multiline.map(|_| {
-                    (crate::layout::field_rows::wrap_width(node.content_box(rect).width, bar.width), node.scrolled)
+                    (crate::text::field_rows::wrap_width(node.content_box(rect).width, bar.width), node.scrolled)
                 }),
                 scale,
             })

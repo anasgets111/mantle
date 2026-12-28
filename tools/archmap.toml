@@ -354,7 +354,7 @@ paths = ["renderer/src/layout/hit.rs", "renderer/src/layout/hover.rs", "renderer
 
 [[box]]
 name = "Instances and fields"
-note = "Surface instances, field rows, secure-submit targets"
+note = "Surface instances, secure-submit targets"
 group = "ren_scene"
 paths = ["renderer/src/layout"]
 

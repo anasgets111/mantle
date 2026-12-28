@@ -4,8 +4,9 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{NodeId, ResolvedNode, Scene};
+use crate::layout::hit;
 use crate::layout::node::{PaintStyle, Typeface};
-use crate::layout::{field_rows, hit};
+use crate::text::field_rows;
 use crate::text::shaping::ShapingHandle;
 
 /// A multiline field's draft, the wrap width, face and font generation it was wrapped at, and the

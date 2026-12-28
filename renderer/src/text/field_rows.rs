@@ -128,6 +128,10 @@ pub(crate) fn field_line_left(
     )
 }
 
+pub(crate) fn field_line(text: &str, face: &Typeface, shaping: &ShapingHandle) -> Option<ShapeResult> {
+    shaping.shape_lines(text, &[], face, None).into_iter().next().map(|(_, shaped)| shaped)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,7 +170,7 @@ mod tests {
     fn a_long_draft_keeps_its_caret_bar_inside_the_field_at_scale_2() {
         let shaping = ShapingHandle::spawn();
         let text = "a draft much wider than the field";
-        let shaped = crate::layout::hit::field_line(text, &crate::layout::hit::tests::face(), &shaping).unwrap();
+        let shaped = field_line(text, &crate::layout::hit::tests::face(), &shaping).unwrap();
         let line = shaped.shaped.first();
         let left = field_line_left(text, line, TextAlign::Start, 0.0, 40.0, text.len(), 3.0, 2.0);
         let bar = left + shaping::caret_x(text, line.unwrap(), text.len()) * 2.0;

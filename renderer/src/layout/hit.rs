@@ -4,13 +4,12 @@
 //! pointer-path work owns live `wl_pointer` and `wl_surface` objects.
 
 use crate::geometry::{LogicalPoint, LogicalRect};
-use crate::layout::field_rows;
-use crate::layout::node::Typeface;
 use crate::layout::node::{
     Affine, ClipShape, IDENTITY_AFFINE, PaintStyle, apply_affine, compose_affine, fields, font_runs, invert_affine,
 };
 use crate::layout::scene::ResolvedNode;
-use crate::text::shaping::{self, ShapeResult, ShapingHandle, x_spans};
+use crate::text::field_rows;
+use crate::text::shaping::{self, ShapingHandle, x_spans};
 use cursor_icon::CursorIcon;
 
 /// Every node under `point` that claims it (`claims_hit`) or holds one that does, root-first and
@@ -110,16 +109,12 @@ pub fn caret_at(
             Some(row.caret_at(x - row.left(*align, rect.x, width)))
         });
     }
-    let shaped = field_line(text, face, shaping)?;
+    let shaped = field_rows::field_line(text, face, shaping)?;
     let laid = shaped.shaped.first()?;
     // The same slide paint applies, or a scrolled draft answers every press with the wrong byte.
     let left =
         field_rows::field_line_left(text, Some(laid), *align, rect.x, rect.x + rect.width, caret, bar.width, 1.0);
     Some((shaping::caret_at(text, laid, x - left, text.len()), false))
-}
-
-pub(crate) fn field_line(text: &str, face: &Typeface, shaping: &ShapingHandle) -> Option<ShapeResult> {
-    shaping.shape_lines(text, &[], face, None).into_iter().next().map(|(_, shaped)| shaped)
 }
 
 /// The shape the pointer should take over `path`'s deepest node (ADR-0107). Innermost wins, and
@@ -277,7 +272,7 @@ fn descend<'a>(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::layout::node::{ClipShape, Mask, MaskSource, MoveTween, StyleRun, TextAlign};
+    use crate::layout::node::{ClipShape, Mask, MaskSource, MoveTween, StyleRun, TextAlign, Typeface};
     use mlua::Value;
 
     fn solid(kind: &'static str, rect: (f32, f32, f32, f32), children: Vec<ResolvedNode>) -> ResolvedNode {
