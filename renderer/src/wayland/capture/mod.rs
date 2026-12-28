@@ -124,6 +124,8 @@ struct ExtProto {
 /// wlr has no persistent session object; `buffer` is this source's own cross-frame state instead.
 #[derive(Default)]
 struct WlrProto {
+    /// The `region` last asked for, which the compositor crops to.
+    region: Option<LogicalRect>,
     /// Awaiting `Ready`/`Failed`, destroyed with the source.
     frame: Option<zwlr_screencopy_frame_v1::ZwlrScreencopyFrameV1>,
     negotiating: Option<(u32, u32, u32, wl_shm::Format)>,
@@ -199,7 +201,8 @@ struct CaptureSource {
     shm: bool,
     /// Still reading the buffer that the next frame goes into.
     fence: Option<Rc<Fence>>,
-    /// Shown at another size than its picture's while the compositor holds the buffer to read it from. An
+    /// Shown at another size than its picture's, or of another region ([`CaptureSource::moved`]), while the
+    /// compositor holds the buffer to read it from. An
     /// unchanged source never gives it back, so [`RESIZE_AFTER`] the request it is taken back.
     resized: bool,
     /// Its frame was destroyed to take the buffer back. The compositor lets go before it answers this.
@@ -239,6 +242,11 @@ impl CaptureSource {
 
     fn parked(&self) -> bool {
         matches!(&self.proto, Some(Proto::Ext(ext)) if ext.pending_done.is_some())
+    }
+
+    /// Its picture, or the frame on its way, is of another region than the node's now.
+    fn moved(&self) -> bool {
+        matches!(&self.proto, Some(Proto::Wlr(wlr)) if wlr.region != self.region)
     }
 
     /// When it may request its next frame; `None` waits for an event or a paint.
@@ -454,11 +462,18 @@ impl App {
                 _ => None,
             };
             self.capture_cache.set_crop(id, crop);
-            let source = &self.captures.sources[&id];
+            let Some(source) = self.captures.sources.get_mut(&id) else { continue };
+            // A live frame may wait for damage that never comes, so it is taken back as for a resize. Not a
+            // desktop read's: the panel that moved it damages the output.
+            source.resized |= source.in_flight
+                && source.live.is_some()
+                && source.desktop.is_none()
+                && source.taking.is_none()
+                && source.moved();
             let wants = if source.in_flight {
                 source.resized && source.taking.is_none()
             } else {
-                node.live.is_some() || !source.captured || source.parked()
+                node.live.is_some() || !source.captured || source.parked() || source.moved()
             };
             if !source.failed && wants {
                 self.request_when_due(id);
@@ -586,8 +601,10 @@ impl App {
                     if !matches!(source.proto, Some(Proto::Wlr(_))) {
                         source.proto = Some(Proto::Wlr(WlrProto::default()));
                     }
+                    // Until a frame of the new region lands there is none, so this one waits for no damage.
+                    source.captured &= !source.moved();
                     if let Some(Proto::Wlr(wlr)) = source.proto.as_mut() {
-                        wlr.frame = Some(frame);
+                        (wlr.frame, wlr.region) = (Some(frame), region);
                     }
                 }
             }
