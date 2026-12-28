@@ -73,7 +73,7 @@ never doubles; its non-left clicks double on its own handler. Enter, Space and
 screen-reader activation never double-click, and a node with only `on_double_click` takes no
 keyboard focus. Wayland has no portable double-click setting, so the 400 ms and 4 px are fixed.
 
-**Modifiers.** Each pointer handler takes `modifiers` after its own arguments (only `on_drag`'s `velocity` follows it), the `{ ctrl, shift, alt, super }` booleans
+**Modifiers.** Each pointer handler but `on_drag_out` takes `modifiers` after its own arguments (only `on_drag`'s `velocity` follows it), the `{ ctrl, shift, alt, super }` booleans
 `on_key` reports, so a list can toggle on Ctrl-click or extend on Shift-click. Enter and Space
 activation report the keyboard's modifiers too. Wayland tells a client the modifiers only while one
 of its surfaces has keyboard focus; otherwise all four read `false`.
