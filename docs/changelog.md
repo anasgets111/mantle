@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+## 0.20.1 - 2026-12-28
+
 Fixes desktops started from a Mantle login screen missing their session class, which kept some background services from starting. No config needs an edit.
 
 ### Fixed
