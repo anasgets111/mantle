@@ -10,7 +10,7 @@ A bell icon with an unread badge in its top-right corner:
 ```lua,shot
 local unread = state("unread", 3)
 
-local bell = rect {
+return rect {
     width = 40,
     height = 40,
     radius = 12,
@@ -19,7 +19,7 @@ local bell = rect {
         icon { name = "notification-symbolic", size = 22, foreground = "#CDD6F4",
                align_h = "center", align_v = "center" },
         rect {
-            visible = unread:map(function(n) return (n or 0) > 0 end),
+            visible = unread:map(function(n) return n > 0 end),
             align_h = "end",
             align_v = "start",
             margin = { top = 4, right = 4 },
@@ -30,8 +30,6 @@ local bell = rect {
         },
     },
 }
-
-return bell
 ```
 
 The badge comes second, so it paints over the icon.

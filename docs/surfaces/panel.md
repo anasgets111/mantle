@@ -168,8 +168,6 @@ local launcher = panel {
     layer = "overlay",
     output = "active",
     anchor = { top = true, bottom = true, left = true, right = true },
-    width = "fill",
-    height = "fill",
     visible = open,
     keyboard_interactivity = "exclusive",
     background = "#11111b99",
@@ -225,8 +223,6 @@ local wallpaper = panel {
     layer = "background",
     anchor = { top = true, bottom = true, left = true, right = true },
     exclusive_zone = "ignore",
-    width = "fill",
-    height = "fill",
     child = function(output)
         return image {
             source = state("wallpaper_" .. output, "/usr/share/backgrounds/default.jpg"),
@@ -345,8 +341,6 @@ local overlay = panel {
     id = "overlay",
     layer = "top",
     anchor = { top = true, bottom = true, left = true, right = true },
-    width = "fill",
-    height = "fill",
     visible = open,
     keyboard_interactivity = "on_demand",
     child = rect {

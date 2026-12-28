@@ -56,14 +56,6 @@ bind port 1716.
 
 ## How do I…
 
-### Find my phone
-
-Call `ring` with the target device's `id`:
-
-```lua,fragment
-mantle.android_connect:ring(device.id)
-```
-
 ### Send clipboard text
 
 ```lua,fragment

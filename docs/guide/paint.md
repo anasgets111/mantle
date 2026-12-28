@@ -103,12 +103,10 @@ colours and no short `#RGB` form.
 
 ### Continuous corners
 
-`corner_smoothing` is Figma's corner smoothing, the model behind Apple's continuous corners:
-`0` is the circular arc, `0.6` is close to iOS, `1` the softest. A smoothed corner spreads up to
-`(1 + corner_smoothing) * radius` along each side as a curve that eases into a shorter circular arc,
-so the edge leaves the straight with no visible kink. Where a side is too short, the radius stays
-and the smoothing gives way; two corners share a side in proportion to their radii. Each corner of
-a `radius` table is smoothed by the one value, and a `"scoop"` refuses it. `image` takes it too.
+`corner_smoothing` eases each corner into a shorter circular arc, so the edge leaves the straight with
+no visible kink; `1` is the softest. Where a side is too short, the radius stays and the smoothing
+gives way; two corners share a side in proportion to their radii. Each corner of a `radius` table is
+smoothed by the one value. `image` takes it too.
 
 ```lua
 return rect {

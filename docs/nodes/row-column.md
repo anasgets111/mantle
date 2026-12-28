@@ -9,7 +9,7 @@ A meter: a `"fill"`-wide track with a percentage-wide fill that follows a signal
 <!-- shot-alt: A volume card: a speaker icon, a blue meter filling 45% of its dark track, and the percentage. -->
 ```lua,shot
 local volume = state("volume", 0.45)
-local percent = volume:map(function(v) return string.format("%d%%", math.floor((v or 0) * 100 + 0.5)) end)
+local percent = volume:map(function(v) return string.format("%d%%", math.floor(v * 100 + 0.5)) end)
 
 local meter = row {
     width = "fill",
@@ -196,7 +196,7 @@ A `"fill"` child takes the space its siblings leave, so a bare `rect` makes a sp
 
 <!-- shot-alt: A card row with a Wi-Fi icon and label on the left and a green Connected pushed to the right. -->
 ```lua,shot
-local header = row {
+return row {
     width = 300,
     padding = 14,
     spacing = 10,
@@ -209,8 +209,6 @@ local header = row {
         text { content = "Connected", foreground = "#A6E3A1", align_v = "center" },
     },
 }
-
-return header
 ```
 
 ## Gotchas

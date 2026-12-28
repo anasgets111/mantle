@@ -12,7 +12,7 @@ A band that glows in over 400 ms when `pulse_on` turns true:
 ```lua,shot
 local pulse_on = state("pulse_on", false)
 
-local glow = shader {
+return shader {
     width = 200,
     height = 40,
     source = mantle.config_dir .. "/shaders/glow.frag",
@@ -20,8 +20,6 @@ local glow = shader {
     params = { tint = { 0.54, 0.71, 0.98 } },
     animate = { progress = 400 },
 }
-
-return glow
 ```
 
 `shaders/glow.frag` in the config directory:

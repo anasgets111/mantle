@@ -141,7 +141,7 @@ happens. Cancelling from inside `fn` stops it.
 ```lua
 local load = state("load", "")
 interval(5000, function()
-    process.run("cat", { "/proc/loadavg" }, function(line) load:set(line:match("^%S+")) end, function() end)
+    file.read("/proc/loadavg", function(text) if text then load:set(text:match("^%S+")) end end)
 end)
 ```
 

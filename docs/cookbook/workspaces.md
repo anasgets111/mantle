@@ -31,8 +31,7 @@ end
 
 local function strip(name)
     local wheel = 0 -- partial notches from a touchpad or high-resolution wheel
-    return rect {
-        align_v = "center",
+    return list {
         -- Wheel up is positive; step towards lower numbers, once per whole notch.
         on_wheel = function(_, steps)
             wheel = wheel + steps
@@ -41,46 +40,42 @@ local function strip(name)
             wheel = wheel - notches
             focus_step(name, -math.tointeger(notches))
         end,
-        children = {
-            list {
-                direction = "horizontal",
-                spacing = 4,
-                align_v = "center",
-                items = mantle.workspaces:map(function(workspaces)
-                    local output = output_of(workspaces, name)
-                    local items = {}
-                    for index, workspace in ipairs(output and output.workspaces or {}) do
-                        items[index] = {
-                            id = workspace.id,
-                            label = tostring(workspace.number or workspace.name), -- draw number, send id
-                            active = workspace.id == output.active_workspace,
-                            populated = workspace.populated,
-                        }
-                    end
-                    return items
-                end),
-                key = function(item) return item.id end,
-                each = function(item)
-                    return rect {
-                        width = item.active and 36 or 22,
-                        height = 20,
-                        radius = 10,
-                        background = item.active and "#89b4fa" or (item.populated and "#45475a" or "#313244"),
-                        animate = { width = { duration = 180, easing = "out_cubic" }, background = 180 },
-                        on_click = function() mantle.workspaces:focus(item.id) end,
-                        children = {
-                            text {
-                                content = item.label,
-                                align_h = "center",
-                                align_v = "center",
-                                font_size = 11,
-                                foreground = item.active and "#1e1e2e" or "#cdd6f4",
-                            },
-                        },
-                    }
-                end,
-            },
-        },
+        direction = "horizontal",
+        spacing = 4,
+        align_v = "center",
+        items = mantle.workspaces:map(function(workspaces)
+            local output = output_of(workspaces, name)
+            local items = {}
+            for index, workspace in ipairs(output and output.workspaces or {}) do
+                items[index] = {
+                    id = workspace.id,
+                    label = tostring(workspace.number or workspace.name), -- draw number, send id
+                    active = workspace.id == output.active_workspace,
+                    populated = workspace.populated,
+                }
+            end
+            return items
+        end),
+        key = function(item) return item.id end,
+        each = function(item)
+            return rect {
+                width = item.active and 36 or 22,
+                height = 20,
+                radius = 10,
+                background = item.active and "#89b4fa" or (item.populated and "#45475a" or "#313244"),
+                animate = { width = { duration = 180, easing = "out_cubic" }, background = 180 },
+                on_click = function() mantle.workspaces:focus(item.id) end,
+                children = {
+                    text {
+                        content = item.label,
+                        align_h = "center",
+                        align_v = "center",
+                        font_size = 11,
+                        foreground = item.active and "#1e1e2e" or "#cdd6f4",
+                    },
+                },
+            }
+        end,
     }
 end
 
@@ -139,7 +134,7 @@ return {
 - `outputs[].name` matches that connector; `active_workspace` is the `id` shown there ([workspaces](../capabilities/workspaces.md)).
 - The `list` rebuilds its buttons from the mapped array, and `key` keeps each button's tweens when workspaces come and go ([list](../nodes/list.md)).
 - Labels draw `number` (or `name`) and clicks send `id`: ids are opaque strings ([workspaces gotchas](../capabilities/workspaces.md#gotchas)).
-- `on_wheel` on the outer `rect` reads the live state with `:get()` inside the handler ([pointer](../guide/input.md#pointer)).
+- `on_wheel` on the `list` reads the live state with `:get()` inside the handler ([pointer](../guide/input.md#pointer)).
 - The `width` tween makes the active pill grow in place ([animation](../guide/animation.md)).
 
 ## Variations

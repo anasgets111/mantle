@@ -10,8 +10,6 @@ A bar with a left group, a centred clock and a right group:
 
 <!-- shot-alt: A bar with workspace pills on the left, a bold centred clock, and Wi-Fi, volume and Bluetooth icons on the right. -->
 ```lua,shot
-local clock = state("clock", "12:00")
-
 local function workspace(active)
     return rect { width = active and 18 or 8, height = 8, radius = 4, background = active and "#89B4FA" or "#45475A" }
 end
@@ -36,7 +34,10 @@ local bar = panel {
             row { width = "fill", align_v = "center", spacing = 6, children = {
                 workspace(true), workspace(false), workspace(false),
             } },
-            text { content = clock, align_v = "center", font_weight = 700, foreground = "#CDD6F4" },
+            text {
+                content = mantle.clock:map(function(clock) return os.date("%H:%M", clock.time) end, ""),
+                align_v = "center", font_weight = 700, foreground = "#CDD6F4",
+            },
             row { width = "fill", align_h = "end", align_v = "center", spacing = 12, children = {
                 status("network-wireless-symbolic"), status("audio-volume-high-symbolic"), status("bluetooth-active-symbolic"),
             } },
@@ -320,12 +321,10 @@ local views = {
     end,
 }
 
-local body = rect {
+return rect {
     width = 260,
     children = tab:map(function(current) return { views[current]() } end),
 }
-
-return body
 ```
 
 ## How do I…

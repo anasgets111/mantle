@@ -96,7 +96,7 @@ array.
 
 <!-- shot-alt: A paragraph reading "Update ready. 3 packages can be installed, 120 MB 80 MB. Release notes", with "3 packages" in bold, "120 MB" struck through and "Release notes" underlined in blue. -->
 ```lua,shot
-local body = text {
+return text {
     width = 280,
     wrap = "word",
     content = {
@@ -109,8 +109,6 @@ local body = text {
     },
     on_link = function(href) process.detach("xdg-open", { href }) end,
 }
-
-return body
 ```
 
 ### Variable fonts

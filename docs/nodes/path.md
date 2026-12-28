@@ -145,9 +145,8 @@ return path {
 }
 ```
 
-`taper_start` and `taper_end` narrow each open end of the stroke to one physical pixel over that many pixels
-of its length, for a pen or brush line. They measure the stroke as trimmed, so a growing
-`trim_end` keeps its tip; a subpath that ends where it began has no ends and keeps its width:
+`taper_start` and `taper_end` narrow each open end of the stroke, for a pen or brush line. A growing
+`trim_end` keeps its tip:
 
 ```lua
 return path {
@@ -161,12 +160,9 @@ return path {
 }
 ```
 
-`stroke_dash` cuts the stroke into dashes, as SVG's `stroke-dasharray`: alternating dash and gap
-lengths in px, restarted at each subpath. A dash across a closed subpath's start joins into one,
-and a zero gap joins its neighbours; a list summing to `0` strokes solid. The dashes stay where they
-lie on the whole path, so `trim_*` uncovers them in place. Tween `stroke_dash_offset` to slide the
-dashes along the path. Box borders take the same pattern as `border_dash`
-([dashed borders](../guide/paint.md#dashed-borders)).
+`stroke_dash` cuts the stroke into dashes, which stay where they lie on the whole path, so `trim_*`
+uncovers them in place. Tween `stroke_dash_offset` to slide them along the path. Box borders take the
+same pattern as `border_dash` ([dashed borders](../guide/paint.md#dashed-borders)).
 
 With `taper_start` or `taper_end` set, the dashes are cut from one taper over the whole trimmed run:
 
@@ -177,8 +173,10 @@ With `taper_start` or `taper_end` set, the dashes are cut from one taper over th
 - A closed subpath kept whole has no ends, so its dashes keep their width. Once a trim opens it, it
   tapers at the cuts, and an x trim that keeps the subpath's start runs on across it.
 
+These dashes march while a file or text is [dragged over the box](../guide/input.md#drag-and-drop):
+
 ```lua
-local hover = state("drop", false)
+local over = drop_hover("drop")
 
 return path {
     width = 96,
@@ -186,7 +184,8 @@ return path {
     stroke = "#a6adc8",
     stroke_width = 2,
     stroke_dash = { 6, 4 },
-    stroke_dash_offset = hover:map(function(on) return on and -10 or 0 end),
+    stroke_dash_offset = over:map(function(on) return on and -40 or 0 end),
+    drop_hover = over,
     commands = {
         { op = "M", points = { 1, 1 } }, { op = "L", points = { 95, 1 } },
         { op = "L", points = { 95, 63 } }, { op = "L", points = { 1, 63 } }, { op = "Z", points = {} },

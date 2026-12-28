@@ -16,7 +16,7 @@ local focused_icon = computed({ mantle.applications, mantle.workspaces }, functi
     return index and apps.entries[index].icon or ""
 end, "")
 
-local app_badge = row {
+return row {
     spacing = 8, padding = { left = 8, right = 12, top = 6, bottom = 6 }, radius = 8, background = "#313244",
     children = {
         icon { name = focused_icon, size = 20, align_v = "center" },
@@ -25,8 +25,6 @@ local app_badge = row {
         end, ""), max_width = 200, elide = "end", align_v = "center", foreground = "#CDD6F4" },
     },
 }
-
-return app_badge
 ```
 
 ## Properties

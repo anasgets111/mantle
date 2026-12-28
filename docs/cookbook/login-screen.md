@@ -115,7 +115,9 @@ return {
                     text { content = user == "" and "Welcome" or user, font_size = 28, foreground = "#cdd6f4", align_h = "center" },
                     user == "" and user_field or answer_field,
                     text { content = hint, foreground = "#f38ba8", align_h = "center", text_align = "center" },
-                    rect {
+                    text {
+                        content = session_name,
+                        foreground = "#a6adc8",
                         align_h = "center",
                         on_click = function()
                             local _, index = chosen(login.sessions)
@@ -123,12 +125,6 @@ return {
                             if following then saved:set("session", following.id) end
                             user_focus:request()
                         end,
-                        children = {
-                            text {
-                                foreground = "#a6adc8",
-                                content = session_name,
-                            },
-                        },
                     },
                 }
             end, {}),

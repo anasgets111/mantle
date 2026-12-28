@@ -19,7 +19,7 @@ local rows = paths:map(function(all)
     return out
 end)
 
-local grid = list {
+return list {
     width = 420,
     height = 300,
     spacing = 8,
@@ -34,8 +34,6 @@ local grid = list {
         return row { spacing = 8, children = tiles }
     end,
 }
-
-return grid
 ```
 
 Keyed workspace buttons from a capability: [workspaces cookbook](../cookbook/workspaces.md).

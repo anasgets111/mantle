@@ -147,20 +147,15 @@ return {
         margin = { top = 8, right = 8 },
         width = 380,
         visible = cards:map(function(shown) return #shown > 0 end),
-        child = column {
+        child = list {
             width = "fill",
+            spacing = 8,
+            items = cards,
+            key = function(item) return tostring(item.id) end,
+            each = card,
             hover = stack_hover,
             -- Pause every countdown while the pointer is over the stack.
             on_hover = function(inside) mantle.notifications:hold_expiry(inside and 300 or 0) end,
-            children = {
-                list {
-                    width = "fill",
-                    spacing = 8,
-                    items = cards,
-                    key = function(item) return tostring(item.id) end,
-                    each = card,
-                },
-            },
         },
     },
 }

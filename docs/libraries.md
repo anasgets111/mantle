@@ -4,10 +4,12 @@ Mantle ships nodes, not widgets. These libraries build full widget sets from the
 the public API, each with a demo app that shows every component. Both are MIT-licensed and typed
 for LuaLS, so the editor completes and checks every `opts` table.
 
-| Library | Look | Module | Needs |
-| :--- | :--- | :--- | :--- |
-| [mantle-glass](https://github.com/anasgets111/mantle-glass) | Liquid Glass | `glass` | Mantle built from `main` after 0.4.0 |
-| [mantle-material](https://github.com/anasgets111/mantle-material) | Material 3 Expressive | `m3` | Mantle 0.4.0 |
+| Library | Look | Module |
+| :--- | :--- | :--- |
+| [mantle-glass](https://github.com/anasgets111/mantle-glass) | Liquid Glass | `glass` |
+| [mantle-material](https://github.com/anasgets111/mantle-material) | Material 3 Expressive | `m3` |
+
+Both need Mantle 0.7 or later; `mantle-glass`'s desktop lens (`desktop = true`) needs 0.7.3 or later.
 
 To use one, copy or symlink its module folder (`glass/` or `m3/`) into your config directory and
 `require` it. To run its demo, clone the repository and run `mantle -c .` inside it.
