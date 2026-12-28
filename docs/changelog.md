@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+Fixes desktops started from a Mantle login screen missing their session class, which kept some background services from starting. No config needs an edit.
+
 ### Fixed
 
 - **Login screens (`mantle.greeter`)** start every session with `XDG_SESSION_CLASS=user`, which greetd leaves out. Sessions that pass their environment to user services, such as niri's and uwsm's, can now start the ones that need it, such as GNOME's file indexer ([start](capabilities/greeter.md#backend)).
