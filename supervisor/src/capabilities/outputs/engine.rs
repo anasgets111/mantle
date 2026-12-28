@@ -72,6 +72,8 @@ struct Asked {
     monitor: Monitor,
     before: Change,
     want: Change,
+    /// The scale the screen had before this change, itself perhaps an unconfirmed one.
+    from: Option<f64>,
     /// An earlier change was still on its way. It may land after this one seems to stand.
     behind: bool,
     /// It has been on screen, so a later difference is someone else's.
@@ -680,14 +682,23 @@ impl<S: Screens> Engine<S> {
                 changed |= !asked.want.holds(head);
                 continue;
             }
-            // The compositor rounds a scale to what it can draw. What it made of this one is what counts.
+            let sent = self.sent.get(&head.name);
+            let proven = sent.is_some_and(|sent| sent.proven(known));
+            // The compositor rounds a scale to what it can draw. What it made of this one is what counts, so
+            // while the screen has not moved, or an earlier change may be what moved it, only a proven answer.
+            // Never before the rest shows: until then it may still be the old scale.
+            let moved = asked.from != Some(head.scale);
+            let made = sent.is_some_and(|sent| {
+                proven && sent.change.scale == asked.want.scale && (moved || sent.outcome == Some(Outcome::Handled))
+            });
             if let Some(scale) = asked.want.scale
                 && (head.scale - scale).abs() <= ROUNDED
-                && asked.before.scale.is_none_or(|old| old != head.scale)
+                && asked.before.scale != Some(head.scale)
+                && (moved && !asked.behind || made)
+                && (Change { scale: None, ..asked.want }).holds(head)
             {
                 asked.want.scale = Some(head.scale);
             }
-            let proven = self.sent.get(&head.name).is_some_and(|sent| sent.proven(known));
             asked.seen = asked.want.holds(head) && (proven || !asked.behind);
             unseen |= !asked.seen;
         }
@@ -771,12 +782,13 @@ impl<S: Screens> Engine<S> {
         }
         let monitor = Monitor::of(head, &self.heads);
         let mut behind = sent.is_some_and(|sent| !landed(sent));
+        let from = if first.is_some() || !head.enabled { Some(head.scale) } else { before.scale };
         if let Some(first) = first {
             before = first.before.or(before);
             want = if want.enabled == Some(false) { off() } else { want.or(first.want) };
             behind |= !first.seen;
         }
-        let asked = Asked { monitor, before, want, behind, seen: false };
+        let asked = Asked { monitor, before, want, from, behind, seen: false };
         let others = self.pending.iter().flat_map(|pending| &pending.asked).filter(|asked| !asked.monitor.is(head));
         let mut asked: Vec<_> = others.cloned().chain([asked]).collect();
         asked.sort_by(|a, b| a.monitor.connector().cmp(b.monitor.connector()));
@@ -1999,6 +2011,64 @@ mod tests {
             rig.act(OutputsAction::Keep);
             assert_eq!(rig.kept()["A"], scale(got).settings());
         }
+    }
+
+    #[test]
+    fn a_second_scale_close_to_the_first_is_asked_for_too() {
+        for landed in [true, false] {
+            let mut rig = Rig::new(&["A"]);
+            rig.set("A", scale(1.25));
+            if landed {
+                rig.settle();
+            }
+            rig.asked();
+            rig.set("A", scale(1.4));
+            assert_eq!(rig.asked(), [ask("A", scale(1.4))], "landed: {landed}");
+            // The first one, when it was still on its way, is not what became of the second.
+            rig.heads[0].scale = 1.25;
+            rig.show();
+            assert_eq!(rig.asked(), [], "landed: {landed}");
+            rig.heads[0].scale = 1.333;
+            rig.show();
+            rig.answer(Outcome::Handled);
+            rig.wait(1.0);
+            rig.act(OutputsAction::Keep);
+            assert_eq!((rig.error(), rig.kept()["A"].clone()), (String::new(), scale(1.333).settings()));
+        }
+    }
+
+    #[test]
+    fn a_screen_turned_on_with_a_scale_close_to_its_last_one_gets_it() {
+        let mut rig = Rig::new(&["A", "B"]);
+        (rig.heads[0].enabled, rig.heads[0].scale) = (false, 1.25);
+        rig.show();
+        let on = scale(1.4).or(enabled(true));
+        rig.set("A", on);
+        assert_eq!(rig.asked(), [ask("A", on)]);
+        // Lit, and the scale comes in a later event.
+        rig.heads[0].enabled = true;
+        rig.show();
+        assert_eq!(rig.asked(), []);
+        rig.heads[0].scale = 1.4;
+        rig.show();
+        rig.answer(Outcome::Handled);
+        rig.act(OutputsAction::Keep);
+        assert_eq!((rig.error(), rig.kept()["A"].clone()), (String::new(), on.settings()));
+    }
+
+    #[test]
+    fn a_second_scale_the_compositor_rounds_back_to_the_first_stands() {
+        let mut rig = Rig::new(&["A"]);
+        rig.set("A", scale(1.25));
+        rig.settle();
+        rig.set("A", scale(1.3));
+        rig.answer(Outcome::Handled);
+        rig.asked();
+        rig.wait(1.0);
+        rig.wait(5.0);
+        assert_eq!((rig.error(), rig.asked()), (String::new(), vec![]));
+        rig.act(OutputsAction::Keep);
+        assert_eq!(rig.kept()["A"], scale(1.25).settings());
     }
 
     #[test]
