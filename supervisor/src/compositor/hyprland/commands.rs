@@ -25,8 +25,8 @@ pub(super) fn named_selector(name: &str) -> String {
     format!("\"name:{}\"", lua_escape(name))
 }
 
-/// Sends `build(selector)`: a number as [`workspace_selector`] writes it, a `name:` id as it is, a
-/// negative id's name from a fresh `j/workspaces`.
+/// Sends `build(selector)`: a positive id as the number Hyprland focuses or creates, a `name:` id as
+/// it is, a negative id's name from a fresh `j/workspaces`.
 pub(super) fn dispatch_to_workspace(
     id: &str,
     capability: &'static str,
@@ -35,11 +35,13 @@ pub(super) fn dispatch_to_workspace(
     if let Some(address) = id.strip_prefix("name:") {
         return dispatch(build(&named_selector(address)), capability);
     }
-    let parsed = match workspace_selector(id) {
-        Some(Ok(selector)) => return dispatch(build(&selector), capability),
-        Some(Err(parsed)) => parsed,
-        None => return warn!("{id:?} is not a Hyprland workspace id; ignored"),
+    let Ok(parsed) = id.parse::<i64>() else {
+        return warn!("{id:?} is not a Hyprland workspace id; ignored");
     };
+    if parsed > 0 {
+        // Reparsed: `+3` is a Lua syntax error.
+        return dispatch(build(&parsed.to_string()), capability);
+    }
     on_command_socket(move |socket_path| {
         let Some(workspaces) = read::<Vec<HyprlandWorkspace>>(socket_path, "workspaces") else { return };
         let Some(workspace) = workspaces.iter().find(|workspace| workspace.id == Some(parsed)) else {
@@ -47,14 +49,6 @@ pub(super) fn dispatch_to_workspace(
         };
         hyprland_command(socket_path, &format!("dispatch {}", build(&named_selector(&workspace.name))), capability);
     });
-}
-
-/// A positive id's selector, the number Hyprland focuses or creates, written as Lua reads it (`+3`
-/// is a syntax error); `Err(id)` for a non-positive id (a named workspace's is negative), or `None`
-/// when `id` is not an `i64`.
-fn workspace_selector(id: &str) -> Option<Result<String, i64>> {
-    let parsed = id.parse::<i64>().ok()?;
-    Some(if parsed > 0 { Ok(parsed.to_string()) } else { Err(parsed) })
 }
 
 /// The table form, not `hl.dsp.focus(N)`: `focus` takes one table and reads the field, the same

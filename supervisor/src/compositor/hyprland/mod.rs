@@ -11,8 +11,7 @@
 //! How Hyprland's model lands on `WorkspaceRow`:
 //!
 //! - `id` is Hyprland's workspace id in decimal, opaque to configs. A positive id is the workspace's
-//!   number, also `number`, and goes into [`focus_command`] as the plain decimal `workspace_selector`
-//!   writes, so focusing a new number creates it. A named workspace has no `number`: since 0.57 it has
+//!   number, also `number`, and goes into [`focus_command`] as the plain decimal, so focusing a new number creates it. A named workspace has no `number`: since 0.57 it has
 //!   no Hyprland id either and goes by `name:<address>`; before, its id is negative, which Hyprland
 //!   reads as a relative move, so [`named_selector`] swaps in `"name:<name>"`. `name` is set only when
 //!   it differs from the number.
