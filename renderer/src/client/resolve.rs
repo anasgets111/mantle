@@ -210,7 +210,7 @@ impl RendererClient {
         let _memo = crate::lua::signal::EvaluationMemo::resume(self.loader.lua());
         // Inside the memo, so a `delay` and its reader's pass share one run of each computed.
         lua::signal::follow_unread(self.loader.lua());
-        // After a failure the read tracker is reset, so any mark retries the whole scene.
+        // A failed instance's reads stop where it failed, so any mark retries the whole scene.
         let scope = if self.holds_session_lock || self.re_resolve_failure.is_some() {
             if !self.dirty.take() {
                 drop(_memo);
@@ -280,14 +280,11 @@ impl RendererClient {
     }
 
     /// Logs a pass's failure once per run and holds rescue, or clears both when every surface
-    /// applied. Failed instances keep their prior trees; the tracker reset makes every mark retry
-    /// the whole scene until one applies.
+    /// applied. Failed instances keep their prior trees, and every mark retries the whole scene until
+    /// one applies.
     fn note_pass(&mut self, failure: Option<String>, written: bool) {
         log_re_resolve(&mut self.re_resolve_failure, failure.clone());
         self.rescue_applied_output(failure.as_deref(), written);
-        if failure.is_some() {
-            crate::lua::signal::reset_read_tracker(self.loader.lua());
-        }
     }
 
     /// Sets rescue for a failure to apply `applied_output`, or clears one when it applies. Any other
@@ -1129,6 +1126,26 @@ mod tests {
         client.loader.lua().load("op:set(1)").exec().unwrap();
         assert!(client.re_resolve_if_dirty());
         assert!(rescue_state(&client.loader).0, "the file is still broken");
+    }
+
+    /// `pointer(name)` is written only while something reads it.
+    #[test]
+    fn a_standing_failure_keeps_a_pointer_signals_readers() {
+        let (_dir, _, mut client, _outbound_rx) = client_for(
+            r#"op, p = state("op", 1), pointer("p")
+            return {
+                panel { id = "bar", layer = "top", opacity = op },
+                panel { id = "dot", layer = "top", child = rect { height = 1,
+                    width = p:map(function(at) return at and at.x or 5 end) } },
+            }"#,
+        );
+        assert!(run_startup(&mut client));
+        let lua = client.loader.lua().clone();
+        lua.load("op:set(2)").exec().unwrap();
+        assert!(client.re_resolve_if_dirty());
+        assert!(rescue_state(&client.loader).0);
+        let cell = lua::signal::from_userdata(&lua.globals().get("p").unwrap()).unwrap().cell_id().unwrap();
+        assert!(lua::signal::is_read(&lua, cell));
     }
 
     #[test]

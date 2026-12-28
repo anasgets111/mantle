@@ -316,7 +316,7 @@ pub(crate) fn forget_instance(lua: &Lua, instance_id: &str) {
     }
 }
 
-/// Resets all tracked cell-instance mappings (e.g. after a failed pass or on config reload).
+/// Resets all tracked cell-instance mappings, on an applied reload.
 pub(crate) fn reset_read_tracker(lua: &Lua) {
     if let Some(mut tracker) = lua.app_data_mut::<ReadTracker>() {
         *tracker = ReadTracker::default();
