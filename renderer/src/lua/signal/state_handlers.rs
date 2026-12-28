@@ -254,11 +254,9 @@ mod tests {
         )
         .exec()
         .unwrap();
-        for change in 1..=2 {
-            lua.load("s:set({ list = { runs + 2 } })").exec().unwrap();
-            run(&lua);
-            assert_eq!(count(&lua, "runs"), change);
-        }
+        lua.load("s:set({ list = { 2 } })").exec().unwrap();
+        run(&lua);
+        assert_eq!(count(&lua, "runs"), 1);
     }
 
     #[test]

@@ -43,7 +43,7 @@ list {
 | `busy?` | `DeviceAction` | Same as `DiscoveredDevice.busy`. |
 | `category` | `DeviceCategory` |  |
 | `mac` | `string` | MAC address, e.g. `"00:1A:7D:DA:71:11"`; every `bluetooth` action takes it. |
-| `name` | `string` | The device's advertised name, or empty. |
+| `name` | `string` | Same as `DiscoveredDevice.name`. |
 
 ### `DeviceAction`
 
@@ -72,7 +72,7 @@ A device's kind, read from its BlueZ class of device.
 | `blocked` | `boolean` | BlueZ refuses to pair with or connect to the device until it is unblocked. |
 | `busy?` | `DeviceAction` | The action this shell is running on the device, or `nil`; another client's never shows. |
 | `mac` | `string` | MAC address, the argument of `pair`. |
-| `name` | `string` | Advertised name, often empty when the device broadcasts only an address. |
+| `name` | `string` | The name the user gave the device, else the one it advertises, else its address with dashes, `"00-1A-7D-DA-71-11"`. |
 
 ### `PairedDevice`
 
@@ -82,7 +82,7 @@ A device's kind, read from its BlueZ class of device.
 | `busy?` | `DeviceAction` | Same as `DiscoveredDevice.busy`. |
 | `category` | `DeviceCategory` |  |
 | `mac` | `string` | MAC address, the argument of `connect` and `forget`. |
-| `name` | `string` | The device's advertised name, or empty. |
+| `name` | `string` | Same as `DiscoveredDevice.name`. |
 
 ### `PairingKind`
 
@@ -100,7 +100,7 @@ What the pairing agent is asking the user.
 | `id` | `string` | Unique for this Supervisor session. Include it with the device MAC in a secure entry target. |
 | `kind` | `PairingKind` | `"confirm"`: does the device show `code`? `"authorize"`: may it pair? `"service"`: may a paired, untrusted device connect? `"display"`: type `code` on the device; nothing to answer. `"pin_entry"` and `"passkey_entry"`: type a secret in a Bluetooth `secure_submit` field. |
 | `mac` | `string` | The device's MAC address. |
-| `name` | `string` | The device's advertised name, or empty. |
+| `name` | `string` | Same as `DiscoveredDevice.name`. |
 
 ## Actions
 
@@ -166,7 +166,7 @@ return column {
             end),
             key = function(device) return device.mac end,
             each = function(device)
-                return button(device.name ~= "" and device.name or device.mac, function()
+                return button(device.name, function()
                     mantle.bluetooth:pair(device.mac)
                 end)
             end,

@@ -283,8 +283,7 @@ Comment[sr_RS@latin]=
     }
 
     /// A Wine launcher writes `\\\\` for each backslash of its Windows path: the value layer
-    /// halves it, then `Exec`'s quoting halves it again. Wine before 11 quotes no path and escapes
-    /// its spaces instead.
+    /// halves it, then `Exec`'s quoting halves it again.
     #[test]
     fn parse_entry_decodes_value_escapes_before_exec_quoting() {
         let entry = parse_entry("[Desktop Entry]\nName=a\\sb\\\\n\nExec=wine \"C:\\\\\\\\x\" \\q\n", &[]).unwrap();
@@ -292,13 +291,6 @@ Comment[sr_RS@latin]=
         assert_eq!(
             tokenize_exec(&entry.main["Exec"]),
             Some(("wine".to_string(), vec![r"C:\x".to_string(), "q".to_string()]))
-        );
-
-        let unquoted = format!("[Desktop Entry]\nExec={}\n", r"wine C:\\\\Start\\ Menu\\\\a.lnk");
-        let entry = parse_entry(&unquoted, &[]).unwrap();
-        assert_eq!(
-            tokenize_exec(&entry.main["Exec"]),
-            Some(("wine".to_string(), vec![r"C:\Start Menu\a.lnk".to_string()]))
         );
     }
 
@@ -317,6 +309,7 @@ Comment[sr_RS@latin]=
             ("prog %z", argv("prog", &["%z"])),
             (r#"prog "" %f"#, argv("prog", &[""])),
             ("prog --file=%f", argv("prog", &["--file="])),
+            // Wine before 11 quotes no path and escapes its spaces instead.
             (r"prog a\ b end\", argv("prog", &["a b", r"end\"])),
             ("%f", None),
             ("   ", None),

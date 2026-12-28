@@ -238,7 +238,7 @@ pub(super) fn decode(
     Ok(Decoded::still(pixels, (width, height), natural, false))
 }
 
-/// Centered crop of RGBA8 `pixels` to `box_px`, for the [`Fit::Cover`](super::Fit::Cover) rasters [`stored_size`]
+/// Centered crop of RGBA8 `pixels` to `box_px`, for the [`Fit::Cover`] rasters [`stored_size`]
 /// scales to *cover* it. The overflow is texture memory `layout::paint`'s scissor discards every
 /// frame and nothing samples: 3.2 MiB a piece across 56 wallpapers on a 3440x1440 output.
 ///

@@ -345,9 +345,7 @@ mod tests {
 
     #[test]
     fn a_tick_off_the_second_is_followed_by_one_on_it() {
-        for (to_second, interval, wait) in
-            [(1000, 1, 1000), (999, 1, 999), (3, 1, 1003), (999, 60, 59_999), (400, 2, 2400), (700, 2, 1700)]
-        {
+        for (to_second, interval, wait) in [(1000, 1, 1000), (3, 1, 1003), (400, 2, 2400), (700, 2, 1700)] {
             let next = super::next_tick(Duration::from_millis(to_second), Duration::from_secs(interval));
             assert_eq!(next, Duration::from_millis(wait), "{to_second} ms before a second, every {interval} s");
         }

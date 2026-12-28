@@ -322,28 +322,6 @@ mod tests {
         assert_eq!(queued_command(&mut rx).expect("the last handle releases the listener").params.action, "cancel");
     }
 
-    /// ADR-0158: the fan-out entries must go when the callbacks they feed go, and the command must
-    /// lead the registrations behind it.
-    #[test]
-    fn forgetting_thresholds_tells_the_supervisor_before_the_new_tree_registers() {
-        let (lua, registry, mut rx) = lua_with_idle(4);
-        lua.load("idle:register_threshold(1, function() end, function() end)").exec().unwrap();
-        queued_command(&mut rx).expect("the first evaluation registers");
-
-        registry.forget_thresholds();
-        lua.load("idle:register_threshold(1, function() end, function() end)").exec().unwrap();
-
-        let forget = queued_command(&mut rx).expect("forgetting must queue a command");
-        assert_eq!(forget.params.action, "forget_thresholds");
-        assert_eq!(forget.params.generation_id, 4);
-        assert!(forget.params.arguments.is_empty(), "it names no threshold and drops every one this generation has");
-        assert_eq!(
-            queued_command(&mut rx).map(|envelope| envelope.params.action).as_deref(),
-            Some("register"),
-            "the re-registration must queue behind the forget, or the socket delivers the order that loses it"
-        );
-    }
-
     #[test]
     fn register_inhibit_and_release_queue_their_own_commands_register_carrying_only_the_duration() {
         let (lua, _registry, mut rx) = lua_with_idle(4);

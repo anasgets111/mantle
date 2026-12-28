@@ -849,16 +849,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let _pipewire = daemon(dir.path());
         let mut mixer = mixer(dir.path());
-        let serde_json::Value::Object(args) =
-            serde_json::json!({ "device.id": 90, "card.profile.device": 0, "device.routes": 0 })
-        else {
-            unreachable!()
-        };
+        let args = serde_json::json!({ "device.id": 90, "card.profile.device": 0, "device.routes": 0 });
         let device = shared::action::VirtualDevice {
             kind: shared::action::VirtualKind::NullSink,
             name: "pro-output-0".to_string(),
             description: None,
-            args,
+            args: serde_json::from_value(args).unwrap(),
         };
         until(&mut mixer.published, |audio| audio.sinks.len() == 1);
         mixer.commands.send(AudioCommand::SetNullSinks(vec![device])).unwrap();
@@ -935,17 +931,7 @@ mod tests {
         mixer.commands.send(AudioCommand::SetAppTarget { id: app, device: Some(sink) }).unwrap();
         until_pins(dir.path(), &[("target.object", "test-sink"), ("target.node", &sink_id)]);
         until(&mut mixer.published, |audio| audio.apps.first().is_some_and(|app| app.pinned_to == Some(sink)));
-    }
-
-    /// A PulseAudio mixer such as pavucontrol sets both keys, and WirePlumber falls back to `target.node`.
-    #[test]
-    fn returning_a_stream_to_the_default_clears_both_of_its_pins() {
-        let dir = tempfile::tempdir().unwrap();
-        let _pipewire = daemon(dir.path());
-        let mut mixer = mixer(dir.path());
-        let (_player, app, sink) = stream(dir.path(), &mut mixer);
-        let sink_id = sink.to_string();
-        preset_pins(dir.path(), app, &[("target.node", &sink_id), ("target.object", "test-sink")]);
+        // Back to the default: WirePlumber falls back to `target.node`, so both keys go.
         mixer.commands.send(AudioCommand::SetAppTarget { id: app, device: None }).unwrap();
         until_pins(dir.path(), &[]);
     }

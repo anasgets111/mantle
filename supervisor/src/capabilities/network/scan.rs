@@ -257,8 +257,7 @@ pub(super) mod tests {
         let cases = [
             ((0u32, 0u32, 0u32), (false, false)),
             ((1, 0, 0), (true, false)),
-            ((1, 0x144, 0), (true, false)),
-            ((1, 0, 0x188), (true, false)),
+            ((1, 0x144, 0x888), (true, false)),
             ((1, 0, 0x888), (false, true)),
             ((0, 0, 0x1000), (false, false)),
             ((1, 0, 0x1888), (false, true)),

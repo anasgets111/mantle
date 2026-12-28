@@ -11,9 +11,11 @@ text {
             return "offline"
         elseif network.ssid == "Ethernet" then
             return "wired"
+        elseif not network.ssid then
+            return "connected" -- mobile broadband, a bridge or a VPN
         end
         local wifi = network.wifi_devices[1] -- the primary interface
-        return string.format("%s %d%%", network.ssid or "", wifi and wifi.strength or 0)
+        return string.format("%s %d%%", network.ssid, wifi and wifi.strength or 0)
     end, ""),
 }
 ```
@@ -55,7 +57,7 @@ One scanned network in `available_networks`.
 | `active` | `boolean` | The Wi-Fi device is associated with this SSID. |
 | `band` | `string` | `"2.4 GHz"`, `"5 GHz"`, `"6 GHz"`, or empty for a frequency outside those bands. |
 | `saved` | `boolean` | A saved NetworkManager profile compatible with this device names this SSID. |
-| `secure` | `boolean` | Needs a key: WEP, WPA or RSN. |
+| `secure` | `boolean` | Needs a key: WEP or WPA. False for Enhanced Open, which encrypts without one. |
 | `ssid` | `string` | Network name, `""` for hidden networks; one entry per SSID, from its strongest access point. |
 | `strength` | `integer` | Signal strength, `0` to `100`. |
 

@@ -565,29 +565,6 @@ mod tests {
         assert_eq!(can_lock(&mut outbound_rx), Vec::<bool>::new(), "the lock surface did not change");
     }
 
-    /// Evaluation success alone is not the truth: the banner clears only when the scene takes it.
-    #[test]
-    fn an_evaluation_rescue_survives_re_resolves_and_clears_on_an_applied_reload() {
-        let (_dir, path, mut client, _outbound_rx) = client_for(
-            r#"w = state("w", 1)
-            return panel { id = "bar", layer = "top", child = rect { width = w, height = 1 } }"#,
-        );
-        assert!(run_startup(&mut client));
-
-        std::fs::write(&path, "this is not lua").unwrap();
-        assert!(!client.reevaluate());
-        client.loader.lua().load("w:set(2)").exec().unwrap();
-        assert!(client.re_resolve_if_dirty());
-        let (is_rescue, error_log) = rescue_state(&client.loader);
-        assert!(is_rescue && error_log.contains("syntax error"), "the file is still broken: {error_log}");
-
-        std::fs::write(&path, r#"return panel { id = "bar", layer = "top" }"#).unwrap();
-        assert!(client.reevaluate());
-        assert!(rescue_state(&client.loader).0, "not cleared before the apply");
-        assert!(client.handle_apply_pending());
-        assert_eq!(rescue_state(&client.loader), (false, String::new()));
-    }
-
     #[test]
     fn handle_apply_pending_reconciles_the_pending_evaluation_into_the_scene() {
         let (_dir, path, mut client, _outbound_rx) = client_for(r#"return panel { id = "bar", layer = "top" }"#);
@@ -644,49 +621,32 @@ mod tests {
         assert_eq!(reader.children[0].rect.width, 60.0, "a write landing in a follow-up earns its own");
     }
 
-    /// A handler writing from the rect it watches is the measurement feeding itself, not a new write.
+    /// A handler or a map writing from the rect it watches is the measurement feeding itself, not a new write.
     #[test]
-    fn a_geometry_handler_that_grows_its_own_node_stops() {
-        let (_dir, _, mut client, _outbound_rx) = client_for(
-            r#"
-            local g, w = geometry("card"), state("w", 30)
-            g:map(function(r) return r and r.width end):on_change(function(now) w:set(now + 1) end)
-            return panel { id = "bar", layer = "top", child = rect { width = w, height = 20, geometry = g } }
-            "#,
-        );
-        assert!(run_startup(&mut client));
-        let mut turns = 0;
-        while client.next_wake_deadline().is_some() {
+    fn a_geometry_reader_that_grows_its_own_node_stops() {
+        for rest in [
+            r#"g:map(function(r) return r and r.width end):on_change(function(now) w:set(now + 1) end)
+            return bar"#,
+            r#"return { bar, panel { id = "reader", layer = "top", child = rect { height = 1, width = g:map(function(r)
+                if r then w:set(r.width + 1) end
+                return 1
+            end) } } }"#,
+        ] {
+            let (_dir, _, mut client, _outbound_rx) = client_for(&format!(
+                r#"local g = geometry("card")
+                w = state("w", 30)
+                local bar = panel {{ id = "bar", layer = "top", child = rect {{ width = w, height = 20, geometry = g }} }}
+                {rest}"#
+            ));
+            assert!(run_startup(&mut client));
+            client.loader.lua().load("w:set(50)").exec().unwrap();
             client.re_resolve_if_dirty();
-            turns += 1;
-            assert!(turns < 10, "the loop never sleeps");
-        }
-    }
-
-    /// A map that sets a state runs inside the pass, so its write is the pass's own.
-    #[test]
-    fn a_geometry_map_that_sets_its_own_nodes_width_stops() {
-        let (_dir, _, mut client, _outbound_rx) = client_for(
-            r#"
-            local g = geometry("card")
-            w = state("w", 30)
-            return {
-                panel { id = "bar", layer = "top", child = rect { width = w, height = 20, geometry = g } },
-                panel { id = "reader", layer = "top", child = rect { height = 1, width = g:map(function(r)
-                    if r then w:set(r.width + 1) end
-                    return 1
-                end) } },
+            let mut turns = 0;
+            while client.next_wake_deadline().is_some() {
+                client.re_resolve_if_dirty();
+                turns += 1;
+                assert!(turns < 10, "the loop never sleeps: {rest}");
             }
-            "#,
-        );
-        assert!(run_startup(&mut client));
-        client.loader.lua().load("w:set(50)").exec().unwrap();
-        client.re_resolve_if_dirty();
-        let mut turns = 0;
-        while client.next_wake_deadline().is_some() {
-            client.re_resolve_if_dirty();
-            turns += 1;
-            assert!(turns < 10, "the loop never sleeps");
         }
     }
 
@@ -1108,8 +1068,9 @@ mod tests {
         assert!(!client.scene.surface("banner@TEST").unwrap().visible, "nothing is wrong any more");
     }
 
+    /// Evaluation success alone is not the truth: the banner clears only when the scene takes it.
     #[test]
-    fn a_standing_live_failure_neither_replaces_nor_clears_a_broken_saves_rescue() {
+    fn a_broken_saves_rescue_outlasts_a_live_failure_and_clears_on_an_applied_reload() {
         let (_dir, path, mut client, _outbound_rx) =
             client_for(r#"op = state("op", 2) return panel { id = "bar", layer = "top", opacity = op }"#);
         assert!(run_startup(&mut client));
@@ -1125,6 +1086,12 @@ mod tests {
         client.loader.lua().load("op:set(1)").exec().unwrap();
         assert!(client.re_resolve_if_dirty());
         assert!(rescue_state(&client.loader).0, "the file is still broken");
+
+        std::fs::write(&path, r#"return panel { id = "bar", layer = "top" }"#).unwrap();
+        assert!(client.reevaluate());
+        assert!(rescue_state(&client.loader).0, "not cleared before the apply");
+        assert!(client.handle_apply_pending());
+        assert_eq!(rescue_state(&client.loader), (false, String::new()));
     }
 
     /// `pointer(name)` is written only while something reads it.

@@ -801,16 +801,12 @@ return panel { id = "p", layer = "top", child = rect { width = "Wide", height = 
     /// `mantle.screens` holds the output the check lays out on, as a start seeds it before evaluating.
     #[test]
     fn a_panel_declared_per_screen_is_checked() {
-        let source = |property: &str| {
-            format!(
-                "local out = {{}}\nfor _, s in ipairs(mantle.screens:get()) do\n  out[#out + 1] = panel {{ id = \"bar-\" .. \
-                 s.name, output = s.name, layer = \"top\", child = rect {{ {property} = s.width, height = 10 }} }}\nend\nreturn out\n"
-            )
-        };
-        let report = check_source(&source("width")).1.unwrap();
-        assert!(report.contains("ok, 1 surface(s)") && report.contains("bar-DP-1"), "{report}");
-        let err = check_source(&source("widht")).1.unwrap_err();
-        assert!(err.contains("widht"), "{err}");
+        let (_dir, result) = check_source(
+            "local out = {}\nfor _, s in ipairs(mantle.screens:get()) do\n  out[#out + 1] = panel { id = \"bar-\" .. s.name, \
+             output = s.name, layer = \"top\", child = rect { widht = s.width, height = 10 } }\nend\nreturn out\n",
+        );
+        let err = result.unwrap_err();
+        assert!(err.contains("widht") && err.contains("bar-DP-1"), "{err}");
     }
 
     /// The first set reads `muted = true` and battery `"unknown"`, and lists one entry long, so

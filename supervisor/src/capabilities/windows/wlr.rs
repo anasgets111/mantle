@@ -399,14 +399,11 @@ pub(super) mod tests {
                 // `wl_display.sync`: the callback's `done`.
                 (1, 0) => event(new_id(), 0, &[0]),
                 // `wl_display.get_registry`: one `global` each.
-                (1, 1) => [(1, "wl_seat"), (2, "zwlr_foreign_toplevel_manager_v1")]
+                (1, 1) => [(1, 8, &b"wl_seat\0"[..]), (2, 33, &b"zwlr_foreign_toplevel_manager_v1\0\0\0\0"[..])]
                     .into_iter()
-                    .flat_map(|(name, interface)| {
-                        let mut text = interface.as_bytes().to_vec();
-                        text.resize((interface.len() / 4 + 1) * 4, 0);
-                        let text = text.as_chunks::<4>().0.iter().copied().map(u32::from_ne_bytes);
-                        let arguments: Vec<_> =
-                            [name, interface.len() as u32 + 1].into_iter().chain(text).chain([1]).collect();
+                    .flat_map(|(name, length, text)| {
+                        let text = text.chunks(4).map(|word| u32::from_ne_bytes(word.try_into().unwrap()));
+                        let arguments: Vec<_> = [name, length].into_iter().chain(text).chain([1]).collect();
                         event(new_id(), 0, &arguments)
                     })
                     .collect(),

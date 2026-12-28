@@ -84,7 +84,7 @@ One workspace. Draw `number` or `name`, send `id`.
 | Field | Type | Description |
 | --- | --- | --- |
 | `app_id?` | `string` | `app_id` of a window here: Hyprland's most recently focused one with an `app_id`; on niri the focused one, else the lowest id, `nil` if that one has no `app_id`. `nil` when empty. |
-| `id` | `string` | Opaque string, only passed back to actions such as `"focus"`. Hyprland's workspace id in decimal, so a numbered workspace's id is its number and focusing an unlisted number creates it; named workspaces have negative ids. niri's id in decimal; sway's workspace name; mango's tag on its output, `"<output>:<tag>"` (`"DP-1:3"`). |
+| `id` | `string` | Opaque string, only passed back to actions such as `"focus"`. Hyprland's workspace id in decimal, so a numbered workspace's id is its number and focusing an unlisted number creates it; a named workspace's is `"name:<name>"`, or negative before Hyprland 0.57. niri's id in decimal; sway's workspace name; mango's tag on its output, `"<output>:<tag>"` (`"DP-1:3"`). |
 | `name?` | `string` | Workspace name; `nil` when unnamed, always on mango, or on Hyprland when the name is just the number. |
 | `number?` | `integer` | The number a keybind targets: niri's 1-based position on the output, renumbered on reorder; Hyprland's workspace number; sway's leading number; mango's tag number. `nil` for a Hyprland named or non-numeric sway workspace. |
 | `populated` | `boolean` | Whether a window sits here. |
@@ -185,7 +185,7 @@ a control of its own to close it.
 
 | Trap | Fix |
 | :--- | :--- |
-| Labels show large or odd numbers | Draw `number` or `name`, send `id`. `id` is an opaque string: on Hyprland the workspace id in decimal (`"3"`, or negative like `"-1337"` for a named workspace), on niri its own id, on mango `"<output>:<tag>"`, on sway the workspace name (sway focuses and moves by name). Don't do arithmetic on it |
+| Labels show large or odd numbers | Draw `number` or `name`, send `id`. `id` is an opaque string: on Hyprland the workspace id in decimal (`"3"`), or for a named workspace `"name:chat"` (negative like `"-1337"` before 0.57), on niri its own id, on mango `"<output>:<tag>"`, on sway the workspace name (sway focuses and moves by name). Don't do arithmetic on it |
 | The strip differs between compositors | Hyprland lists no empty workspace but the active one, and `focus` on an unlisted number creates it (a numbered workspace's `id` is its number as a string, so `focus("7")` works); niri keeps its own empty workspace and ignores an unknown `id`. sway also creates a workspace on `focus` of an unlisted name. Branch on `compositor` |
 | `focus` does nothing on sway for some workspace names | Sway reads `next`, `prev`, `current`, `number`, `output`, `gaps`, `back_and_forth` (any case) and names starting `--` as commands, and cannot take a name holding `"`, `\` or `$`. The call is logged as a warning and dropped |
 | Actions do nothing on Hyprland older than 0.56 | Writes use 0.56's Lua dispatch syntax; older versions refuse them while reads still work. Update Hyprland; `MANTLE_LOG=debug` shows the refusal |

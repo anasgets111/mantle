@@ -73,7 +73,7 @@ Call each as `mantle.applications:<action>(arguments...)`; `?` marks an argument
 
 | Action | Arguments | Description |
 | --- | --- | --- |
-| `refresh` |  | Rescans installed desktop entries. The directories are watched, so only a failed watch (logged) needs this. |
+| `refresh` |  | Rescans installed desktop entries. The directories are watched, so only a failed watch (logged) needs this, or a data directory reached through a symlink that was switched, as Nix profiles are. |
 | `launch` | `id: string, opts?: LaunchOpts` | Launches `entries[].id`, detached; `Terminal=true` entries run in `$TERMINAL`. `opts.env` sets a variable to a string or unsets it with `false`. |
 | `launch_action` | `id: string, action: string, opts?: LaunchOpts` | Launches an `entries[].actions[].key` on `entries[].id`, detached; inherits the entry's `Terminal` and `Path`. `opts.env` sets a variable to a string or unsets it with `false`. |
 | `open_url` | `url: string` | Opens an `http`, `https` or `mailto` URL with `xdg-open`. One over 2048 bytes or holding whitespace or a control character is refused. |

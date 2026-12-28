@@ -85,7 +85,7 @@ Call each as `mantle.battery:<action>(arguments...)`; `?` marks an argument you 
 | Contract | Behavior |
 | :--- | :--- |
 | Source | UPower's `DisplayDevice` for the system battery; `EnumerateDevices` for `peripherals`, `charge_threshold` (from the system battery device) and `health`, which sums each system battery's `EnergyFull` over its `EnergyFullDesign` because `DisplayDevice` reports no design capacity |
-| Updates | Re-reads the display device on `PropertiesChanged`; follows peripheral and system-battery add, remove and property changes; retries failed enumeration after one second |
+| Updates | Re-reads the display device on `PropertiesChanged`; follows peripheral and system-battery add, remove and property changes; a failed enumeration waits for the next device or UPower owner change |
 | No system battery | `present = false`, `percent = 0`, `state = "unknown"`, no time estimates or `charge_threshold`; peripherals may remain |
 | No UPower | The same display defaults, with `peripherals = {}` |
 

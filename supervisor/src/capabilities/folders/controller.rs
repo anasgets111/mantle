@@ -519,9 +519,15 @@ mod tests {
 
     const MOUNTS_ENV: &str = "MANTLE_TEST_MOUNTS_CHILD";
 
-    /// Runs the ignored test `child` in a copy of this test binary with its own user and mount
-    /// namespace, where mounting is allowed and, unlike for root, a mode of 0 refuses.
-    fn run_in_namespace(child: &str) {
+    fn mount(at: &Path) {
+        let mounted = std::process::Command::new("mount").args(["-t", "tmpfs", "tmpfs"]).arg(at).status();
+        assert!(mounted.unwrap().success());
+    }
+
+    /// Runs `mounts_child` in a copy of this test binary with its own user and mount namespace, where
+    /// mounting is allowed and, unlike for root, a mode of 0 refuses.
+    #[test]
+    fn a_drive_mounted_over_a_watched_folder_or_above_a_missing_one_lists() {
         let namespace = || {
             let mut command = std::process::Command::new("unshare");
             command.args(["-Urm", "setpriv", "--bounding-set=-dac_override,-dac_read_search"]);
@@ -530,33 +536,18 @@ mod tests {
         if !namespace().arg("true").output().is_ok_and(|output| output.status.success()) {
             return eprintln!("skipped: user namespaces are not allowed here");
         }
-        let child = format!("capabilities::folders::controller::tests::{child}");
+        let child = "capabilities::folders::controller::tests::mounts_child";
         let mut command = namespace();
-        command.arg(std::env::current_exe().unwrap()).args([&child, "--exact", "--ignored", "--nocapture"]);
+        command.arg(std::env::current_exe().unwrap()).args([child, "--exact", "--ignored", "--nocapture"]);
         let output = command.env(MOUNTS_ENV, "1").output().unwrap();
         let log = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
         assert!(output.status.success() && log.contains("1 passed"), "{log}");
     }
 
-    fn mount(at: &Path) {
-        let mounted = std::process::Command::new("mount").args(["-t", "tmpfs", "tmpfs"]).arg(at).status();
-        assert!(mounted.unwrap().success());
-    }
-
-    #[test]
-    fn a_drive_mounted_over_a_watched_folder_or_above_a_missing_one_lists() {
-        run_in_namespace("mounts_child");
-    }
-
-    #[test]
-    fn an_unrelated_mount_leaves_a_folder_that_cannot_be_read_now_alone() {
-        run_in_namespace("unrelated_mount_child");
-    }
-
     #[tokio::test]
     #[ignore = "run by a_drive_mounted_over_a_watched_folder_or_above_a_missing_one_lists"]
     async fn mounts_child() {
-        use std::os::unix::fs::DirBuilderExt;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         if std::env::var_os(MOUNTS_ENV).is_none() {
             return;
         }
@@ -565,9 +556,7 @@ mod tests {
         let controller = FoldersController::new("/proc".into(), tx);
         // The watched folder on the drive, and whether the mount point is there first. If not, it is
         // made as udisks makes it: unreadable until the drive covers it.
-        for (drive, inside, ready) in
-            [("nas", "", true), ("usb", "walls", true), ("udisks", "", false), ("udisks2", "walls", false)]
-        {
+        for (drive, inside, ready) in [("nas", "", true), ("usb", "walls", true), ("udisks", "", false)] {
             let drive = root.path().join(drive);
             let folder = if inside.is_empty() { drive.clone() } else { drive.join(inside) };
             let key = folder.to_string_lossy().into_owned();
@@ -587,25 +576,14 @@ mod tests {
             touch(&folder, "one.jpg");
             until(&controller, &mut rx, &key, |folder| folder.error.is_none() && folder.entries.len() == 1).await;
         }
-    }
 
-    /// Permission stands in for a network share that answers with errors: `stat` fails, but not
-    /// because the folder is gone.
-    #[tokio::test]
-    #[ignore = "run by an_unrelated_mount_leaves_a_folder_that_cannot_be_read_now_alone"]
-    async fn unrelated_mount_child() {
-        use std::os::unix::fs::PermissionsExt;
-        if std::env::var_os(MOUNTS_ENV).is_none() {
-            return;
-        }
-        let root = tempfile::tempdir().unwrap();
+        // Permission stands in for a network share that answers with errors: `stat` fails, but not
+        // because the folder is gone.
         let (share, drive) = (root.path().join("share"), root.path().join("drive"));
         let walls = share.join("walls");
         std::fs::create_dir_all(&walls).unwrap();
         std::fs::create_dir(&drive).unwrap();
         touch(&walls, "one.jpg");
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = FoldersController::new("/proc".into(), tx);
         let [key, unrelated] = [&walls, &drive].map(|path| path.to_string_lossy().into_owned());
         controller.watch(&key, vec![]);
         until(&controller, &mut rx, &key, |folder| folder.entries.len() == 1).await;

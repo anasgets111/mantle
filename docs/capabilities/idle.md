@@ -43,7 +43,7 @@ One holder blocking idle or sleep.
 
 ## Actions
 
-None: read-only, so any method but `get`, `map` and `on_change` raises.
+None. It has [methods](#methods) instead.
 
 ## Methods
 
@@ -62,7 +62,7 @@ protocol v1 compositor there is no input-only listener; its regular resume is re
 
 | Event | Thresholds | Inhibit holds |
 | :--- | :--- | :--- |
-| In-place reload | Dropped before the config evaluates again; top-level `register_threshold` calls re-register. The same `seconds` keeps its timer and does not re-run `on_idle` this idle period | Kept |
+| In-place reload | Dropped before the config evaluates again; top-level `register_threshold` calls re-register. The same `seconds` keeps its timer and does not re-run `on_idle` this idle period. A save that fails to evaluate keeps the previous ones | Kept |
 | Renderer replacement | Dropped | Dropped |
 
 ## Backend

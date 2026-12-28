@@ -31,7 +31,7 @@
 ---@field active boolean The Wi-Fi device is associated with this SSID.
 ---@field band string `"2.4 GHz"`, `"5 GHz"`, `"6 GHz"`, or empty for a frequency outside those bands.
 ---@field saved boolean A saved NetworkManager profile compatible with this device names this SSID.
----@field secure boolean Needs a key: WEP, WPA or RSN.
+---@field secure boolean Needs a key: WEP or WPA. False for Enhanced Open, which encrypts without one.
 ---@field ssid string Network name, `""` for hidden networks; one entry per SSID, from its strongest access point.
 ---@field strength integer Signal strength, `0` to `100`.
 
@@ -196,7 +196,7 @@
 ---@field busy? DeviceAction Same as `DiscoveredDevice.busy`.
 ---@field category DeviceCategory
 ---@field mac string MAC address, e.g. `"00:1A:7D:DA:71:11"`; every `bluetooth` action takes it.
----@field name string The device's advertised name, or empty.
+---@field name string Same as `DiscoveredDevice.name`.
 
 ---@alias Connectivity
 ---| "unknown" # Not checked yet, unreadable, or an unrecognized number.
@@ -231,7 +231,7 @@
 ---@field blocked boolean BlueZ refuses to pair with or connect to the device until it is unblocked.
 ---@field busy? DeviceAction The action this shell is running on the device, or `nil`; another client's never shows.
 ---@field mac string MAC address, the argument of `pair`.
----@field name string Advertised name, often empty when the device broadcasts only an address.
+---@field name string The name the user gave the device, else the one it advertises, else its address with dashes, `"00-1A-7D-DA-71-11"`.
 
 ---@class DiskDevice
 ---One physical block device and its mounted partitions.
@@ -426,7 +426,7 @@
 ---@field busy? DeviceAction Same as `DiscoveredDevice.busy`.
 ---@field category DeviceCategory
 ---@field mac string MAC address, the argument of `connect` and `forget`.
----@field name string The device's advertised name, or empty.
+---@field name string Same as `DiscoveredDevice.name`.
 
 ---@alias PairingKind "confirm"|"authorize"|"service"|"display"|"pin_entry"|"passkey_entry"
 ---What a `pairing_request` asks; see `PairingRequest.kind`.
@@ -437,7 +437,7 @@
 ---@field id string Unique for this Supervisor session. Include it with the device MAC in a secure entry target.
 ---@field kind PairingKind `"confirm"`: does the device show `code`? `"authorize"`: may it pair? `"service"`: may a paired, untrusted device connect? `"display"`: type `code` on the device; nothing to answer. `"pin_entry"` and `"passkey_entry"`: type a secret in a Bluetooth `secure_submit` field.
 ---@field mac string The device's MAC address.
----@field name string The device's advertised name, or empty.
+---@field name string Same as `DiscoveredDevice.name`.
 
 ---@class PamNotice
 ---One line a PAM module showed without asking anything, e.g. a fingerprint hint or a lockout.
@@ -770,7 +770,7 @@
 ---@class WorkspaceEntry
 ---One workspace. Draw `number` or `name`, send `id`.
 ---@field app_id? string `app_id` of a window here (ADR-0117): Hyprland's most recently focused one with an `app_id`; on niri the focused one, else the lowest id, `nil` if that one has no `app_id`. `nil` when empty.
----@field id string Opaque string, only passed back to actions such as `"focus"`. Hyprland's workspace id in decimal, so a numbered workspace's id is its number and focusing an unlisted number creates it; named workspaces have negative ids. niri's id in decimal; sway's workspace name; mango's tag on its output, `"<output>:<tag>"` (`"DP-1:3"`).
+---@field id string Opaque string, only passed back to actions such as `"focus"`. Hyprland's workspace id in decimal, so a numbered workspace's id is its number and focusing an unlisted number creates it; a named workspace's is `"name:<name>"`, or negative before Hyprland 0.57. niri's id in decimal; sway's workspace name; mango's tag on its output, `"<output>:<tag>"` (`"DP-1:3"`).
 ---@field name? string Workspace name; `nil` when unnamed, always on mango, or on Hyprland when the name is just the number.
 ---@field number? integer The number a keybind targets: niri's 1-based position on the output, renumbered on reorder; Hyprland's workspace number; sway's leading number; mango's tag number. `nil` for a Hyprland named or non-numeric sway workspace.
 ---@field populated boolean Whether a window sits here (ADR-0117).
@@ -870,7 +870,7 @@
 
 ---@class UpdatesState
 ---`mantle.updates`'s payload.
----@field aur_error? string Why AUR packages are missing: the last check's AUR query failed, or `aur` is on with no `aur_helper`; `nil` otherwise. `packages` still holds the repos' answer.
+---@field aur_error? string Why AUR packages are missing: the last check's AUR query failed, or on pacman `aur` is on with no `aur_helper`; `nil` otherwise. `packages` still holds the repos' answer.
 ---@field aur_helper? string AUR helper found at start, `"paru"` or `"yay"`, or `nil`; used only once `configure` sets `aur` (ADR-0250).
 ---@field check_error? string Why the last check failed, or `nil` after a success. A check never modifies the system.
 ---@field checking boolean A check is running.
@@ -1143,7 +1143,7 @@ local SecretsCapability = {}
 
 ---[docs](https://anasgets111.github.io/mantle/capabilities/sysinfo.html)
 ---@class SysinfoCapability: Capability<SysinfoState>, userdata
----@field configure fun(self: SysinfoCapability, intervals: SysinfoConfigure) Sets poll intervals; every one starts at `0`, so nothing is read until this. The first reading lands on the next wall-clock second (CPU: one interval after it).
+---@field configure fun(self: SysinfoCapability, intervals: SysinfoConfigure) Sets poll intervals; every one starts at `0`, so nothing is read until this. The first reading is immediate, later ones land on the wall-clock second; CPU, network and disk rates need two.
 
 ---[docs](https://anasgets111.github.io/mantle/capabilities/keyboard.html)
 ---@class KeyboardCapability: Capability<KeyboardState>, userdata
@@ -1209,7 +1209,7 @@ local PrivacyCapability = {}
 
 ---[docs](https://anasgets111.github.io/mantle/capabilities/applications.html)
 ---@class ApplicationsCapability: Capability<ApplicationsState>, userdata
----@field refresh fun(self: ApplicationsCapability) Rescans installed desktop entries. The directories are watched, so only a failed watch (logged) needs this.
+---@field refresh fun(self: ApplicationsCapability) Rescans installed desktop entries. The directories are watched, so only a failed watch (logged) needs this, or a data directory reached through a symlink that was switched, as Nix profiles are.
 ---@field launch fun(self: ApplicationsCapability, id: string, opts?: LaunchOpts) Launches `entries[].id`, detached; `Terminal=true` entries run in `$TERMINAL`. `opts.env` sets a variable to a string or unsets it with `false`.
 ---@field launch_action fun(self: ApplicationsCapability, id: string, action: string, opts?: LaunchOpts) Launches an `entries[].actions[].key` on `entries[].id`, detached; inherits the entry's `Terminal` and `Path`. `opts.env` sets a variable to a string or unsets it with `false`.
 ---@field open_url fun(self: ApplicationsCapability, url: string) Opens an `http`, `https` or `mailto` URL with `xdg-open` (ADR-0103). One over 2048 bytes or holding whitespace or a control character is refused.
@@ -1250,7 +1250,7 @@ local AppearanceCapability = {}
 ---@field set_fullscreen fun(self: WindowsCapability, id: string, fullscreen: boolean) Sets fullscreen on or off; no-op on niri.
 ---@field set_minimized fun(self: WindowsCapability, id: string, minimized: boolean) Sets minimized on or off; wlr only.
 ---@field set_maximized fun(self: WindowsCapability, id: string, maximized: boolean) Sets maximized on or off; no-op on niri, sway and mango.
----@field move_to_workspace fun(self: WindowsCapability, id: string, workspace_id: string) Moves a window to a workspace.
+---@field move_to_workspace fun(self: WindowsCapability, id: string, workspace_id: string) Moves a window to a workspace; no-op on mango and wlr.
 ---@field move_to_index fun(self: WindowsCapability, id: string, index: integer) Moves the window's whole column to a 1-based position on its workspace and focuses the window. `0` counts as `1`, and an index past the end as the last. Ignores a floating window. niri only.
 ---@field set_floating fun(self: WindowsCapability, id: string, floating: boolean) Floats or tiles a window; no change when it already is. No-op on wlr.
 

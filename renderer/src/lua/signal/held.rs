@@ -197,6 +197,15 @@ mod tests {
     use super::super::tests::lua_with_state;
     use super::*;
 
+    /// One poll turn that writes `write`, with only handlers reading.
+    fn turn(lua: &Lua, at: Instant, write: &str) {
+        lua.load(write).exec().unwrap();
+        lua.set_app_data(crate::lua::timer::SimClock(at));
+        take_due_wake(lua, at).into_iter().for_each(|cell| _ = super::super::note_write(cell));
+        super::super::run_state_handlers(lua);
+        follow_unread(lua);
+    }
+
     #[test]
     fn a_delayed_signal_answers_the_old_value_until_the_source_has_held_the_new_one() {
         let mut cell = DelayCell { held: Value::Boolean(true), pending: None };
@@ -283,28 +292,21 @@ mod tests {
         let (t0, ms) = (Instant::now(), Duration::from_millis);
         let held = || lua.load("return held:get()").eval::<bool>().unwrap();
         let runs = || lua.globals().get::<i64>("runs").unwrap();
-        // One poll turn that writes `write`, with nothing reading the delay.
-        let turn = |at, write: &str| {
-            lua.load(write).exec().unwrap();
-            lua.set_app_data(crate::lua::timer::SimClock(at));
-            take_due_wake(&lua, at).into_iter().for_each(|cell| _ = super::super::note_write(cell));
-            follow_unread(&lua);
-        };
-        turn(t0, "src:set(false)");
+        turn(&lua, t0, "src:set(false)");
         let before = runs();
-        turn(t0 + ms(300), "other:set(1)");
+        turn(&lua, t0 + ms(300), "other:set(1)");
         assert_eq!(runs(), before, "an idle or unrelated turn reads no source");
-        turn(t0 + ms(600), "");
+        turn(&lua, t0 + ms(600), "");
         let chained = lua.load("return chained:get()").eval::<bool>().unwrap();
         assert!(!chained, "a delay over a delay follows the inner one's wake");
-        turn(t0 + ms(700), "");
-        turn(t0 + ms(2000), "src:set(true)");
+        turn(&lua, t0 + ms(700), "");
+        turn(&lua, t0 + ms(2000), "src:set(true)");
         assert!(!held(), "false was adopted unread, and the new change holds");
-        turn(t0 + ms(2100), "src:set(false)");
-        turn(t0 + ms(2200), "src:set(true)");
-        turn(t0 + ms(2850), "");
+        turn(&lua, t0 + ms(2100), "src:set(false)");
+        turn(&lua, t0 + ms(2200), "src:set(true)");
+        turn(&lua, t0 + ms(2850), "");
         assert!(!held(), "the change reverted at 2100 was dropped");
-        turn(t0 + ms(2900), "");
+        turn(&lua, t0 + ms(2900), "");
         assert!(held(), "the hold counts from the write at 2200");
     }
 
@@ -313,19 +315,13 @@ mod tests {
         let (lua, _dirty) = lua_with_state();
         lua.load(r#"open = state("open", false) flash = pulse(open, 300)"#).exec().unwrap();
         let (t0, ms) = (Instant::now(), Duration::from_millis);
-        let turn = |at, write: &str| {
-            lua.load(write).exec().unwrap();
-            lua.set_app_data(crate::lua::timer::SimClock(at));
-            take_due_wake(&lua, at).into_iter().for_each(|cell| _ = super::super::note_write(cell));
-            follow_unread(&lua);
-        };
         let flash = || lua.load("return flash:get()").eval::<bool>().unwrap();
-        turn(t0, "open:set(true)");
-        turn(t0 + ms(400), "");
+        turn(&lua, t0, "open:set(true)");
+        turn(&lua, t0 + ms(400), "");
         assert!(!flash(), "the window closed unread, and a later read opens none");
         assert!(next_wake_deadline(&lua).is_none(), "and nothing is armed again");
-        turn(t0 + ms(500), "open:set(false)");
-        turn(t0 + ms(1000), "open:set(true)");
+        turn(&lua, t0 + ms(500), "open:set(false)");
+        turn(&lua, t0 + ms(1000), "open:set(true)");
         assert!(flash(), "the unread close was seen, so opening again is a change");
     }
 
@@ -342,22 +338,16 @@ mod tests {
             .exec()
             .unwrap();
             let mut now = Instant::now();
-            let turn = |now| {
-                lua.set_app_data(crate::lua::timer::SimClock(now));
-                take_due_wake(&lua, now).into_iter().for_each(|cell| _ = super::super::note_write(cell));
-                super::super::run_state_handlers(&lua);
-                follow_unread(&lua);
-            };
-            turn(now);
+            turn(&lua, now, "");
             // Whatever the first reads opened runs out before the change under test.
             for _ in 0..2 {
                 now += Duration::from_millis(300);
-                turn(now);
+                turn(&lua, now, "");
             }
             assert!(next_wake_deadline(&lua).is_none(), "{clock} settles after it is built");
             lua.load("src:set({ { 1 } }) runs = 0").exec().unwrap();
-            turn(now);
-            turn(next_wake_deadline(&lua).expect("the change arms a wake"));
+            turn(&lua, now, "");
+            turn(&lua, next_wake_deadline(&lua).expect("the change arms a wake"), "");
             assert!(next_wake_deadline(&lua).is_none(), "{clock} arms nothing again");
             assert!(lua.globals().get::<i64>("runs").unwrap() > 0, "{clock} ran its handler");
         }

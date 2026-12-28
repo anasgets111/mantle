@@ -1022,25 +1022,15 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_failed_evaluation_drops_the_idle_thresholds_it_registered() {
-        let broken = r#"
-            mantle.idle:register_threshold(30, function() ran = true end, function() end)
-            error("after the threshold")"#;
-        let (_dir, path, mut client, mut outbound_rx) = client_for(broken);
-        let mut assert_dropped = |client: &RendererClient, case: &str| {
-            client.idle_registry.dispatch_event(30, shared::IdleState::Idled);
-            let ran = client.lua().globals().get::<Option<bool>>("ran").unwrap();
-            assert_eq!(ran, None, "{case}: a rejected config's on_idle ran");
-            let actions: Vec<String> = std::iter::from_fn(|| queued_command(&mut outbound_rx))
-                .map(|envelope| envelope.params.action)
-                .collect();
-            assert_eq!(actions, ["register", "forget_thresholds"], "{case}");
-        };
+    fn a_failed_startup_evaluation_drops_the_idle_thresholds_it_registered() {
+        let (_dir, _, mut client, _outbound_rx) = client_for(
+            r#"mantle.idle:register_threshold(30, function() ran = true end, function() end)
+            error("after the threshold")"#,
+        );
         assert!(client.run_startup_evaluation().is_none());
-        assert_dropped(&client, "startup");
-        std::fs::write(&path, broken).unwrap();
-        assert!(!client.reevaluate());
-        assert_dropped(&client, "reload");
+        client.idle_registry.dispatch_event(30, shared::IdleState::Idled);
+        let ran = client.lua().globals().get::<Option<bool>>("ran").unwrap();
+        assert_eq!(ran, None, "a rejected config's on_idle ran");
     }
 
     #[test]

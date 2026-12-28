@@ -368,20 +368,6 @@ mod tests {
         );
     }
 
-    /// inotify reports a new link to a directory as a plain file.
-    #[tokio::test]
-    async fn a_directory_linked_in_after_startup_is_watched_through_the_link() {
-        let (dir, outside) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let mut rx = spawn_watcher(dir.path(), SHORT_DEBOUNCE).unwrap();
-
-        std::os::unix::fs::symlink(outside.path(), dir.path().join("m3")).unwrap();
-
-        assert!(
-            write_until_triggered(&mut rx, &outside.path().join("button.lua"), "return {}").await,
-            "an edit in a library linked in after startup must trigger a reload"
-        );
-    }
-
     /// One watch covers a folder and a link to it, filed under whichever `read_dir` lists first.
     #[tokio::test]
     async fn removing_a_link_leaves_the_folder_it_led_to_watched() {
@@ -422,6 +408,12 @@ mod tests {
 
         std::fs::write(outside.path().join("button.lua"), "return {}").unwrap();
         assert!(recv_within(&mut rx, WAIT).await.is_none(), "it is no longer part of the config");
+
+        // inotify reports a new link to a directory as a plain file.
+        std::os::unix::fs::symlink(outside.path(), &link).unwrap();
+        assert!(recv_within(&mut rx, WAIT).await.is_some(), "its modules are back");
+        let edited = write_until_triggered(&mut rx, &outside.path().join("button.lua"), "return 1").await;
+        assert!(edited, "an edit in a library linked in while running must trigger a reload");
     }
 
     /// One `MOVED_TO` announces the directory and nothing announces its files.

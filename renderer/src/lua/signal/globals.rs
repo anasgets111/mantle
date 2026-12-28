@@ -855,31 +855,18 @@ mod tests {
     }
 
     #[test]
-    fn an_unedited_literal_keeps_the_live_value() {
-        // Reload keeps the user's last click; tables are never compared and `0 == 0.0`, so neither counts as an edit.
-        let (lua, _dirty) = lua_with_state();
-        for (first, again, case) in [
-            ("0", "0", "the same literal"),
-            ("{ x = 0 }", "{ x = 0 }", "a table literal"),
-            ("0", "0.0", "an integer rewritten as a float"),
-        ] {
-            let result: i64 = lua
-                .load(format!(r#"state("{case}", {first}):set(5) return state("{case}", {again}):get()"#))
-                .eval()
-                .unwrap();
-            assert_eq!(result, 5, "{case}: an unedited literal must keep the current value, not reset");
-        }
-    }
-
-    #[test]
     fn a_changed_initial_re_seeds_the_signal_and_marks_dirty() {
         // D5 amendment: changed literal is a later write than `set`; this is the wallpaper path.
-        let (lua, dirty) = lua_with_state();
-        lua.load(r#"state("open", 0):set(5)"#).exec().unwrap();
-        begin_evaluation(&lua);
-        let result: i64 = lua.load(r#"return state("open", 99):get()"#).eval().unwrap();
-        assert_eq!(result, 99, "an edited literal must win over the value `:set()` left behind");
-        assert!(dirty.take(), "a re-seed must mark the scene dirty, or nothing repaints from it");
+        for first in ["0", "{}"] {
+            let (lua, dirty) = lua_with_state();
+            lua.load(format!(r#"state("open", {first}):set(5)"#)).exec().unwrap();
+            dirty.take();
+            begin_evaluation(&lua);
+            // Declared twice, as two modules would: the same literal is one seed, not a conflict.
+            let result: i64 = lua.load(r#"state("open", 99) return state("open", 99):get()"#).eval().unwrap();
+            assert_eq!(result, 99, "{first}: an edited literal must win over the value `:set()` left behind");
+            assert!(dirty.take(), "a re-seed must mark the scene dirty, or nothing repaints from it");
+        }
     }
 
     #[test]
@@ -888,25 +875,12 @@ mod tests {
         // `set` forever.
         let (lua, _dirty) = lua_with_state();
         lua.load(r#"state("open", 0)"#).exec().unwrap();
-        for _ in 0..2 {
-            begin_evaluation(&lua);
-            lua.load(r#"state("open", 99):set(7)"#).exec().unwrap();
-        }
-        let result: i64 = lua.load(r#"return state("open", 99):get()"#).eval().unwrap();
+        begin_evaluation(&lua);
+        lua.load(r#"state("open", 99):set(7)"#).exec().unwrap();
+        begin_evaluation(&lua);
+        // `99.0 == 99`, so an integer rewritten as a float is no edit either.
+        let result: i64 = lua.load(r#"return state("open", 99.0):get()"#).eval().unwrap();
         assert_eq!(result, 7, "the second evaluation of an already-adopted literal is not another edit");
-    }
-
-    #[test]
-    fn a_table_initial_edited_to_a_scalar_re_seeds_the_signal() {
-        let (lua, _dirty) = lua_with_state();
-        lua.load(r#"state("x", {})"#).exec().unwrap();
-        begin_evaluation(&lua);
-        // Declared twice, as two modules would: the same scalar is one seed, not a conflict.
-        let value: Value = lua.load(r#"state("x", "") return state("x", ""):get()"#).eval().unwrap();
-        assert_eq!(value.as_string().expect("the scalar replaces the table").as_bytes(), b"");
-        begin_evaluation(&lua);
-        let kept: i64 = lua.load(r#"state("x", ""):set(5) return state("x", ""):get()"#).eval().unwrap();
-        assert_eq!(kept, 5, "the adopted scalar is not another edit");
     }
 
     #[test]
@@ -976,13 +950,11 @@ mod tests {
         .unwrap();
         promote_states(&lua);
         let restored = "local t = p:get() return #t == 0 and #t.ids == 0 and t.run == print and t.me == t";
-        // Twice, so what a reset hands out is not the kept initial.
+        // Twice, so what either hands out is not the kept initial.
         for _ in 0..2 {
             lua.load("edit()").exec().unwrap();
             reset_state(&lua, "p");
             assert!(lua.load(restored).eval::<bool>().unwrap());
-        }
-        for _ in 0..2 {
             lua.load("edit() p:set('on')").exec().unwrap();
             let write = shared::StateWrite::ToggleTo(serde_json::json!("on"));
             write_state(&lua, &shared::SetState { name: "p".into(), write }).unwrap();

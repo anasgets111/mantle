@@ -565,31 +565,12 @@ mod tests {
         assert_eq!(controller.snapshot().contents[&path]["theme"], json!("frappe"));
     }
 
-    #[tokio::test]
-    async fn an_external_write_to_a_symlinks_target_is_pushed() {
-        let (dir, dotfiles) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let (link, target) = (dir.path().join("state.json"), dotfiles.path().join("real.json"));
-        std::fs::write(&target, r#"{"theme":"mocha"}"#).unwrap();
-        std::os::unix::fs::symlink(&target, &link).unwrap();
-        let path = link.to_string_lossy().into_owned();
-        let (controller, mut rx) = controller();
-        opened(&controller, &path, json!({})).await;
-        within(rx.recv()).await.unwrap();
-
-        std::fs::write(&target, r#"{"theme":"latte"}"#).unwrap();
-        within(rx.recv()).await.unwrap();
-        assert_eq!(controller.snapshot().contents[&path]["theme"], json!("latte"));
-        shared::write_atomic(&link, br#"{"theme":"frappe"}"#).unwrap();
-        within(rx.recv()).await.unwrap();
-        assert_eq!(controller.snapshot().contents[&path]["theme"], json!("frappe"), "another shell's save");
-    }
-
     /// A store at `state.json`, first a link or a plain file, that `relink` turns into a link to its second
     /// argument while the shell runs: the new target's edits show and the next set is saved there.
     async fn follows_a_new_link(linked: bool, relink: fn(&Path, &Path)) {
-        let (dir, dotfiles) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let [dir, first, dotfiles] = std::array::from_fn(|_| tempfile::tempdir().unwrap());
         let (file, old, new) =
-            (dir.path().join("state.json"), dir.path().join("old.json"), dotfiles.path().join("new.json"));
+            (dir.path().join("state.json"), first.path().join("old.json"), dotfiles.path().join("new.json"));
         std::fs::write(if linked { &old } else { &file }, r#"{"theme":"mocha"}"#).unwrap();
         if linked {
             std::os::unix::fs::symlink(&old, &file).unwrap();
@@ -602,6 +583,11 @@ mod tests {
         let shows = async |theme: &str| {
             poll_until(|| (controller.snapshot().contents[&path]["theme"] == json!(theme)).then_some(())).await;
         };
+        if linked {
+            // Another shell's save through a link that was there at the first read.
+            shared::write_atomic(&file, br#"{"theme":"macchiato"}"#).unwrap();
+            shows("macchiato").await;
+        }
         relink(&file, &new);
         shows("latte").await;
         std::fs::write(&new, r#"{"theme":"frappe"}"#).unwrap();

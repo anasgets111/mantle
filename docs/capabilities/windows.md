@@ -65,7 +65,7 @@ Call each as `mantle.windows:<action>(arguments...)`; `?` marks an argument you 
 | `set_fullscreen` | `id: string, fullscreen: boolean` | Sets fullscreen on or off; no-op on niri. |
 | `set_minimized` | `id: string, minimized: boolean` | Sets minimized on or off; wlr only. |
 | `set_maximized` | `id: string, maximized: boolean` | Sets maximized on or off; no-op on niri, sway and mango. |
-| `move_to_workspace` | `id: string, workspace_id: string` | Moves a window to a workspace. |
+| `move_to_workspace` | `id: string, workspace_id: string` | Moves a window to a workspace; no-op on mango and wlr. |
 | `move_to_index` | `id: string, index: integer` | Moves the window's whole column to a 1-based position on its workspace and focuses the window. `0` counts as `1`, and an index past the end as the last. Ignores a floating window. niri only. |
 | `set_floating` | `id: string, floating: boolean` | Floats or tiles a window; no change when it already is. No-op on wlr. |
 

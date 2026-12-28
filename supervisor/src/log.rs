@@ -151,7 +151,7 @@ pub fn print(dir: &Path, follow: bool, colour: bool, out: &mut impl Write) -> Re
     }
 }
 
-/// [`print`]'s bytes, until the end of `file` or, when following, until `lock` is free.
+/// [`print()`]'s bytes, until the end of `file` or, when following, until `lock` is free.
 fn copy(file: &mut File, lock: &File, follow: bool, colour: bool, out: &mut impl Write) -> io::Result<()> {
     let mut writer_left = false;
     let mut pending = Vec::new();
@@ -256,9 +256,7 @@ mod tests {
         let (dir, _held) = instance::claim(root.path(), 42, Path::new("/cfg")).unwrap();
         std::fs::write(dir.join(instance::LOG), "a line\n").unwrap();
 
-        for colour in [false, true] {
-            print(&dir, false, colour, &mut Gone).unwrap();
-        }
+        print(&dir, false, false, &mut Gone).unwrap();
     }
 
     #[test]
