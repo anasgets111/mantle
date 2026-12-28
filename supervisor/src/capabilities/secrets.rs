@@ -397,34 +397,32 @@ mod tests {
         let opened = Arc::new(Mutex::new(None));
         let log = Log::default();
         let (done, done_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (service_log, prompt_log) = (Arc::clone(&log), Arc::clone(&log));
         let collection =
             |at| StubCollection { opened: Arc::clone(&opened), log: Arc::clone(&log), at, done: done.clone() };
         let bus = private_bus().await;
         let peer = bus.builder().name("org.freedesktop.secrets").expect("well-known name");
-        let peer = {
-            let service = StubService {
-                opened: Arc::clone(&opened),
-                log: service_log,
-                has_default: scenario.has_default,
-                locked: scenario.locked,
-            };
-            let unlocked = Value::new(vec![ObjectPath::from_static_str_unchecked(ALIAS)]);
-            let prompt = |result| StubPrompt {
-                log: Arc::clone(&prompt_log),
-                dismissed: scenario.dismissed,
-                silent: scenario.silent,
-                result,
-            };
-            peer.serve_at("/org/freedesktop/secrets", service)
-                .and_then(|p| p.serve_at(ALIAS, collection(ALIAS)))
-                .and_then(|p| p.serve_at(CREATED, collection(CREATED)))
-                .and_then(|p| p.serve_at("/prompt/unlock", prompt(unlocked)))
-                .and_then(|p| {
-                    p.serve_at("/prompt/create", prompt(Value::from(ObjectPath::from_static_str_unchecked(CREATED))))
-                })
-                .expect("stub interfaces")
+        let service = StubService {
+            opened: Arc::clone(&opened),
+            log: Arc::clone(&log),
+            has_default: scenario.has_default,
+            locked: scenario.locked,
         };
+        let unlocked = Value::new(vec![ObjectPath::from_static_str_unchecked(ALIAS)]);
+        let prompt = |result| StubPrompt {
+            log: Arc::clone(&log),
+            dismissed: scenario.dismissed,
+            silent: scenario.silent,
+            result,
+        };
+        let peer = peer
+            .serve_at("/org/freedesktop/secrets", service)
+            .and_then(|p| p.serve_at(ALIAS, collection(ALIAS)))
+            .and_then(|p| p.serve_at(CREATED, collection(CREATED)))
+            .and_then(|p| p.serve_at("/prompt/unlock", prompt(unlocked)))
+            .and_then(|p| {
+                p.serve_at("/prompt/create", prompt(Value::from(ObjectPath::from_static_str_unchecked(CREATED))))
+            })
+            .expect("stub interfaces");
         let server = peer.build().await.expect("serve the stubs");
         (bus.connection().await, server, log, done_rx, bus)
     }
