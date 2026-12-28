@@ -99,7 +99,12 @@ pub(super) fn paint_inset_shadow(
     let mean = inner.0.iter().map(|r| r.abs()).sum::<f32>() / 4.0;
     let radius = spread_radius(mean, -shadow.spread).min(hole.width.min(hole.height) / 2.0);
     let (feather, color, clear) = shadow_gradient(shadow);
-    let paint = Paint::box_gradient(hole.x, hole.y, hole.width, hole.height, radius, feather, clear, color);
+    // A gradient around a closed hole would still leave a pale line where it closed.
+    let paint = if hole.is_empty() {
+        Paint::color(color)
+    } else {
+        Paint::box_gradient(hole.x, hole.y, hole.width, hole.height, radius, feather, clear, color)
+    };
     canvas.fill_path(&box_path(pad, &inner), &paint);
 }
 
@@ -1243,6 +1248,16 @@ mod tests {
             let Some(plain) = at("") else { return };
             assert_eq!(at(&format!("shadows = {{ {{ {shadow} }} }}")), Some(plain), "{shadow}");
         }
+    }
+
+    /// An inset shadow whose spread closes its hole shades the whole padding box, as CSS's does.
+    #[test]
+    fn an_inset_shadow_that_closes_its_hole_fills_the_box() {
+        let row: Vec<(usize, usize)> = (18..46).map(|x| (x, 32)).collect();
+        let body =
+            r##"background = "#FF0000FF", shadows = { { inset = true, blur = 4, spread = 16, offset = { x = 4 } } }"##;
+        let Some(px) = paint_effect_at(body, &row) else { return };
+        assert!(px.iter().all(|&p| near(p, (0, 0, 0))), "{px:?}");
     }
 
     /// CSS spreads a point into a box, which makes a glow dot of a zero-size one.
