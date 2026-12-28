@@ -6,24 +6,24 @@ use regex_lite::Regex;
 
 use super::NotificationSpan;
 
-/// Matches HTML-ish opening, closing, or self-closing tags with double-quoted attributes.
+/// Matches HTML-ish opening, closing, or self-closing tags with quoted attributes.
 /// ADR-0033's grammar stays linear-time and non-backtracking.
 static TAG_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"</?[a-zA-Z][a-zA-Z0-9]*(?:\s+[a-zA-Z_:][a-zA-Z0-9_:-]*\s*=\s*"[^"]*")*\s*/?>"#)
+    Regex::new(r#"</?[a-zA-Z][a-zA-Z0-9]*(?:\s+[a-zA-Z_:][a-zA-Z0-9_:-]*\s*=\s*(?:"[^"]*"|'[^']*'))*\s*/?>"#)
         .expect("TAG_PATTERN is a valid, hand-checked regex literal")
 });
 
 /// A [`TAG_PATTERN`] tag that the end of the input leaves unfinished.
 static UNFINISHED_TAG_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"</?(?:[a-zA-Z][a-zA-Z0-9]*(?:\s+[a-zA-Z_:][a-zA-Z0-9_:-]*\s*=\s*"[^"]*")*(?:\s*/?|\s+[a-zA-Z_:][a-zA-Z0-9_:-]*\s*(?:=\s*(?:"[^"]*)?)?))?$"#,
+        r#"</?(?:[a-zA-Z][a-zA-Z0-9]*(?:\s+[a-zA-Z_:][a-zA-Z0-9_:-]*\s*=\s*(?:"[^"]*"|'[^']*'))*(?:\s*/?|\s+[a-zA-Z_:][a-zA-Z0-9_:-]*\s*(?:=\s*(?:"[^"]*|'[^']*)?)?))?$"#,
     )
     .expect("UNFINISHED_TAG_PATTERN is a valid, hand-checked regex literal")
 });
 
-/// Extracts double-quoted `key="value"` attributes.
+/// Extracts `key="value"` and `key='value'` attributes.
 static ATTR_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"([a-zA-Z_:][a-zA-Z0-9_:-]*)\s*=\s*"([^"]*)""#)
+    Regex::new(r#"([a-zA-Z_:][a-zA-Z0-9_:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
         .expect("ATTR_PATTERN is a valid, hand-checked regex literal")
 });
 
@@ -49,9 +49,8 @@ enum ClassifiedTag {
 }
 
 fn extract_attr(attrs: &str, key: &str) -> Option<String> {
-    ATTR_PATTERN
-        .captures_iter(attrs)
-        .find_map(|caps| if caps[1].eq_ignore_ascii_case(key) { Some(decode_entities(&caps[2])) } else { None })
+    let caps = ATTR_PATTERN.captures_iter(attrs).find(|caps| caps[1].eq_ignore_ascii_case(key))?;
+    caps.get(2).or(caps.get(3)).map(|value| decode_entities(value.as_str()))
 }
 
 /// Where an entity's `;` may sit, counted from its `&`; past it the `&` is text.
@@ -287,6 +286,7 @@ mod tests {
         for (raw, max, expected) in [
             (r#"hi <a href="https://x/?a>b">link</a>"#, 26, "hi "),
             (r#"hi <img src="data:image/png;base64,iVBORw0KGgo="/> there"#, 16, "hi "),
+            ("hi <a href='https://x/?a>b'>link</a>", 26, "hi "),
             ("hi <IMG\n src=\"data:image/png;base64,iVBORw0KGgo=\"/> there", 18, "hi "),
             (r#"hi <img alt="a" src = "/x.png"/>"#, 20, "hi "),
             ("hi <b>bold</b>", 12, "hi <b>bold"),
@@ -321,6 +321,11 @@ mod tests {
                 text("\"a&b\" <i> '☺ ", false, false, false, None),
                 text("l", false, false, false, Some("https://x/?a=1&b=2"))
             ]
+        );
+        assert_eq!(
+            parse_markup(r#"<a title="it's" href='https://x/?q="a"'>l</a>"#),
+            vec![text("l", false, false, false, Some(r#"https://x/?q="a""#))],
+            "single quotes too"
         );
     }
 }
