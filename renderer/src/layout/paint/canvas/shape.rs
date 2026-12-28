@@ -181,14 +181,15 @@ pub(super) fn gradient_paint(gradient: &Gradient, rect: LogicalRect) -> Paint {
 }
 
 /// femtovg has no per-edge border primitive, so this covers three cases. Uniform borders (all four
-/// edges same width and colour) with `radius` above 0 get one `stroke_path` over the rounded rect,
-/// inset by half the stroke width: femtovg strokes centred on the path, so drawing on `rect`'s own
-/// edge would straddle it, half inside and half outside. With radius 0, each edge that declares
-/// both a non-zero width and a colour is a rectangle snapped on its own: one path where they share a
-/// paint, else a fill each, the left and right ones over the corners. Every other border, per-edge
-/// on a rounded box or any on a scoop, fills the band between the box's outline and one inset by each
-/// edge's width ([`shaped_border`]). A gradient is one paint over the node's whole box, so it
-/// counts as a uniform colour and every edge takes it.
+/// edges same width and colour) on a rounded box, each corner square or rounder than half that
+/// width, get one `stroke_path` over the rounded rect, inset by half the stroke width: femtovg
+/// strokes centred on the path, so drawing on `rect`'s own edge would straddle it, half inside and
+/// half outside. With radius 0, each edge that declares both a non-zero width and a colour is a
+/// rectangle snapped on its own: one path where they share a paint, else a fill each, the left and
+/// right ones over the corners. Every other border, per-edge or thick on a rounded box or any on a
+/// scoop, fills the band between the box's outline and one inset by each edge's width
+/// ([`shaped_border`]). A gradient is one paint over the node's whole box, so it counts as a
+/// uniform colour and every edge takes it.
 pub(super) fn paint_border(
     canvas: &mut Canvas<OpenGl>,
     rect: LogicalRect,
@@ -227,18 +228,19 @@ pub(super) fn paint_border(
         return;
     }
 
+    let (_, width) = snap_border_band(rect.x, widths.top);
+    // Under half the width a corner's centre line is square, and so would its outer edge be.
+    let strokes = !radius.is_zero() && radius.0.iter().all(|r| *r == 0.0 || *r > width / 2.0);
     if let Some(mut paint) = uniform_paint.clone()
         && uniform_width
         && widths.top > 0.0
-        && !radius.is_zero()
-        && !radius.scoop()
+        && strokes
     {
         // The span and the thickness snap as bands (thickness: a band-of-one at `rect.x`), so the
         // centreline lands on an integer for an even width and a half-integer for an odd one, the
         // parity femtovg rasterizes.
         let (box_x, box_width) = snap_border_band(rect.x, rect.width);
         let (box_y, box_height) = snap_border_band(rect.y, rect.height);
-        let (_, width) = snap_border_band(rect.x, widths.top);
         let inset = width / 2.0;
         // The centre line is half a band in, so its radius is the outer one less half a band: concentric with the fill.
         let centre = Radii(radius.0.map(|r| (r - inset).max(0.0)), radius.1, None);
@@ -1173,6 +1175,16 @@ mod tests {
         let px = super::super::tests::paint_with_gl(small, (64, 64), &across).unwrap();
         let ink: u32 = px.iter().map(|p| u32::from(p.3)).sum();
         assert!(ink >= 128, "{px:?}");
+    }
+
+    /// A corner rounder than nothing but under half its border's width keeps its outer arc.
+    #[test]
+    fn a_border_twice_as_thick_as_the_radius_keeps_its_round_corner() {
+        let src = r##"rect { width = 40, height = 40, radius = 4, border_width = 8, border_color = "#FFFFFFFF" }"##;
+        let Some(px) = paint_points(src, &[(0, 0), (39, 39), (3, 3), (20, 0), (7, 20), (20, 20)]) else { return };
+        assert_eq!(px.iter().map(|p| p.3).collect::<Vec<_>>(), [0, 0, 255, 255, 255, 0], "{px:?}");
+        let full = r##"rect { width = 10, height = 10, radius = 2, border_width = 8, border_color = "#FFFFFFFF" }"##;
+        assert_eq!(paint_points(full, &[(5, 5)]).unwrap()[0].3, 255, "a border wider than its box fills it");
     }
 
     /// A lone bottom border on a rounded box tapers to zero width where the side corners start; its
