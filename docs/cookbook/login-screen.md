@@ -55,7 +55,7 @@ local hint = computed({ greeter, scan }, function(login, scanning)
 end, "")
 
 local session_name = computed({ greeter, saved.session }, function(login)
-    local session = login and chosen(login.sessions)
+    local session = chosen(login.sessions)
     return session and session.name or "No sessions installed"
 end)
 

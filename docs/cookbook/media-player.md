@@ -260,7 +260,7 @@ return {
 
 | Change | Edit |
 | :--- | :--- |
-| Always the first player | `pick` returns `mpris and mpris.players[1]` |
+| Always the first player | `pick` returns `mpris.players[1]` |
 | Seek 10 s back and forward | Two more buttons whose `on_click` calls `seek_relative` with the player's `id` and `-10000000` or `10000000` |
 | Show the app icon | `icon { name = current.desktop_entry }` from the player's `desktop_entry` |
 | Hide browsers | Skip players whose `desktop_entry` is `"firefox"` or `"chromium"` in `pick` |
