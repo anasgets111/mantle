@@ -31,7 +31,7 @@ pub struct HoverWrite {
 }
 
 /// Every `hover` signal declared anywhere in `tree`, paired with whether the pointer is on its
-/// node.
+/// node. `previous` is what the last call left hovered, with the handler of its node.
 ///
 /// `path` is the [`hit::hit_path`] the cursor was chosen from, empty when the pointer is not in this
 /// surface at all -- a `wl_pointer` `Leave`, or a surface the pointer never entered -- which turns
@@ -47,27 +47,31 @@ pub struct HoverWrite {
 /// that is not visible is not entered -- so a `pill` wrapping a clickable `rect` wrapping a `text` reports
 /// all three as hovered, which is what a config binding the pill's own signal needs.
 ///
-/// Duplicates are possible and deliberate: two nodes may name one signal, and the caller writes the
-/// pairs in order, so the last one wins. That is a config saying two boxes are one hover region,
-/// and the answer it gets is "hovered if the deepest-declared of them is", which is the only answer
-/// available without the writer knowing what the config meant.
-pub fn hover_writes(tree: &ResolvedNode, path: &[&ResolvedNode]) -> Vec<HoverWrite> {
+/// Two nodes may name one signal: a config saying two boxes are one hover region. It gets one write,
+/// hovered if any of them is, with the rect and handler of the last declared one under the pointer,
+/// or with the handler of the node just left. A node without a handler borrows another's, so one
+/// handler hears both edges of the region.
+pub fn hover_writes(
+    tree: &ResolvedNode,
+    path: &[&ResolvedNode],
+    previous: &[(Signal, Option<Function>)],
+) -> Vec<HoverWrite> {
     let mut writes = Vec::new();
-    collect(tree, path, &mut writes);
+    collect(tree, path, previous, &mut writes);
     writes
 }
 
 /// Reconciles previously active `(signal, on_hover)` pairs against `tree` at `path`.
 ///
 /// Signals from `previous` missing from `tree` (or all of them when `tree` is `None`) emit a
-/// `hovered = false` write with `rect = None` before `hover_writes(tree, path)`, keeping last
-/// hover rects intact and preserving duplicate-signal ordering within `tree`.
+/// `hovered = false` write with `rect = None` before [`hover_writes`], keeping last hover rects
+/// intact.
 pub fn reconcile_hover_writes(
     previous: &[(Signal, Option<Function>)],
     tree: Option<&ResolvedNode>,
     path: &[&ResolvedNode],
 ) -> Vec<HoverWrite> {
-    let current = tree.map(|tree| hover_writes(tree, path)).unwrap_or_default();
+    let current = tree.map(|tree| hover_writes(tree, path, previous)).unwrap_or_default();
     let mut writes = Vec::with_capacity(previous.len() + current.len());
     for (signal, on_hover) in previous {
         let Some(id) = signal.cell_id() else { continue };
@@ -82,12 +86,17 @@ pub fn reconcile_hover_writes(
 /// [`hover_writes`] at `point`, `None` off the surface.
 #[cfg(test)]
 pub fn hover_writes_at(tree: &ResolvedNode, point: Option<crate::geometry::LogicalPoint>) -> Vec<HoverWrite> {
-    hover_writes(tree, &point.map(|point| hit::hit_path(tree, point)).unwrap_or_default())
+    hover_writes(tree, &point.map(|point| hit::hit_path(tree, point)).unwrap_or_default(), &[])
 }
 
 /// Pushes `node`'s hover signal, if any, then recurses. Every node is visited so a hover can turn
 /// off after the pointer leaves or the node becomes invisible.
-fn collect(node: &ResolvedNode, path: &[&ResolvedNode], writes: &mut Vec<HoverWrite>) {
+fn collect(
+    node: &ResolvedNode,
+    path: &[&ResolvedNode],
+    previous: &[(Signal, Option<Function>)],
+    writes: &mut Vec<HoverWrite>,
+) {
     // ADR-0062 decision 3: the Wayland writer does not turn a non-hover value into a config error.
     if let Some(signal) = common::hover.read(&node.properties).ok().flatten() {
         // Both references index the same tree. The path is bounded by `scene::MAX_TREE_DEPTH`, so
@@ -96,10 +105,23 @@ fn collect(node: &ResolvedNode, path: &[&ResolvedNode], writes: &mut Vec<HoverWr
         // The prefix turns this parent-relative rect into an absolute one (ADR-0050 decision 3).
         let rect = depth.and_then(|depth| hit::absolute_rect(&path[..=depth]));
         let on_hover = common::on_hover.read(&node.properties).ok().flatten();
-        writes.push(HoverWrite { signal, hovered: depth.is_some(), rect, on_hover });
+        let id = signal.cell_id();
+        let write = HoverWrite { signal, hovered: depth.is_some(), rect, on_hover };
+        match writes.iter_mut().find(|held| id.is_some() && held.signal.cell_id() == id) {
+            None => writes.push(write),
+            Some(held) => {
+                let left = || previous.iter().any(|(signal, f)| signal.cell_id() == id && *f == write.on_hover);
+                let replaces = write.hovered || !held.hovered && left();
+                let mut other = write;
+                if replaces {
+                    std::mem::swap(held, &mut other);
+                }
+                held.on_hover = held.on_hover.take().or(other.on_hover);
+            }
+        }
     }
     for child in &node.children {
-        collect(child, path, writes);
+        collect(child, path, previous, writes);
     }
 }
 

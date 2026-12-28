@@ -572,17 +572,7 @@ fn sync_hover(
         let on_hover = write.on_hover.clone();
         let hovered = write.hovered;
         layout::hover::apply_hover_write(lua, write, fires_on_hover, &surface.surface_id);
-        let Some(id) = signal.hover_handle().and_then(|_| signal.cell_id()) else {
-            continue;
-        };
-        let retain = hovered || signal.is_pointer_entered();
-        if let Some(pos) = next.iter().position(|(held, _)| held.cell_id() == Some(id)) {
-            if retain {
-                next[pos].1 = on_hover;
-            } else {
-                next.remove(pos);
-            }
-        } else if retain {
+        if signal.hover_handle().is_some() && (hovered || signal.is_pointer_entered()) {
             next.push((signal, on_hover));
         }
     }
@@ -761,33 +751,65 @@ mod tests {
             "#,
         );
 
-        // Enter second `rect` (`x` and ancestor `dup` only -> `dup` ends false, not retained).
+        // Enter second `rect`: `x` and the ancestor's `dup`, which its unhovered child does not undo.
         app.pointer_event(0, (70.0, 10.0), &PointerEventKind::Enter { serial: 1 }, false);
-        assert!(!hover_bool(&app, "dup"));
+        app.pointer_event(0, (72.0, 10.0), &PointerEventKind::Motion { time: 2 }, false);
+        assert!(hover_bool(&app, "dup"));
         assert!(hover_bool(&app, "x"));
-        assert_eq!(app.surfaces[0].last_hover.len(), 1);
-        assert_eq!(app.lua_log(), ["first:true", "second:false", "x:true"]);
+        assert_eq!(app.surfaces[0].last_hover.len(), 2);
+        assert_eq!(app.lua_log(), ["first:true", "x:true"], "once per crossing, not per motion");
 
-        // Move onto first `rect` (`dup` entered on both ancestor and child; second callback wins).
-        app.pointer_event(0, (10.0, 10.0), &PointerEventKind::Motion { time: 2 }, false);
+        // Leaving from there calls the handler of the node left, not the last one declared.
+        app.pointer_event(0, (72.0, 10.0), &PointerEventKind::Leave { serial: 3 }, false);
+        assert!(!hover_bool(&app, "dup"));
+        assert_eq!(app.lua_log()[2..], ["first:false", "x:false"]);
+        app.pointer_event(0, (70.0, 10.0), &PointerEventKind::Enter { serial: 4 }, false);
+        app.run_lua("log = {}");
+
+        // Move onto first `rect`: `dup` stays on, so nothing is called, and the child speaks for it.
+        app.pointer_event(0, (10.0, 10.0), &PointerEventKind::Motion { time: 5 }, false);
         assert!(hover_bool(&app, "dup"));
         assert!(!hover_bool(&app, "x"));
         assert_eq!(app.surfaces[0].last_hover.len(), 1);
-        assert_eq!(app.lua_log(), ["first:true", "second:false", "x:true", "first:true", "x:false"]);
+        assert_eq!(app.lua_log(), ["x:false"]);
+        assert_eq!(hover_rect_box(&app, "dup"), (0.0, 0.0, 120.0, 40.0), "the rect it turned on at");
+
+        // Leaving from the child calls the child's handler; entering there takes its rect.
+        app.pointer_event(0, (10.0, 10.0), &PointerEventKind::Leave { serial: 6 }, false);
+        app.pointer_event(0, (10.0, 10.0), &PointerEventKind::Enter { serial: 7 }, false);
+        assert_eq!(app.lua_log()[1..], ["second:false", "second:true"]);
+        app.run_lua("log = {}");
 
         // No new tree during layout refresh clears `hover("dup")` silently while keeping rect.
         app.client.forget_surface("bar");
         app.refresh_hover_after_layout();
         assert!(!hover_bool(&app, "dup"));
-        assert_eq!(hover_rect_box(&app, "dup"), (0.0, 0.0, 120.0, 40.0));
+        assert_eq!(hover_rect_box(&app, "dup"), (0.0, 0.0, 60.0, 40.0));
 
-        // Surface teardown fires the pending leave using the last duplicate callback (`second`).
+        // Surface teardown fires the pending leave with the callback of the node last hovered.
         app.drop_role_object(0);
         assert!(app.pointer_at.is_none());
         assert!(!hover_bool(&app, "dup"));
-        assert_eq!(hover_rect_box(&app, "dup"), (0.0, 0.0, 120.0, 40.0));
+        assert_eq!(hover_rect_box(&app, "dup"), (0.0, 0.0, 60.0, 40.0));
         assert!(app.surfaces[0].last_hover.is_empty());
-        assert_eq!(app.lua_log(), ["first:true", "second:false", "x:true", "first:true", "x:false", "second:false"]);
+        assert_eq!(app.lua_log(), ["second:false"]);
+
+        // One handler hears the whole region, whichever of the two nodes declares it.
+        for on_first in [true, false] {
+            let (mut app, _dir) = App::test_app(&format!(
+                r#"log = {{}}
+                local function box(heard)
+                    return rect {{ width = 60, height = 40, hover = hover("pair"),
+                        on_hover = heard and function(over) log[#log + 1] = tostring(over) end or nil }}
+                end
+                return panel {{ id = "bar", layer = "top", output = "active", width = 200, height = 80,
+                    child = row {{ children = {{ box({on_first}), box(not {on_first}) }} }} }}"#
+            ));
+            app.pointer_event(0, (10.0, 10.0), &PointerEventKind::Enter { serial: 1 }, false);
+            app.pointer_event(0, (70.0, 10.0), &PointerEventKind::Motion { time: 2 }, false);
+            app.pointer_event(0, (70.0, 10.0), &PointerEventKind::Leave { serial: 3 }, false);
+            assert_eq!(app.lua_log(), ["true", "false"], "handler on the first: {on_first}");
+        }
     }
 
     /// #189. A transparent container over a click-outside catcher passes misses through to the

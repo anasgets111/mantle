@@ -14,6 +14,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 - **`children`** refuses a named key, a single node without the outer braces, and every `nil` before a later child; some of these used to drop widgets silently ([nodes](nodes/index.md)). **Edit:** write `cond and node or rect { visible = false }` for an optional child, and wrap a lone node in `{ }`.
 - **Capability actions, `process.detach` options and `mantle call` answers** raise on a table mixing list items and named keys, which used to lose the named ones; a gap is sent as `null` ([rules](guide/scripting.md#jsonencode)). **Edit:** move the list into its own field.
 - **`mantle check`** runs `on_change` handlers on states and mapped values, and fails if a handler or the mapped function it watches raises ([coverage](guide/cli.md#what-check-covers)). **Edit:** fix the line it names.
+- **`hover(name)`** shared by several nodes of one surface makes them one region: on while the pointer is over any of them, instead of following only the last one. `on_hover` runs once as the pointer enters or leaves the region, no longer for each touching row that shares a name ([hover](guide/input.md#hover)). **Edit:** give each row its own name.
 
 ### Changed
 
