@@ -33,6 +33,10 @@ pub struct WindowEntry {
     pub output: Option<String>,
     /// Whether the window has keyboard focus.
     pub focused: bool,
+    /// Place in most-recently-focused order: `1` is the window with focus, or the last one that had it
+    /// while a launcher or other panel holds the keyboard, and `2` the one before. Windows not focused
+    /// since Mantle started follow, in the compositor's own order where it reports one (niri, Hyprland).
+    pub focus_order: usize,
     /// Whether the window floats rather than tiles; `nil` on wlr.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub floating: Option<bool>,

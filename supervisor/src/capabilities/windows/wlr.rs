@@ -154,6 +154,7 @@ impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for ThreadState {
                 workspace_id: None,
                 output: None,
                 focused: false,
+                focus_order: 0,
                 floating: None,
                 fullscreen: Some(false),
                 minimized: Some(false),

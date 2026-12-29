@@ -139,6 +139,7 @@ fn window_rows(clients: &[Client]) -> Vec<WindowEntry> {
                 workspace_id: output.as_deref().zip(tag).map(|(output, tag)| workspace_id(output, tag)),
                 output,
                 focused: client.is_focused,
+                focus_order: 0,
                 floating: Some(client.is_floating),
                 fullscreen: Some(client.is_fullscreen),
                 minimized: Some(client.is_minimized),

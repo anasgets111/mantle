@@ -19,16 +19,41 @@ pub struct StatePublisher {
     state: Arc<Mutex<WindowsState>>,
     events: UnboundedSender<()>,
     source: &'static str,
+    /// Window ids, most recently focused first. Kept here because sway, mango and wlr report no such
+    /// order, and niri's settles only 750 ms after a switch.
+    recent: Vec<String>,
 }
 
 impl StatePublisher {
     pub fn new(state: Arc<Mutex<WindowsState>>, events: UnboundedSender<()>, source: &'static str) -> Self {
-        Self { state, events, source }
+        Self { state, events, source, recent: Vec::new() }
+    }
+
+    /// Turns each backend's own `focus_order`, `0` for none, into the published one. A backend's places
+    /// only the windows not seen before, so a restarted Mantle starts from it.
+    fn order_by_focus(&mut self, windows: &mut [WindowEntry]) {
+        // A lost stream lists nothing until it is back, with the same windows.
+        if windows.is_empty() {
+            return;
+        }
+        let mut unseen: Vec<&WindowEntry> = windows.iter().filter(|w| !self.recent.contains(&w.id)).collect();
+        unseen.sort_by_key(|window| window.focus_order.wrapping_sub(1));
+        self.recent.extend(unseen.into_iter().map(|window| window.id.clone()));
+        self.recent.retain(|id| windows.iter().any(|window| window.id == *id));
+        let place = |recent: &[String], id: &str| recent.iter().position(|seen| seen == id);
+        let focused = windows.iter().find(|window| window.focused).and_then(|window| place(&self.recent, &window.id));
+        if let Some(at) = focused {
+            self.recent[..=at].rotate_right(1);
+        }
+        for window in windows {
+            window.focus_order = place(&self.recent, &window.id).map_or(0, |at| at + 1);
+        }
     }
 
     /// `false` once no one listens, so a reader loop that owns no other publisher can stop.
     pub fn publish(&mut self, mut windows: Vec<WindowEntry>) -> bool {
         windows.sort_by(|a, b| workspace_order(a).cmp(&workspace_order(b)));
+        self.order_by_focus(&mut windows);
         let current = WindowsState { source: self.source.to_string(), windows };
         publish(&self.state, &self.events, current)
     }
@@ -189,6 +214,36 @@ mod tests {
             ["1", "2", "3", "5", "6", "7", "9", "10", "4"],
             "input order within a workspace, 10 after 2, named workspaces after the numbers and apart, none last"
         );
+    }
+
+    #[test]
+    fn focus_order_follows_focus_through_a_launcher_a_close_and_a_lost_stream() {
+        let (mut publisher, mut signals) = publisher();
+        // `(id, the backend's own order)`; `focused` is the id with the keyboard.
+        let mut push = |windows: &[(&str, usize)], focused: &str| {
+            let entries = windows.iter().map(|&(id, focus_order)| WindowEntry {
+                focused: id == focused,
+                focus_order,
+                ..entry(id, None)
+            });
+            publisher.publish(entries.collect());
+            let mut state = publisher.state.lock().unwrap().windows.clone();
+            state.sort_by_key(|window| window.focus_order);
+            assert!(state.iter().enumerate().all(|(at, window)| window.focus_order == at + 1), "1, 2, 3 with no gap");
+            let sent = std::iter::from_fn(|| signals.try_recv().ok()).count();
+            (state.iter().map(|window| window.id.as_str()).collect::<Vec<_>>().join(" "), sent)
+        };
+        let all = [("a", 3), ("b", 0), ("c", 1), ("d", 2)];
+
+        assert_eq!(push(&all, ""), ("c d a b".into(), 1), "the compositor's order, then the one it has none for");
+        assert_eq!(push(&all, "a"), ("a c d b".into(), 1), "a focus change is one push");
+        assert_eq!(push(&all, "b"), ("b a c d".into(), 1));
+        assert_eq!(push(&all, ""), ("b a c d".into(), 1), "a launcher took the keyboard: 2 is the window before");
+        assert_eq!(push(&all, ""), ("b a c d".into(), 0));
+        assert_eq!(push(&all[..3], "a"), ("a b c".into(), 1), "d closed");
+        assert_eq!(push(&[], ""), ("".into(), 1));
+        assert_eq!(push(&all[..3], ""), ("a b c".into(), 1), "the stream came back");
+        assert_eq!(push(&[("a", 0), ("b", 0), ("c", 0), ("e", 0)], ""), ("a b c e".into(), 1), "opened unfocused");
     }
 
     #[tokio::test]

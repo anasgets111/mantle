@@ -755,6 +755,7 @@
 ---@field app_id string Wayland `app_id` (Hyprland's `class`); empty when unset.
 ---@field column? integer 1-based column in niri's scrolling layout; `nil` while the window floats or is dragged, and on other backends.
 ---@field floating? boolean Whether the window floats rather than tiles; `nil` on wlr.
+---@field focus_order integer Place in most-recently-focused order: `1` is the window with focus, or the last one that had it while a launcher or other panel holds the keyboard, and `2` the one before. Windows not focused since Mantle started follow, in the compositor's own order where it reports one (niri, Hyprland).
 ---@field focused boolean Whether the window has keyboard focus.
 ---@field fullscreen? boolean Whether the window is fullscreen; `nil` on niri.
 ---@field id string Opaque, backend-shaped id for the `windows` actions and `capture.window`: compare it, never parse it. One exception: on sway and mango `id:match("^%d+")` is the id `swaymsg` and `mmsg` take.

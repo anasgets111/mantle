@@ -249,6 +249,8 @@ pub(super) fn window_rows(
             workspace_id: workspace_id(client.workspace.id, &client.workspace.address, &client.workspace.name),
             output: monitors.iter().find(|monitor| monitor.id == client.monitor).map(|monitor| monitor.name.clone()),
             focused: active_address.is_some_and(|address| address == client.address),
+            // `0` is the most recent, `-1` a window its history lacks.
+            focus_order: usize::try_from(client.focus_history_id + 1).unwrap_or(0),
             floating: Some(client.floating),
             fullscreen: Some(client.fullscreen == FullscreenMode::Fullscreen),
             minimized: None,
@@ -686,6 +688,7 @@ mod tests {
         assert_eq!((kitty.pid, kitty.column, kitty.tile), (Some(4242), None, None));
         let firefox = rows.iter().find(|row| row.app_id == "firefox").unwrap();
         assert!(!firefox.focused);
+        assert_eq!((kitty.focus_order, firefox.focus_order), (1, 2));
         assert_eq!(firefox.maximized, Some(true));
         assert_eq!(firefox.fullscreen, Some(false), "mode 1 is maximized, not fullscreen");
     }

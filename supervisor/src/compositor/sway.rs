@@ -106,6 +106,7 @@ fn collect_windows(
             workspace_id: workspace.map(str::to_string),
             output: workspace.and(output).map(str::to_string),
             focused: node.focused,
+            focus_order: 0,
             floating: Some(floating),
             fullscreen: Some(node.fullscreen_mode != 0),
             minimized: None,

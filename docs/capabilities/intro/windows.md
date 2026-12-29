@@ -78,6 +78,28 @@ list {
 }
 ```
 
+### Switch to the window used before
+
+Sort by `focus_order`, which stays put while a launcher holds the keyboard and `focused` is `false` on
+every window. The current window comes first and the one used before it second:
+
+```lua
+list {
+    items = mantle.windows:map(function(state)
+        local recent = table.move(state.windows, 1, #state.windows, 1, {})
+        table.sort(recent, function(a, b) return a.focus_order < b.focus_order end)
+        return recent
+    end),
+    key = function(window) return window.id end,
+    each = function(window)
+        return rect {
+            on_click = function() mantle.windows:focus(window.id) end,
+            children = { text { content = window.title } },
+        }
+    end,
+}
+```
+
 ## Gotchas
 
 | Trap | Fix |

@@ -53,6 +53,10 @@ fn workspace_rows(
         .collect()
 }
 
+fn focused_at(window: &niri_ipc::Window) -> Option<(u64, u32)> {
+    window.focus_timestamp.map(|at| (at.secs, at.nanos))
+}
+
 /// Every niri window, for `windows`. `output` joins through `workspace_id`: niri's `Window` has no
 /// output field of its own. Sorted by ascending window id, since niri's ids climb monotonically
 /// and the source map has no order.
@@ -62,6 +66,8 @@ fn window_rows(
 ) -> Vec<WindowEntry> {
     let mut ordered: Vec<&niri_ipc::Window> = windows.values().collect();
     ordered.sort_by_key(|window| window.id);
+    let mut stamps: Vec<_> = ordered.iter().filter_map(|window| focused_at(window)).collect();
+    stamps.sort_by(|a, b| b.cmp(a));
     ordered
         .into_iter()
         .map(|window| WindowEntry {
@@ -71,6 +77,7 @@ fn window_rows(
             workspace_id: window.workspace_id.map(|id| id.to_string()),
             output: window.workspace_id.and_then(|id| workspaces.get(&id)).and_then(|ws| ws.output.clone()),
             focused: window.is_focused,
+            focus_order: focused_at(window).and_then(|at| stamps.iter().position(|s| *s == at)).map_or(0, |at| at + 1),
             floating: Some(window.is_floating),
             fullscreen: None,
             minimized: None,
@@ -111,7 +118,7 @@ impl Parts {
     /// change per frame, of which rows read only the column and tile.
     fn moves_rows(&self, event: &niri_ipc::Event) -> bool {
         match event {
-            // Follows every `WindowFocusChanged`, and its one field is in no row.
+            // Follows a `WindowFocusChanged` by up to 750 ms, which `windows` has already ordered by.
             niri_ipc::Event::WindowFocusTimestampChanged { .. }
             | niri_ipc::Event::WorkspaceActiveWindowChanged { .. } => false,
             niri_ipc::Event::WindowLayoutsChanged { changes } => changes.iter().any(|(id, layout)| {
@@ -541,6 +548,14 @@ mod tests {
         assert_eq!(kitty.floating, Some(true));
         assert_eq!((kitty.fullscreen, kitty.minimized, kitty.maximized), (None, None, None));
         assert_eq!((kitty.column, kitty.tile, kitty.pid), (Some(3), Some(1), Some(1481)));
+
+        let stamped = |id, secs| niri_ipc::Window {
+            focus_timestamp: Some(niri_ipc::Timestamp { secs, nanos: 0 }),
+            ..window(id, "", "", false, false)
+        };
+        let windows = map(vec![(1, stamped(1, 10)), (2, stamped(2, 30)), (3, window(3, "", "", false, false))]);
+        let order: Vec<_> = window_rows(&windows, &workspaces).iter().map(|row| row.focus_order).collect();
+        assert_eq!(order, [2, 1, 0], "the latest first, 0 for a window niri never saw focused");
 
         let mut portal = window(2, "Open File", "", false, true);
         (portal.pid, portal.layout.pos_in_scrolling_layout) = (None, None);

@@ -42,6 +42,7 @@ One toplevel window. `nil` optional fields are ones the backend does not report.
 | `app_id` | `string` | Wayland `app_id` (Hyprland's `class`); empty when unset. |
 | `column?` | `integer` | 1-based column in niri's scrolling layout; `nil` while the window floats or is dragged, and on other backends. |
 | `floating?` | `boolean` | Whether the window floats rather than tiles; `nil` on wlr. |
+| `focus_order` | `integer` | Place in most-recently-focused order: `1` is the window with focus, or the last one that had it while a launcher or other panel holds the keyboard, and `2` the one before. Windows not focused since Mantle started follow, in the compositor's own order where it reports one (niri, Hyprland). |
 | `focused` | `boolean` | Whether the window has keyboard focus. |
 | `fullscreen?` | `boolean` | Whether the window is fullscreen; `nil` on niri. |
 | `id` | `string` | Opaque, backend-shaped id for the `windows` actions and `capture.window`: compare it, never parse it. One exception: on sway and mango `id:match("^%d+")` is the id `swaymsg` and `mmsg` take. |
@@ -125,6 +126,28 @@ list {
                 end
             end,
             children = { text { content = window.app_id } },
+        }
+    end,
+}
+```
+
+### Switch to the window used before
+
+Sort by `focus_order`, which stays put while a launcher holds the keyboard and `focused` is `false` on
+every window. The current window comes first and the one used before it second:
+
+```lua
+list {
+    items = mantle.windows:map(function(state)
+        local recent = table.move(state.windows, 1, #state.windows, 1, {})
+        table.sort(recent, function(a, b) return a.focus_order < b.focus_order end)
+        return recent
+    end),
+    key = function(window) return window.id end,
+    each = function(window)
+        return rect {
+            on_click = function() mantle.windows:focus(window.id) end,
+            children = { text { content = window.title } },
         }
     end,
 }
