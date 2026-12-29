@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+Emoji take a colour or plain font as the text asks, wheel handlers learn the device and whether scrolling is reversed, windows report the order they were last focused in, and a press can move focus to a field. A config needs an edit if an emoji drawn as an icon should keep the text's colour.
+
 ### Breaking
 
 - **Emoji in text** follow Unicode instead of the order of `fonts`: one marked with U+FE0F and one that is an emoji by default, such as ⚡, take a colour font, and one marked with U+FE0E a plain font. ❤, ©, digits and `#` without a marker draw as before ([emoji](nodes/text.md#emoji)). **Edit:** for an icon that should keep the text's `foreground`, delete a hidden U+FE0F or write `"⚡\u{FE0E}"`.
