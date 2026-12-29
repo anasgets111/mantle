@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+## 0.22.0 - 2026-12-30
+
 Emoji take a colour or plain font as the text asks, wheel handlers learn the device and whether scrolling is reversed, windows report the order they were last focused in, and a press can move focus to a field. A config needs an edit if an emoji drawn as an icon should keep the text's colour.
 
 ### Breaking
