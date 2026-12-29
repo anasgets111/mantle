@@ -43,7 +43,8 @@ pub(super) fn presentations(text: &str) -> Vec<(Range<usize>, Presentation)> {
             () => first.is_emoji_presentation().then_some(Presentation::ColourByDefault),
         }
     };
-    text.grapheme_indices(true).filter_map(|(at, g)| Some((at..at + g.len(), asks(g)?))).collect()
+    // Parley panics past 65,535 styles and each of these adds one; the rest take the chain's order.
+    text.grapheme_indices(true).filter_map(|(at, g)| Some((at..at + g.len(), asks(g)?))).take(10_000).collect()
 }
 
 /// Whether `face` holds colour glyphs, by the table pairs Blink's `ColorTableLookup` accepts.
