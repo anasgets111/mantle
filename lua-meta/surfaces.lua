@@ -24,6 +24,11 @@
 ---@field alt boolean
 ---@field super boolean
 
+---What the compositor said of a scroll, as `on_wheel` and `on_wheel_x` receive it. A field it did not send is `nil`.
+---@class WheelScroll
+---@field source? "wheel"|"finger"|"continuous" What scrolled: a mouse wheel, fingers on a touchpad, or another device without steps, such as a trackpoint.
+---@field inverted? boolean `true` when the motion of the hand is the reverse of `steps`, as under natural scrolling.
+
 ---A key release, as `on_key_release` receives it.
 ---@class KeyRelease
 ---@field name string The xkb keysym name the active layout gives the key: `"a"`, `"A"` with Shift, `"Return"`, `"Escape"`, `"space"`, `"Down"`, `"Page_Down"`, `"F5"`, `"KP_Enter"`. Case matters; the names `mantle input key` accepts.

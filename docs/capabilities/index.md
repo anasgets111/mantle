@@ -20,7 +20,8 @@ return text {
             mantle.audio:toggle_mute(sink.id)
         end
     end,
-    on_wheel = function(_, steps)
+    on_wheel = function(_, steps, _, scroll)
+        if scroll.inverted then steps = -steps end -- natural scrolling: follow the hand
         local sink = default_sink(mantle.audio:get())
         if sink and sink.volume then
             mantle.audio:set_volume(sink.id, sink.volume + steps * 5) -- percent, clamped to [0, 150]

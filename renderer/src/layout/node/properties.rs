@@ -28,7 +28,7 @@ use crate::layout::node::{
     StrokeJoin, TextAlign, TransitionSpec, TrimAxis, Wrap,
 };
 use crate::lua::VirtualNode;
-use crate::lua::luacats::{LuaType, Modifiers, Spelling, fun, spelling};
+use crate::lua::luacats::{LuaType, Modifiers, Spelling, WheelScroll, fun, spelling};
 use mlua::Value;
 
 /// What an absent key means.
@@ -344,7 +344,7 @@ props! {
     }
     /// The pointer handlers. The innermost node under the pointer with a handler for the event takes it (ADR-0050); a node with no handler for the event is skipped by that scan.
     mod pointer(ALL) {
-        /// On release over the same node that was pressed, with the same mouse button. `rect` is the node's surface-local box, before transforms. `pointer` is node-local and unclamped like `on_drag`'s; Enter, Space and screen-reader activation report the node's centre. `modifiers` is the keyboard's `Modifiers` at that moment, also for Enter and Space; every handler below but `on_drag_out` and `on_drop` takes it after its own arguments (only `on_drag`'s `velocity` follows it), and it reads all false while none of this shell's surfaces has keyboard focus. A left press on a `textfield` goes to the field instead; its other presses call its own `on_click`, never an ancestor's, and a masked field calls none.
+        /// On release over the same node that was pressed, with the same mouse button. `rect` is the node's surface-local box, before transforms. `pointer` is node-local and unclamped like `on_drag`'s; Enter, Space and screen-reader activation report the node's centre. `modifiers` is the keyboard's `Modifiers` at that moment, also for Enter and Space; every handler below but `on_drag_out` and `on_drop` takes it after its own arguments (only `on_drag`'s `velocity` and a wheel's `scroll` follow it), and it reads all false while none of this shell's surfaces has keyboard focus. A left press on a `textfield` goes to the field instead; its other presses call its own `on_click`, never an ancestor's, and a masked field calls none.
         on_click(rect: LogicalRect, button: MouseButton, pointer: LogicalPoint, modifiers: Modifiers);
         /// After `on_click`, on the release completing a second click on the same node with the same button, within 400 ms and 4 px of the first click's release; the node may move or resize in between. The innermost node with `on_double_click` takes it, independently of `on_click`'s target, so single clicks on a node with only this handler still reach an ancestor's `on_click`, which fires for both clicks. A third click starts a new pair. Arguments as `on_click`'s. A `textfield` doubles only on non-left clicks, its own handler only. Enter, Space and screen-reader activation never double-click, and a node with only this handler takes no keyboard focus.
         on_double_click(rect: LogicalRect, button: MouseButton, pointer: LogicalPoint, modifiers: Modifiers);
@@ -356,10 +356,10 @@ props! {
         ///
         /// Book: A left press that moved more than 8 px, to drag files, links or text into another app: returns what to offer, or nil for no drag ([dragging out](../guide/input.md#dragging-out))
         on_drag_out() -> Option<DragOutOffer>;
-        /// Vertical wheel in notches, positive away from the user, fractional on touchpads (ADR-0116). The innermost handler or scroll container wins; on one node, the `scroll`.
-        on_wheel(rect: LogicalRect, steps: f64, modifiers: Modifiers);
+        /// Vertical wheel in notches, positive when scrolling up, fractional on touchpads (ADR-0116). Under natural scrolling that is the reverse of the hand's motion, and `scroll.inverted` says so. The innermost handler or scroll container wins; on one node, the `scroll`.
+        on_wheel(rect: LogicalRect, steps: f64, modifiers: Modifiers, scroll: WheelScroll);
         /// Horizontal scrolling, from two fingers on a touchpad or a tilting wheel, as `on_wheel`'s: `steps` is positive to the left. The innermost handler or horizontal scroll container wins; on one node, the `scroll`. `on_wheel` never hears this motion.
-        on_wheel_x(rect: LogicalRect, steps: f64, modifiers: Modifiers);
+        on_wheel_x(rect: LogicalRect, steps: f64, modifiers: Modifiers, scroll: WheelScroll);
         /// Files, links or text dropped from another app. Only a node with `on_drop` under the pointer accepts a drag. Called once the payload is read: `drop.files` holds the local files as absolute paths, `drop.uris` every URI as sent (`file://` ones included), `drop.text` dropped plain text, raw; `drop.rect` and `drop.pointer` are as in `on_click`, at the release. A payload over 64 KiB, 256 URIs or 3 s to read, or a node gone by then, calls nothing. Never on a lock surface. Claims the node's box as input region, so an unpainted one blocks clicks to windows beneath.
         ///
         /// Book: Files, links or text dropped from another app; only a node with it accepts a drag ([drag and drop](../guide/input.md#drag-and-drop))

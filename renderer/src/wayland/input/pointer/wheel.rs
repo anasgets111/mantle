@@ -1,6 +1,7 @@
 //! The wheel: a scroll signal's offset (ADR-0069) or a node's `on_wheel` (ADR-0116 decision 2).
 
 use shared::warn;
+use smithay_client_toolkit::seat::pointer::AxisScroll;
 
 use super::target::{on_wheel, on_wheel_x};
 use super::*;
@@ -30,13 +31,28 @@ fn is_notch(value120: i32) -> bool {
     value120 != 0 && value120 % VALUE120_PER_NOTCH as i32 == 0
 }
 
-/// `on_wheel`'s notches (ADR-0116 decision 2 amendment), positive away from the user or to the left. `value120`
+/// `on_wheel`'s notches (ADR-0116 decision 2 amendment), positive for a scroll up or to the left. `value120`
 /// wins: a wheel's pixels are not `WHEEL_STEP_PIXELS` per notch.
 fn wheel_steps(pixels: f64, value120: i32) -> f32 {
     if value120 != 0 {
         return -(value120 as f32) / VALUE120_PER_NOTCH;
     }
     -(pixels as f32) / WHEEL_STEP_PIXELS
+}
+
+/// The `WheelScroll` table: what the compositor said of one axis; a field it did not send stays `nil`.
+fn scroll_table(lua: &Lua, axis: &AxisScroll, source: Option<wl_pointer::AxisSource>) -> mlua::Result<mlua::Table> {
+    use wl_pointer::{AxisRelativeDirection, AxisSource};
+    let table = lua.create_table()?;
+    let name = source.and_then(|source| match source {
+        AxisSource::Wheel | AxisSource::WheelTilt => Some("wheel"),
+        AxisSource::Finger => Some("finger"),
+        AxisSource::Continuous => Some("continuous"),
+        _ => None,
+    });
+    table.set("source", name)?;
+    table.set("inverted", axis.relative_direction.map(|direction| direction == AxisRelativeDirection::Inverted))?;
+    Ok(table)
 }
 
 /// The signal and axis `node` scrolls by.
@@ -136,10 +152,9 @@ impl App {
         &mut self,
         index: usize,
         position: (f64, f64),
-        horizontal_px: f64,
-        horizontal_steps: i32,
-        vertical_px: f64,
-        vertical_steps: i32,
+        horizontal: &AxisScroll,
+        vertical: &AxisScroll,
+        source: Option<wl_pointer::AxisSource>,
     ) -> Option<(crate::lua::signal::Signal, f32)> {
         let surface_id = self.surfaces[index].surface_id.clone();
         let tree = self.client.scene().surface(&surface_id)?;
@@ -159,30 +174,24 @@ impl App {
         let field = field.map(|depth| path[depth].id);
         let across_taken = across.is_some();
         if let Some((_, rect, on_wheel_x)) = across {
-            self.fire_on_wheel(
-                &surface_id,
-                "on_wheel_x",
-                &on_wheel_x,
-                rect,
-                wheel_steps(horizontal_px, horizontal_steps),
-            );
+            self.fire_on_wheel(&surface_id, "on_wheel_x", &on_wheel_x, rect, horizontal, source);
         }
         if let Some(id) = field
-            && self.wheel_field(&surface_id, id, wheel_delta(vertical_px, vertical_steps))
+            && self.wheel_field(&surface_id, id, wheel_delta(vertical.absolute, vertical.value120))
         {
             return None;
         }
         if let Some((depth, rect, on_wheel)) = wheel
             && scrollable.as_ref().is_none_or(|(scroll_depth, ..)| depth > *scroll_depth)
         {
-            self.fire_on_wheel(&surface_id, "on_wheel", &on_wheel, rect, wheel_steps(vertical_px, vertical_steps));
+            self.fire_on_wheel(&surface_id, "on_wheel", &on_wheel, rect, vertical, source);
             return None;
         }
         let (_, signal, axis) = scrollable?;
         let (pixels, steps) = match axis {
             MainAxis::Horizontal if across_taken => (0.0, 0),
-            MainAxis::Horizontal => (horizontal_px, horizontal_steps),
-            MainAxis::Vertical => (vertical_px, vertical_steps),
+            MainAxis::Horizontal => (horizontal.absolute, horizontal.value120),
+            MainAxis::Vertical => (vertical.absolute, vertical.value120),
         };
         let delta = wheel_delta(pixels, steps);
         if delta == 0.0 {
@@ -192,14 +201,26 @@ impl App {
         Some((signal, delta))
     }
 
-    fn fire_on_wheel(&self, surface_id: &str, name: &str, handler: &Function, rect: LogicalRect, steps: f32) {
+    fn fire_on_wheel(
+        &self,
+        surface_id: &str,
+        name: &str,
+        handler: &Function,
+        rect: LogicalRect,
+        axis: &AxisScroll,
+        source: Option<wl_pointer::AxisSource>,
+    ) {
+        let steps = wheel_steps(axis.absolute, axis.value120);
         if steps == 0.0 {
             return;
         }
         let lua = self.client.lua();
-        match (rect_table(lua, rect), modifiers_table(lua, self.modifiers_held())) {
-            (Ok(rect), Ok(held)) => call_logged(handler, (rect, steps, held), format_args!("{surface_id}: {name}")),
-            (Err(e), _) | (_, Err(e)) => warn!("{surface_id}: could not build {name}'s arguments: {e}"),
+        let arguments = rect_table(lua, rect).and_then(|rect| {
+            Ok((rect, steps, modifiers_table(lua, self.modifiers_held())?, scroll_table(lua, axis, source)?))
+        });
+        match arguments {
+            Ok(arguments) => call_logged(handler, arguments, format_args!("{surface_id}: {name}")),
+            Err(e) => warn!("{surface_id}: could not build {name}'s arguments: {e}"),
         }
     }
 
@@ -284,7 +305,7 @@ mod tests {
     }
 
     #[test]
-    fn wheel_steps_are_notches_positive_away_from_the_user() {
+    fn wheel_steps_are_notches_positive_for_a_scroll_up() {
         assert_eq!(wheel_steps(0.0, -120), 1.0, "one notch up is +1");
         assert_eq!(wheel_steps(0.0, 240), -2.0, "two notches down are -2");
         assert_eq!(wheel_steps(-WHEEL_STEP_PIXELS as f64 / 2.0, 0), 0.5, "a touchpad swipe is a fraction of a notch");
@@ -308,7 +329,8 @@ mod tests {
         wire.app.set_surface_size(0, (200, 80));
         wire.app.client.re_resolve_if_dirty();
         let mut wheel = |at, across, up| {
-            wire.app.scroll_at(0, at, across, 0, up, 0);
+            let axis = |absolute| AxisScroll { absolute, ..Default::default() };
+            wire.app.scroll_at(0, at, &axis(across), &axis(up), None);
             let log = wire.log();
             (log, wire.app.client.lua().load("return x:get()").eval::<f32>().unwrap())
         };
@@ -317,5 +339,33 @@ mod tests {
         assert_eq!(wheel((90.0, 20.0), 39.0, 0.0), (String::new(), 0.0), "`on_wheel` holds it from the row, silent");
         assert_eq!(wheel((150.0, 20.0), 39.0, 0.0), (String::new(), 39.0), "on one node the scroll wins");
         assert_eq!(wheel((50.0, 60.0), 39.0, 78.0), ("outer -1.0, y -2.0".into(), 39.0), "each axis its own");
+    }
+
+    /// Fingers up under natural scrolling: the compositor sends a scroll down, marked inverted.
+    #[test]
+    fn wheel_handlers_hear_the_source_and_their_own_axis_direction() {
+        use wl_pointer::{AxisRelativeDirection::*, AxisSource::*};
+        let mut wire = crate::wayland::test_support::Wire::new(
+            r#"log = {}
+            local function note(name) return function(_, steps, held, scroll)
+                assert(held.ctrl == false)
+                log[#log + 1] = table.concat({ name, steps, tostring(scroll.source), tostring(scroll.inverted) }, " ")
+            end end
+            return panel { id = "bar", layer = "top", output = "TEST", width = 200, height = 80, child = rect {
+                width = 200, height = 80, on_wheel = note("y"), on_wheel_x = note("x") } }"#,
+        );
+        wire.app.set_surface_size(0, (200, 80));
+        wire.app.client.re_resolve_if_dirty();
+        let mut scroll = |source, x, y| {
+            let axis = |relative_direction| AxisScroll { absolute: 39.0, relative_direction, ..Default::default() };
+            let kind = PointerEventKind::Axis { time: 1, horizontal: axis(x), vertical: axis(y), source };
+            wire.app.pointer_event(0, (30.0, 20.0), &kind, false);
+            wire.log()
+        };
+        assert_eq!(scroll(Some(Finger), Some(Identical), Some(Inverted)), "x -1.0 finger false, y -1.0 finger true");
+        assert_eq!(scroll(Some(Wheel), Some(Inverted), Some(Identical)), "x -1.0 wheel true, y -1.0 wheel false");
+        assert_eq!(scroll(Some(WheelTilt), None, Some(Inverted)), "x -1.0 wheel nil, y -1.0 wheel true");
+        assert_eq!(scroll(Some(Continuous), None, None), "x -1.0 continuous nil, y -1.0 continuous nil");
+        assert_eq!(scroll(None, None, None), "x -1.0 nil nil, y -1.0 nil nil", "a compositor that says nothing");
     }
 }

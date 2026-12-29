@@ -122,9 +122,12 @@ spelled!(std::time::Duration => f32::lua());
 spelled!(std::path::PathBuf => String::lua());
 spelled!(crate::geometry::LogicalPoint => "{ x: number, y: number }");
 spelled!(super::VirtualNode => "Node");
-/// The `Modifiers` class each pointer handler takes after its own arguments, before `on_drag`'s `velocity`; the value is built by `marshal::modifiers_table`.
+/// The `Modifiers` class each pointer handler takes after its own arguments, before `on_drag`'s `velocity` and a wheel's `scroll`; the value is built by `marshal::modifiers_table`.
 pub(crate) struct Modifiers;
 spelled!(Modifiers => "Modifiers");
+/// The `WheelScroll` class `on_wheel` and `on_wheel_x` take last; the value is built by `scroll_table` in `wayland::input::pointer::wheel`.
+pub(crate) struct WheelScroll;
+spelled!(WheelScroll => "WheelScroll");
 
 impl<T: LuaType> LuaType for Option<T> {
     fn lua() -> String {

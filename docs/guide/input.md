@@ -54,8 +54,8 @@ sets its own [`cursor`](../nodes/index.md#cursor-names).
 | `on_press(rect, button, pointer, modifiers)` | As `on_click` | Fires at press, for any of those buttons, before the release and so before `on_click`. A `textfield` calls only its own, for non-left buttons. See below |
 | `on_drag(rect, pointer, phase, modifiers, velocity)` | `pointer` is `{ x, y }` in the node's own untransformed box (mapped back through its transforms and its ancestors'), unclamped; `phase` is `"start"`, `"move"` or `"end"`; `velocity` is `{ x, y }` in surface px per second | Left button only. See below |
 | `on_drag_out()` | None | A left press that moved more than 8 px. Returns what to drag into another app. See [dragging out](#dragging-out) |
-| `on_wheel(rect, steps, modifiers)` | `steps` is a number of wheel notches | Vertical wheel only. See below |
-| `on_wheel_x(rect, steps, modifiers)` | As `on_wheel` | Horizontal scrolling only: two fingers on a touchpad, or a wheel that tilts |
+| `on_wheel(rect, steps, modifiers, scroll)` | `steps` is a number of wheel notches; `scroll` is `{ source, inverted }` | Vertical wheel only. See below |
+| `on_wheel_x(rect, steps, modifiers, scroll)` | As `on_wheel` | Horizontal scrolling only: two fingers on a touchpad, or a wheel that tilts |
 | `submits_secure = true` | — | Sends the armed [secure field](#secure-fields) on click, like Enter; works without `on_click` and runs before it |
 
 **Click.** A press arms the click and the release fires it. Leaving the node and coming back
@@ -73,7 +73,7 @@ never doubles; its non-left clicks double on its own handler. Enter, Space and
 screen-reader activation never double-click, and a node with only `on_double_click` takes no
 keyboard focus. Wayland has no portable double-click setting, so the 400 ms and 4 px are fixed.
 
-**Modifiers.** Each pointer handler but `on_drag_out` takes `modifiers` after its own arguments (only `on_drag`'s `velocity` follows it), the `{ ctrl, shift, alt, super }` booleans
+**Modifiers.** Each pointer handler but `on_drag_out` takes `modifiers` after its own arguments (only `on_drag`'s `velocity` and a wheel's `scroll` follow it), the `{ ctrl, shift, alt, super }` booleans
 `on_key` reports, so a list can toggle on Ctrl-click or extend on Shift-click. Enter and Space
 activation report the keyboard's modifiers too. Wayland tells a client the modifiers only while one
 of its surfaces has keyboard focus; otherwise all four read `false`.
@@ -147,13 +147,32 @@ on one of the shell's own surfaces does. sway 1.12 cannot drop what a finger dra
 `on_drag_out` there ends as `"cancelled"` at the next touch, and that touch does nothing else. Hyprland
 drops what a finger drags when any finger lifts.
 
-**Wheel.** `steps` is positive away from the user (scroll up) and negative toward. One notch is
+**Wheel.** `steps` is positive when scrolling up and negative when scrolling down. One notch is
 `1`; high-resolution wheels send fractions of a notch, and touchpads send distance divided by one
 notch's 39 px. Horizontal motion goes to `on_wheel_x` instead, positive to the left, and never
 reaches `on_wheel`; only a horizontal scroll container competes for it. A diagonal swipe is split:
 `on_wheel_x` hears its horizontal part, and the innermost `on_wheel` node or
 [scroll container](#scroll) under the pointer takes the rest, with no chaining to a parent. On a node
 that is both, the scroll wins.
+
+**Natural scrolling.** It reverses `steps`: two fingers moving up scroll down. That suits content, but
+a volume or brightness level should follow the hand, so negate `steps` when `scroll.inverted` is
+`true`, as the example below does. `scroll.source` is `"wheel"`, `"finger"` (a touchpad) or
+`"continuous"` (such as a trackpoint). Each is `nil` when the compositor did not send it, and always
+under [`mantle input`](cli.md#injecting-input); treat a `nil` `inverted` as `false`. A seat added after
+the shell started never reports `inverted`.
+
+Hyprland 0.57.2 always reports `inverted = false`. There, add a setting of your own for a touchpad with
+natural scrolling:
+
+```lua
+local natural_touchpad = true -- the same as input:touchpad:natural_scroll in Hyprland
+
+local function by_hand(steps, scroll)
+    local inverted = scroll.inverted or (natural_touchpad and scroll.source == "finger")
+    return inverted and -steps or steps
+end
+```
 
 <!-- shot-alt: A brightness card with a sun icon, a yellow slider filled to half its track, and the percentage. -->
 ```lua,shot
@@ -181,7 +200,10 @@ return panel {
                 background = "#45475a",
                 -- A press is "start", so clicking the track also seeks.
                 on_drag = function(rect, pointer, phase) level:set(clamp(pointer.x / rect.width)) end,
-                on_wheel = function(_, steps) level:set(clamp(level:get() + steps * 0.05)) end,
+                on_wheel = function(_, steps, _, scroll)
+                    if scroll.inverted then steps = -steps end -- follow the hand under natural scrolling
+                    level:set(clamp(level:get() + steps * 0.05))
+                end,
                 children = { rect { height = "fill", background = "#f9e2af", width = percent } },
             },
             text { content = percent, width = 36, foreground = "#cdd6f4", align_v = "center" },

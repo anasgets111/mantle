@@ -347,14 +347,7 @@ impl App {
             }
             // Wheel (ADR-0069); use the event's own position. Finger scrolls coast on lift.
             PointerEventKind::Axis { time, horizontal, vertical, source } => {
-                let moved = self.scroll_at(
-                    index,
-                    position,
-                    horizontal.absolute,
-                    horizontal.value120,
-                    vertical.absolute,
-                    vertical.value120,
-                );
+                let moved = self.scroll_at(index, position, &horizontal, &vertical, source);
                 self.coast_after_fingers(time, source, moved, horizontal.stop || vertical.stop);
             }
         }
@@ -931,7 +924,8 @@ mod tests {
         app.run_lua(r#"shape:set("pointer")"#);
         app.refresh_hover_after_layout();
         assert_eq!(app.cursor_shown, Some(Pointer), "the node's bound cursor changed");
-        app.scroll_at(0, at, 0.0, 0, 0.0, 360);
+        let down = smithay_client_toolkit::seat::pointer::AxisScroll { value120: 360, ..Default::default() };
+        app.scroll_at(0, at, &Default::default(), &down, None);
         assert_eq!(app.cursor_shown, Some(Wait), "another node scrolled under it");
 
         let steps = vec![shared::InputStep::Wheel { x: at.0, y: at.1, dy: -3.0 }];

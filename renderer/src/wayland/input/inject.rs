@@ -108,7 +108,8 @@ impl App {
                 InputStep::Wheel { x, y, dy } => {
                     self.inject_motion(index, (*x, *y));
                     let value120 = (dy * 120.0).round() as i32;
-                    self.scroll_at(index, (*x, *y), 0.0, 0, 0.0, value120);
+                    let vertical = smithay_client_toolkit::seat::pointer::AxisScroll { value120, ..Default::default() };
+                    self.scroll_at(index, (*x, *y), &Default::default(), &vertical, None);
                 }
                 InputStep::Leave => self.pointer_left_destroyed_surface(index),
                 InputStep::Key(combo) => {

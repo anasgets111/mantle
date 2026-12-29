@@ -2,7 +2,8 @@ Scroll to change the brightness by 5% a notch:
 
 ```lua
 rect {
-    on_wheel = function(_, steps)
+    on_wheel = function(_, steps, _, scroll)
+        if scroll.inverted then steps = -steps end -- natural scrolling: follow the hand
         local brightness = mantle.brightness:get()
         if brightness then
             local percent = brightness.percent + steps * 5 -- fractions round to the nearest raw step

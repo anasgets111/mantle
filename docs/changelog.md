@@ -14,6 +14,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 ### Added
 
 - **`mantle.windows`** entries have `focus_order`: `1` is the window with focus, or the last one that had it while a launcher holds the keyboard, and `2` the one before ([windows](capabilities/windows.md#switch-to-the-window-used-before)).
+- **`on_wheel` and `on_wheel_x`** take a fourth argument, `scroll`: `source` tells a mouse wheel from a touchpad, and `inverted` is `true` under natural scrolling, so a volume control can follow the hand. Hyprland 0.57.2 always reports `inverted = false` ([wheel](guide/input.md#pointer)).
 
 ### Changed
 

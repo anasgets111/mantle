@@ -62,7 +62,8 @@ local function default_sink(audio)
 end
 
 return rect {
-    on_wheel = function(_, steps)
+    on_wheel = function(_, steps, _, scroll)
+        if scroll.inverted then steps = -steps end -- natural scrolling: follow the hand
         local sink = default_sink(mantle.audio:get())
         if sink == nil or sink.volume == nil then
             return
