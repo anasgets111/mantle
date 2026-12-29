@@ -7,6 +7,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+### Breaking
+
+- **Emoji in text** follow Unicode instead of the order of `fonts`: one marked with U+FE0F and one that is an emoji by default, such as ⚡, take a colour font, and one marked with U+FE0E a plain font. ❤, ©, digits and `#` without a marker draw as before ([emoji](nodes/text.md#emoji)). **Edit:** for an icon that should keep the text's `foreground`, delete a hidden U+FE0F or write `"⚡\u{FE0E}"`.
+
 ### Added
 
 - **`mantle.windows`** entries have `focus_order`: `1` is the window with focus, or the last one that had it while a launcher holds the keyboard, and `2` the one before ([windows](capabilities/windows.md#switch-to-the-window-used-before)).

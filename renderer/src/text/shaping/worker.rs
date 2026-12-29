@@ -11,6 +11,7 @@ use parley::{
 };
 use shared::debug;
 
+use super::presentation::{Presentation, has_colour, presentations};
 use super::{FontData, FontFace, Glyph, SHAPE_CACHE_CAPACITY, ShapeRequest, ShapeResult, ShapedLine};
 use crate::text::fonts::{self, ResolvedFonts};
 
@@ -32,7 +33,9 @@ pub(super) struct WorkerFonts {
     /// Bumped when a face joins a registered family: every unboxed result may pick it now (#133).
     restyles: Arc<AtomicU64>,
     blobs: HashMap<usize, Blob<u8>>,
-    family_names: Vec<String>,
+    /// Each family, and whether its first face has colour glyphs.
+    family_names: Vec<(String, bool)>,
+    colour_faces: HashSet<fontdb::ID>,
     pub(super) primary_family: String,
     /// What each family a node named resolved to, or `None` for one nothing answered. Both
     /// outcomes are remembered, so a font that is simply not installed costs one `fc-match` rather
@@ -67,6 +70,7 @@ impl WorkerFonts {
             restyles,
             blobs: HashMap::new(),
             family_names: Vec::new(),
+            colour_faces: HashSet::new(),
             primary_family,
             families: HashMap::new(),
             loaded_paths,
@@ -170,6 +174,9 @@ impl WorkerFonts {
                 blob
             });
             self.faces.insert((blob.id(), face.index), face.id);
+            if has_colour(face) {
+                self.colour_faces.insert(face.id);
+            }
         }
         // Families from before this call: a new family's regular and bold arrive together.
         if joined.iter().any(|family| self.family_ids.contains(family)) {
@@ -178,9 +185,10 @@ impl WorkerFonts {
         self.family_ids.extend(joined);
         self.family_names.clear();
         for face in self.db.faces() {
+            let colour = self.colour_faces.contains(&face.id);
             for (name, _) in &face.families {
-                if !self.family_names.contains(name) {
-                    self.family_names.push(name.clone());
+                if !self.family_names.iter().any(|(known, _)| known == name) {
+                    self.family_names.push((name.clone(), colour));
                 }
             }
         }
@@ -204,7 +212,7 @@ pub(super) fn shape(
     // Fontique has no system fallback when discovery is disabled. Give Parley the same loaded
     // chain, with the requested family first; a newly rescued face joins on the next shape.
     let family_list: Vec<_> = std::iter::once(primary_family)
-        .chain(fonts.family_names.iter().map(String::as_str))
+        .chain(fonts.family_names.iter().map(|(name, _)| name.as_str()))
         .map(FontFamilyName::named)
         .collect();
     let mut builder = fonts.layout_context.ranged_builder(&mut fonts.font_context, &request.text, 1.0, false);
@@ -236,6 +244,33 @@ pub(super) fn shape(
         }
         if run.italic {
             builder.push(StyleProperty::FontStyle(FontStyle::Italic), start..end);
+        }
+    }
+    // Parley takes the first family covering a cluster, whichever presentation it asks for
+    // (linebender/parley#745). Reorder the families under each cluster that asks for one.
+    let presented = presentations(&request.text);
+    if !presented.is_empty() {
+        // The node's own font stays ahead of the others of its kind.
+        let first = fonts.family_names.iter().filter(|(name, _)| name == primary_family);
+        let names: Vec<_> = first.chain(&fonts.family_names).collect();
+        let families = |colour: bool| {
+            let mut ordered = names.clone();
+            ordered.sort_by_key(|(_, is)| *is != colour);
+            ordered.into_iter().map(|(name, _)| FontFamilyName::named(name)).collect::<Vec<_>>()
+        };
+        let (text, colour) = (families(false), families(true));
+        // The font a node names outranks a default: the config picked it for this very text.
+        // One that is not installed left the chain's own first family here instead.
+        let installed = |font| fonts.families.get(font).is_some_and(Option::is_some);
+        let named = request.font.as_ref().is_some_and(installed).then(|| FontFamilyName::named(primary_family));
+        let by_default: Vec<_> = named.into_iter().chain(colour.iter().cloned()).collect();
+        for (range, presentation) in &presented {
+            let list = match presentation {
+                Presentation::Text => &text,
+                Presentation::Colour => &colour,
+                Presentation::ColourByDefault => &by_default,
+            };
+            builder.push(StyleProperty::FontFamily(list.as_slice().into()), range.clone());
         }
     }
     let mut layout: Layout<()> = builder.build(&request.text);
@@ -302,6 +337,9 @@ pub(super) fn shape(
                         && charmap.as_ref().is_some_and(|map| map.map(*ch).is_none_or(|glyph| glyph == 0))
                 };
                 partial |= !text.is_ascii() && text.chars().any(|ch| lacks(&ch));
+                // So is one asking for colour in a plain face: a colour face landing later takes it.
+                partial |= face.is_some_and(|face| !fonts.colour_faces.contains(&face))
+                    && presented.iter().any(|(at, is)| *is != Presentation::Text && at.contains(&range.start));
                 if cluster.glyphs().any(|glyph| glyph.id == 0) {
                     // A mark's box is the mark's, not its base's, which this face may well draw.
                     let known = missing.len();
@@ -462,5 +500,99 @@ mod tests {
         let [(face, _, centre)] = *result.strikes else { panic!("one face: {:?}", result.strikes) };
         assert_eq!(face, fi.face);
         assert!((centre - (322.0 - 25.0) / 1000.0 * 20.0).abs() < 0.1, "strike centred at {centre}");
+    }
+
+    /// A `chain` that names the fixtures' own text and colour families.
+    fn emoji_fonts(chain: &[&str]) -> WorkerFonts {
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures");
+        fonts::FONTCONFIG_FILE.set(Some(fixtures.join("shots/fonts/fonts.conf")));
+        let files = ["emoji/Text-2764-26A1.ttf", "emoji/Color.ttf", "colr/fire.ttf"].map(|file| fixtures.join(file));
+        WorkerFonts::new(chain, &files, Arc::default())
+    }
+
+    /// Which clusters of `text` the colour font draws, in order.
+    fn coloured(chain: &[&str], font: Option<&str>, text: &str) -> Vec<(String, bool)> {
+        let mut fonts = emoji_fonts(chain);
+        let request = ShapeRequest { font: font.map(Arc::from), ..req(text, 20.0) };
+        let family = fonts.family_for(request.font.as_ref(), &AtomicU64::new(0), &Mutex::default());
+        let (result, missing, _) = shape(&mut fonts, &family, &request, true);
+        assert!(missing.is_empty(), "{text:?} drew a box for {missing:?}");
+        let mut drawn: Vec<(String, bool)> = Vec::new();
+        for glyph in &result.shaped[0].glyphs {
+            let cluster = text[glyph.start as usize..glyph.end as usize].to_string();
+            let colour = fonts.db.face(glyph.face).unwrap().families[0].0 == "Noto Color Emoji";
+            if cluster != " " && drawn.last().is_none_or(|(last, _)| *last != cluster) {
+                drawn.push((cluster, colour));
+            }
+        }
+        drawn
+    }
+
+    const TEXT_FIRST: &[&str] = &["Noto Sans", "Noto Sans Symbols 2", "Noto Color Emoji"];
+    const COLOUR_FIRST: &[&str] = &["Noto Color Emoji", "Noto Sans Symbols 2", "Noto Sans"];
+
+    #[test]
+    fn a_variation_selector_picks_the_colour_or_the_text_face_over_the_chains_order() {
+        if !fonts::fc_match_available() {
+            return;
+        }
+        let expect = |chain, font, text: &str, colour: bool| {
+            for (cluster, drawn) in coloured(chain, font, text) {
+                assert_eq!(drawn, colour, "{cluster:?} of {text:?} on {chain:?} with font {font:?}");
+            }
+        };
+        expect(TEXT_FIRST, None, "❤\u{FE0F} ©\u{FE0F} ⚡\u{FE0F} 1\u{FE0F}\u{20E3} #\u{FE0F}\u{20E3}", true);
+        expect(TEXT_FIRST, Some("Noto Sans Symbols 2"), "❤\u{FE0F}", true);
+        expect(COLOUR_FIRST, None, "❤\u{FE0E} ©\u{FE0E} ⚡\u{FE0E}", false);
+        let own = coloured(TEXT_FIRST, Some("Mantle Test COLR"), "🔥\u{FE0F}");
+        assert_eq!(own, [("🔥\u{FE0F}".into(), false)], "the node's font is a colour one, so not Noto's");
+        // Text by default: the chain's own order, as before.
+        expect(TEXT_FIRST, None, "❤ © 1 # 11#1", false);
+    }
+
+    #[test]
+    fn a_character_that_is_emoji_by_default_takes_the_colour_face_unless_the_node_names_another() {
+        if !fonts::fc_match_available() {
+            return;
+        }
+        assert_eq!(coloured(TEXT_FIRST, None, "1⚡1"), [("1".into(), false), ("⚡".into(), true), ("1".into(), false)]);
+        assert_eq!(coloured(TEXT_FIRST, None, "❤\u{200D}🔥"), [("❤\u{200D}🔥".into(), true)], "one joined emoji");
+        assert_eq!(
+            coloured(TEXT_FIRST, Some("Noto Sans Symbols 2"), "⚡"),
+            [("⚡".into(), false)],
+            "the node's own font"
+        );
+        let symbols_first = &["Noto Sans Symbols 2", "Noto Color Emoji"];
+        assert_eq!(coloured(symbols_first, Some("Not Installed"), "⚡"), [("⚡".into(), true)], "no such font");
+        assert_eq!(coloured(TEXT_FIRST, Some("Noto Sans Symbols 2"), "😀"), [("😀".into(), true)], "which lacks this");
+    }
+
+    #[test]
+    fn a_colour_request_drawn_plain_is_shaped_again_once_a_font_lands() {
+        if !fonts::fc_match_available() {
+            return;
+        }
+        let partial = |fonts: &mut WorkerFonts, text: &str| shape(fonts, "Noto Sans", &req(text, 20.0), true).2;
+        let mut both = emoji_fonts(TEXT_FIRST);
+        assert!(!partial(&mut both, "❤\u{FE0F} ❤"), "a colour face drew the one that asked");
+
+        let text = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/emoji/Text-2764-26A1.ttf");
+        let mut plain = WorkerFonts::new(&["Noto Sans", "Noto Sans Symbols 2"], &[text], Arc::default());
+        assert!(partial(&mut plain, "❤\u{FE0F}"));
+        assert!(partial(&mut plain, "⚡"), "colour by default");
+        assert!(!partial(&mut plain, "❤\u{FE0E} ❤"), "neither asked for colour");
+    }
+
+    #[test]
+    fn a_colour_emoji_leaves_the_line_where_its_text_glyph_had_it() {
+        if !fonts::fc_match_available() {
+            return;
+        }
+        let mut fonts = emoji_fonts(TEXT_FIRST);
+        let mut line = |text: &str| {
+            let (result, ..) = shape(&mut fonts, "Noto Sans", &req(text, 20.0), true);
+            (result.shaped[0].baseline, result.height)
+        };
+        assert_eq!(line("M❤\u{FE0F}"), line("M"));
     }
 }

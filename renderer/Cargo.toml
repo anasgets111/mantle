@@ -16,6 +16,8 @@ workspace = true
 [dependencies]
 # Fontique receives only the files selected by `text/fonts.rs`; system discovery stays off.
 parley = { version = "0.14.0", default-features = false, features = ["std"] }
+# Parley's own character properties, for which clusters ask for colour. Already compiled for Parley: adds no crate.
+parley_data = { version = "0.14.0", default-features = false }
 # `swash` is what makes the text look hinted. Without the feature femtovg falls back to
 # `render_glyph`: it tessellates the font outline and supersamples it 8x on the GPU, which
 # runs no hinting bytecode and throws the subpixel position away, so every stem lands as two

@@ -417,7 +417,8 @@ in a callback, like [`palette.quantize`](#palettequantize). Worked example: [Col
 ## fonts
 
 `fonts { family, ... }` sets the fallback chain every `text` node uses. Each glyph takes the
-first family that covers it. `files` registers font files the config ships.
+first family that covers it, except [emoji](../nodes/text.md#emoji), which pick a colour or a plain one.
+`files` registers font files the config ships.
 
 ```lua
 fonts { "Inter", "Symbols Nerd Font", "Noto Color Emoji" }

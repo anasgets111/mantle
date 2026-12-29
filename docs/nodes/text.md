@@ -151,6 +151,24 @@ A colour glyph, such as an emoji, keeps its own colours: `foreground` and a run'
 transparent one leaves it drawn. The exception is a vector (`COLR`) emoji font drawn above 92 physical pixels, whose
 glyphs take the text's colour as plain outlines. `opacity` fades every glyph alike.
 
+### Emoji
+
+An emoji takes a colour font or a plain one by what the text asks for, whatever the order of the
+[`fonts`](../guide/scripting.md#fonts) chain:
+
+| Text | Drawn with |
+| :--- | :--- |
+| `"❤\u{FE0F}"`, a keycap, a flag, a skin tone or a joined emoji | The first colour font that has it, even over a plain `font` on the node |
+| `"⚡\u{FE0E}"` | The first plain font that has it, the node's `font` before the chain |
+| `"⚡"`, `"😀"`: emoji by default in Unicode | The node's `font` when it has the character, else a colour font |
+| `"❤"`, `"©"`, `"1"`, `"#"`: text by default | The first font that has it |
+
+U+FE0F is invisible, and emoji pickers and web pages often add it. To give a symbol the text's `foreground`,
+write U+FE0E after it. When no loaded font fits, another that has the character draws it, so
+list a colour font in `fonts`.
+
+### Truncation
+
 Bind an [`elided(name)` signal](../guide/signals.md#elided-read-text-truncation) as `elided` to
 detect content removed by `elide` or `max_lines`. Wrapping alone keeps it `false`.
 Elision cuts at grapheme boundaries, preserving combining marks and emoji sequences.

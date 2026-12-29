@@ -17,6 +17,7 @@ use crate::layout::node::Typeface;
 use crate::wake::Waker;
 
 mod caret;
+mod presentation;
 mod worker;
 
 pub use caret::{caret_at, caret_thickness, caret_visible_left, caret_x, x_spans};

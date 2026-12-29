@@ -1989,6 +1989,7 @@ dependencies = [
  "mlua",
  "nix",
  "parley",
+ "parley_data",
  "png",
  "resvg",
  "rustc-hash",
