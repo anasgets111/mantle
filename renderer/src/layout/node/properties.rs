@@ -284,12 +284,13 @@ props! {
         id: Structural<Id>;
         /// Spoken name for a control. A node with `on_click`, `submits_secure`, `on_key` or `on_key_release` becomes keyboard focusable when this is set. Give each textfield a name for screen readers.
         accessible_name: Bound<Text> = absent(Lua(r#""""#));
-        /// A `focus_target(name)` handle. `:request()` from an `on_click`, an `on_key`, or an edit typed or
-        /// committed into a field (`on_change`, `on_submit`, `on_cancel`) moves keyboard focus here, if this node
-        /// is a visible focusable control in the same surface as that callback, never from a panel to its popup
-        /// or back. That surface must have the keyboard or be a popup under the one that does. A request from a
-        /// key callback shows the focus outline, one from a click does not. Inert on a node that takes no focus.
-        /// Any other value fails the pass.
+        /// A `focus_target(name)` handle. `:request()` from an `on_press`, `on_click`, `on_double_click`,
+        /// `on_drop`, `on_key`, `on_key_release`, or an edit typed or committed into a field (`on_change`,
+        /// `on_submit`, `on_cancel`) moves keyboard focus here, if this node is a visible focusable control in the
+        /// same surface as that callback, never from a panel to its popup or back. That surface must have the
+        /// keyboard or be a popup under the one that does. A request from a key callback shows the focus outline,
+        /// one from a press, click or drop does not. Inert on a node that takes no focus. Any other value fails
+        /// the pass.
         focus_target: Focus;
         /// Takes keyboard focus when the surface gets the keyboard or this node appears, or when a panel's
         /// `keyboard_interactivity` turns on from `"none"` and no control holds focus; the first in document

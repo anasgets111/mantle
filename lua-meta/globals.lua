@@ -110,8 +110,9 @@ function fuzzy(haystack, needle) end
 local FocusHandle = {}
 
 ---Give this field or control the keyboard after the current callback updates its surface. Works from
----`on_click`, `on_key` and edits typed or committed into a field (`on_change`, `on_submit`,
----`on_cancel`); elsewhere it does nothing, as in the `on_change` an `autofocus` or `set_text` fires.
+---`on_press`, `on_click`, `on_double_click`, `on_drop`, `on_key`, `on_key_release` and edits typed or
+---committed into a field (`on_change`, `on_submit`, `on_cancel`); elsewhere it does nothing, as in the
+---`on_change` an `autofocus` or `set_text` fires. `MANTLE_LOG=debug` names a request dropped that way.
 ---A key callback's request shows the focus outline.
 function FocusHandle:request() end
 
@@ -134,7 +135,7 @@ function FocusHandle:paste() end
 ---Select all the text, under the conditions of `:cut()`.
 function FocusHandle:select_all() end
 
----Names a plain textfield or focusable control that `:request()` can focus from a click or key callback.
+---Names a plain textfield or focusable control that `:request()` can focus from a press, click, drop or key callback.
 ---[docs](https://anasgets111.github.io/mantle/guide/input.html#text-fields)
 ---@param name string Shared with the node's `focus_target` property.
 ---@return FocusHandle

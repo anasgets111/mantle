@@ -202,8 +202,10 @@ impl App {
                 crate::lua::toplevel::begin_press(self.client.lua(), position);
                 if runs && let (Some(target), Some(name)) = (hit.press, pointer_button_name(button)) {
                     let (lua, held) = (self.client.lua(), self.modifiers_held());
+                    crate::lua::focus::begin_callback(lua, &instance_id, false);
                     let outcome = call_on_click(lua, &target.handler, target.rect, name, target.at, held);
                     crate::lua::warn_raised(&target.handler, outcome, format_args!("{instance_id}: on_press"));
+                    crate::lua::focus::end_callback(lua);
                 }
                 // Left `on_drag` holds until release (ADR-0116 decision 1); other buttons stay
                 // free for clicks, and fields drag nothing just as they click nothing.

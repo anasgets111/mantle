@@ -416,7 +416,7 @@ impl App {
     }
 
     /// The node the engine outlines: control focus that Tab or an AT action moved, never focus from a
-    /// press, `autofocus` or a `focus_target(name)` request from a click.
+    /// press, `autofocus` or a `focus_target(name)` request from a press, click or drop.
     pub(in crate::wayland) fn outline_control(&self, surface_id: &str) -> Option<layout::scene::NodeId> {
         let focused = self.focus.control.as_ref()?;
         let in_scope = self.keyboard_focus_scope().iter().any(|scoped| scoped == surface_id);

@@ -15,6 +15,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 - **`mantle.windows`** entries have `focus_order`: `1` is the window with focus, or the last one that had it while a launcher holds the keyboard, and `2` the one before ([windows](capabilities/windows.md#switch-to-the-window-used-before)).
 
+### Changed
+
+- **`focus_target(name):request()`** works from `on_press`, as do `:cut()`, `:copy()`, `:paste()` and `:select_all()`. A config that already calls them there, where they used to be ignored, now sees them take effect ([text fields](guide/input.md#text-fields)).
+
 ## 0.21.0 - 2026-12-29
 
 Fixes across the whole engine: a broken save no longer turns auto-lock off, password prompts keep their keys, and the mouse wheel scrolls a full step. A config needs an edit if it packs a scrolling feed to its end, replaces engine globals once, shares one `hover` name between rows, passes `nil` or named keys in `children`, or mixes list items and named keys in an action's table.

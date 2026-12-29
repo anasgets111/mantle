@@ -1,4 +1,4 @@
-//! Named requests to move keyboard focus to a field or control from a click or a key callback.
+//! Named requests to move keyboard focus to a field or control from a press, click, drop or key callback.
 
 use mlua::{Lua, Value};
 use shared::debug;
@@ -65,13 +65,17 @@ lua_class! {
     /// A named focus target: a plain textfield or a focusable control.
     impl FocusHandle {
         /// Give this field or control the keyboard after the current callback updates its surface. Works from
-        /// `on_click`, `on_key` and edits typed or committed into a field (`on_change`, `on_submit`,
-        /// `on_cancel`); elsewhere it does nothing, as in the `on_change` an `autofocus` or `set_text` fires.
+        /// `on_press`, `on_click`, `on_double_click`, `on_drop`, `on_key`, `on_key_release` and edits typed or
+        /// committed into a field (`on_change`, `on_submit`, `on_cancel`); elsewhere it does nothing, as in the
+        /// `on_change` an `autofocus` or `set_text` fires. `MANTLE_LOG=debug` names a request dropped that way.
         /// A key callback's request shows the focus outline.
         fn request(lua, this) {
             let mut requests = super::app_data_or_default::<Requests>(lua);
             if let Some((surface, ring)) = requests.callback.clone() {
                 requests.pending = Some(Request { surface, name: this.0.clone(), ring });
+            } else {
+                // Not a warning: one `on_change` serves both typing and an `autofocus` arm.
+                debug!("focus_target(\"{}\"):request() dropped: outside an input callback", this.0);
             }
             Ok(())
         }
@@ -118,7 +122,7 @@ lua_class! {
 pub(crate) fn register(lua: &Lua) -> mlua::Result<()> {
     lua_fn!(
         lua,
-        /// Names a plain textfield or focusable control that `:request()` can focus from a click or key callback.
+        /// Names a plain textfield or focusable control that `:request()` can focus from a press, click, drop or key callback.
         /// [docs](https://anasgets111.github.io/mantle/guide/input.html#text-fields)
         fn focus_target(
             _lua,
@@ -138,7 +142,7 @@ pub(crate) fn name(value: &Value) -> Option<String> {
     handle.borrow::<FocusHandle>().ok().map(|handle| handle.0.clone())
 }
 
-/// Opens the window in which `:request()` counts: a click or a key callback on `surface`.
+/// Opens the window in which `:request()` counts: a press, click, drop or key callback on `surface`.
 pub(crate) fn begin_callback(lua: &Lua, surface: &str, keyboard: bool) {
     super::app_data_or_default::<Requests>(lua).callback = Some((surface.to_owned(), keyboard));
 }

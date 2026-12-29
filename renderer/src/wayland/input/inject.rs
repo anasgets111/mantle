@@ -539,6 +539,13 @@ mod tests {
         Dismiss,
         /// A left click this far down the panel.
         Click(f64),
+        /// The halves of a click, each its own turn, and motion between them.
+        Press(f64),
+        /// The press that brings the keyboard, `enter` in the same turn: behind it as on niri, or ahead.
+        PressEnter(f64),
+        EnterPress(f64),
+        Move(f64),
+        Lift(f64),
         /// A key pressed on the keyboard, held until the next one.
         Key(&'a str),
         /// The held key repeats, if it still does.
@@ -667,9 +674,28 @@ mod tests {
                 PopupHandler::done(app, &conn, &qh, &popup.unwrap());
             }
             Click(y) => {
-                let button = 0x110;
-                app.pointer_event(0, (10.0, y), &PointerEventKind::Press { time: 0, button, serial: 1 }, false);
-                app.pointer_event(0, (10.0, y), &PointerEventKind::Release { time: 1, button, serial: 2 }, false);
+                run(app, queue, mock, Press(y));
+                run(app, queue, mock, Lift(y));
+            }
+            Press(y) => {
+                app.pointer_event(0, (10.0, y), &PointerEventKind::Press { time: 0, button: 0x110, serial: 1 }, false);
+            }
+            PressEnter(y) => {
+                run(app, queue, mock, Press(y));
+                run(app, queue, mock, Enter);
+            }
+            EnterPress(y) => {
+                run(app, queue, mock, Enter);
+                run(app, queue, mock, Press(y));
+            }
+            Move(y) => app.pointer_event(0, (10.0, y), &PointerEventKind::Motion { time: 1 }, false),
+            Lift(y) => {
+                app.pointer_event(
+                    0,
+                    (10.0, y),
+                    &PointerEventKind::Release { time: 2, button: 0x110, serial: 2 },
+                    false,
+                );
             }
             Key(name) => press(app, queue, key(name)),
             Repeat => {
@@ -694,6 +720,7 @@ mod tests {
     fn end_turn(app: &mut App, panel: usize) {
         app.client.re_resolve_if_dirty();
         app.apply_focus_request();
+        app.apply_field_actions();
         crate::wayland::main_loop::settle_focus_after_resolve(app);
         app.apply_resolved_surface_state();
         app.map_on_configure(panel);
@@ -732,6 +759,34 @@ mod tests {
         check(&[
             ("a button's on_click", bar, &[SHOW, Enter, Click(PASSWORD), A], &["a"], ""),
             ("the field's on_cancel", bar, &[SHOW, Enter, ESCAPE, A], &["a"], ""),
+        ]);
+    }
+
+    #[test]
+    fn on_press_can_give_a_field_the_keys_and_select_its_text() {
+        let with = |handler: &str| {
+            format!(
+                r#"rect {{ width = 100, height = 20, {handler} = function() add("ran") focus_target("search"):request() end }}"#
+            )
+        };
+        let (press, click) = (with("on_press"), with("on_click"));
+        // The press's own window has closed by the drag's "start".
+        let drag = with("on_press = function() end, on_drag");
+        let select = r#"rect { width = 100, height = 20, on_press = function()
+            local search = focus_target("search") search:request() search:select_all() end }"#;
+        let bar = |password| Bar { plain: r#"focus_target = focus_target("search"),"#, password, ..BAR };
+        let (press, click, drag, select) = (bar(&press), bar(&click), bar(&drag), bar(select));
+        let at = PASSWORD;
+        check(&[
+            ("before the release", press, &[Enter, Press(at), A], &["ran", "a"], ""),
+            ("after it", press, &[Enter, Press(at), Lift(at), A], &["ran", "a"], ""),
+            ("dragged off", press, &[Enter, Press(at), Move(EMPTY), Lift(EMPTY), A], &["ran", "a"], ""),
+            ("enter right behind the press", press, &[PressEnter(at), Lift(at), A], &["ran", "a"], ""),
+            ("enter right ahead of the press", press, &[EnterPress(at), Lift(at), A], &["ran", "a"], ""),
+            ("typing replaces what it selected", select, &[Enter, Click(PLAIN), A, Press(at), X], &["a", "x"], ""),
+            ("on_click", click, &[Press(at), Enter, Lift(at), A], &["ran", "a"], ""),
+            ("on_drag", drag, &[Enter, Click(at), A], &["ran", "ran"], ""),
+            ("enter a turn after the press", press, &[Press(at), Enter, Lift(at), A], &["ran"], ""),
         ]);
     }
 

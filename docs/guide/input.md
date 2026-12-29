@@ -503,7 +503,7 @@ return panel {
 
 The engine draws a black and white outline around the focused control only when Tab, Shift+Tab or
 an assistive-technology action moved focus there. Focus from a press, `autofocus` or
-`focus_target(name):request()` from a click draws none, and a press hides an outline Tab drew. `focus_ring = false`
+`focus_target(name):request()` from a press, click or drop draws none, and a press hides an outline Tab drew. `focus_ring = false`
 keeps the outline off a node. The outline follows the node's `radius`, `corner_smoothing` and `shape`.
 
 `focused(name)` returns a read-only boolean signal, `false` until the bound node first holds focus.
@@ -514,7 +514,7 @@ survives reloads. It is not `focus_target(name)`, the handle `:request()` uses t
 `focus_visible(name)` is the same signal under the rule the engine's outline follows (CSS
 `:focus-visible`): `true` only while the bound node or one inside it holds control focus that Tab,
 Shift+Tab, an assistive-technology action or a `:request()` from a key callback or an Enter or Space
-activation moved there, and `false` after a press, `autofocus` or a `:request()` from a click, while `focused(name)` stays `true`. It ignores `focus_ring`. Bind it to
+activation moved there, and `false` after a press, `autofocus` or a `:request()` from a press, click or drop, while `focused(name)` stays `true`. It ignores `focus_ring`. Bind it to
 a node's `focus_visible`, and draw a ring that shows for keyboard users only:
 
 ```lua
@@ -674,9 +674,9 @@ a press.
 | `on_key(key)` | The keys the field does not edit with, from its own `on_key` up ([key handlers](#key-handlers)): Up, Down, paging, Left, Right, Home and End when the caret cannot move that way, nothing is selected and Shift is up, Tab when the field is the only control, and any character key held with Alt or Super. The draft is untouched |
 | `escape` | What Escape does: `"clear"` (the default) as under `on_cancel`; `"blur"` keeps the draft and drops focus, then calls `on_cancel(false)`; `"pass"` keeps the draft and focus and does not take the key, which goes up through `on_key` and then to the surface's `on_escape`. A `secure_submit` field ignores it |
 | `autofocus` | `true`: take the keys, with the draft reset to `initial_text` (`""` when unset) and a call to `on_change` with it, when the surface gains keyboard focus or the field appears under it, or when its panel's `keyboard_interactivity` turns on from `"none"` and no control holds focus. The first visible such field or [focusable control](#keyboard-controls-and-accessibility) in document order wins. A field never takes over from one already typing, nor re-takes one the user just clicked away from, left for another field or left with Escape under `on_cancel`; that one waits until the surface next gains keyboard focus, its panel's `keyboard_interactivity` turns on, or it hides and shows again. One left for another field also takes the keys back, with its draft and no `on_change`, once that field is gone, disabled or left with Escape. A control arms only while no control holds focus, once per appearance or keyboard enter |
-| `focus_target` | A `focus_target(name)` handle. `:request()` from an `on_click`, `on_key`, or an edit typed or committed into the field (`on_change`, `on_submit`, `on_cancel`) focuses the first visible plain field with that name in the surface whose callback asked, after the callback's state changes appear. A panel and its popup are two surfaces: a request in one never reaches the other. A password field still shown at that point refuses the request, so hide the prompt with your own state in the same callback. It keeps that field's draft and caret and does not call `on_change`. A key callback's request shows the focus outline |
+| `focus_target` | A `focus_target(name)` handle. `:request()` from an `on_press`, `on_click`, `on_double_click`, `on_drop`, `on_key`, `on_key_release`, or an edit typed or committed into the field (`on_change`, `on_submit`, `on_cancel`) focuses the first visible plain field with that name in the surface whose callback asked, after the callback's state changes appear. A panel and its popup are two surfaces: a request in one never reaches the other. A password field still shown at that point refuses the request, so hide the prompt with your own state in the same callback. It keeps that field's draft and caret and does not call `on_change`. A key callback's request shows the focus outline |
 | `focus_target(name):set_text(text)` | Replaces the draft of every plain field with that `focus_target` and an `on_change` or `on_submit`, hidden ones too, from any callback, once it returns: caret at the end, undo history cleared, `on_change` not called, composition discarded. A field without focus keeps the text for when it takes the keys. Never reaches a `secure_submit` field. Control characters other than `\n`, or over 64 KiB, raise; a single-line field refuses a `\n` with a warning |
-| `focus_target(name):cut()`, `:copy()`, `:paste()`, `:select_all()` | The chords' actions, on the plain field with that `focus_target` that holds the keyboard now; any other field, and any `secure_submit`, is left alone. They count only inside an `on_click`, `on_key` or edit callback caused by a real key press or pointer click, since the compositor wants that event's serial for the clipboard; key repeat and `mantle input key` cannot cut or copy. They apply when the callback returns. A click moves keyboard focus off the field, so call `:request()` first in the same callback |
+| `focus_target(name):cut()`, `:copy()`, `:paste()`, `:select_all()` | The chords' actions, on the plain field with that `focus_target` that holds the keyboard now; any other field, and any `secure_submit`, is left alone. They count only inside the callbacks `:request()` works from. Cut and copy also need a real key press or pointer press or click behind the callback, since the compositor wants that event's serial for the clipboard; key repeat and `mantle input key` cannot cut or copy. They apply when the callback returns. A press moves keyboard focus off the field, so call `:request()` first in the same callback |
 | `initial_text` | Seeds the draft once, when the field enters the tree (a new node: a changed `id` or `key` counts as new, and a field that leaves and returns is seeded again from the value then). Plain fields only; `secure_submit` refuses it. Like `set_text`: cut at `max_length`, caret at the end, no undo history, no `on_change`; hidden and disabled fields are seeded too. Later changes to the value are ignored and an emptied field stays empty: use `set_text` to push new text. Read without subscribing: writing the signal alone does not re-resolve the field |
 | `disabled` | `true`: the field draws as usual but takes no focus. Tab skips it, a press and `autofocus` pass over it, `:request()` finds nothing, and no caret shows. A focused field that becomes disabled loses focus and keeps its draft. A disabled `secure_submit` field is not a destination. `set_text` still reaches it. Dim it by binding colours to the same signal |
 | `max_length` | Most grapheme clusters the field holds; `0` is unlimited. Typing, paste, IME commits and `set_text` cut the insert at the limit, secure fields included. Lowering it below the current text keeps that text: only the insert is limited, so edits can then only shorten it. The cut is silent: a limit below a password's length truncates it, on a lock field too |
@@ -728,11 +728,13 @@ starts it empty. It is dropped when the field's node leaves the tree or its surf
 Restoring a draft is silent: `on_change` does not fire, so reset a field with `set_text`.
 
 To return typing to a field after a click changes the view, give the field the handle and call `:request()` from the
-`on_click`. `focus_target("")` and a `focus_target` property that is not a handle raise. `on_key`, and edits typed or
-committed into a field (`on_change`, `on_submit`, `on_cancel`), can request too; the `on_change` an `autofocus` arm or
-`set_text` fires cannot. Requests from anywhere else, to a hidden or masked field, to a field in another surface (from
-a panel to its popup, or back), or from a surface that neither has the keyboard nor is a popup under the one that
-does, do nothing. A field in a popup that should take the keys on opening uses `autofocus = true`, which works while
+`on_click`. `focus_target("")` and a `focus_target` property that is not a handle raise. The
+`focus_target` row above lists the callbacks that can request; `on_drag` and the `on_change` an `autofocus` arm or
+`set_text` fires cannot. An `on_press` request does not wait for the keyboard. If the press is what brings it to the
+panel, by focusing the panel or closing a popup that held it, it can arrive too late and the request is lost: use
+`on_click` there. Requests from anywhere else (`MANTLE_LOG=debug` names those), to a hidden or masked field, to a
+field in another surface (from a panel to its popup, or back), or from a surface that neither has the keyboard nor is
+a popup under the one that does, do nothing. A field in a popup that should take the keys on opening uses `autofocus = true`, which works while
 the panel has the keyboard, unless the panel shows an `autofocus` of its own or one of its fields is being typed in.
 A popup that gets the keyboard itself, as a grabbing one does on niri, uses its own `autofocus` whatever the panel has.
 
