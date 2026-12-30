@@ -96,10 +96,10 @@ const KILL_GRACE: Duration = Duration::from_secs(2);
 /// Stdout of `command` in the C locale with no stdin. `failed` judges the exit code against
 /// stderr; the stderr of a success is logged as warnings.
 pub(super) fn run(command: &mut Command, failed: fn(Option<i32>, &str) -> bool) -> Result<String, String> {
-    run_for(command.stdin(Stdio::null()), failed, RUN_TIMEOUT)
+    run_for(command, failed, RUN_TIMEOUT)
 }
 
-/// [`run`] with the caller's stdin and time limit.
+/// [`run`] with the caller's time limit.
 pub(super) fn run_for(
     command: &mut Command,
     failed: fn(Option<i32>, &str) -> bool,
@@ -108,6 +108,7 @@ pub(super) fn run_for(
     let program = command.get_program().to_string_lossy().into_owned();
     let child = command
         .env("LC_ALL", "C")
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0)

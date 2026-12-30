@@ -9797,6 +9797,9 @@ feature would drift again); `unshare --map-root-user pacman -Sy --disable-sandbo
 dependency, 0.7 s warm, but fails where unprivileged user namespaces are off and owns pacman's
 sandbox flags that `checkupdates` tracks upstream).
 
+Amendment: the check no longer takes a lock of its own or removes a stale `db.lck`. `checkupdates` removes
+the lock as it exits, so one check fails and the next works. `-Sddp` alone now gives size and repository.
+
 ## 0429. The AUR check asks the helper's `-Qua` (amends ADR-0250 point 3)
 
 ADR-0250 checked the AUR natively (`-Qm`, IgnorePkg through `fnmatch`, one `curl` POST to
@@ -10014,3 +10017,18 @@ cannot come back. So a kept handler can be worse than a dropped one: an idle cou
 child resets loses its reset, and the screen can lock during use. Accepted, because the other way it never
 locks; `mantle.idle:register_threshold` has neither fault, since both its callbacks survive. Tables the
 failed run edited in place and its `mantle.clock:configure` calls persist.
+
+## 0442. An install's log is all anyone knows of it
+
+A shell restarted during an install showed nothing: it cannot wait on a process it did not start. Now an
+install runs while `install.log` is locked and has no end line, `mantle: exit CODE TIME`. The installer
+inherits the lock; an `sh` around it writes the line, since only a parent learns the exit code. The shell
+that started an install and a later one read the log alike.
+
+The `sh` has to outlive the shell, and systemd kills a stopped service's whole group, so a shell run as a
+service needs `KillMode=process`. Without it progress survives, because the root installer keeps the lock,
+but the result is lost. A leftover process that holds the lock of a log with no end line reads as an install
+until it exits.
+
+Rejected: a systemd unit per install, which needs systemd; a pidfd, which cannot tell how an install ended
+before it was opened; a scope for the `sh`, more code for a service setup one setting fixes.

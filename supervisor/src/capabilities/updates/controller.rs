@@ -69,10 +69,10 @@ impl UpdatesController {
         // The last install, which an earlier shell may have started. Read here, so the first push already
         // holds it and no `install()` can come before it.
         if let Some(backend) = backend.clone()
-            && let Some(mut log) = install_log.as_ref().ok().and_then(|log| Follower::open(log).ok())
-            && log.step(&*backend, &state, &events)
+            && let Some(mut follower) = install_log.as_ref().ok().and_then(|log| Follower::open(log).ok())
+            && follower.step(&*backend, &state, &events)
         {
-            crate::task::spawn(log.follow(backend, Arc::clone(&state), events.clone()));
+            crate::task::spawn(follower.follow(backend, Arc::clone(&state), events.clone()));
         }
         let _ = events.send(());
         Self { backend, state, interval_tx, check_now_tx, events, install_log }

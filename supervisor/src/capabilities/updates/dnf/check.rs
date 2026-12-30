@@ -2,7 +2,7 @@
 //! `~/.cache/libdnf5`) under no system lock.
 
 use std::collections::HashMap;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
 
 use shared::state::updates::UpdateCandidate;
@@ -33,8 +33,7 @@ fn repoquery(arguments: &[&str], limit: Duration) -> Result<String, String> {
     run_for(
         Command::new("dnf")
             .args(["repoquery", "--quiet", "-y", "--latest-limit=1", "--setopt=skip_if_unavailable=False"])
-            .args(arguments)
-            .stdin(Stdio::null()),
+            .args(arguments),
         nonzero,
         limit,
     )

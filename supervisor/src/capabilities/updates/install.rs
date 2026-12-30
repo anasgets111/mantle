@@ -109,6 +109,7 @@ fn start(command: &InstallCommand, log: &Path) -> std::io::Result<()> {
 /// Reads an install's log into `UpdatesState`, from its first line.
 pub(super) struct Follower {
     file: File,
+    started: Option<i64>,
     /// The line read so far, its newline not yet written; at most [`MAX_LINE_BYTES`].
     line: Vec<u8>,
     progress: InstallStep,
@@ -117,7 +118,8 @@ pub(super) struct Follower {
 impl Follower {
     pub(super) fn open(log: &Path) -> std::io::Result<Self> {
         let file = open(log, OpenOptions::new().read(true))?;
-        Ok(Self { file, line: Vec::new(), progress: InstallStep::default() })
+        let started = file.metadata()?.created().ok().map(epoch_seconds);
+        Ok(Self { file, started, line: Vec::new(), progress: InstallStep::default() })
     }
 
     /// [`Self::step`]s until the install ends.
@@ -167,9 +169,8 @@ impl Follower {
             }
             self.finish(end, &mut guard);
         }
-        if replace(&mut guard.installing, running) | changed | !running {
-            let meta = self.file.metadata().and_then(|meta| meta.created());
-            guard.install_started_at = meta.ok().map(epoch_seconds);
+        changed |= replace(&mut guard.installing, running) | replace(&mut guard.install_started_at, self.started);
+        if changed || !running {
             drop(guard);
             let _ = events.send(());
         }
@@ -200,7 +201,8 @@ impl Follower {
         state.install_exit_code = end.map(|(code, _)| code).filter(|code| !(129..=192).contains(code));
         // The newline before the end line, there for output that ends without one.
         state.install_log.pop_if(|line| end.is_some() && line.is_empty());
-        if state.install_exit_code != Some(0) {
+        // `installing` is down when a later shell reads an old result, already logged.
+        if state.installing && state.install_exit_code != Some(0) {
             let code = end.map_or("an unknown result".to_string(), |(code, _)| format!("exit code {code}"));
             warn!("install ended with {code}: {}", state.install_log.last().map_or("", String::as_str));
         }
@@ -447,6 +449,12 @@ installing tzdata...
             (pushes, state.lock().unwrap().install_log.clone())
         };
 
+        // A silent wait, for a password say, has its start time at once.
+        state.lock().unwrap().installing = true;
+        let started = std::fs::metadata(&log).unwrap().created().ok().map(epoch_seconds);
+        assert_eq!(step(true).0, usize::from(started.is_some()));
+        assert_eq!(state.lock().unwrap().install_started_at, started);
+
         for line in 1..=400 {
             writeln!(file, "line-{line}").unwrap();
         }
@@ -470,14 +478,14 @@ installing tzdata...
     }
 
     /// The proof that no install output can push `mantle.updates` past the frame cap: a full tail of
-    /// `BoundedLines`' longest lines, in characters JSON escapes to six bytes. The package list and
+    /// the longest lines read, in characters JSON escapes to six bytes. The package list and
     /// error texts are left small: no install output reaches them.
     #[test]
     fn the_largest_updates_snapshot_fits_in_one_frame() {
         use crate::capabilities::test_support::{snapshot_frame_len, worst_case_text};
         let mut state = UpdatesState::default();
         for _ in 0..LOG_TAIL_LINES {
-            push_log_line(&mut state.install_log, worst_case_text(64 * 1024));
+            push_log_line(&mut state.install_log, worst_case_text(MAX_LINE_BYTES as usize));
         }
 
         let len = snapshot_frame_len(shared::Capability::Updates, &state);

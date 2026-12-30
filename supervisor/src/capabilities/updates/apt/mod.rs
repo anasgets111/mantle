@@ -5,7 +5,7 @@ pub mod check;
 pub mod install;
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
 
 use super::backend::{
@@ -97,5 +97,5 @@ fn run_private(
     arguments: &[&str],
     limit: Duration,
 ) -> Result<String, String> {
-    run_for(Command::new(program).args(private).args(arguments).stdin(Stdio::null()), nonzero, limit)
+    run_for(Command::new(program).args(private).args(arguments), nonzero, limit)
 }

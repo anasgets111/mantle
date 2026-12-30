@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use shared::state::updates::UpdateCandidate;
 
@@ -15,7 +15,7 @@ use super::Programs;
 /// so a stale one fails only one too. Either is retried on the failed-check backoff.
 pub fn outdated(programs: &Programs, db_path: &Path) -> Result<Vec<UpdateCandidate>, String> {
     let listed = run_for(
-        Command::new(programs.checkupdates).arg("--nocolor").env("CHECKUPDATES_DB", db_path).stdin(Stdio::null()),
+        Command::new(programs.checkupdates).arg("--nocolor").env("CHECKUPDATES_DB", db_path),
         // 2 means no updates.
         |code, _| !matches!(code, Some(0 | 2)),
         SYNC_TIMEOUT,
