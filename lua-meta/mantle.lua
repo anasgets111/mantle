@@ -879,12 +879,13 @@
 ---@field consecutive_check_failures integer Check failures in a row; a success resets it to `0`.
 ---@field install_current_package string Package being installed; empty before the first step line.
 ---@field install_current_step integer 1-based number of the package being installed, e.g. pacman's `(2/5)`; `0` before the first.
----@field install_error? string Why the package manager could not be run or waited on, or `nil`. Its own failures are `install_exit_code`.
----@field install_exit_code? integer Package manager's exit code for the last install (`0` success); `nil` while running, before one, or when a signal killed it.
+---@field install_error? string Why the install could not be started, or `nil`. The package manager's own failures are `install_exit_code`, a missing `pkexec` included (`127`).
+---@field install_exit_code? integer Package manager's exit code for the last install (`0` success); `nil` while running, before one, when a signal killed it, or when the code was lost: `install_finished_at` is set then.
 ---@field install_finished_at? integer Unix seconds when the last install's process ended, whatever its status; `nil` while running, before one, or when it failed to spawn.
 ---@field install_log string[] The last 200 lines of install output, each cut to 4 KiB, stdout and stderr interleaved, newest last; cleared when an install starts. All of it is in `$XDG_RUNTIME_DIR/mantle/install.log` until the next.
+---@field install_started_at? integer Unix seconds when the last install started; `nil` before one, or on a kernel that keeps no creation time for its log.
 ---@field install_total_steps integer Packages in the transaction; `0` until the first step line, so draw progress as indeterminate.
----@field installing boolean An install is running; the `install_*` fields describe the latest run.
+---@field installing boolean An install is running; the `install_*` fields describe the latest run since login, one started before the shell restarted included.
 ---@field last_successful_check? integer Unix seconds of the last successful check (or the `checked_at` seed), else `nil`.
 ---@field package_manager? string Package manager, e.g. `"pacman"`, from the first push, which comes at start; `nil` when none is supported, and then every action is ignored (ADR-0134).
 ---@field packages UpdateCandidate[] Pending upgrades. A failed check keeps the last good list.

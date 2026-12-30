@@ -13,8 +13,9 @@ Rust or dependency update, run `just sweep`: it deletes compiled files no curren
 Only when asked, and never straight from an agent shell. That shell sits in the agent app's cgroup
 scope, so what it starts dies with the app, and it carries the agent's environment. `just swap`
 ends by starting the shell that way: follow it with `just stop`, then start the installed binary by
-full path under `systemd-run --user --collect --unit=mantle-shell`, in the foreground (no `-d`: a
-daemonized child dies with the unit). A transient service runs outside the agent scope with the
+full path under `systemd-run --user --collect -p KillMode=process --unit=mantle-shell`, in the
+foreground (no `-d`: a daemonized child dies with the unit). `KillMode=process` lets a running update
+record its result after the shell stops. A transient service runs outside the agent scope with the
 session's environment: `WAYLAND_DISPLAY`, `NIRI_SOCKET` or `HYPRLAND_INSTANCE_SIGNATURE`, the login
 `SHELL`. Check `/proc/PID/cgroup` and `/proc/PID/environ` afterwards. Restarting the agent app takes
 its own unit too, and interrupts running delegates.

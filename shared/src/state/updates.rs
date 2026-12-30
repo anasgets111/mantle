@@ -44,7 +44,8 @@ pub struct UpdatesState {
     pub checking: bool,
     /// Check failures in a row; a success resets it to `0`.
     pub consecutive_check_failures: u32,
-    /// An install is running; the `install_*` fields describe the latest run.
+    /// An install is running; the `install_*` fields describe the latest run since login, one started
+    /// before the shell restarted included.
     pub installing: bool,
     /// 1-based number of the package being installed, e.g. pacman's `(2/5)`; `0` before the first.
     pub install_current_step: u32,
@@ -53,8 +54,11 @@ pub struct UpdatesState {
     /// Package being installed; empty before the first step line.
     pub install_current_package: String,
     /// Package manager's exit code for the last install (`0` success); `nil` while running, before
-    /// one, or when a signal killed it.
+    /// one, when a signal killed it, or when the code was lost: `install_finished_at` is set then.
     pub install_exit_code: Option<i32>,
+    /// Unix seconds when the last install started; `nil` before one, or on a kernel that keeps no
+    /// creation time for its log.
+    pub install_started_at: Option<i64>,
     /// Unix seconds when the last install's process ended, whatever its status; `nil` while
     /// running, before one, or when it failed to spawn.
     pub install_finished_at: Option<i64>,
@@ -62,8 +66,8 @@ pub struct UpdatesState {
     /// last; cleared when an install starts. All of it is in `$XDG_RUNTIME_DIR/mantle/install.log`
     /// until the next.
     pub install_log: Vec<String>,
-    /// Why the package manager could not be run or waited on, or `nil`. Its own failures are
-    /// `install_exit_code`.
+    /// Why the install could not be started, or `nil`. The package manager's own failures are
+    /// `install_exit_code`, a missing `pkexec` included (`127`).
     pub install_error: Option<String>,
     /// `/run/mantle-reboot-required` exists, watched live. Mantle never writes it; anything you set up
     /// may, a pacman hook for example, and `/run` empties on reboot.

@@ -41,12 +41,13 @@ return rect {
 | `consecutive_check_failures` | `integer` | Check failures in a row; a success resets it to `0`. |
 | `install_current_package` | `string` | Package being installed; empty before the first step line. |
 | `install_current_step` | `integer` | 1-based number of the package being installed, e.g. pacman's `(2/5)`; `0` before the first. |
-| `install_error?` | `string` | Why the package manager could not be run or waited on, or `nil`. Its own failures are `install_exit_code`. |
-| `install_exit_code?` | `integer` | Package manager's exit code for the last install (`0` success); `nil` while running, before one, or when a signal killed it. |
+| `install_error?` | `string` | Why the install could not be started, or `nil`. The package manager's own failures are `install_exit_code`, a missing `pkexec` included (`127`). |
+| `install_exit_code?` | `integer` | Package manager's exit code for the last install (`0` success); `nil` while running, before one, when a signal killed it, or when the code was lost: `install_finished_at` is set then. |
 | `install_finished_at?` | `integer` | Unix seconds when the last install's process ended, whatever its status; `nil` while running, before one, or when it failed to spawn. |
 | `install_log` | `string[]` | The last 200 lines of install output, each cut to 4 KiB, stdout and stderr interleaved, newest last; cleared when an install starts. All of it is in `$XDG_RUNTIME_DIR/mantle/install.log` until the next. |
+| `install_started_at?` | `integer` | Unix seconds when the last install started; `nil` before one, or on a kernel that keeps no creation time for its log. |
 | `install_total_steps` | `integer` | Packages in the transaction; `0` until the first step line, so draw progress as indeterminate. |
-| `installing` | `boolean` | An install is running; the `install_*` fields describe the latest run. |
+| `installing` | `boolean` | An install is running; the `install_*` fields describe the latest run since login, one started before the shell restarted included. |
 | `last_successful_check?` | `integer` | Unix seconds of the last successful check (or the `checked_at` seed), else `nil`. |
 | `package_manager?` | `string` | Package manager, e.g. `"pacman"`, from the first push, which comes at start; `nil` when none is supported, and then every action is ignored. |
 | `packages` | `UpdateCandidate[]` | Pending upgrades. A failed check keeps the last good list. |
@@ -110,6 +111,11 @@ work inside those builds. With `Chroot` or `LocalRepo` set, paru keeps asking th
 `reboot_required` mirrors `/run/mantle-reboot-required` through an inotify watch on `/run`, whatever
 the manager.
 
+An install outlives the shell. `$XDG_RUNTIME_DIR/mantle/install.log` holds its output and, on the last
+line, its exit code, and a shell that starts later reads its progress or result from there. A shell run as a
+systemd service needs `KillMode=process`: otherwise stopping it kills what records the exit code, and the
+install ends with a `nil` `install_exit_code`.
+
 What `packages` holds differs by manager:
 
 | Field | pacman | dnf | apt |
@@ -162,6 +168,7 @@ return text {
 | Trap | Fix |
 | :--- | :--- |
 | `packages` still lists everything after a successful install | `install` does not recheck. Invoke `check` from `on_change` when `installing` falls with `install_exit_code == 0` |
-| `install` ends at once with `install_exit_code` `127` | No polkit agent answered `pkexec`. Read `mantle.polkit` and draw its prompt ([polkit](polkit.md)), or run another agent. `126` means the prompt was dismissed |
+| `install` ends at once with `install_exit_code` `127` | `pkexec` is not installed, or no polkit agent answered it. Read `mantle.polkit` and draw its prompt ([polkit](polkit.md)), or run another agent. `126` means the prompt was dismissed |
+| `installing` never rose, yet an install ended | It ended while no shell ran. `install_finished_at` later than `last_successful_check` tells one `packages` does not know of yet |
 
 Source: [`supervisor/src/capabilities/updates/`](../../supervisor/src/capabilities/updates/)

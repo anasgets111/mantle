@@ -46,6 +46,11 @@ work inside those builds. With `Chroot` or `LocalRepo` set, paru keeps asking th
 `reboot_required` mirrors `/run/mantle-reboot-required` through an inotify watch on `/run`, whatever
 the manager.
 
+An install outlives the shell. `$XDG_RUNTIME_DIR/mantle/install.log` holds its output and, on the last
+line, its exit code, and a shell that starts later reads its progress or result from there. A shell run as a
+systemd service needs `KillMode=process`: otherwise stopping it kills what records the exit code, and the
+install ends with a `nil` `install_exit_code`.
+
 What `packages` holds differs by manager:
 
 | Field | pacman | dnf | apt |
@@ -98,4 +103,5 @@ return text {
 | Trap | Fix |
 | :--- | :--- |
 | `packages` still lists everything after a successful install | `install` does not recheck. Invoke `check` from `on_change` when `installing` falls with `install_exit_code == 0` |
-| `install` ends at once with `install_exit_code` `127` | No polkit agent answered `pkexec`. Read `mantle.polkit` and draw its prompt ([polkit](polkit.md)), or run another agent. `126` means the prompt was dismissed |
+| `install` ends at once with `install_exit_code` `127` | `pkexec` is not installed, or no polkit agent answered it. Read `mantle.polkit` and draw its prompt ([polkit](polkit.md)), or run another agent. `126` means the prompt was dismissed |
+| `installing` never rose, yet an install ended | It ended while no shell ran. `install_finished_at` later than `last_successful_check` tells one `packages` does not know of yet |

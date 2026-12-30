@@ -12,7 +12,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::backend::Backend;
-use super::install::run_install;
+use super::install::{Follower, run_install};
 use super::reboot::{REBOOT_MARKER, run_reboot_marker_task};
 use crate::capabilities::{epoch_seconds, replace, update};
 use shared::action::UpdatesConfigure;
@@ -32,6 +32,8 @@ pub struct UpdatesController {
     /// `updates:check` nudge. Capacity one plus `try_send` collapses a burst into one check.
     check_now_tx: tokio::sync::mpsc::Sender<()>,
     events: UnboundedSender<()>,
+    /// The install log every shell of the user shares; the error is why there is none.
+    install_log: Result<PathBuf, String>,
 }
 
 impl UpdatesController {
@@ -40,13 +42,19 @@ impl UpdatesController {
     /// including on machines with no backend and no later scheduler event. This makes the indicator
     /// appear at login rather than after the first check.
     pub fn new(events: UnboundedSender<()>) -> Self {
-        Self::with_backend(super::backend::detect().map(Arc::from), PathBuf::from(REBOOT_MARKER), events)
+        let install_log = shared::runtime_root().map(|root| root.join("install.log")).map_err(|err| err.to_string());
+        Self::with_backend(super::backend::detect().map(Arc::from), PathBuf::from(REBOOT_MARKER), install_log, events)
     }
 
-    /// [`UpdatesController::new`] with a caller-supplied backend and marker path for tests. The
-    /// path is a parameter because a real `/run` marker, written by any pacman run on the machine
+    /// [`UpdatesController::new`] with a caller-supplied backend, marker path and install log for tests.
+    /// The marker is a parameter because a real `/run` marker, written by any pacman run on the machine
     /// running the suite, otherwise pushes an extra `Changed` into every scheduler test.
-    fn with_backend(backend: Option<Arc<dyn Backend>>, reboot_marker: PathBuf, events: UnboundedSender<()>) -> Self {
+    pub(super) fn with_backend(
+        backend: Option<Arc<dyn Backend>>,
+        reboot_marker: PathBuf,
+        install_log: Result<PathBuf, String>,
+        events: UnboundedSender<()>,
+    ) -> Self {
         let state = Arc::new(Mutex::new(UpdatesState {
             package_manager: backend.as_ref().map(|backend| backend.name().to_string()),
             aur_helper: backend.as_ref().and_then(|backend| backend.aur_helper()).map(String::from),
@@ -58,8 +66,16 @@ impl UpdatesController {
             crate::task::spawn(run_check_task(backend, interval_rx, check_now_rx, Arc::clone(&state), events.clone()));
             crate::task::spawn(run_reboot_marker_task(reboot_marker, Arc::clone(&state), events.clone()));
         }
+        // The last install, which an earlier shell may have started. Read here, so the first push already
+        // holds it and no `install()` can come before it.
+        if let Some(backend) = backend.clone()
+            && let Some(mut log) = install_log.as_ref().ok().and_then(|log| Follower::open(log).ok())
+            && log.step(&*backend, &state, &events)
+        {
+            crate::task::spawn(log.follow(backend, Arc::clone(&state), events.clone()));
+        }
         let _ = events.send(());
-        Self { backend, state, interval_tx, check_now_tx, events }
+        Self { backend, state, interval_tx, check_now_tx, events, install_log }
     }
 
     /// Sets the schedule and optionally seeds a remembered check time (ADR-0113 amendment). Uses
@@ -123,12 +139,13 @@ impl UpdatesController {
             guard.install_total_steps = 0;
             guard.install_current_package = String::new();
             guard.install_error = None;
+            guard.install_started_at = None;
             guard.install_exit_code = None;
             guard.install_finished_at = None;
             guard.install_log.clear();
         }
         let _ = self.events.send(());
-        run_install(backend, Arc::clone(&self.state), self.events.clone()).await;
+        run_install(backend, Arc::clone(&self.state), self.events.clone(), self.install_log.clone()).await;
     }
 
     /// The state under its lock: a push serializes it in place instead of cloning it.
@@ -316,7 +333,8 @@ pub(super) mod tests {
     /// signal it actually caused.
     async fn failing_controller() -> (UpdatesController, tokio::sync::mpsc::UnboundedReceiver<()>) {
         let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = UpdatesController::with_backend(Some(Arc::new(STUB)), PathBuf::new(), events_tx);
+        let controller =
+            UpdatesController::with_backend(Some(Arc::new(STUB)), PathBuf::new(), Ok(PathBuf::new()), events_tx);
         assert_eq!(events_rx.recv().await, Some(()), "construction pushes the backend's name");
         (controller, events_rx)
     }
@@ -365,7 +383,8 @@ pub(super) mod tests {
             false => Ok(CheckReport { packages: vec![], aur_error: None }),
         });
         let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = UpdatesController::with_backend(Some(Arc::new(backend)), PathBuf::new(), events_tx);
+        let controller =
+            UpdatesController::with_backend(Some(Arc::new(backend)), PathBuf::new(), Ok(PathBuf::new()), events_tx);
         assert_eq!(events_rx.try_recv().ok(), Some(()), "construction pushes");
         controller.configure(UpdatesConfigure { interval_secs: 1500, checked_at: None, packages: vec![], aur: false });
         let mut starts = Vec::new();
@@ -393,7 +412,8 @@ pub(super) mod tests {
         let failed = || Some("aur.archlinux.org is down".to_string());
         let backend = Checks(move || Ok(CheckReport { packages: vec![], aur_error: failed() }));
         let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = UpdatesController::with_backend(Some(Arc::new(backend)), PathBuf::new(), events_tx);
+        let controller =
+            UpdatesController::with_backend(Some(Arc::new(backend)), PathBuf::new(), Ok(PathBuf::new()), events_tx);
         assert_eq!(events_rx.try_recv().ok(), Some(()), "construction pushes");
         controller.check_now();
         within(await_one_check(&mut events_rx)).await;
@@ -428,7 +448,7 @@ pub(super) mod tests {
         // The whole point of the field: an indicator asks `package_manager` whether it belongs on
         // the bar, and on a machine with no manager nothing else would ever push to tell it.
         let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = UpdatesController::with_backend(None, PathBuf::new(), events_tx);
+        let controller = UpdatesController::with_backend(None, PathBuf::new(), Ok(PathBuf::new()), events_tx);
 
         assert_eq!(events_rx.recv().await, Some(()));
         assert_eq!(controller.snapshot().package_manager, None);
@@ -451,9 +471,8 @@ pub(super) mod tests {
     }
 
     /// Records that an install asked for its command, then unwinds out of the spawned install task,
-    /// so the test sees the install start without `run_install` opening the real
-    /// `$XDG_RUNTIME_DIR/mantle/install.log` or spawning anything. Its `aur_helper` is `Some` so
-    /// the test also sees `with_backend` copy the helper into the state.
+    /// so the test sees the install start without `run_install` writing a log or spawning anything.
+    /// Its `aur_helper` is `Some` so the test also sees `with_backend` copy the helper into the state.
     struct Asked(std::sync::atomic::AtomicBool);
 
     impl Backend for Asked {
@@ -479,7 +498,8 @@ pub(super) mod tests {
     async fn dispatch_routes_check_configure_and_install() {
         let backend = Arc::new(Asked(Default::default()));
         let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = UpdatesController::with_backend(Some(backend.clone()), PathBuf::new(), events_tx);
+        let controller =
+            UpdatesController::with_backend(Some(backend.clone()), PathBuf::new(), Ok(PathBuf::new()), events_tx);
         assert_eq!(events_rx.try_recv().ok(), Some(()), "construction pushes");
         assert_eq!(controller.snapshot().aur_helper.as_deref(), Some("paru"));
         let dispatch = dispatcher(shared::Capability::Updates, super::super::dispatch, &controller);

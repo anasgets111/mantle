@@ -7,6 +7,18 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+### Added
+
+- **`mantle.updates`** has `install_started_at`, when the running or last install began, for a duration that is right across a shell restart ([updates](capabilities/updates.md)).
+
+### Changed
+
+- **`mantle.updates`** reports a missing `pkexec` on dnf and apt as `install_exit_code` `127`, as it already did on pacman, instead of `install_error` ([updates](capabilities/updates.md#gotchas)).
+
+### Fixed
+
+- **`mantle.updates`** shows an install that was running when the shell restarted, with its progress, log and result, and one that ended while no shell ran. A shell run as a systemd service needs `KillMode=process` to keep the result ([updates](capabilities/updates.md#backend)).
+
 ## 0.22.1 - 2026-12-30
 
 Fixes apps that use PipeWire directly, such as mpv with its PipeWire output, missing from audio mixers. No config needs an edit.

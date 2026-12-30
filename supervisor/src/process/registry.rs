@@ -135,7 +135,7 @@ pub(crate) fn spawn_and_register_process(
 /// `tokio::io::Lines` grows one `String` until it meets a newline, so a child that never writes one
 /// (`yes | tr -d '\n'`) grows it without limit, before framing's `MAX_FRAME_LEN` sees a frame.
 /// Past this the line is delivered cut, its tail is dropped, and the next line starts clean.
-const MAX_LINE_BYTES: u64 = 64 * 1024;
+pub(crate) const MAX_LINE_BYTES: u64 = 64 * 1024;
 
 /// `tokio::io::Lines` with a ceiling.
 ///
