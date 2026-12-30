@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+Fixes apps that use PipeWire directly, such as mpv with its PipeWire output, missing from audio mixers. No config needs an edit.
+
 ### Fixed
 
 - **`mantle.audio`** lists apps that use PipeWire directly in `apps`, such as `mpv --ao=pipewire`, so a mixer can show them and change their volume. Sandboxed apps that do so stay out ([audio](capabilities/audio.md#appstream)).
