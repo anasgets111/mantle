@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+## 0.23.0 - 2026-12-30
+
 Restart the shell halfway through a system update and the update used to vanish: it went on installing, but nothing on screen said so. Now the new shell finds it, follows it to the end and tells you how it went, and only a config that reads a package's `installed_size` needs an edit.
 
 ### Breaking
