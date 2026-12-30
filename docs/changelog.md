@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+## 0.22.1 - 2026-12-30
+
 Fixes apps that use PipeWire directly, such as mpv with its PipeWire output, missing from audio mixers. No config needs an edit.
 
 ### Fixed
