@@ -402,7 +402,7 @@ fn on_node_global(state: &Rc<RefCell<MixerState>>, registry: &pw::registry::Regi
         node.subscribe_params(&[pw::spa::param::ParamType::Props]);
     }
 
-    state.borrow_mut().nodes.insert(node_id, (node, listener));
+    state.borrow_mut().nodes.insert(node_id, (listener, node));
 }
 
 /// Binds a `Client` for the process its streams run in: its global never carries
@@ -489,7 +489,7 @@ fn bind_device_node(
 
     let mut state_mut = state.borrow_mut();
     state_mut.device_entries_mut(kind).insert(node_id, DeviceEntry { names, ..DeviceEntry::default() });
-    state_mut.nodes.insert(node_id, (node, listener));
+    state_mut.nodes.insert(node_id, (listener, node));
     state_mut.publish_audio();
 }
 
@@ -570,7 +570,7 @@ fn bind_default_metadata(
 
     let mut state_mut = state.borrow_mut();
     state_mut.metadata_id = Some(obj.id);
-    state_mut.metadata = Some((metadata, listener));
+    state_mut.metadata = Some((listener, metadata));
 }
 
 /// The params a device `info` asks for again, from each `(id, flags)` it lists: PipeWire flips a
@@ -688,7 +688,7 @@ fn bind_device(state: &Rc<RefCell<MixerState>>, registry: &pw::registry::Registr
 
     let mut state = state.borrow_mut();
     state.cards.insert(device_id, Card { mac, name, ..Card::default() });
-    state.devices.insert(device_id, (device, listener));
+    state.devices.insert(device_id, (listener, device));
 }
 
 #[cfg(test)]

@@ -67,7 +67,7 @@ pub(super) struct MixerState {
     pub(super) stream_props: HashMap<u32, HashMap<String, String>>,
     /// `Client` id -> the process its streams are listed under when their node names none.
     pub(super) clients: HashMap<u32, ClientProcess>,
-    /// The listener drops first: it unlinks itself from a list inside the proxy, which PipeWire
+    /// Here and in every proxy pair below, the listener drops first: it unlinks itself from a list inside the proxy, which PipeWire
     /// frees on drop once the global is gone.
     pub(super) client_proxies: HashMap<u32, (pw::client::ClientListener, pw::client::Client)>,
     pub(super) graph: LinkGraph,
@@ -79,7 +79,7 @@ pub(super) struct MixerState {
     pub(super) screencasts: BTreeMap<u32, CaptureApp>,
     /// Bound stream, sink and source proxies and listeners, separate from `apps`, `sinks` and
     /// `sources` so those stay plain test data.
-    pub(super) nodes: HashMap<u32, (pw::node::Node, pw::node::NodeListener)>,
+    pub(super) nodes: HashMap<u32, (pw::node::NodeListener, pw::node::Node)>,
     pub(super) updates: UnboundedSender<AudioState>,
     pub(super) privacy_updates: watch::Sender<PrivacySources>,
     /// `Audio/Sink` id -> tracked sink data; its `param` listener replaces stream `info`.
@@ -87,7 +87,7 @@ pub(super) struct MixerState {
     /// `Audio/Source` id -> the same `Props`-backed entry used for master volume.
     pub(super) sources: HashMap<u32, DeviceEntry>,
     /// Bound ALSA and BlueZ `Device` proxies/listeners for writes.
-    pub(super) devices: HashMap<u32, (Rc<pw::device::Device>, pw::device::DeviceListener)>,
+    pub(super) devices: HashMap<u32, (pw::device::DeviceListener, Rc<pw::device::Device>)>,
     /// `(device global id, card.profile.device)` -> active ALSA or BlueZ `Route`.
     pub(super) device_routes: HashMap<(u32, i32), route::ActiveRoute>,
     /// `Device` id -> its profiles, for [`AudioState::cards`].
@@ -99,7 +99,7 @@ pub(super) struct MixerState {
     pub(super) default_source_name: Option<String>,
     /// Bound `default` metadata and its registry id; `Metadata` has no id accessor, so removal
     /// needs this. `None` until `metadata.name == "default"` is found.
-    pub(super) metadata: Option<(pw::metadata::Metadata, pw::metadata::MetadataListener)>,
+    pub(super) metadata: Option<(pw::metadata::MetadataListener, pw::metadata::Metadata)>,
     pub(super) metadata_id: Option<u32>,
     /// Stream id -> its `target.object` in the `default` metadata, for `apps[].pinned_to`.
     pub(super) app_pins: HashMap<u32, String>,

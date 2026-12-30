@@ -218,7 +218,7 @@ fn set_device_param(
 ) {
     with_pod(object, format_args!("a {param:?} object for device {device_id}"), |pod| {
         let state = state.borrow();
-        let Some((device, _listener)) = state.devices.get(&device_id) else {
+        let Some((_listener, device)) = state.devices.get(&device_id) else {
             debug!("device {device_id} is not bound; its {param:?} write is dropped");
             return;
         };
@@ -236,7 +236,7 @@ fn write_node_props(
     let object = master::props_object(channel_volumes, muted);
     with_pod(&object, format_args!("a Props object for node {node_id}"), |pod| {
         let state = state.borrow();
-        let Some((node, _listener)) = state.nodes.get(&node_id) else {
+        let Some((_listener, node)) = state.nodes.get(&node_id) else {
             debug!("no bound node {node_id} to write Props to; ignored");
             return;
         };
@@ -280,7 +280,7 @@ fn write_app_target(state: &Rc<RefCell<MixerState>>, id: u32, device: Option<u32
             return;
         }
     };
-    let Some((metadata, _listener)) = state.metadata.as_ref() else {
+    let Some((_listener, metadata)) = state.metadata.as_ref() else {
         debug!("the `default` metadata object is not bound; cannot move stream {id}");
         return;
     };
@@ -306,7 +306,7 @@ fn write_default_device(state: &Rc<RefCell<MixerState>>, kind: DefaultDevice, id
         debug!("no tracked {kind:?} with registry id {id}; ignored");
         return;
     };
-    let Some((metadata, _listener)) = state.metadata.as_ref() else {
+    let Some((_listener, metadata)) = state.metadata.as_ref() else {
         debug!("the `default` metadata object is not bound; cannot set the default {kind:?}");
         return;
     };
