@@ -95,27 +95,7 @@ fn check_against_the_sync_root(
     sync_root: &Path,
     aur_helper: Option<&str>,
 ) -> Result<CheckReport, String> {
-    std::fs::create_dir_all(sync_root).map_err(|err| format!("failed to create {}: {err}", sync_root.display()))?;
-    // Every shell of the user shares `sync_root`; each `checkupdates` holds this too.
-    // ponytail: a busy lock fails the check, retried on the failed-check backoff. Upgrade: block with
-    // `F_OFD_SETLKW` (the check already runs on a blocking thread).
-    let path = sync_root.join("check.lock");
-    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path);
-    let lock = lock.map_err(|err| format!("failed to open {}: {err}", path.display()))?;
-    crate::instance::take_lock(&lock).map_err(|err| match err.raw_os_error() {
-        Some(libc::EAGAIN | libc::EACCES) => "another shell is checking for updates".to_string(),
-        _ => format!("failed to lock {}: {err}", path.display()),
-    })?;
-    // Holding the lock means no `pacman -Sy` runs here, so a `db.lck` is one a killed pacman left,
-    // which would fail every later sync, and a `sync/download-*` is its partial download.
-    let _ = std::fs::remove_file(sync_root.join("db.lck"));
-    for entry in std::fs::read_dir(sync_root.join("sync")).into_iter().flatten().flatten() {
-        if entry.file_name().as_encoded_bytes().starts_with(b"download-") {
-            let _ = std::fs::remove_dir_all(entry.path());
-        }
-    }
-
-    let mut packages = check::outdated(programs, sync_root, &lock)?;
+    let mut packages = check::outdated(programs, sync_root)?;
     let aur_error =
         aur_helper.and_then(|helper| aur::check(helper, sync_root).map(|found| packages.extend(found)).err());
     Ok(CheckReport { packages, aur_error })
@@ -126,53 +106,37 @@ mod tests {
     use std::process::Command;
 
     use super::*;
-    use crate::capabilities::test_support::{fake_program, until_unlocked};
+    use crate::capabilities::test_support::fake_program;
 
     #[test]
     fn a_check_runs_each_program_with_its_arguments_and_reads_their_answers() {
         let dir = tempfile::tempdir().unwrap();
         let fake =
             |name: &str, answers: &str| fake_program(dir.path(), name, &format!("case \"$*\" in {answers} esac"));
-        // Fails on a pacman lock, as `checkupdates` does when its `-Sy` cannot lock the db.
         let checkupdates = fake(
             "checkupdates",
-            r#"*) [ -e "$CHECKUPDATES_DB/db.lck" ] && { echo '==> ERROR: Cannot fetch updates' >&2; exit 1; }
-               echo "db $CHECKUPDATES_DB" >> "$(dirname "$0")/argv"; echo 'linux 6.9.1-1 -> 6.9.2-1' ;;"#,
+            r#"*) echo "db $CHECKUPDATES_DB" >> "$(dirname "$0")/argv"; echo 'linux 6.9.1-1 -> 6.9.2-1' ;;"#,
         );
         let paru = fake("paru", "*-Qua*) echo 'paru 2.0-1 -> 2.1-1' ;;");
-        let pacman = fake(
-            "pacman",
-            r#"*-Sddp*) echo 'linux 1024' ;;
-               *-Si*) printf 'Repository      : core\nName            : linux\nInstalled Size  : 2.00 KiB\n' ;;"#,
-        );
+        let pacman = fake("pacman", "*-Sddp*) echo 'linux 1024 core' ;;");
         let programs = Programs { pacman: &pacman, checkupdates: &checkupdates };
         let sync_root = tempfile::tempdir().unwrap();
-        // Left by a check whose pacman the timeout killed, beside a finished sync's db.
-        std::fs::write(sync_root.path().join("db.lck"), "").unwrap();
-        let sync = sync_root.path().join("sync");
-        std::fs::create_dir_all(sync.join("download-aPNZTA")).unwrap();
-        std::fs::write(sync.join("download-aPNZTA/core.db.part"), "x").unwrap();
-        std::fs::write(sync.join("core.db"), "x").unwrap();
 
         let report = check_against_the_sync_root(&programs, sync_root.path(), Some(&paru)).unwrap();
 
         let found: Vec<_> = report
             .packages
             .iter()
-            .map(|p| {
-                (p.name.as_str(), p.new_version.as_str(), p.repository.as_str(), p.download_size, p.installed_size)
-            })
+            .map(|p| (p.name.as_str(), p.new_version.as_str(), p.repository.as_str(), p.download_size))
             .collect();
-        assert_eq!(found, [("linux", "6.9.2-1", "core", 1024, 2048), ("paru", "2.1-1", "aur", 0, 0)]);
+        assert_eq!(found, [("linux", "6.9.2-1", "core", 1024), ("paru", "2.1-1", "aur", 0)]);
         assert_eq!(report.aur_error, None);
-        assert!(!sync.join("download-aPNZTA").exists() && sync.join("core.db").exists());
         let root = sync_root.path().display();
         let pacman_args = format!("--dbpath {root} --color never");
         let expected = [
             "checkupdates --nocolor".to_string(),
             format!("db {root}"),
-            format!("pacman {pacman_args} -Sddp --print-format %n %s linux"),
-            format!("pacman {pacman_args} -Si linux"),
+            format!("pacman {pacman_args} -Sddp --print-format %n %s %r linux"),
             format!("paru -Qua --color never --dbpath {root}"),
         ];
         let argv = std::fs::read_to_string(dir.path().join("argv")).unwrap();
@@ -180,36 +144,15 @@ mod tests {
     }
 
     #[test]
-    fn a_second_shell_skips_its_check_while_another_shells_sync_runs_even_orphaned() {
+    fn a_failed_sync_gives_its_reason_without_the_banner_and_no_updates_is_no_error() {
         let dir = tempfile::tempdir().unwrap();
-        let gate = dir.path().join("gate");
-        let fake = |name: &str, body: &str| fake_program(dir.path(), name, body);
-        // A's sync leaves a process behind until the test opens the gate, as a `pacman -Sy`
-        // outliving its Supervisor would, holding its stdin (`sh` gives a background job
-        // `/dev/null` unless redirected); B's finishes at once.
-        let wait =
-            format!("i=0; while [ ! -e '{}' ] && [ $i -lt 1000 ]; do sleep 0.01; i=$((i+1)); done", gate.display());
-        let checkupdates_a = fake("checkupdates-a", &format!("exec 3<&0; ( {wait} ) <&3 >/dev/null 2>&1 &\nexit 2"));
-        let checkupdates_b = fake("checkupdates-b", "exit 2");
-        let sync_root = tempfile::tempdir().unwrap();
-        let check = |checkupdates: &str| {
-            let programs = Programs { pacman: "", checkupdates };
-            check_against_the_sync_root(&programs, sync_root.path(), None)
+        let check = |name: &str, body: &str| {
+            let checkupdates = fake_program(dir.path(), name, body);
+            check_against_the_sync_root(&Programs { pacman: "", checkupdates: &checkupdates }, dir.path(), None)
         };
-
-        assert!(check(&checkupdates_a).is_ok());
-        let b = check(&checkupdates_b);
-        std::fs::write(&gate, "").unwrap();
-        assert_eq!(b.unwrap_err(), "another shell is checking for updates");
-
-        let lock = sync_root.path().join("check.lock");
-        until_unlocked(&lock);
-        assert!(check(&checkupdates_b).is_ok(), "a check once the sync ends takes the lock");
-
-        let failing = fake("checkupdates-c", "echo '==> ERROR: Cannot fetch updates' >&2; exit 1");
-        until_unlocked(&lock);
-        let error = check(&failing).unwrap_err();
-        assert!(error.ends_with("checkupdates-c failed: Cannot fetch updates"), "{error}");
+        assert_eq!(check("none", "exit 2").unwrap().packages, []);
+        let error = check("failing", "echo '==> ERROR: Cannot fetch updates' >&2; exit 1").unwrap_err();
+        assert!(error.ends_with("failing failed: Cannot fetch updates"), "{error}");
     }
 
     #[test]

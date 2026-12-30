@@ -7,6 +7,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+### Breaking
+
+- **`mantle.updates`** no longer gives a package's `installed_size`. `download_size` stays ([updates](capabilities/updates.md#updatecandidate)). **Edit:** remove `installed_size` from your config.
+
 ### Added
 
 - **`mantle.updates`** has `install_started_at`, when the running or last install began, for a duration that is right across a shell restart ([updates](capabilities/updates.md)).

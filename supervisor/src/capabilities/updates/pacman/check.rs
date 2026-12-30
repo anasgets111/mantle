@@ -1,25 +1,21 @@
 //! Repo half of the pacman check (ADR-0428). `checkupdates` syncs the repo dbs into a private db
-//! root, as pacman itself, and lists the upgrades; `pacman` then reads sizes and repositories there.
+//! root, as pacman itself, and lists the upgrades; `pacman` then reads download sizes and repositories there.
 
 use std::collections::HashMap;
-use std::fs::File;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use shared::state::updates::UpdateCandidate;
 
-use super::super::backend::{SYNC_TIMEOUT, run, run_for};
+use super::super::backend::{SYNC_TIMEOUT, nonzero, run, run_for};
 use super::Programs;
 
-/// Syncs `db_path` and lists what an upgrade would bring in from the repos.
-pub fn outdated(programs: &Programs, db_path: &Path, lock: &File) -> Result<Vec<UpdateCandidate>, String> {
+/// Syncs `db_path` and lists what an upgrade would bring in from the repos. Two shells may sync at
+/// once: pacman's lock in `db_path` fails one check, and `checkupdates` removes that lock as it exits,
+/// so a stale one fails only one too. Either is retried on the failed-check backoff.
+pub fn outdated(programs: &Programs, db_path: &Path) -> Result<Vec<UpdateCandidate>, String> {
     let listed = run_for(
-        Command::new(programs.checkupdates)
-            .arg("--nocolor")
-            .env("CHECKUPDATES_DB", db_path)
-            // The check's lock as stdin, which nothing reads: a `pacman -Sy` orphaned by its
-            // Supervisor's exit holds the lock until it ends.
-            .stdin(lock.try_clone().map_err(|err| format!("failed to pass the lock to checkupdates: {err}"))?),
+        Command::new(programs.checkupdates).arg("--nocolor").env("CHECKUPDATES_DB", db_path).stdin(Stdio::null()),
         // 2 means no updates.
         |code, _| !matches!(code, Some(0 | 2)),
         SYNC_TIMEOUT,
@@ -30,39 +26,23 @@ pub fn outdated(programs: &Programs, db_path: &Path, lock: &File) -> Result<Vec<
     if upgrades.is_empty() {
         return Ok(Vec::new());
     }
-    let query = |args: &[&str]| pacman(programs.pacman, db_path, args);
-    let names: Vec<&str> = upgrades.iter().map(|(name, _, _)| name.as_str()).collect();
-    // `-Sp` sizes the download as pacman would, `0` once cached; only `-Si` has the installed size.
-    let downloads = parse_downloads(&query(&[&["-Sddp", "--print-format", "%n %s"], &names[..]].concat())?);
-    let info = parse_info(&query(&[&["-Si"], &names[..]].concat())?);
+    // `-Sp` sizes the download as pacman would, `0` once cached.
+    let sources = run(
+        Command::new(programs.pacman)
+            .arg("--dbpath")
+            .arg(db_path)
+            .args(["--color", "never", "-Sddp", "--print-format", "%n %s %r"])
+            .args(upgrades.iter().map(|(name, _, _)| name)),
+        nonzero,
+    )?;
+    let sources = parse_sources(&sources);
     Ok(upgrades
         .into_iter()
         .map(|(name, old_version, new_version)| {
-            let (repository, installed_size) = info.get(&name).cloned().unwrap_or_default();
-            UpdateCandidate {
-                download_size: downloads.get(&name).copied().unwrap_or_default(),
-                installed_size,
-                repository,
-                name,
-                old_version,
-                new_version,
-            }
+            let (download_size, repository) = sources.get(name.as_str()).copied().unwrap_or_default();
+            UpdateCandidate { download_size, repository: repository.to_string(), name, old_version, new_version }
         })
         .collect())
-}
-
-fn pacman(pacman: &str, db_path: &Path, args: &[&str]) -> Result<String, String> {
-    run(Command::new(pacman).arg("--dbpath").arg(db_path).args(["--color", "never"]).args(args), failed)
-}
-
-/// A query that matches nothing exits 1, so exit 1 fails only on a stderr line that is not a
-/// `warning:`, such as a `pacman.conf` that fails to parse.
-fn failed(code: Option<i32>, stderr: &str) -> bool {
-    match code {
-        Some(0) => false,
-        Some(1) => stderr.lines().any(|line| !line.trim().is_empty() && !line.starts_with("warning:")),
-        _ => true,
-    }
 }
 
 /// `name old -> new` lines, as `checkupdates` and the AUR helpers print them. A trailing tag is
@@ -79,49 +59,13 @@ pub fn parse_upgrades(text: &str) -> Vec<(String, String, String)> {
         .collect()
 }
 
-/// `--print-format '%n %s'` lines: name and download bytes.
-fn parse_downloads(text: &str) -> HashMap<String, i64> {
+/// `--print-format '%n %s %r'` lines: each name's download bytes and repository.
+fn parse_sources(text: &str) -> HashMap<&str, (i64, &str)> {
     text.lines()
-        .filter_map(|line| line.split_once(' '))
-        .filter_map(|(name, size)| Some((name.to_string(), size.parse().ok()?)))
+        .filter_map(|line| {
+            let (name, rest) = line.split_once(' ')?;
+            let (size, repository) = rest.split_once(' ')?;
+            Some((name, (size.parse().ok()?, repository)))
+        })
         .collect()
-}
-
-/// `-Si` blocks: each name's repository and installed bytes. A name in several repos keeps the
-/// first, the one `-S` installs.
-fn parse_info(text: &str) -> HashMap<String, (String, i64)> {
-    let mut info = HashMap::new();
-    for block in text.split("\n\n") {
-        let field = |key: &str| {
-            block.lines().find_map(|line| {
-                let (name, value) = line.split_once(" : ")?;
-                (name.trim_end() == key).then(|| value.trim())
-            })
-        };
-        let (Some(repository), Some(name)) = (field("Repository"), field("Name")) else { continue };
-        let size = field("Installed Size").and_then(parse_size).unwrap_or_default();
-        info.entry(name.to_string()).or_insert((repository.to_string(), size));
-    }
-    info
-}
-
-/// pacman's `9820.16 KiB` or `50.66 MiB`: two decimals, so up to ~5 KiB off at MiB.
-fn parse_size(text: &str) -> Option<i64> {
-    let (value, unit) = text.split_once(' ')?;
-    let power = ["B", "KiB", "MiB", "GiB", "TiB"].iter().position(|known| *known == unit)?;
-    Some((value.parse::<f64>().ok()? * 1024_f64.powi(power as i32)).round() as i64)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn exit_1_is_an_empty_answer_unless_stderr_has_more_than_warnings() {
-        assert!(!failed(Some(1), ""));
-        assert!(!failed(Some(1), "warning: config file /etc/pacman.conf, line 9: directive 'Foo' not recognized.\n"));
-        assert!(failed(Some(1), "error: config file /etc/pacman.conf could not be read: No such file or directory\n"));
-        assert!(failed(Some(2), ""));
-        assert!(failed(None, ""));
-    }
 }

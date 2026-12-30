@@ -14,8 +14,6 @@ pub struct UpdateCandidate {
     pub new_version: String,
     /// Bytes to fetch; `0` when already cached.
     pub download_size: i64,
-    /// Bytes the new version occupies installed; not a delta.
-    pub installed_size: i64,
     /// Source repository, e.g. `"extra"` or `"aur"`; empty in a seeded list that lacks it.
     #[serde(default)]
     pub repository: String,
@@ -47,7 +45,7 @@ pub struct UpdatesState {
     /// An install is running; the `install_*` fields describe the latest run since login, one started
     /// before the shell restarted included.
     pub installing: bool,
-    /// 1-based number of the package being installed, e.g. pacman's `(2/5)`; `0` before the first.
+    /// 1-based number of the package being installed; `0` before the first.
     pub install_current_step: u32,
     /// Packages in the transaction; `0` until the first step line, so draw progress as indeterminate.
     pub install_total_steps: u32,

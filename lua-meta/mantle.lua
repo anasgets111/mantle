@@ -663,7 +663,6 @@
 ---@class UpdateCandidate
 ---One installed package with a newer version.
 ---@field download_size integer Bytes to fetch; `0` when already cached.
----@field installed_size integer Bytes the new version occupies installed; not a delta.
 ---@field name string Package name.
 ---@field new_version string Version on offer.
 ---@field old_version string Installed version.
@@ -878,7 +877,7 @@
 ---@field checking boolean A check is running.
 ---@field consecutive_check_failures integer Check failures in a row; a success resets it to `0`.
 ---@field install_current_package string Package being installed; empty before the first step line.
----@field install_current_step integer 1-based number of the package being installed, e.g. pacman's `(2/5)`; `0` before the first.
+---@field install_current_step integer 1-based number of the package being installed; `0` before the first.
 ---@field install_error? string Why the install could not be started, or `nil`. The package manager's own failures are `install_exit_code`, a missing `pkexec` included (`127`).
 ---@field install_exit_code? integer Package manager's exit code for the last install (`0` success); `nil` while running, before one, when a signal killed it, or when the code was lost: `install_finished_at` is set then.
 ---@field install_finished_at? integer Unix seconds when the last install's process ended, whatever its status; `nil` while running, before one, or when it failed to spawn.

@@ -25,13 +25,12 @@ fn parse_inst(line: &str) -> Option<UpdateCandidate> {
         old_version: old_version.to_string(),
         new_version: new_version.to_string(),
         download_size: 0,
-        installed_size: 0,
         repository: suites.join(","),
     })
 }
 
 /// Sets each package's sizes from the `apt-cache show name=version` stanza of its new version:
-/// `Size` in bytes, whether or not the `.deb` is cached, and `Installed-Size` in KiB.
+/// `Size` in bytes, whether or not the `.deb` is cached.
 pub fn fill_sizes(packages: &mut [UpdateCandidate], stdout: &str) {
     for stanza in stdout.split("\n\n") {
         let field = |key: &str| stanza.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix(": "));
@@ -42,7 +41,6 @@ pub fn fill_sizes(packages: &mut [UpdateCandidate], stdout: &str) {
         let number = |key| field(key).and_then(|value| value.trim().parse::<i64>().ok()).unwrap_or(0);
         if let Some(package) = packages.iter_mut().find(|p| p.name == name && p.new_version == version) {
             package.download_size = number("Size");
-            package.installed_size = number("Installed-Size") * 1024;
         }
     }
 }
@@ -80,7 +78,6 @@ Conf libaudit1 (1:3.1.2-2.1ubuntu0.1 Ubuntu:24.04/noble-updates [amd64])
             old_version: old.to_string(),
             new_version: new.to_string(),
             download_size: 0,
-            installed_size: 0,
             repository: repository.to_string(),
         }
     }
@@ -132,14 +129,12 @@ Conf libaudit1 (1:3.1.2-2.1ubuntu0.1 Ubuntu:24.04/noble-updates [amd64])
 Package: gzip
 Architecture: amd64
 Version: 1.12-1ubuntu3.2
-Installed-Size: 244
 Depends: libc6 (>= 2.34)
 Size: 99204
 Description: GNU compression utilities
  This package provides the standard GNU file compression utilities.
 
 Package: perl-base
-Installed-Size: 7919
 Version: 5.38.2-3.2ubuntu0.6
 Size: 1825574
 ";
@@ -149,9 +144,9 @@ Size: 1825574
             candidate("sed", "4.9-2", "4.9-3", ""),
         ];
         fill_sizes(&mut packages, show);
-        assert_eq!((packages[0].download_size, packages[0].installed_size), (99_204, 244 * 1024));
-        assert_eq!((packages[1].download_size, packages[1].installed_size), (1_825_574, 7919 * 1024));
-        assert_eq!((packages[2].download_size, packages[2].installed_size), (0, 0), "no stanza, no guess");
+        assert_eq!(packages[0].download_size, 99_204);
+        assert_eq!(packages[1].download_size, 1_825_574);
+        assert_eq!(packages[2].download_size, 0, "no stanza, no guess");
     }
 
     #[test]
@@ -160,13 +155,11 @@ Size: 1825574
 Package: libc6
 Architecture: amd64
 Version: 2.39-2
-Installed-Size: 13000
 Size: 3200000
 
 Package: libc6
 Architecture: i386
 Version: 2.39-2
-Installed-Size: 12000
 Size: 3000000
 ";
         let mut packages =

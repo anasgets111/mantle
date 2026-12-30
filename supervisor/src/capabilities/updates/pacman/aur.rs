@@ -111,7 +111,6 @@ pub fn check(helper: &str, db_path: &Path) -> Result<Vec<UpdateCandidate>, Strin
             old_version,
             new_version,
             download_size: 0,
-            installed_size: 0,
             repository: "aur".to_string(),
         })
         .collect())

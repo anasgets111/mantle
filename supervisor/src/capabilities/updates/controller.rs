@@ -283,7 +283,6 @@ pub(super) mod tests {
             old_version: "6.1".into(),
             new_version: "6.2".into(),
             download_size: 42,
-            installed_size: 0,
             repository: "core".into(),
         }
     }
@@ -508,7 +507,14 @@ pub(super) mod tests {
         within(await_one_check(&mut events_rx)).await;
         assert_eq!(controller.snapshot().consecutive_check_failures, 1);
 
-        dispatch("configure", vec![serde_json::json!({ "interval": 0, "checked_at": 1_800_000_000 })]);
+        // Saved by an older Mantle: a field since removed is ignored.
+        let mut saved = serde_json::to_value(candidate()).unwrap();
+        saved["installed_size"] = 1.into();
+        dispatch(
+            "configure",
+            vec![serde_json::json!({ "interval": 0, "checked_at": 1_800_000_000, "packages": [saved] })],
+        );
+        assert_eq!(controller.snapshot().packages.len(), 1);
         assert_eq!(controller.snapshot().last_successful_check, Some(1_800_000_000));
         assert_eq!(events_rx.try_recv().ok(), Some(()), "the seed pushes");
 
