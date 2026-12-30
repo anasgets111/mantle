@@ -7,6 +7,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+### Fixed
+
+- **`mantle.audio`** lists apps that use PipeWire directly in `apps`, such as `mpv --ao=pipewire`, so a mixer can show them and change their volume. Sandboxed apps that do so stay out ([audio](capabilities/audio.md#appstream)).
+
 ## 0.22.0 - 2026-12-30
 
 Emoji take a colour or plain font as the text asks, wheel handlers learn the device and whether scrolling is reversed, windows report the order they were last focused in, and a press can move focus to a field. A config needs an edit if an emoji drawn as an icon should keep the text's colour.

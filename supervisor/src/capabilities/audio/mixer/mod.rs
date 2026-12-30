@@ -1,9 +1,9 @@
 //! PipeWire registry listener for audio streams and master/source devices.
 //!
-//! A stream's owning pid is its `application.process.id` (`PW_KEY_APP_PROCESS_ID`), not
-//! `sec.pid`/`node.client-id` (not real `pipewire-rs` keys) or `pipewire.sec.pid` (the
-//! `pipewire-pulse` Client pid, not the routed application's). It matches `/proc/{pid}/comm` in
-//! every checked case (ADR-0016).
+//! A stream's owning pid is its node's `application.process.id` (`PW_KEY_APP_PROCESS_ID`), else
+//! the one on the Client its `client.id` names: native clients set it only there ([`clients`]).
+//! `pipewire.sec.pid` alone is wrong, since for a pipewire-pulse Client it is the pulse server's
+//! (ADR-0016).
 //!
 //! `media.class` `Stream/Output/Audio` (playback) or `Stream/Input/Audio` (recording) identifies a
 //! mixer stream (verified in `pw-dump`).
@@ -31,6 +31,7 @@
 //! events and resolves them through `default.audio.sink`/`source` metadata names.
 //! [`registry`] wires events; [`super::master`] owns parsing, resolution, and linear/cubic conversion.
 
+mod clients;
 mod devices;
 mod graph;
 mod meters;

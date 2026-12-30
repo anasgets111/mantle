@@ -327,6 +327,9 @@ change on the node's `info` event. `supervisor/src/audio/mixer.rs` `on_global` f
 node's `info` callback, which runs on bind and later property pushes. No `Client` bind or `client.id`
 lookup is needed.
 
+Amendment: native clients set it on their `Client` only, so a node without it takes the pid and binary of
+the `Client` its `client.id` names, if that pid equals the kernel's `pipewire.sec.pid`.
+
 ## 0017. `audio.apps` push to Lua is deferred, not built
 
 Phase 6 has a dispatchable PipeWire registry listener for per-app streams, but no Lua push: the IPC

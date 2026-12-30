@@ -81,14 +81,15 @@
 ---@field urgent boolean Whether the application is asking for attention.
 
 ---@class AppStream
----One app's playback or recording stream (ADR-0053). Streams without a pid are left out.
----@field binary? string `application.process.binary`, e.g. `"firefox"`.
+---One app's playback or recording stream (ADR-0053). Left out while its process is unknown, as for a sandboxed
+---app that uses PipeWire directly.
+---@field binary? string `application.process.binary` of the stream, else of its PipeWire client, e.g. `"firefox"`.
 ---@field icon? string XDG icon name from `application.icon-name`, else `media.icon-name`, e.g. `"firefox"`.
 ---@field id integer PipeWire node id, the first argument of `set_app_volume`, `set_app_muted` and `set_app_target`.
 ---@field media_name? string `media.name`, which tells one app's streams apart, e.g. a browser tab's `"YouTube Music"`. Follows the stream as the client renames it.
 ---@field muted boolean Stream mute; `false` until `volume` is known.
 ---@field name? string `application.name`, if the client set one.
----@field pid integer Owning process id, from `application.process.id`.
+---@field pid integer Owning process id: `application.process.id` of the stream, else of its PipeWire client.
 ---@field pinned_to? integer The `sinks[].id` or `sources[].id` the stream is pinned to: the device its `target.object` in the `default` metadata names, by `node.name` or `object.serial`, as `set_app_target` writes. `nil` when unset, or when it names no current device of the stream's direction, such as an unplugged headset; WirePlumber then plays it on the default.
 ---@field process_name? string `/proc/<pid>/comm`, or `nil` if it was unreadable when the stream's properties were read.
 ---@field recording boolean A capture stream, such as a call's microphone, rather than playback.
@@ -786,7 +787,7 @@
 
 ---@class AudioState
 ---`mantle.audio`'s payload (ADR-0053).
----@field apps AppStream[] Apps playing or recording audio, excluding pid-less streams, notification sounds, meters and monitor captures.
+---@field apps AppStream[] Apps playing or recording audio, excluding streams of no known process, notification sounds, meters and monitor captures.
 ---@field cards AudioCard[] ALSA and BlueZ cards with their profiles, ordered by `device`. A card makes sinks and sources only for its active profile: analog or HDMI on one Intel HDA card, a codec on a headset.
 ---@field sinks AudioDevice[] Every output device; the `active` one is the default.
 ---@field sources AudioDevice[] Every input device; the `active` one is the default.

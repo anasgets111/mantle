@@ -28,7 +28,7 @@ use super::state::{
     AudioCommand, AudioState, DEFAULT_AUDIO_SINK_KEY, DEFAULT_AUDIO_SOURCE_KEY, DefaultDevice, MixerState,
     PrivacySources, TARGET_OBJECT_KEY,
 };
-use super::streams::{NodeKind, apply_capture_info_event, apply_info_event, classify, prop_u32};
+use super::streams::{NodeKind, apply_capture_info_event, classify, prop_u32};
 use super::write::{apply_command, cap_default_sink};
 use super::{meters, null_sinks};
 
@@ -295,11 +295,12 @@ pub(super) fn record_node_props(
     changed
 }
 
-/// Routes `Node`, `Device`, and `default` `Metadata` globals to their binders and records the
+/// Routes `Node`, `Client`, `Device`, and `default` `Metadata` globals to their binders and records the
 /// `Link` globals in the link graph; ignores the rest.
 fn on_global(state: &Rc<RefCell<MixerState>>, registry: &pw::registry::RegistryRc, obj: &GlobalObject<&DictRef>) {
     match obj.type_ {
         ObjectType::Node => on_node_global(state, registry, obj),
+        ObjectType::Client => bind_client(state, registry, obj),
         ObjectType::Device => bind_device(state, registry, obj),
         ObjectType::Metadata => bind_default_metadata(state, registry, obj),
         ObjectType::Link => {
@@ -360,16 +361,12 @@ fn on_node_global(state: &Rc<RefCell<MixerState>>, registry: &pw::registry::Regi
         .info(move |info| {
             let mut state_mut = state_for_info.borrow_mut();
             let has_props_change = info.change_mask().contains(pw::node::NodeChangeMask::PROPS);
-            if matches!(kind, NodeKind::Audio | NodeKind::Microphone)
-                && apply_info_event(
-                    std::path::Path::new("/proc"),
-                    &mut state_mut.apps,
-                    node_id,
-                    has_props_change,
-                    info.props(),
-                )
-            {
-                state_mut.publish_audio();
+            if matches!(kind, NodeKind::Audio | NodeKind::Microphone) {
+                let props = info.props().into_iter().flat_map(DictRef::iter);
+                let props = props.map(|(key, value)| (key.to_string(), value.to_string())).collect();
+                if state_mut.apply_stream_info(std::path::Path::new("/proc"), node_id, has_props_change, props) {
+                    state_mut.publish_audio();
+                }
             }
             let apps = match kind {
                 NodeKind::Audio | NodeKind::Video => return,
@@ -406,6 +403,26 @@ fn on_node_global(state: &Rc<RefCell<MixerState>>, registry: &pw::registry::Regi
     }
 
     state.borrow_mut().nodes.insert(node_id, (node, listener));
+}
+
+/// Binds a `Client` for the process its streams run in: its global never carries
+/// `application.process.id`, only `info` does.
+fn bind_client(state: &Rc<RefCell<MixerState>>, registry: &pw::registry::RegistryRc, obj: &GlobalObject<&DictRef>) {
+    let Ok(client): Result<pw::client::Client, _> = registry.bind(obj) else { return };
+    let client_id = obj.id;
+    let state_for_info = Rc::clone(state);
+    let listener = client
+        .add_listener_local()
+        .info(move |info| {
+            // Read raw: the crate's `ClientInfoRef::change_mask` panics on a bit it does not know.
+            if info.as_raw().change_mask & pw::client::ClientChangeMask::PROPS.bits() == 0 {
+                return;
+            }
+            let Some(props) = info.props() else { return };
+            state_for_info.borrow_mut().apply_client_info(std::path::Path::new("/proc"), client_id, props);
+        })
+        .register();
+    state.borrow_mut().client_proxies.insert(client_id, (listener, client));
 }
 
 /// Binds an `Audio/Sink` or `Audio/Source` and subscribes to its `Props` param, where PipeWire
@@ -809,8 +826,8 @@ mod tests {
         until_nodes(dir.path(), "Stream/Input/Audio", <[_]>::is_empty);
         let last = std::iter::from_fn(|| mixer.levels.try_recv().ok()).last();
         assert_eq!(last, Some(AudioLevelsState::default()), "the emptied list is pushed");
-        let audio = std::iter::from_fn(|| mixer.published.try_recv().ok()).last();
-        assert!(audio.is_none_or(|audio| audio.apps.is_empty()), "the meter is not an app");
+        let mut published = std::iter::from_fn(|| mixer.published.try_recv().ok());
+        assert!(published.all(|audio| audio.apps.is_empty()), "the meter is never an app");
     }
 
     /// A declared null sink appears, comes back after a daemon restart, and goes with an empty
@@ -869,9 +886,12 @@ mod tests {
     }
 
     /// A `pw-cat` stream on the private daemon at `dir`, with its id and the sink's.
-    fn stream(dir: &std::path::Path, mixer: &mut Mixer) -> (Daemon, u32, u32) {
+    fn stream(
+        dir: &std::path::Path,
+        published: &mut tokio::sync::mpsc::UnboundedReceiver<AudioState>,
+    ) -> (Daemon, u32, u32) {
         let child = Command::new("pw-cat")
-            // The mixer lists only streams with a pid; no process has this one.
+            // On the node, so it beats the pid on the Client; no process has this one.
             .args(["--playback", "--raw", "--properties", "{ application.process.id = 2147483647 }", "/dev/zero"])
             .env("PIPEWIRE_RUNTIME_DIR", dir)
             .envs(NO_BUS)
@@ -880,8 +900,34 @@ mod tests {
             .spawn()
             .expect("pw-cat runs");
         let player = Daemon(child);
-        let audio = until(&mut mixer.published, |audio| audio.apps.len() == 1 && audio.sinks.len() == 1);
+        let audio = until(published, |audio| audio.apps.len() == 1 && !audio.sinks.is_empty());
+        assert_eq!((audio.apps[0].pid, &audio.apps[0].binary), (i32::MAX, &None), "the Client's process is another");
         (player, audio.apps[0].id, audio.sinks[0].id)
+    }
+
+    /// `pw-cat` names its process on its Client alone, as every native client does (`pw-dump`).
+    #[test]
+    fn a_native_stream_is_listed_under_its_clients_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let _pipewire = daemon(dir.path());
+        let mut mixer = mixer(dir.path());
+        until(&mut mixer.published, |audio| audio.sinks.len() == 1);
+        for (mode, file, recording) in [("--playback", "/dev/zero", false), ("--record", "/dev/null", true)] {
+            let child = Command::new("pw-cat")
+                .args([mode, "--raw", file])
+                .env("PIPEWIRE_RUNTIME_DIR", dir.path())
+                .envs(NO_BUS)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("pw-cat runs");
+            let player = Daemon(child);
+            let app = until(&mut mixer.published, |audio| audio.apps.len() == 1).apps.remove(0);
+            assert_eq!((app.pid, app.recording), (player.0.id().cast_signed(), recording));
+            assert_eq!((app.binary.as_deref(), app.process_name.as_deref()), (Some("pw-cat"), Some("pw-cat")));
+            drop(player);
+            until(&mut mixer.published, |audio| audio.apps.is_empty());
+        }
     }
 
     /// Polls the `default` metadata until its `target.*` keys and values, oldest first, are `wanted`.
@@ -925,7 +971,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let _pipewire = daemon(dir.path());
         let mut mixer = mixer(dir.path());
-        let (_player, app, sink) = stream(dir.path(), &mut mixer);
+        let (_player, app, sink) = stream(dir.path(), &mut mixer.published);
         let sink_id = sink.to_string();
         preset_pins(dir.path(), app, &[("target.node", &sink_id), ("target.object", "elsewhere")]);
         mixer.commands.send(AudioCommand::SetAppTarget { id: app, device: Some(sink) }).unwrap();
@@ -960,6 +1006,11 @@ mod tests {
         // Each wait has its own bound: the mixer's backoff has reached 4 s by its third try.
         until(&mut published, |audio| audio.sinks.len() == 1);
         until_nodes(dir.path(), "Audio/Sink", |found| found.iter().any(|(_, name)| name == "mantle-test-loop"));
+        // Its playback half is a stream too, owned by the process running the module.
+        until_nodes(dir.path(), "Stream/Output/Audio", |found| found.len() == 1);
+        until(&mut published, |audio| audio.sinks.len() == 2);
+        // Alone in `apps`, though it arrives after the loopback's stream.
+        stream(dir.path(), &mut published);
     }
 
     #[test]

@@ -10,7 +10,7 @@ pub struct AudioState {
     pub sinks: Vec<AudioDevice>,
     /// Every input device; the `active` one is the default.
     pub sources: Vec<AudioDevice>,
-    /// Apps playing or recording audio, excluding pid-less streams, notification sounds, meters and monitor captures.
+    /// Apps playing or recording audio, excluding streams of no known process, notification sounds, meters and monitor captures.
     pub apps: Vec<AppStream>,
     /// ALSA and BlueZ cards with their profiles, ordered by `device`. A card makes sinks and sources
     /// only for its active profile: analog or HDMI on one Intel HDA card, a codec on a headset.
@@ -152,13 +152,14 @@ pub struct CardProfile {
     pub inputs: u32,
 }
 
-/// One app's playback or recording stream (ADR-0053). Streams without a pid are left out.
+/// One app's playback or recording stream (ADR-0053). Left out while its process is unknown, as for a sandboxed
+/// app that uses PipeWire directly.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AppStream {
     /// PipeWire node id, the first argument of `set_app_volume`, `set_app_muted` and `set_app_target`.
     pub id: u32,
-    /// Owning process id, from `application.process.id`.
+    /// Owning process id: `application.process.id` of the stream, else of its PipeWire client.
     pub pid: i32,
     /// `application.name`, if the client set one.
     pub name: Option<String>,
@@ -168,7 +169,7 @@ pub struct AppStream {
     pub media_name: Option<String>,
     /// `/proc/<pid>/comm`, or `nil` if it was unreadable when the stream's properties were read.
     pub process_name: Option<String>,
-    /// `application.process.binary`, e.g. `"firefox"`.
+    /// `application.process.binary` of the stream, else of its PipeWire client, e.g. `"firefox"`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub binary: Option<String>,
     /// XDG icon name from `application.icon-name`, else `media.icon-name`, e.g. `"firefox"`.

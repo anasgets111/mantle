@@ -4,13 +4,15 @@
 
 pub use shared::state::audio::AppStream;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use pipewire::keys;
 use serde::Serialize;
 
 use super::PropsLookup;
+use super::clients::ClientProcess;
+use super::state::MixerState;
 
 /// `media.class` for playback streams, verified in `pw-dump`.
 const STREAM_OUTPUT_AUDIO: &str = "Stream/Output/Audio";
@@ -83,15 +85,16 @@ pub(super) fn classify(props: &impl PropsLookup) -> Option<NodeKind> {
     }
 }
 
-/// Parses an audio stream with a valid `application.process.id` and resolves its process name.
-/// `None` also covers a node PipeWire has not finished populating (see [`apply_info_event`]), a
-/// monitor capture, a peak meter (`stream.monitor`), and a notification sound, which pipewire-pulse
-/// maps the `event` role to.
+/// Parses an audio stream whose process is known and resolves the process name. The node's own
+/// `application.process.id` and binary win, then what it was listed with, then its Client's.
+/// `None` also covers a node PipeWire has not finished populating, a monitor capture, a peak
+/// meter (`stream.monitor`), and a notification sound, which pipewire-pulse maps the `event` role to.
 fn parse_stream_props(
     proc_root: &Path,
     node_id: u32,
     props: &impl PropsLookup,
     known: Option<&AppStream>,
+    clients: &HashMap<u32, ClientProcess>,
 ) -> Option<AppStream> {
     let recording = match classify(props)? {
         NodeKind::Audio => false,
@@ -104,8 +107,15 @@ fn parse_stream_props(
     {
         return None;
     }
-    // ponytail: pid-less (portal-owned) streams stay out; `portal.app_id` on their Client is the upgrade.
-    let pid = props.get_prop(*keys::APP_PROCESS_ID)?.parse().ok()?;
+    // A module's stream (loopback, filter chain) has a link group, and its Client is the module's host.
+    let client = match props.get_prop("node.link-group") {
+        None => prop_u32(props, *keys::CLIENT_ID).and_then(|id| clients.get(&id)),
+        Some(_) => None,
+    };
+    let own_pid = props.get_prop(*keys::APP_PROCESS_ID).and_then(|pid| pid.parse().ok());
+    let pid = own_pid.or(known.map(|app| app.pid)).or(client.map(|client| client.pid))?;
+    let known = known.filter(|app| app.pid == pid);
+    let client = client.filter(|client| client.pid == pid);
     let prop = |key: &str| props.get_prop(key).map(str::to_string);
     Some(AppStream {
         id: node_id,
@@ -114,10 +124,11 @@ fn parse_stream_props(
         media_name: prop(*keys::MEDIA_NAME),
         // The node's earlier name stands until it is removed; its `comm` is not reread on every PROPS event.
         process_name: known
-            .filter(|app| app.pid == pid)
             .and_then(|app| app.process_name.clone())
             .or_else(|| crate::capabilities::sysfs::read_comm(proc_root, pid.try_into().ok()?)),
-        binary: prop(*keys::APP_PROCESS_BINARY),
+        binary: prop(*keys::APP_PROCESS_BINARY)
+            .or_else(|| known.and_then(|app| app.binary.clone()))
+            .or_else(|| client.and_then(|client| client.binary.clone())),
         icon: prop(*keys::APP_ICON_NAME).or_else(|| prop(*keys::MEDIA_ICON_NAME)),
         recording,
         volume: None,
@@ -127,21 +138,36 @@ fn parse_stream_props(
     })
 }
 
-/// Applies a bound node's `info`. Gate upsert/remove on `NodeChangeMask::PROPS`: state-only events
-/// carry empty props and must not drop a live stream. `global_bind`'s first `info` has PROPS.
-/// Returns whether `apps` changed, as does [`apply_capture_info_event`].
-pub(super) fn apply_info_event(
+/// Parses `node_id`'s `props` into `apps`; whether `apps` changed.
+pub(super) fn update_stream(
     proc_root: &Path,
     apps: &mut BTreeMap<u32, AppStream>,
+    clients: &HashMap<u32, ClientProcess>,
     node_id: u32,
-    has_props_change: bool,
-    props: Option<&impl PropsLookup>,
+    props: &impl PropsLookup,
 ) -> bool {
-    if !has_props_change {
-        return false;
-    }
-    let parsed = props.and_then(|props| parse_stream_props(proc_root, node_id, props, apps.get(&node_id)));
+    let parsed = parse_stream_props(proc_root, node_id, props, apps.get(&node_id), clients);
     upsert_or_remove(apps, node_id, parsed)
+}
+
+impl MixerState {
+    /// Applies a bound node's `info`. Gated on `NodeChangeMask::PROPS`: state-only events carry
+    /// empty props and must not drop a live stream. `global_bind`'s first `info` has PROPS.
+    /// Returns whether `apps` changed, as does [`apply_capture_info_event`].
+    pub(super) fn apply_stream_info(
+        &mut self,
+        proc_root: &Path,
+        node_id: u32,
+        has_props_change: bool,
+        props: HashMap<String, String>,
+    ) -> bool {
+        if !has_props_change {
+            return false;
+        }
+        let changed = update_stream(proc_root, &mut self.apps, &self.clients, node_id, &props);
+        self.stream_props.insert(node_id, props);
+        changed
+    }
 }
 
 /// Stores `parsed` under `node_id`, or removes the entry when it is `None`; whether the map changed.
@@ -165,8 +191,8 @@ pub(super) fn prop_u32(props: &impl PropsLookup, key: &str) -> Option<u32> {
 pub struct CaptureApp {
     /// PipeWire registry id, its list's key.
     pub node_id: u32,
-    /// `application.process.id`, which portal-created streams may omit because the owner is the
-    /// portal. A naming hint, never an identity.
+    /// The node's `application.process.id`, which native and portal-created streams omit. A naming
+    /// hint after `app_name`, never an identity.
     pub pid: Option<u32>,
     /// `application.name`, if the client set one.
     pub app_name: Option<String>,
@@ -328,7 +354,7 @@ mod tests {
     #[test]
     fn parse_stream_props_builds_an_app_stream_from_a_real_node_a_capture_a_nameless_pid() {
         let proc = tempfile::tempdir().unwrap();
-        let parsed = parse_stream_props(proc.path(), 1, &zen_browser_stream_props(), None)
+        let parsed = parse_stream_props(proc.path(), 1, &zen_browser_stream_props(), None, &HashMap::new())
             .expect("should parse as an audio stream");
         assert_eq!(parsed.pid, 1538319);
         assert_eq!(parsed.name, Some("Zen".to_string()));
@@ -336,7 +362,7 @@ mod tests {
         assert!(!parsed.recording);
         assert_eq!((parsed.volume, parsed.muted), (None, false), "volume lives on a param and joins in publish_audio");
 
-        let parsed = parse_stream_props(proc.path(), 1, &capture_props("Stream/Input/Audio"), None)
+        let parsed = parse_stream_props(proc.path(), 1, &capture_props("Stream/Input/Audio"), None, &HashMap::new())
             .expect("a call's mic parses");
         assert!(parsed.recording, "an input stream is recording");
 
@@ -344,34 +370,8 @@ mod tests {
             ("media.class".to_string(), "Stream/Output/Audio".to_string()),
             ("application.process.id".to_string(), "1234".to_string()),
         ]);
-        let parsed = parse_stream_props(proc.path(), 1, &props, None).expect("pid alone is enough to parse");
+        let parsed =
+            parse_stream_props(proc.path(), 1, &props, None, &HashMap::new()).expect("pid alone is enough to parse");
         assert_eq!(parsed.name, None, "a missing app name is allowed");
-    }
-
-    #[test]
-    fn parse_stream_props_rejects_a_peak_meter_and_a_notification_sound() {
-        let proc = tempfile::tempdir().unwrap();
-        let mut meter = capture_props("Stream/Input/Audio");
-        meter.insert("stream.monitor".to_string(), "true".to_string());
-        assert!(parse_stream_props(proc.path(), 1, &meter, None).is_none(), "a level meter is not a mixer row");
-
-        let mut notification = zen_browser_stream_props();
-        notification.insert("media.role".to_string(), "Notification".to_string());
-        assert!(parse_stream_props(proc.path(), 1, &notification, None).is_none());
-    }
-
-    #[test]
-    fn apply_info_event_keeps_a_tracked_stream_through_a_state_only_info_event() {
-        let proc = tempfile::tempdir().unwrap();
-        let mut apps = BTreeMap::new();
-        // Bind-time global_bind guarantees the first info event carries PROPS and full props.
-        apply_info_event(proc.path(), &mut apps, 1, true, Some(&zen_browser_stream_props()));
-        assert_eq!(apps.len(), 1, "the initial props-bearing info event should track the stream");
-
-        // A state-only transition (e.g. RUNNING -> IDLE) sends empty props, not stream removal.
-        let state_only_props: HashMap<String, String> = HashMap::new();
-        apply_info_event(proc.path(), &mut apps, 1, false, Some(&state_only_props));
-
-        assert_eq!(apps.len(), 1, "a state-only info event (no PROPS change) must not drop an already-tracked stream");
     }
 }

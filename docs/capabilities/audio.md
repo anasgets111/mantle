@@ -29,24 +29,25 @@ list {
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `apps` | `AppStream[]` | Apps playing or recording audio, excluding pid-less streams, notification sounds, meters and monitor captures. |
+| `apps` | `AppStream[]` | Apps playing or recording audio, excluding streams of no known process, notification sounds, meters and monitor captures. |
 | `cards` | `AudioCard[]` | ALSA and BlueZ cards with their profiles, ordered by `device`. A card makes sinks and sources only for its active profile: analog or HDMI on one Intel HDA card, a codec on a headset. |
 | `sinks` | `AudioDevice[]` | Every output device; the `active` one is the default. |
 | `sources` | `AudioDevice[]` | Every input device; the `active` one is the default. |
 
 ### `AppStream`
 
-One app's playback or recording stream. Streams without a pid are left out.
+One app's playback or recording stream. Left out while its process is unknown, as for a sandboxed
+app that uses PipeWire directly.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `binary?` | `string` | `application.process.binary`, e.g. `"firefox"`. |
+| `binary?` | `string` | `application.process.binary` of the stream, else of its PipeWire client, e.g. `"firefox"`. |
 | `icon?` | `string` | XDG icon name from `application.icon-name`, else `media.icon-name`, e.g. `"firefox"`. |
 | `id` | `integer` | PipeWire node id, the first argument of `set_app_volume`, `set_app_muted` and `set_app_target`. |
 | `media_name?` | `string` | `media.name`, which tells one app's streams apart, e.g. a browser tab's `"YouTube Music"`. Follows the stream as the client renames it. |
 | `muted` | `boolean` | Stream mute; `false` until `volume` is known. |
 | `name?` | `string` | `application.name`, if the client set one. |
-| `pid` | `integer` | Owning process id, from `application.process.id`. |
+| `pid` | `integer` | Owning process id: `application.process.id` of the stream, else of its PipeWire client. |
 | `pinned_to?` | `integer` | The `sinks[].id` or `sources[].id` the stream is pinned to: the device its `target.object` in the `default` metadata names, by `node.name` or `object.serial`, as `set_app_target` writes. `nil` when unset, or when it names no current device of the stream's direction, such as an unplugged headset; WirePlumber then plays it on the default. |
 | `process_name?` | `string` | `/proc/<pid>/comm`, or `nil` if it was unreadable when the stream's properties were read. |
 | `recording` | `boolean` | A capture stream, such as a call's microphone, rather than playback. |
@@ -187,6 +188,7 @@ PipeWire's native API, on one thread shared with [`privacy`](privacy.md#backend)
 | `Audio/Sink`, `Audio/Source` nodes and the `default` metadata's `default.audio.sink`/`source` | `sinks`, `sources`, their `active`, `channels`, `volume`, `muted` and `balance`; `card` is the node's `device.id` |
 | `default.configured.audio.sink`/`source` in the `default` metadata | Written with `default.audio.sink`/`source` by `set_default_sink`/`set_default_source`, as `wpctl set-default` does. WirePlumber saves this key and picks the default from it on every rescan, so the choice survives a volume change or a re-plug; `default.audio.*` alone is overwritten by the next rescan |
 | `Stream/Output/Audio`, `Stream/Input/Audio` nodes | `apps`, minus the streams its field lists |
+| `Client` globals | an app's `pid` and `binary` when its stream names none, as for `mpv --ao=pipewire` |
 | `Link` globals | an app's `target`: the sink or source its links reach |
 | `target.object` in the `default` metadata, keyed by the stream's id | An app's `pinned_to`: the sink or source whose `node.name` or `object.serial` it names, `nil` when unset or when it names no current device of the stream's direction. `set_app_target` writes the device's `node.name` there, how WirePlumber moves a stream, then its id in `target.node`, from which WirePlumber saves the choice for the app; `nil` deletes both. A stream that reconnects goes back to the saved device, unless `node.stream.restore-target` is off: WirePlumber writes `target.object` back, so it shows as `pinned_to`, as does a choice made through another mixer |
 | ALSA and `bluez_card.*` devices and their profiles | `cards`; a BlueZ card's `mac` comes from its name, a profile's `codec` from its name, else its English description |

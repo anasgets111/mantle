@@ -10,9 +10,10 @@ use pipewire as pw;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::watch;
 
+use super::clients::ClientProcess;
 use super::devices::{Card, DeviceEntry};
 use super::graph::LinkGraph;
-use super::streams::{AppStream, CaptureApp};
+use super::streams::{AppStream, CaptureApp, prop_u32};
 use crate::capabilities::audio::{master, route};
 
 /// All PipeWire inputs to `mantle.privacy` in one snapshot (ADR-0137). One channel keeps the three
@@ -61,6 +62,14 @@ pub(super) struct MixerState {
     pub(super) last_sent: Option<AudioState>,
     /// Maps are keyed by node id; `BTreeMap` publishes them in id order.
     pub(super) apps: BTreeMap<u32, AppStream>,
+    /// Audio streams' latest properties, listed or not, to parse again when their Client changes;
+    /// dropped with the stream or its Client.
+    pub(super) stream_props: HashMap<u32, HashMap<String, String>>,
+    /// `Client` id -> the process its streams are listed under when their node names none.
+    pub(super) clients: HashMap<u32, ClientProcess>,
+    /// The listener drops first: it unlinks itself from a list inside the proxy, which PipeWire
+    /// frees on drop once the global is gone.
+    pub(super) client_proxies: HashMap<u32, (pw::client::ClientListener, pw::client::Client)>,
     pub(super) graph: LinkGraph,
     /// `Stream/Input/Video` nodes, idle ones included; [`LinkGraph`] says which read a camera.
     pub(super) camera_streams: BTreeMap<u32, CaptureApp>,
@@ -109,6 +118,9 @@ impl MixerState {
             hydrated: false,
             last_sent: None,
             apps: BTreeMap::new(),
+            stream_props: HashMap::new(),
+            clients: HashMap::new(),
+            client_proxies: HashMap::new(),
             graph: LinkGraph::default(),
             camera_streams: BTreeMap::new(),
             microphones: BTreeMap::new(),
@@ -137,6 +149,7 @@ impl MixerState {
     /// them would leak itself, sockets included.
     pub(super) fn release_proxies(&mut self) {
         self.nodes.clear();
+        self.client_proxies.clear();
         self.devices.clear();
         self.metadata = None;
         self.null_sinks.clear();
@@ -185,6 +198,11 @@ impl MixerState {
     /// it lost an entry or a link went (ports are most removals); privacy only for camera links and sources and its capture streams.
     pub(super) fn remove_global(&mut self, id: u32) {
         self.nodes.remove(&id);
+        self.stream_props.remove(&id);
+        self.client_proxies.remove(&id);
+        self.clients.remove(&id);
+        // The next Client to get this id must not own the old one's streams.
+        self.stream_props.retain(|_, props| prop_u32(props, *pw::keys::CLIENT_ID) != Some(id));
         // Evaluate every removal: `||` would leave a later map's entry behind.
         let mut audio = self.sinks.remove(&id).is_some();
         audio |= self.sources.remove(&id).is_some();
