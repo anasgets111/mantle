@@ -7,21 +7,23 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+Restart the shell halfway through a system update and the update used to vanish: it went on installing, but nothing on screen said so. Now the new shell finds it, follows it to the end and tells you how it went, and only a config that reads a package's `installed_size` needs an edit.
+
 ### Breaking
 
-- **`mantle.updates`** no longer gives a package's `installed_size`. `download_size` stays ([updates](capabilities/updates.md#updatecandidate)). **Edit:** remove `installed_size` from your config.
+- **`mantle.updates`** no longer gives a package's `installed_size`; `download_size` stays ([updates](capabilities/updates.md#updatecandidate)). **Edit:** remove `installed_size` from your config.
 
 ### Added
 
-- **`mantle.updates`** has `install_started_at`, when the running or last install began, for a duration that is right across a shell restart ([updates](capabilities/updates.md)).
+- **`mantle.updates`** remembers when an install began, in `install_started_at`. An update that took 12 minutes says 12, even if you restarted the shell after 10 ([updates](capabilities/updates.md)).
 
 ### Changed
 
-- **`mantle.updates`** reports a missing `pkexec` on dnf and apt as `install_exit_code` `127`, as it already did on pacman, instead of `install_error` ([updates](capabilities/updates.md#gotchas)).
+- **`mantle.updates`** gives the same answer on every distro when `pkexec` is missing: `install_exit_code` `127`. On dnf and apt it was an `install_error` ([updates](capabilities/updates.md#gotchas)).
 
 ### Fixed
 
-- **`mantle.updates`** shows an install that was running when the shell restarted, with its progress, log and result, and one that ended while no shell ran. A shell run as a systemd service needs `KillMode=process` to keep the result ([updates](capabilities/updates.md#backend)).
+- **`mantle.updates`** no longer loses an install when the shell restarts. Progress, log and result come back, even if it ended while no shell was running, and `install()` joins the running install instead of failing. If you run the shell as a systemd service, set `KillMode=process` or the result is lost ([updates](capabilities/updates.md#backend)).
 
 ## 0.22.1 - 2026-12-30
 
