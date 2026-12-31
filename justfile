@@ -39,38 +39,6 @@ tag-release version:
 run config="share/starter": build
     "${CARGO_TARGET_DIR:-target}/debug/mantle" -c {{config}}
 
-# Records the demo video to `out` (default ~/Videos/mantle-demo.mp4). `demo/director` stops every
-# running shell for the take, drives a scratch one on camera, then restarts yours. The swap build
-# leads `PATH`, so the demo shell and the `mantle` commands it runs are this build too.
-# Env, read by the director (tools/run.sh holds the one-demo-at-a-time lock):
-#   MANTLE_DEMO_OUT     video path (`out` sets it)
-#   MANTLE_DEMO_FROM    edit to start at, with the code before it already saved (no recording)
-#   MANTLE_DEMO_TO      edit after which the take ends
-#   MANTLE_DEMO_SHOTS   absolute directory for a screenshot per save and per beat
-#   MANTLE_DEMO_MONITOR output the screenshots and recording capture (default: the shell's screen)
-#   MANTLE_DEMO_DIR     scratch config directory (default $XDG_RUNTIME_DIR/mantle-demo)
-demo out="":
-    {{locked}} cargo build --workspace --profile swap
-    MANTLE_DEMO_OUT="{{out}}" demo/director/tools/run.sh
-
-# Like `demo`, it stops your shells for the take and restores them after.
-[doc('Play the demo from one edit (`09-media`, `typo`, ...) to the end, without recording.')]
-preview from:
-    {{locked}} cargo build --workspace --profile swap
-    MANTLE_DEMO_FROM="{{from}}" demo/director/tools/run.sh
-
-# Plays edits `from` to `to` with screenshots in `target/demo-shots/<from>`. Stops your shells.
-[doc('Play the demo from edit `from` to edit `to` and screenshot each beat.')]
-preview-beat from to:
-    {{locked}} cargo build --workspace --profile swap
-    MANTLE_DEMO_FROM="{{from}}" MANTLE_DEMO_TO="{{to}}" \
-        MANTLE_DEMO_SHOTS="$(realpath -m "${CARGO_TARGET_DIR:-target}")/demo-shots/{{from}}" demo/director/tools/run.sh
-
-# Headless, stops no shell. See `demo/director/tools/check.sh`.
-[doc('Validate every demo checkpoint at three screens, layout fit, typing time and line length.')]
-demo-check:
-    demo/director/tools/check.sh
-
 # Everything a change has to pass before it is done, on what would be committed.
 check:
     {{locked}} just staged-only just unmutated fmt-check rust lua types
@@ -194,13 +162,12 @@ types:
         exit 1
     }
     check share/starter --configpath "$log/starter.luarc.json"
-    check demo/director --configpath "$log/starter.luarc.json"
     # No library, which is the point: these files declare everything they reference.
     printf '{"runtime.version":"Lua 5.4","workspace.checkThirdParty":false}\n' >"$log/meta.luarc.json"
     check lua-meta --configpath "$log/meta.luarc.json"
-    echo "lua-meta type-checks, and the starter and the demo director type-check against it"
+    echo "lua-meta type-checks, and the starter type-checks against it"
 
-lua_dirs := "lua-meta share demo tools/heavy-shell"
+lua_dirs := "lua-meta share tools/heavy-shell"
 
 # Here, not beside `cargo fmt`, so `lua_dirs` is written once and a Lua-only commit is gated by
 # `just lua types` alone. `tools/luafmt.py` says why the formatter is a language server.

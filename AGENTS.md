@@ -17,7 +17,6 @@ cited only as the why behind behavior the code confirms.
 | `renderer/` | `mantle-renderer`: Wayland, Lua VM, layout, paint, text |
 | `shared/` | Wire types, capability payloads and actions, paths, log macros |
 | `lua-meta/` | LuaLS stubs for config authors (generated) |
-| `demo/director/` | Demo shell that rebuilds a shell from the starter on camera |
 | `share/starter/` | Minimal `shell.lua`, embedded in the engine; used by `just run` and `just types` |
 | `packaging/` | Package definitions, PAM stack, pacman polkit rules |
 | `tools/` | Lua formatter, mdBook preprocessor, architecture map (`archmap.*`), `heavy-shell/` benchmark config |
@@ -37,7 +36,6 @@ cited only as the why behind behavior the code confirms.
 | `just run [config]` | Build both binaries and run `config` (default `share/starter`). `cargo run -p supervisor` can launch a stale renderer |
 | `just land BRANCH` | Check a rebased `wt/` branch, fast-forward `main`, remove its worktree. Never pushes |
 | `just swap [args]` | Replace the installed binaries and restart the user's shell. Ask first; read `docs/development/live.md` |
-| `just demo`, `preview`, `demo-check` | Read `docs/development/demo.md` first. Recording and previews stop every running shell |
 | `just heaptrack` | Read `docs/development/performance.md` first. It replaces the running shell |
 | `just tag-release X.Y.Z` | Read `docs/development/release.md` first. Pushing the tag publishes the release |
 

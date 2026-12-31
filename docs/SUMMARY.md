@@ -109,7 +109,6 @@
 
 - [Architecture map](development/architecture.md)
 - [Documenting](development/documenting.md)
-- [The demo](development/demo.md)
 - [Checks](development/checks.md)
 - [Generated files](development/generated.md)
 - [Changelog and releases](development/release.md)
