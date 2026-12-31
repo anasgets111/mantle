@@ -70,7 +70,7 @@ impl NetworkController {
             None => self.nm.deactivate_connection(&in_flight.active).await,
         };
         if let Err(err) = result {
-            warn!("failed to stop the aborted join {}: {err}", in_flight.active);
+            warn!("failed to stop the join {}: {err}", in_flight.active);
         }
     }
 
@@ -147,6 +147,11 @@ impl NetworkController {
                         .any(|profile| profile.settings.contains_key("802-1x")),
                     _ => false,
                 };
+            // Before the prompt returns, or the next key would find the profile. Kept, a later click would
+            // drop the current network to try the bad key again.
+            if rejected_key && in_flight.created.is_some() && controller.is_current(attempt) {
+                controller.stop(&in_flight).await;
+            }
             // A superseded attempt must not persist its key; whatever superseded it stopped it.
             if !controller.finish_connect(attempt, &pending, error, ask_password) {
                 return;
@@ -154,7 +159,7 @@ impl NetworkController {
             if activated {
                 controller.save_typed_key(&in_flight).await;
             } else if timed_out && let Err(err) = controller.nm.deactivate_connection(&in_flight.active).await {
-                // Deactivated like a failed join, so a profile it created stays as after a rejection.
+                // Deactivated, not deleted: a profile it created may hold the right key.
                 warn!("failed to stop the timed-out join {}: {err}", in_flight.active);
             }
         })
@@ -585,6 +590,52 @@ pub(super) mod tests {
             controller.join.lock().unwrap().overlay(&mut state);
             assert_eq!(state.password_ssid.as_deref(), prompt, "only a rejected key asks again");
         }
+    }
+
+    /// The profile a join created; sends whether the join had already settled when it is deleted.
+    struct CreatedProfile(Arc<Mutex<super::super::join::JoinState>>, tokio::sync::mpsc::UnboundedSender<bool>);
+
+    #[zbus::interface(name = "org.freedesktop.NetworkManager.Settings.Connection")]
+    impl CreatedProfile {
+        fn delete(&self) {
+            let mut state = NetworkState::default();
+            self.0.lock().unwrap().overlay(&mut state);
+            self.1.send(state.connecting_ssid.is_none()).unwrap();
+        }
+    }
+
+    /// Deleted before the prompt returns, or the next key would find the profile. Any other failure
+    /// may have had the right key.
+    #[tokio::test]
+    async fn only_a_rejected_key_deletes_the_profile_its_join_created() {
+        const PROFILE: &str = "/org/freedesktop/NetworkManager/Settings/9";
+        const GONE: &str = "/org/freedesktop/NetworkManager/ActiveConnection/2";
+        let (controller, _receiver, peer) = attempting(|peer| peer.serve_at(ACTIVE, RejectedKey)).await;
+        let (deleted, mut deletes) = tokio::sync::mpsc::unbounded_channel();
+        peer.object_server().at(PROFILE, CreatedProfile(Arc::clone(&controller.join), deleted)).await.unwrap();
+        let device = wifi(&controller, "wlan0", OwnedObjectPath::try_from(DEVICE).unwrap()).await;
+        controller.devices.lock().unwrap().wifi.push(device);
+
+        for (active, superseded, expected) in [(GONE, false, None), (ACTIVE, true, None), (ACTIVE, false, Some(false))]
+        {
+            let (pending, attempt) = begun(&controller, home_on(DEVICE));
+            let in_flight = InFlight {
+                active: OwnedObjectPath::try_from(active).unwrap(),
+                created: Some(OwnedObjectPath::try_from(PROFILE).unwrap()),
+                unsaved: None,
+            };
+            assert!(controller.accept(attempt, &in_flight));
+            if superseded {
+                // Whatever supersedes a join deletes its profile through `stop`.
+                controller.join.lock().unwrap().stash(home_on(DEVICE));
+            }
+            within(controller.watch_activation(attempt, in_flight, pending)).await.unwrap();
+            assert_eq!(deletes.try_recv().ok(), expected, "{active}, superseded: {superseded}");
+        }
+        let mut state = NetworkState::default();
+        controller.join.lock().unwrap().overlay(&mut state);
+        assert_eq!(state.password_ssid.as_deref(), Some("home"));
+        assert_eq!(state.connect_error.unwrap().message, "wrong password");
     }
 
     #[tokio::test]

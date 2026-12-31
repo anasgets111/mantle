@@ -6,7 +6,7 @@ use zbus::zvariant::OwnedObjectPath;
 use super::{JoinError, NetworkController, NetworkSignal, NetworkState, PendingNetworkConnect};
 use shared::debug;
 
-/// A join NetworkManager has accepted. Only the join that created a profile may delete it on abort.
+/// A join NetworkManager has accepted. Only the join that created a profile may delete it, on abort or a rejected key.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct InFlight {
     pub(super) active: OwnedObjectPath,
@@ -210,6 +210,10 @@ impl NetworkController {
 
     pub(super) fn accept(&self, attempt: u64, in_flight: &InFlight) -> bool {
         self.join.lock().expect("mutex poisoned").accept(attempt, in_flight)
+    }
+
+    pub(super) fn is_current(&self, attempt: u64) -> bool {
+        self.join.lock().expect("mutex poisoned").id == attempt
     }
 
     pub(super) fn finish_connect(
