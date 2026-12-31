@@ -20,6 +20,7 @@ pub(super) const ACTIVE_STATE_ACTIVATING: u32 = 1;
 pub(super) const AP_FLAGS_PRIVACY: u32 = 0x1;
 /// `NM80211ApSecurityFlags`: the key managements, above the ciphers.
 pub(super) const AP_SEC_KEY_MGMT: u32 = !0xff;
+pub(super) const AP_SEC_KEY_MGMT_PSK: u32 = 0x100;
 pub(super) const AP_SEC_KEY_MGMT_OWE: u32 = 0x800;
 pub(super) const AP_SEC_KEY_MGMT_OWE_TM: u32 = 0x1000;
 pub(super) const SETTINGS_FLAG_UNSAVED: u32 = 0x1;

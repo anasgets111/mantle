@@ -79,7 +79,7 @@ A failed join, as `connect_error`.
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `message` | `string` | Display text, such as `"wrong password"` or `"network not found"`. |
+| `message` | `string` | Display text, such as `"wrong password"`, `"password must be 8 to 63 characters"` or `"network not found"`. |
 | `ssid` | `string` | The network the join was for. |
 
 ### `VpnError`
@@ -251,6 +251,7 @@ NetworkManager's IP method, spelled as `IpSettings.method` reads.
 | Scan | `RequestScan`. The device's `scanning` turns `true` on the call and `false` when `LastScan` moves or NetworkManager refuses |
 | Access points | The associated one's strength is live. The others' are read when they appear and after each scan, when NetworkManager updates them |
 | Connect | A saved profile or an open network in range joins at once. Anything else sets `password_ssid` and waits for the key from a `secure_submit = { capability = "network", action = "connect" }` field ([secure fields](../guide/input.md#secure-fields)); the key never reaches Lua |
+| Impossible key | A WPA or WPA2 key is 8 to 63 bytes, or 64 hex digits. Any other key is refused before NetworkManager starts the join, so the current connection stays up: `connect_error` says "password must be 8 to 63 characters" and `password_ssid` stays set. Saved WPA3-only profiles and networks in range that take no WPA or WPA2 key are not checked |
 | Join verdict | Watched for up to 90 s, then the join is stopped. A rejected key sets `password_ssid` again. A new network's profile, key included, is saved when the join starts and stays after a rejection; a key retyped for a saved profile reaches disk only once NetworkManager accepts it |
 | Abort | `abort_connect` deletes a profile the join created, else deactivates the join |
 | VPN profiles | `vpns` lists saved profiles of type `vpn` (plugin VPNs) and `wireguard`, by name. `active` and `activating` follow NetworkManager's active connections, so a VPN started elsewhere shows too. An edited profile is re-read |

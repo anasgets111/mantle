@@ -6,10 +6,10 @@ use shared::{Zeroize, debug, warn};
 
 use super::activation::{ACTIVATION_CEILING, activation_verdict, reasons_on};
 use super::devices::WifiDevice;
-use super::intent::{ConnectError, ConnectionIntent, build_connection_dict, connection_intent};
+use super::intent::{ConnectError, ConnectionIntent, build_connection_dict, connection_intent, wpa_psk_valid};
 use super::join::InFlight;
 use super::proxies::SettingsConnectionProxy;
-use super::settings::merge_psk;
+use super::settings::{merge_psk, read};
 use super::{NetworkController, NetworkSignal, PendingNetworkConnect, root_object_path};
 use crate::capabilities::bind;
 
@@ -104,7 +104,8 @@ impl NetworkController {
             Ok(in_flight) => self.stop(&in_flight).await,
             Err(err) => {
                 warn!("connect(ssid={:?}) failed: {err}", pending.ssid);
-                self.finish_connect(attempt, &pending, Some(err.to_string()), false);
+                let ask_password = matches!(err, ConnectError::InvalidKey);
+                self.finish_connect(attempt, &pending, Some(err.to_string()), ask_password);
             }
         }
     }
@@ -174,14 +175,19 @@ impl NetworkController {
         result
     }
 
-    /// Reuses a saved profile; NM would otherwise create duplicates for the same SSID.
+    /// Reuses a saved profile; NM would otherwise create duplicates for the same SSID. A key WPA-PSK
+    /// cannot take is refused first: activating with one drops the current network for nothing.
     async fn activate_intent(
         &self,
         intent: &ConnectionIntent,
         ssid: &[u8],
         wifi: &WifiDevice,
     ) -> Result<InFlight, ConnectError> {
+        let impossible_psk = intent.psk.as_ref().is_some_and(|psk| !wpa_psk_valid(psk));
         let Some(saved) = self.saved_profiles_for_device(ssid, wifi, intent.hidden).await.into_iter().next() else {
+            if impossible_psk && self.takes_psk(&wifi.id, ssid) {
+                return Err(ConnectError::InvalidKey);
+            }
             let dict = build_connection_dict(intent, ssid);
             let (created, active, _) = self
                 .nm
@@ -196,6 +202,11 @@ impl NetworkController {
         // read's `version-id` with an in-memory `Update2`, or take a `profile_turn` around both.
         let unsaved = match intent.psk.as_ref().and_then(|psk| merge_psk(&saved.settings, psk)) {
             Some(merged) => {
+                // SAE, the other key management `merge_psk` takes, has no length rule.
+                let key_mgmt = read::<String>(saved.settings.get("802-11-wireless-security"), "key-mgmt");
+                if impossible_psk && key_mgmt.as_deref() != Some("sae") {
+                    return Err(ConnectError::InvalidKey);
+                }
                 saved.connection.update_unsaved(merged).await?;
                 Some(saved.path.clone())
             }
@@ -270,6 +281,25 @@ pub(super) mod tests {
                 "802-11-wireless".into(),
                 HashMap::from([("ssid".into(), crate::capabilities::network::tests::owned(self.0.to_vec()))]),
             )])
+        }
+    }
+
+    /// A saved `home` profile of one `key-mgmt`, counting each key staged with `UpdateUnsaved`.
+    struct KeyedProfile(&'static str, Arc<AtomicUsize>);
+
+    #[zbus::interface(name = "org.freedesktop.NetworkManager.Settings.Connection")]
+    impl KeyedProfile {
+        fn update_unsaved(&self, _settings: HashMap<String, HashMap<String, zbus::zvariant::OwnedValue>>) {
+            self.1.fetch_add(1, Ordering::SeqCst);
+        }
+
+        fn get_settings(&self) -> HashMap<String, HashMap<String, zbus::zvariant::OwnedValue>> {
+            use crate::capabilities::network::tests::owned;
+            let ssid = owned(b"home".to_vec());
+            HashMap::from([
+                ("802-11-wireless".into(), HashMap::from([("ssid".into(), ssid)])),
+                ("802-11-wireless-security".into(), HashMap::from([("key-mgmt".into(), owned(self.0))])),
+            ])
         }
     }
 
@@ -453,6 +483,79 @@ pub(super) mod tests {
         let pending = controller.take_prompted_intent().unwrap();
         within(controller.connect(pending, shared::Zeroizing::new(Vec::new()))).await;
         assert_eq!(created.lock().unwrap()[1], (b"cafe".to_vec(), Some("owe".to_string())));
+    }
+
+    /// Types `key` into a fresh `home` prompt, then returns the state the join left.
+    async fn type_key(controller: &NetworkController, key: &str) -> NetworkState {
+        {
+            let mut join = controller.join.lock().unwrap();
+            join.stash(home_on(DEVICE));
+            let pending = join.pending().unwrap();
+            assert!(join.request_password(&pending));
+        }
+        retype_key(controller, key).await
+    }
+
+    async fn retype_key(controller: &NetworkController, key: &str) -> NetworkState {
+        let pending = controller.take_prompted_intent().expect("the prompt is up");
+        within(controller.connect(pending, shared::Zeroizing::new(key.as_bytes().to_vec()))).await;
+        let mut state = NetworkState::default();
+        controller.join.lock().unwrap().overlay(&mut state);
+        state
+    }
+
+    /// The current network drops as soon as NetworkManager starts a join, so a key that cannot work
+    /// asks again before that.
+    #[tokio::test]
+    async fn an_impossible_key_asks_again_without_reaching_networkmanager() {
+        use crate::capabilities::network::scan::tests::secured;
+        let refused = |state: NetworkState| {
+            let error = state.connect_error.map(|error| error.message);
+            assert_eq!(error.as_deref(), Some("password must be 8 to 63 characters"));
+            assert_eq!(state.password_ssid.as_deref(), Some("home"), "the prompt stays up");
+        };
+        let created = Arc::default();
+        let nm = CreatingNm(Arc::clone(&created));
+        let (controller, _receiver, _peer) = attempting(|peer| {
+            peer.serve_at("/org/freedesktop/NetworkManager", nm)?.serve_at(DEVICE, AvailableProfiles(vec![]))
+        })
+        .await;
+        let device = wifi(&controller, "wlan0", OwnedObjectPath::try_from(DEVICE).unwrap()).await;
+        controller.devices.lock().unwrap().wifi.push(device);
+        let calls = || created.lock().unwrap().len();
+        // Whether each access point in range takes WPA-PSK; none stands for a hidden network.
+        for range in [&[true][..], &[true, false], &[]] {
+            let path = |n| OwnedObjectPath::try_from(format!("/org/freedesktop/NetworkManager/AccessPoint/{n}"));
+            let held = range.iter().enumerate().map(|(n, psk)| (path(n).unwrap(), secured(b"home", *psk)));
+            controller.access_points.lock().unwrap().insert("wlan0".into(), held.collect());
+            let before = calls();
+            refused(type_key(&controller, "abc").await);
+            assert_eq!(calls(), before, "{range:?}");
+            retype_key(&controller, "hunter22").await;
+            assert_eq!(calls(), before + 1, "the same prompt takes a valid key");
+        }
+        let path = OwnedObjectPath::try_from("/org/freedesktop/NetworkManager/AccessPoint/1").unwrap();
+        let other = HashMap::from([(path, secured(b"home", false))]);
+        controller.access_points.lock().unwrap().insert("wlan0".into(), other);
+        type_key(&controller, "abc").await;
+        assert_eq!(calls(), 4, "WEP and WPA3-only keys have other rules");
+
+        const PROFILE: &str = "/org/freedesktop/NetworkManager/Settings/9";
+        for (key_mgmt, staged) in [("wpa-psk", 0), ("sae", 1)] {
+            let stages = Arc::default();
+            let (controller, _receiver, _peer) = attempting(|peer| {
+                peer.serve_at(PROFILE, KeyedProfile(key_mgmt, Arc::clone(&stages)))?
+                    .serve_at(DEVICE, AvailableProfiles(vec![OwnedObjectPath::try_from(PROFILE).unwrap()]))
+            })
+            .await;
+            let device = wifi(&controller, "wlan0", OwnedObjectPath::try_from(DEVICE).unwrap()).await;
+            controller.devices.lock().unwrap().wifi.push(device);
+            let state = type_key(&controller, "abc").await;
+            assert_eq!(stages.load(Ordering::SeqCst), staged, "{key_mgmt}");
+            if staged == 0 {
+                refused(state);
+            }
+        }
     }
 
     #[tokio::test]

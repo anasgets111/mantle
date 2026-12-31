@@ -26,7 +26,8 @@ pub struct AccessPointInfo {
 pub struct JoinError {
     /// The network the join was for.
     pub ssid: String,
-    /// Display text, such as `"wrong password"` or `"network not found"`.
+    /// Display text, such as `"wrong password"`, `"password must be 8 to 63 characters"` or
+    /// `"network not found"`.
     pub message: String,
 }
 

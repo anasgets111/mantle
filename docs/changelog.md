@@ -7,6 +7,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+### Fixed
+
+- **`mantle.network`** no longer drops the Wi-Fi you are on when you type a password too short or too long for WPA. The password is asked for again at once, and `connect_error.message` is always `"password must be 8 to 63 characters"`, where a saved network gave NetworkManager's raw error text ([network](capabilities/network.md#backend)).
+
 ## 0.23.0 - 2026-12-30
 
 Restart the shell halfway through a system update and the update used to vanish: it went on installing, but nothing on screen said so. Now the new shell finds it, follows it to the end and tells you how it went, and only a config that reads a package's `installed_size` needs an edit.

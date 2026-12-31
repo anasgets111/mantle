@@ -15,6 +15,8 @@ pub(super) enum ConnectError {
     UnknownWifiDevice(String),
     Ssid(&'static str),
     InvalidSecret(String),
+    /// The key could never be a WPA one, so NetworkManager was not asked.
+    InvalidKey,
     Dbus(zbus::Error),
 }
 
@@ -25,6 +27,7 @@ impl std::fmt::Display for ConnectError {
             Self::UnknownWifiDevice(id) => write!(f, "Wi-Fi device {id:?} is unavailable"),
             Self::Ssid(message) => f.write_str(message),
             Self::InvalidSecret(message) => write!(f, "secret is not valid UTF-8: {message}"),
+            Self::InvalidKey => f.write_str("password must be 8 to 63 characters"),
             Self::Dbus(err) => write!(f, "{err}"),
         }
     }
@@ -48,6 +51,16 @@ pub(super) fn connect_error_text(reason: u32) -> &'static str {
         REASON_SSID_NOT_FOUND => "network not found",
         REASON_USER_REQUESTED => "disconnected",
         _ => "connection failed",
+    }
+}
+
+/// NetworkManager's `nm_utils_wpa_psk_valid`: 8 to 63 bytes, or 64 hex digits. `Update` applies it,
+/// but `AddAndActivateConnection2` does not: it drops the current network, then finds no usable key.
+pub(super) fn wpa_psk_valid(psk: &str) -> bool {
+    match psk.len() {
+        8..=63 => true,
+        64 => psk.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        _ => false,
     }
 }
 
@@ -149,6 +162,15 @@ mod tests {
         assert_eq!(String::try_from(security["psk"].clone()).unwrap(), "hunter2");
 
         assert!(bool::try_from(hidden["802-11-wireless"]["hidden"].clone()).unwrap());
+    }
+
+    /// NetworkManager's `nm_utils_wpa_psk_valid`, which counts bytes.
+    #[test]
+    fn a_wpa_key_is_8_to_63_bytes_or_64_hex_digits() {
+        let valid = ["hunter22", "pässwör", &"x".repeat(63), &"0aF".repeat(22)[..64]];
+        let invalid = ["abc", "hunter2", &"x".repeat(64), &"a".repeat(65), &"é".repeat(32)];
+        assert!(valid.into_iter().all(wpa_psk_valid));
+        assert!(!invalid.into_iter().any(wpa_psk_valid));
     }
 
     #[test]

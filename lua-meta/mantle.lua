@@ -317,7 +317,7 @@
 
 ---@class JoinError
 ---A failed join, as `connect_error`.
----@field message string Display text, such as `"wrong password"` or `"network not found"`.
+---@field message string Display text, such as `"wrong password"`, `"password must be 8 to 63 characters"` or `"network not found"`.
 ---@field ssid string The network the join was for.
 
 ---@class KeyboardLayout
