@@ -49,17 +49,19 @@ pub(super) fn profile_matches_device(settings: &Settings, id: &str, mac: Option<
     })
 }
 
-/// Changes only the PSK in a full `UpdateUnsaved` dict. Rejects key management modes that take
-/// no PSK; forcing WPA-PSK would downgrade SAE or break 802.1X.
+/// Changes only the key in a full `UpdateUnsaved` dict. Rejects key management modes that take
+/// no key; forcing WPA-PSK would downgrade SAE or break 802.1X.
 pub(super) fn merge_psk<'a>(settings: &'a Settings, psk: &'a str) -> Option<Dict<'a>> {
     let key_mgmt = read::<String>(settings.get("802-11-wireless-security"), "key-mgmt");
-    if !matches!(key_mgmt.as_deref(), None | Some("wpa-psk" | "sae")) {
-        return None;
-    }
+    let key = match key_mgmt.as_deref() {
+        None | Some("wpa-psk" | "sae") => "psk",
+        Some("none") => "wep-key0",
+        _ => return None,
+    };
     let mut merged = to_dict(settings);
     let security = merged.entry("802-11-wireless-security").or_default();
     security.entry("key-mgmt").or_insert_with(|| Value::new("wpa-psk"));
-    security.insert("psk", Value::new(psk));
+    security.insert(key, Value::new(psk));
     Some(merged)
 }
 
@@ -429,13 +431,17 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn merge_psk_keeps_sae_and_refuses_key_types_that_take_no_psk() {
+    fn merge_psk_keeps_sae_and_wep_and_refuses_key_types_that_take_no_key() {
         let with = |key_mgmt: &str| settings_with("802-11-wireless-security", "key-mgmt", owned(key_mgmt));
         let sae = with("sae");
         let merged = merge_psk(&sae, "hunter2").unwrap();
         assert_eq!(String::try_from(merged["802-11-wireless-security"]["key-mgmt"].clone()).unwrap(), "sae");
-        for key_mgmt in ["wpa-eap", "owe", "none"] {
-            assert!(merge_psk(&with(key_mgmt), "hunter2").is_none(), "{key_mgmt} takes no PSK");
+        let wep = with("none");
+        let security = &merge_psk(&wep, "hunter2").unwrap()["802-11-wireless-security"];
+        assert_eq!(String::try_from(security["wep-key0"].clone()).unwrap(), "hunter2");
+        assert!(!security.contains_key("psk"), "NetworkManager refuses a WPA key beside WEP");
+        for key_mgmt in ["wpa-eap", "owe"] {
+            assert!(merge_psk(&with(key_mgmt), "hunter2").is_none(), "{key_mgmt} takes no key");
         }
     }
 }

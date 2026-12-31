@@ -6,9 +6,12 @@ use shared::{Zeroize, debug, warn};
 
 use super::activation::{ACTIVATION_CEILING, activation_verdict, reasons_on};
 use super::devices::WifiDevice;
-use super::intent::{ConnectError, ConnectionIntent, build_connection_dict, connection_intent, wpa_psk_valid};
+use super::intent::{
+    ConnectError, ConnectionIntent, PSK_RULE, build_connection_dict, check_key, connection_intent, wpa_psk_valid,
+};
 use super::join::InFlight;
 use super::proxies::SettingsConnectionProxy;
+use super::scan::Security;
 use super::settings::{merge_psk, read};
 use super::{NetworkController, NetworkSignal, PendingNetworkConnect, root_object_path};
 use crate::capabilities::bind;
@@ -21,7 +24,8 @@ impl NetworkController {
     /// Decides whether a stashed `network:connect` can complete or needs a password.
     ///
     /// Saved profiles and open APs connect without a key. Unknown security prompts for one.
-    /// Hidden SSIDs have unknown security. Activation checks profiles again after the prompt.
+    /// Hidden SSIDs have unknown security. No key joins an enterprise network, so its refusal needs
+    /// no prompt. Activation checks profiles again after the prompt.
     pub async fn resolve_connect_intent(&self) {
         let Some(pending) = self.pending_intent() else {
             return;
@@ -35,7 +39,8 @@ impl NetworkController {
         let saved = !self.saved_profiles_for_device(ssid, &wifi, pending.hidden).await.is_empty();
         // Unknown AP security takes the password branch.
         let secure = pending.hidden || self.access_point(&pending.device_id, &pending.ssid).is_none_or(|ap| ap.secure);
-        if !saved && secure {
+        let enterprise = matches!(self.security(&wifi.id, ssid, false), Some((Security::Other, _)));
+        if !saved && secure && !enterprise {
             debug!("connect {:?}: saved={saved} secure={secure}, asking for a password", pending.ssid);
             self.request_password(&pending);
             return;
@@ -104,7 +109,7 @@ impl NetworkController {
             Ok(in_flight) => self.stop(&in_flight).await,
             Err(err) => {
                 warn!("connect(ssid={:?}) failed: {err}", pending.ssid);
-                let ask_password = matches!(err, ConnectError::ImpossiblePsk);
+                let ask_password = matches!(err, ConnectError::ImpossibleKey(_));
                 self.finish_connect(attempt, &pending, Some(err.to_string()), ask_password);
             }
         }
@@ -169,8 +174,7 @@ impl NetworkController {
             self.pending_wifi(pending).ok_or_else(|| ConnectError::UnknownWifiDevice(pending.device_id.clone()))?;
         let ssid = pending.ssid_bytes.as_deref().map_err(|message| ConnectError::Ssid(message))?;
         let mut intent = connection_intent(&pending.ssid, pending.hidden, secret)?;
-        intent.owe = self.enhanced_open(&wifi.id, ssid);
-        let result = self.activate_intent(&intent, ssid, &wifi).await;
+        let result = self.activate_intent(&mut intent, ssid, &wifi).await;
         // Dicts borrow this plaintext PSK and are consumed now, so zeroize it explicitly
         // (ADR-0005/ADR-0014) rather than relying on Drop.
         if let Some(psk) = intent.psk.as_mut() {
@@ -180,22 +184,21 @@ impl NetworkController {
     }
 
     /// Reuses a saved profile; NM would otherwise create duplicates for the same SSID. Refuses
-    /// an impossible WPA key first (see [`wpa_psk_valid`]).
+    /// an impossible key first (see [`check_key`]).
     async fn activate_intent(
         &self,
-        intent: &ConnectionIntent,
+        intent: &mut ConnectionIntent,
         ssid: &[u8],
         wifi: &WifiDevice,
     ) -> Result<InFlight, ConnectError> {
         let Some(saved) = self.saved_profiles_for_device(ssid, wifi, intent.hidden).await.into_iter().next() else {
-            if self.impossible_psk(&wifi.id, ssid, intent.psk.as_ref().map(|psk| psk.as_str())) {
-                return Err(ConnectError::ImpossiblePsk);
-            }
+            let (security, access_point) = self.security(&wifi.id, ssid, intent.psk.is_some()).unzip();
+            check_key(security, intent.psk.as_ref().map(|psk| psk.as_str()))?;
+            intent.security = security;
+            let access_point = access_point.flatten().unwrap_or_else(|| root_object_path().into());
             let dict = build_connection_dict(intent, ssid);
-            let (created, active, _) = self
-                .nm
-                .add_and_activate_connection2(dict, &wifi.device_path, &root_object_path(), HashMap::new())
-                .await?;
+            let (created, active, _) =
+                self.nm.add_and_activate_connection2(dict, &wifi.device_path, &access_point, HashMap::new()).await?;
             return Ok(InFlight { active, created: Some(created), unsaved: None });
         };
 
@@ -205,10 +208,10 @@ impl NetworkController {
         // read's `version-id` with an in-memory `Update2`, or take a `profile_turn` around both.
         let unsaved = match intent.psk.as_ref().and_then(|psk| Some((psk, merge_psk(&saved.settings, psk)?))) {
             Some((psk, merged)) => {
-                // SAE, the other key management `merge_psk` takes, has no length rule.
+                // SAE and WEP, the others `merge_psk` takes, have no such rule.
                 let key_mgmt = read::<String>(saved.settings.get("802-11-wireless-security"), "key-mgmt");
-                if key_mgmt.as_deref() != Some("sae") && !wpa_psk_valid(psk) {
-                    return Err(ConnectError::ImpossiblePsk);
+                if !matches!(key_mgmt.as_deref(), Some("sae" | "none")) && !wpa_psk_valid(psk) {
+                    return Err(ConnectError::ImpossibleKey(PSK_RULE));
                 }
                 saved.connection.update_unsaved(merged).await?;
                 Some(saved.path.clone())
@@ -235,7 +238,7 @@ pub(super) mod tests {
         ACTIVE_STATE_ACTIVATED, ACTIVE_STATE_ACTIVATING, DeviceProxy, NetworkManagerProxy, SettingsProxy, WirelessProxy,
     };
     use crate::capabilities::network::scan::ApReading;
-    use crate::capabilities::network::scan::tests::{enhanced_open, reading, secured};
+    use crate::capabilities::network::scan::tests::{reading, secured, weak};
     use crate::capabilities::network::tests::{Refused, SavedProfile, home, owned};
     use crate::capabilities::network::vpn::tests::FakeActive;
     use crate::capabilities::test_support::{p2p_pair_serving, poll_until, within};
@@ -408,10 +411,11 @@ pub(super) mod tests {
         }
     }
 
-    /// NetworkManager recording the SSID bytes and `key-mgmt` of each profile `AddAndActivateConnection2` creates.
+    /// NetworkManager recording each profile `AddAndActivateConnection2` creates: its SSID bytes, its
+    /// `key-mgmt` and the access point named beside it.
     struct CreatingNm(Arc<Mutex<Vec<Created>>>);
 
-    type Created = (Vec<u8>, Option<String>);
+    type Created = (Vec<u8>, Option<String>, String);
 
     #[zbus::interface(name = "org.freedesktop.NetworkManager")]
     impl CreatingNm {
@@ -419,13 +423,13 @@ pub(super) mod tests {
             &self,
             connection: HashMap<String, HashMap<String, zbus::zvariant::OwnedValue>>,
             _device: OwnedObjectPath,
-            _ap: OwnedObjectPath,
+            ap: OwnedObjectPath,
             _options: HashMap<String, zbus::zvariant::OwnedValue>,
         ) -> (OwnedObjectPath, OwnedObjectPath, HashMap<String, zbus::zvariant::OwnedValue>) {
             let ssid = connection["802-11-wireless"]["ssid"].clone();
             let security = connection.get("802-11-wireless-security");
             let key_mgmt = crate::capabilities::network::settings::read(security, "key-mgmt");
-            self.0.lock().unwrap().push((Vec::<u8>::try_from(ssid).unwrap(), key_mgmt));
+            self.0.lock().unwrap().push((Vec::<u8>::try_from(ssid).unwrap(), key_mgmt, ap.to_string()));
             let path = OwnedObjectPath::try_from(ACTIVE).unwrap();
             (path.clone(), path, HashMap::new())
         }
@@ -450,12 +454,12 @@ pub(super) mod tests {
         };
 
         // `caf\xe8` is saved and offered, but the row in range is the unsaved `caf\xe9`.
-        hold(&controller, [reading(b"caf\xe9")]);
+        hold(&controller, [secured(b"caf\xe9", Security::Psk)]);
         controller.stash_connect_intent("caf\u{FFFD}".into(), false, Some("wlan0"));
         assert_eq!(poll_until(settled).await.password_ssid.as_deref(), Some("caf\u{FFFD}"), "the unsaved one asks");
         let pending = controller.take_prompted_intent().unwrap();
         within(controller.connect(pending, shared::Zeroizing::new(b"hunter22".to_vec()))).await;
-        let expected = [(b"caf\xe9".to_vec(), Some("wpa-psk".to_string()))];
+        let expected = [(b"caf\xe9".to_vec(), Some("wpa-psk".to_string()), "/".to_string())];
         assert_eq!(*created.lock().unwrap(), expected, "a new profile has its own bytes");
 
         for (held, refusal) in
@@ -469,12 +473,12 @@ pub(super) mod tests {
         assert_eq!(created.lock().unwrap().len(), 1, "no profile with guessed or mangled bytes");
 
         // Enhanced Open takes no key, but NetworkManager matches it only to a profile that says so.
-        hold(&controller, [enhanced_open(b"cafe")]);
+        hold(&controller, [secured(b"cafe", Security::Owe)]);
         controller.stash_connect_intent("cafe".into(), false, Some("wlan0"));
         poll_until(settled).await;
         let pending = controller.take_prompted_intent().unwrap();
         within(controller.connect(pending, shared::Zeroizing::new(Vec::new()))).await;
-        assert_eq!(created.lock().unwrap()[1], (b"cafe".to_vec(), Some("owe".to_string())));
+        assert_eq!(created.lock().unwrap()[1], (b"cafe".to_vec(), Some("owe".to_string()), "/".to_string()));
     }
 
     /// Types `key` into a fresh `home` prompt, then returns the state the join left.
@@ -496,10 +500,13 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn an_impossible_key_asks_again_without_reaching_networkmanager() {
-        let refused = |state: NetworkState| {
-            let error = state.connect_error.map(|error| error.message);
-            error.as_deref() == Some("password must be 8 to 63 characters")
-                && state.password_ssid.as_deref() == Some("home")
+        const LENGTH: Option<&str> = Some("password must be 8 to 63 characters");
+        const NEEDED: Option<&str> = Some("a password is needed");
+        const NONE_TAKEN: Option<&str> = Some("this network takes no password");
+        let refusal = |state: NetworkState| {
+            let refusal = state.connect_error.map(|error| error.message);
+            assert_eq!(state.password_ssid.is_some(), refusal.is_some(), "a refused key is asked for again");
+            refusal
         };
         let created = Arc::default();
         let nm = CreatingNm(Arc::clone(&created));
@@ -508,30 +515,43 @@ pub(super) mod tests {
         })
         .await;
         add_wlan0(&controller).await;
-        let calls = || std::mem::take(&mut *created.lock().unwrap()).len();
-        let (psk, other, open) = (|| secured(b"home", true), || secured(b"home", false), || reading(b"home"));
-        // In range, and whether "abc" and an empty key are refused. None in range stands for a hidden network.
+        let asked = || std::mem::take(&mut *created.lock().unwrap());
+        let ap = |security| secured(b"home", security);
+        use Security::{Open, Other, Owe, Psk, Sae, Wep};
+        // In range, then what "abc" and an empty key get: a refusal, or a profile with this `key-mgmt`.
+        // None in range stands for a hidden network.
         for (range, short, empty) in [
-            (vec![psk()], true, true),
-            (vec![psk(), other()], true, true),
-            (vec![psk(), open()], true, false),
-            (vec![], true, false),
-            (vec![other()], false, false),
+            (vec![Psk], Err(LENGTH), Err(NEEDED)),
+            (vec![Other, Psk], Err(LENGTH), Err(NEEDED)),
+            (vec![Psk, Open], Err(LENGTH), Ok(None)),
+            (vec![], Err(LENGTH), Ok(None)),
+            (vec![Sae], Ok(Some("sae")), Err(NEEDED)),
+            (vec![Sae, Psk], Err(LENGTH), Err(NEEDED)),
+            (vec![Wep], Ok(Some("none")), Err(NEEDED)),
+            (vec![Open], Err(NONE_TAKEN), Ok(None)),
+            (vec![Open, Owe], Err(NONE_TAKEN), Ok(Some("owe"))),
         ] {
-            let case = format!("{range:?}");
-            hold(&controller, range);
+            hold(&controller, range.iter().map(|security| ap(*security)));
             for (key, expected) in [("abc", short), ("", empty)] {
-                assert_eq!(refused(type_key(&controller, key).await), expected, "{key:?} {case}");
-                assert_eq!(calls(), usize::from(!expected), "{key:?} {case}");
+                let refusal = refusal(type_key(&controller, key).await);
+                let key_mgmt = asked().pop().map(|(_, key_mgmt, _)| key_mgmt);
+                let got = key_mgmt.as_ref().map(|name| name.as_deref()).ok_or(refusal.as_deref());
+                assert_eq!(got, expected, "{key:?} {range:?}");
             }
         }
-        hold(&controller, [psk()]);
-        assert!(refused(type_key(&controller, "abc").await));
+        hold(&controller, [ap(Psk)]);
+        assert_eq!(refusal(type_key(&controller, "abc").await).as_deref(), LENGTH);
         retype_key(&controller, "hunter22").await;
-        assert_eq!(calls(), 1, "the same prompt takes a valid key");
+        assert_eq!(asked().len(), 1, "the same prompt takes a valid key");
+
+        // NetworkManager would check `wpa-psk` against the WPA3-only one, and refuse it.
+        hold(&controller, [weak(ap(Psk)), ap(Psk), weak(ap(Psk)), ap(Sae), ap(Other)]);
+        type_key(&controller, "hunter22").await;
+        assert!(asked()[0].2.ends_with("/AccessPoint/1"), "a network with both names the strongest that takes WPA-PSK");
 
         const PROFILE: &str = "/org/freedesktop/NetworkManager/Settings/9";
-        for (key_mgmt, expected) in [(None, true), (Some("wpa-psk"), true), (Some("sae"), false)] {
+        for (key_mgmt, expected) in [(None, true), (Some("wpa-psk"), true), (Some("sae"), false), (Some("none"), false)]
+        {
             let mut settings = home();
             if let Some(key_mgmt) = key_mgmt {
                 let security = HashMap::from([("key-mgmt".into(), owned(key_mgmt))]);
@@ -548,9 +568,33 @@ pub(super) mod tests {
             if !expected {
                 // The fake has no `UpdateUnsaved`, so its refusal shows the key arrived.
                 assert!(state.connect_error.as_ref().unwrap().message.contains("UpdateUnsaved"), "{state:?}");
+                continue;
             }
-            assert_eq!(refused(state), expected, "{key_mgmt:?}");
+            assert_eq!(refusal(state).as_deref(), LENGTH, "{key_mgmt:?}");
         }
+    }
+
+    /// A key alone cannot join one, so asking for it would only delay the refusal.
+    #[tokio::test]
+    async fn a_new_enterprise_network_is_refused_without_a_prompt() {
+        let created = Arc::default();
+        let nm = CreatingNm(Arc::clone(&created));
+        let (controller, _receiver, _peer) = attempting(|peer| {
+            peer.serve_at("/org/freedesktop/NetworkManager", nm)?.serve_at(DEVICE, AvailableProfiles(vec![]))
+        })
+        .await;
+        add_wlan0(&controller).await;
+        for (range, asks) in [(vec![Security::Other], false), (vec![Security::Other, Security::Psk], true)] {
+            hold(&controller, range.iter().map(|security| secured(b"home", *security)));
+            controller.join.lock().unwrap().stash(home_on(DEVICE));
+            within(controller.resolve_connect_intent()).await;
+            let state = overlaid(&controller.join);
+            assert_eq!(state.password_ssid.is_some(), asks, "{range:?}");
+            let refusal = state.connect_error.map(|error| error.message);
+            let expected = "this network needs more than a password, which is not supported";
+            assert_eq!(refusal.as_deref(), (!asks).then_some(expected), "{range:?}");
+        }
+        assert!(created.lock().unwrap().is_empty(), "NetworkManager was not asked");
     }
 
     #[tokio::test]

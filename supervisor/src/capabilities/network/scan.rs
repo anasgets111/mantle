@@ -5,9 +5,9 @@ use std::collections::{HashMap, HashSet};
 use shared::{debug, warn};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
-use super::intent::wpa_psk_valid;
 use super::proxies::{
     AP_FLAGS_PRIVACY, AP_SEC_KEY_MGMT, AP_SEC_KEY_MGMT_OWE, AP_SEC_KEY_MGMT_OWE_TM, AP_SEC_KEY_MGMT_PSK,
+    AP_SEC_KEY_MGMT_SAE,
 };
 use super::{AccessPointInfo, NetworkController, NetworkSignal};
 use crate::capabilities::properties_proxy;
@@ -54,17 +54,31 @@ pub(super) fn dedup_and_top20(aps: Vec<AccessPointInfo>) -> Vec<AccessPointInfo>
     deduped
 }
 
+/// How an access point lets a client in, which a new profile must name: NetworkManager takes a
+/// network no access point matches for a hidden one, and leaves the current network to look for it.
+/// Ordered by which one a join asks for when access points sharing a name differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Security {
+    /// WPA-PSK, beside SAE or not. NetworkManager adds SAE itself where the adapter can.
+    Psk,
+    /// WPA3 only.
+    Sae,
+    Wep,
+    /// Enterprise, or a login the engine does not know: a key alone does not get in.
+    Other,
+    /// Encrypted without a key, by Enhanced Open.
+    Owe,
+    /// Also the open half of an Enhanced Open transition pair, which NetworkManager moves to the
+    /// encrypted half itself.
+    Open,
+}
+
 /// One access point's last `GetAll`, held between rebuilds.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ApReading {
     ssid: Vec<u8>,
     strength: u8,
-    secure: bool,
-    /// Encrypted without a key, by Enhanced Open. Not set for the open half of a transition pair,
-    /// which NetworkManager moves to the encrypted half itself.
-    owe: bool,
-    /// Takes a WPA-PSK key, beside SAE or not.
-    psk: bool,
+    security: Security,
     band: &'static str,
 }
 
@@ -76,17 +90,22 @@ impl ApReading {
         }
         let flag = |all: &mut HashMap<String, OwnedValue>, name| take::<u32>(all, name).unwrap_or(0);
         let (flags, wpa, rsn) = (flag(&mut all, "Flags"), flag(&mut all, "WpaFlags"), flag(&mut all, "RsnFlags"));
-        let key_mgmt = rsn & AP_SEC_KEY_MGMT;
-        // Enhanced Open encrypts without a key, and sets Privacy all the same.
-        let keyless = wpa == 0 && key_mgmt != 0 && key_mgmt & !(AP_SEC_KEY_MGMT_OWE | AP_SEC_KEY_MGMT_OWE_TM) == 0;
+        let elements = wpa | rsn;
+        let security = match elements & AP_SEC_KEY_MGMT {
+            // Only WEP sets Privacy with neither element.
+            0 if elements == 0 && flags & AP_FLAGS_PRIVACY != 0 => Security::Wep,
+            0 if elements == 0 => Security::Open,
+            AP_SEC_KEY_MGMT_OWE_TM => Security::Open,
+            key_mgmt if key_mgmt & AP_SEC_KEY_MGMT_PSK != 0 => Security::Psk,
+            key_mgmt if key_mgmt & AP_SEC_KEY_MGMT_SAE != 0 => Security::Sae,
+            key_mgmt if key_mgmt & !AP_SEC_KEY_MGMT_OWE_TM == AP_SEC_KEY_MGMT_OWE => Security::Owe,
+            _ => Security::Other,
+        };
         Some(Self {
             ssid: take(&mut all, "Ssid")?,
             strength: take(&mut all, "Strength")?,
             band: resolve_band(take(&mut all, "Frequency")?).unwrap_or_default(),
-            // Privacy, WPA or RSN flags mark an AP as secured.
-            secure: !keyless && (flags & AP_FLAGS_PRIVACY != 0 || wpa != 0 || rsn != 0),
-            owe: keyless && key_mgmt & AP_SEC_KEY_MGMT_OWE != 0,
-            psk: (wpa | rsn) & AP_SEC_KEY_MGMT_PSK != 0,
+            security,
         })
     }
 
@@ -96,7 +115,7 @@ impl ApReading {
             saved: saved_ssids.contains(&self.ssid),
             ssid: String::from_utf8_lossy(&self.ssid).into_owned(),
             strength: self.strength,
-            secure: self.secure,
+            secure: !matches!(self.security, Security::Open | Security::Owe),
             band: self.band.to_string(),
             active,
         }
@@ -138,25 +157,23 @@ impl NetworkController {
         }
     }
 
-    /// Whether an access point in range of Wi-Fi device `id` offers `ssid` as Enhanced Open only.
-    pub(super) fn enhanced_open(&self, id: &str, ssid: &[u8]) -> bool {
+    /// The security a new profile for `ssid` on Wi-Fi device `id` asks for, with a typed key
+    /// (`keyed`) or without, and the access point to name in the request. `None`: none in range.
+    /// Without a key, an access point that needs none comes first.
+    ///
+    /// NetworkManager checks the profile against the first access point `wpa-psk` could join, which
+    /// it counts WPA3-only ones among, then refuses it there. So a network with both names one that
+    /// takes WPA-PSK. Naming one always would fail a join whose access point has just gone.
+    pub(super) fn security(&self, id: &str, ssid: &[u8], keyed: bool) -> Option<(Security, Option<OwnedObjectPath>)> {
         let cache = self.access_points.lock().expect("mutex poisoned");
-        cache.get(id).is_some_and(|held| held.values().any(|ap| ap.owe && ap.ssid == ssid))
-    }
-
-    /// Whether `psk` rules out a new profile for `ssid` on Wi-Fi device `id`. One with a key asks for
-    /// `wpa-psk`, so WPA's rule holds unless every access point in range is WEP, WPA3-only or
-    /// enterprise: there the key's length is not what is wrong. One without a key needs an open access
-    /// point, or none in range to say.
-    pub(super) fn impossible_psk(&self, id: &str, ssid: &[u8], psk: Option<&str>) -> bool {
-        let cache = self.access_points.lock().expect("mutex poisoned");
-        let held = cache.get(id).into_iter().flat_map(HashMap::values);
-        let named: Vec<&ApReading> = held.filter(|ap| ap.ssid == ssid).collect();
-        let takes_psk = named.iter().any(|ap| ap.psk);
-        match psk {
-            Some(psk) => (takes_psk || named.is_empty()) && !wpa_psk_valid(psk),
-            None => takes_psk && named.iter().all(|ap| ap.secure),
-        }
+        let named: Vec<_> = cache.get(id)?.iter().filter(|(_, ap)| ap.ssid == ssid).collect();
+        let kinds = || named.iter().map(|(_, ap)| ap.security);
+        let keyless = kinds().filter(|kind| !keyed && *kind >= Security::Owe).min();
+        let security = keyless.or_else(|| kinds().min())?;
+        let split = security == Security::Psk && named.iter().any(|(_, ap)| ap.security == Security::Sae);
+        let strongest =
+            named.iter().filter(|(_, ap)| split && ap.security == security).max_by_key(|(_, ap)| ap.strength);
+        Some((security, strongest.map(|(path, _)| (*path).clone())))
     }
 
     pub async fn scan_device(&self, id: Option<&str>) {
@@ -232,16 +249,15 @@ pub(super) mod tests {
 
     /// A held reading for an open 2.4 GHz access point broadcasting `ssid`.
     pub(crate) fn reading(ssid: &[u8]) -> ApReading {
-        ApReading { ssid: ssid.to_vec(), strength: 50, secure: false, owe: false, psk: false, band: "2.4 GHz" }
+        ApReading { ssid: ssid.to_vec(), strength: 50, security: Security::Open, band: "2.4 GHz" }
     }
 
-    pub(crate) fn enhanced_open(ssid: &[u8]) -> ApReading {
-        ApReading { owe: true, ..reading(ssid) }
+    pub(crate) fn secured(ssid: &[u8], security: Security) -> ApReading {
+        ApReading { security, ..reading(ssid) }
     }
 
-    /// A held reading for a secured access point, which offers WPA-PSK or not.
-    pub(crate) fn secured(ssid: &[u8], psk: bool) -> ApReading {
-        ApReading { secure: true, psk, ..reading(ssid) }
+    pub(crate) fn weak(reading: ApReading) -> ApReading {
+        ApReading { strength: 10, ..reading }
     }
 
     fn ap(ssid: &str, strength: u8) -> AccessPointInfo {
@@ -275,26 +291,26 @@ pub(super) mod tests {
         assert_eq!(ApReading::from_properties(no_ssid), None, "skipped rather than listed nameless");
     }
 
-    /// WEP and WPA need a key; Enhanced Open encrypts without one, and only an
-    /// access point that encrypts needs a profile that names it. WPA-PSK counts from either
-    /// element, beside SAE or not.
+    /// WPA-PSK counts from either element, beside SAE or not.
     #[test]
-    fn flags_say_which_key_an_access_point_takes() {
-        // Privacy, WPA flags, RSN flags: (secure, owe, psk)
+    fn flags_say_how_an_access_point_lets_a_client_in() {
+        // Privacy, WPA flags, RSN flags
         let cases = [
-            ((0u32, 0u32, 0u32), (false, false, false)),
-            ((1, 0, 0), (true, false, false)),
-            ((1, 0x144, 0x888), (true, false, true)),
-            ((1, 0x144, 0x188), (true, false, true)),
-            ((1, 0, 0x888), (false, true, false)),
-            ((0, 0, 0x1000), (false, false, false)),
-            ((1, 0, 0x1888), (false, true, false)),
-            ((1, 0, 0x988), (true, false, true)),
-            ((1, 0, 0x4888), (true, false, false)),
-            ((1, 0, 0x88), (true, false, false)),
-            ((1, 0, 0x588), (true, false, true)),
-            ((1, 0, 0x488), (true, false, false)),
-            ((1, 0, 0x288), (true, false, false)),
+            ((0u32, 0u32, 0u32), Security::Open),
+            ((0, 0, 0x1000), Security::Open),
+            ((1, 0, 0), Security::Wep),
+            ((1, 0x144, 0x888), Security::Psk),
+            ((1, 0x144, 0x188), Security::Psk),
+            ((1, 0, 0x988), Security::Psk),
+            ((1, 0, 0x588), Security::Psk),
+            ((1, 0, 0x488), Security::Sae),
+            ((1, 0, 0x888), Security::Owe),
+            ((1, 0, 0x1888), Security::Owe),
+            ((1, 0, 0x288), Security::Other),
+            ((1, 0x244, 0x288), Security::Other),
+            ((1, 0, 0x2088), Security::Other),
+            ((1, 0, 0x4888), Security::Other),
+            ((1, 0, 0x88), Security::Other),
         ];
         for ((privacy, wpa, rsn), expected) in cases {
             let properties = [
@@ -307,11 +323,9 @@ pub(super) mod tests {
             ];
             let properties = properties.into_iter().map(|(key, value)| (key.to_string(), value)).collect();
             let reading = ApReading::from_properties(properties).unwrap();
-            assert_eq!(
-                (reading.secure, reading.owe, reading.psk),
-                expected,
-                "privacy {privacy}, WPA {wpa:#x}, RSN {rsn:#x}"
-            );
+            assert_eq!(reading.security, expected, "privacy {privacy}, WPA {wpa:#x}, RSN {rsn:#x}");
+            let keyless = matches!(expected, Security::Open | Security::Owe);
+            assert_eq!(reading.info(false, &HashSet::new()).secure, !keyless, "{expected:?}");
         }
     }
 

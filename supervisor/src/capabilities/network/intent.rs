@@ -7,6 +7,7 @@ use shared::Zeroize;
 use zbus::zvariant::Value;
 
 use super::proxies::{REASON_NO_SECRETS, REASON_SSID_NOT_FOUND, REASON_SUPPLICANT_TIMEOUT, REASON_USER_REQUESTED};
+use super::scan::Security;
 
 /// Failures before `NetworkController::connect` reaches NetworkManager. `Display` supplies both
 /// the log line and `NetworkState::connect_error`, so each says the attempt never started.
@@ -15,8 +16,10 @@ pub(super) enum ConnectError {
     UnknownWifiDevice(String),
     Ssid(&'static str),
     InvalidSecret(String),
-    /// No WPA network takes the key, so NetworkManager was not asked.
-    ImpossiblePsk,
+    /// The network cannot take what was typed, so NetworkManager was not asked.
+    ImpossibleKey(&'static str),
+    /// Enterprise: NetworkManager needs a username at least, and cannot fill one in.
+    NeedsMoreThanAKey,
     Dbus(zbus::Error),
 }
 
@@ -27,7 +30,8 @@ impl std::fmt::Display for ConnectError {
             Self::UnknownWifiDevice(id) => write!(f, "Wi-Fi device {id:?} is unavailable"),
             Self::Ssid(message) => f.write_str(message),
             Self::InvalidSecret(message) => write!(f, "secret is not valid UTF-8: {message}"),
-            Self::ImpossiblePsk => f.write_str("password must be 8 to 63 characters"),
+            Self::ImpossibleKey(message) => f.write_str(message),
+            Self::NeedsMoreThanAKey => f.write_str("this network needs more than a password, which is not supported"),
             Self::Dbus(err) => write!(f, "{err}"),
         }
     }
@@ -64,6 +68,32 @@ pub(super) fn wpa_psk_valid(psk: &str) -> bool {
     }
 }
 
+/// Refuses what cannot join a new network of `security`, `None` when none is in range. NetworkManager
+/// would find out only after leaving the current network.
+///
+/// ponytail: a wrong WEP key usually associates, then gets no address, so it reads as
+/// "connection failed" and the profile stays until it is forgotten. Upgrade path: treat a WEP join
+/// that gets no address as a rejected key.
+pub(super) fn check_key(security: Option<Security>, psk: Option<&str>) -> Result<(), ConnectError> {
+    match (security, psk) {
+        (Some(Security::Other), _) => Err(ConnectError::NeedsMoreThanAKey),
+        (Some(Security::Psk | Security::Sae | Security::Wep), None) => {
+            Err(ConnectError::ImpossibleKey("a password is needed"))
+        }
+        (Some(Security::Psk) | None, Some(psk)) if !wpa_psk_valid(psk) => Err(ConnectError::ImpossibleKey(PSK_RULE)),
+        // NetworkManager hashes a WEP key that is not 5 or 13 characters or 10 or 26 hex digits.
+        (Some(Security::Wep), Some(key)) if key.len() > 64 => {
+            Err(ConnectError::ImpossibleKey("password must be at most 64 characters"))
+        }
+        (Some(Security::Open | Security::Owe), Some(_)) => {
+            Err(ConnectError::ImpossibleKey("this network takes no password"))
+        }
+        _ => Ok(()),
+    }
+}
+
+pub(super) const PSK_RULE: &str = "password must be 8 to 63 characters";
+
 /// The `network:connect(ssid, hidden)` intent plus `secure_submit` secret before zbus `Value`
 /// wrapping, keeping this unit-testable without D-Bus. Empty means open (ADR-0029); non-empty
 /// bytes must be UTF-8 for NM's string-valued `802-11-wireless-security.psk`, or fail as
@@ -78,8 +108,8 @@ pub(super) struct ConnectionIntent {
     /// It does not reach the copy `zbus` makes inside the `Value` [`build_connection_dict`] builds;
     /// that allocation is the D-Bus layer's and not ours to scrub, and is shorter-lived than this.
     pub(super) psk: Option<shared::Zeroizing<String>>,
-    /// The network is Enhanced Open, which NetworkManager joins only through a profile that says so.
-    pub(super) owe: bool,
+    /// What a new profile names; `None` when no access point is in range to say.
+    pub(super) security: Option<Security>,
 }
 
 /// Hand-written so a password cannot reach a log line through `{:?}`, following
@@ -110,7 +140,7 @@ pub(super) fn connection_intent(ssid: &str, hidden: bool, secret: &[u8]) -> Resu
             }
         }
     };
-    Ok(ConnectionIntent { ssid: ssid.to_string(), hidden, psk, owe: false })
+    Ok(ConnectionIntent { ssid: ssid.to_string(), hidden, psk, security: None })
 }
 
 /// Builds the minimal `AddAndActivateConnection2` dict for the SSID broadcast as `ssid`: security
@@ -132,9 +162,14 @@ pub(super) fn build_connection_dict<'a>(
         ("802-11-wireless", wireless),
     ]);
     if let Some(psk) = &intent.psk {
-        let security = HashMap::from([("key-mgmt", Value::new("wpa-psk")), ("psk", Value::new(psk.as_str()))]);
+        let (key_mgmt, key) = match intent.security {
+            Some(Security::Sae) => ("sae", "psk"),
+            Some(Security::Wep) => ("none", "wep-key0"),
+            _ => ("wpa-psk", "psk"),
+        };
+        let security = HashMap::from([("key-mgmt", Value::new(key_mgmt)), (key, Value::new(psk.as_str()))]);
         dict.insert("802-11-wireless-security", security);
-    } else if intent.owe {
+    } else if intent.security == Some(Security::Owe) {
         dict.insert("802-11-wireless-security", HashMap::from([("key-mgmt", Value::new("owe"))]));
     }
     dict
@@ -162,6 +197,29 @@ mod tests {
         assert_eq!(String::try_from(security["psk"].clone()).unwrap(), "hunter2");
 
         assert!(bool::try_from(hidden["802-11-wireless"]["hidden"].clone()).unwrap());
+    }
+
+    #[test]
+    fn a_new_profile_names_the_security_of_its_network() {
+        for (security, expected) in [
+            (None, ("wpa-psk", "psk")),
+            (Some(Security::Psk), ("wpa-psk", "psk")),
+            (Some(Security::Sae), ("sae", "psk")),
+            (Some(Security::Wep), ("none", "wep-key0")),
+        ] {
+            let mut intent = connection_intent("home", false, b"hunter22").unwrap();
+            intent.security = security;
+            let dict = build_connection_dict(&intent, b"home");
+            let (key_mgmt, key) = expected;
+            let named = HashMap::from([("key-mgmt", Value::new(key_mgmt)), (key, Value::new("hunter22"))]);
+            assert_eq!(dict["802-11-wireless-security"], named, "{security:?}");
+        }
+    }
+
+    #[test]
+    fn a_wep_key_is_at_most_64_bytes() {
+        let refused = |len| check_key(Some(Security::Wep), Some(&"x".repeat(len))).is_err();
+        assert_eq!([1, 64, 65].map(refused), [false, false, true]);
     }
 
     #[test]

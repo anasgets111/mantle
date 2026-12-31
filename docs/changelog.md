@@ -9,7 +9,9 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ### Fixed
 
-- **`mantle.network`** no longer drops the Wi-Fi you are on when you enter an empty password, or one too short or too long for WPA. The password is asked for again at once, and `connect_error.message` is always `"password must be 8 to 63 characters"`, where a saved network gave NetworkManager's raw error text ([network](capabilities/network.md#backend)).
+- **`mantle.network`** joins new WPA3-only and WEP networks. Before, a new WPA3-only network always failed, and a new WEP network failed after dropping the Wi-Fi you were on ([network](capabilities/network.md#backend)).
+- **`mantle.network`** no longer asks for a password for a new enterprise network, then drops the Wi-Fi you are on. `connect` fails at once and `connect_error.message` is `"this network needs more than a password, which is not supported"`. Enterprise networks saved by another tool still join ([network](capabilities/network.md#backend)).
+- **`mantle.network`** no longer drops the Wi-Fi you are on when you enter an empty password, or one too short or too long. The password is asked for again at once, and `connect_error.message` says what is wrong, such as `"password must be 8 to 63 characters"`, where a saved network gave NetworkManager's raw error text ([network](capabilities/network.md#backend)).
 - **`mantle.network`** no longer leaves a new Wi-Fi network saved after a wrong password. Before, the next click on it dropped your connection to try the same wrong password again ([network](capabilities/network.md#backend)).
 
 ## 0.23.0 - 2026-12-30
