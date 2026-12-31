@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use shared::{debug, warn};
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 
+use super::intent::wpa_psk_valid;
 use super::proxies::{
     AP_FLAGS_PRIVACY, AP_SEC_KEY_MGMT, AP_SEC_KEY_MGMT_OWE, AP_SEC_KEY_MGMT_OWE_TM, AP_SEC_KEY_MGMT_PSK,
 };
@@ -143,14 +144,19 @@ impl NetworkController {
         cache.get(id).is_some_and(|held| held.values().any(|ap| ap.owe && ap.ssid == ssid))
     }
 
-    /// Whether a new profile for `ssid` on Wi-Fi device `id` needs a valid WPA-PSK key. WEP, WPA3-only
-    /// and enterprise access points have other rules, so NetworkManager judges those. With none in
-    /// range, NetworkManager keeps the `wpa-psk` the join asks for.
-    pub(super) fn takes_psk(&self, id: &str, ssid: &[u8]) -> bool {
+    /// Whether `psk` rules out a new profile for `ssid` on Wi-Fi device `id`. One with a key asks for
+    /// `wpa-psk`, so WPA's rule holds unless every access point in range is WEP, WPA3-only or
+    /// enterprise: there the key's length is not what is wrong. One without a key needs an open access
+    /// point, or none in range to say.
+    pub(super) fn impossible_psk(&self, id: &str, ssid: &[u8], psk: Option<&str>) -> bool {
         let cache = self.access_points.lock().expect("mutex poisoned");
         let held = cache.get(id).into_iter().flat_map(HashMap::values);
-        let mut named = held.filter(|ap| ap.ssid == ssid).peekable();
-        named.peek().is_none() || named.any(|ap| ap.psk)
+        let named: Vec<&ApReading> = held.filter(|ap| ap.ssid == ssid).collect();
+        let takes_psk = named.iter().any(|ap| ap.psk);
+        match psk {
+            Some(psk) => (takes_psk || named.is_empty()) && !wpa_psk_valid(psk),
+            None => takes_psk && named.iter().all(|ap| ap.secure),
+        }
     }
 
     pub async fn scan_device(&self, id: Option<&str>) {

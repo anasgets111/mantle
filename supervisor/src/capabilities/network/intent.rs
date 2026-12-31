@@ -15,8 +15,8 @@ pub(super) enum ConnectError {
     UnknownWifiDevice(String),
     Ssid(&'static str),
     InvalidSecret(String),
-    /// The key could never be a WPA one, so NetworkManager was not asked.
-    InvalidKey,
+    /// No WPA network takes the key, so NetworkManager was not asked.
+    ImpossiblePsk,
     Dbus(zbus::Error),
 }
 
@@ -27,7 +27,7 @@ impl std::fmt::Display for ConnectError {
             Self::UnknownWifiDevice(id) => write!(f, "Wi-Fi device {id:?} is unavailable"),
             Self::Ssid(message) => f.write_str(message),
             Self::InvalidSecret(message) => write!(f, "secret is not valid UTF-8: {message}"),
-            Self::InvalidKey => f.write_str("password must be 8 to 63 characters"),
+            Self::ImpossiblePsk => f.write_str("password must be 8 to 63 characters"),
             Self::Dbus(err) => write!(f, "{err}"),
         }
     }
@@ -164,7 +164,6 @@ mod tests {
         assert!(bool::try_from(hidden["802-11-wireless"]["hidden"].clone()).unwrap());
     }
 
-    /// NetworkManager's `nm_utils_wpa_psk_valid`, which counts bytes.
     #[test]
     fn a_wpa_key_is_8_to_63_bytes_or_64_hex_digits() {
         let valid = ["hunter22", "pässwör", &"x".repeat(63), &"0aF".repeat(22)[..64]];

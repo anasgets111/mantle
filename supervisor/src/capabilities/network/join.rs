@@ -6,7 +6,8 @@ use zbus::zvariant::OwnedObjectPath;
 use super::{JoinError, NetworkController, NetworkSignal, NetworkState, PendingNetworkConnect};
 use shared::debug;
 
-/// A join NetworkManager has accepted. Only the join that created a profile may delete it, on abort or a rejected key.
+/// A join NetworkManager has accepted. Only the join that created a profile may delete it, on abort
+/// or a rejected key.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct InFlight {
     pub(super) active: OwnedObjectPath,
@@ -100,6 +101,14 @@ impl JoinState {
         }
         *joined = Some(in_flight.clone());
         true
+    }
+
+    /// Hands the accepted join to the caller to stop, so an abort meanwhile does not stop it too.
+    pub(super) fn release(&mut self, attempt: u64) -> bool {
+        match &mut self.phase {
+            Phase::Connecting { joined, .. } if self.id == attempt => joined.take().is_some(),
+            _ => false,
+        }
     }
 
     pub(super) fn finish(
@@ -212,8 +221,8 @@ impl NetworkController {
         self.join.lock().expect("mutex poisoned").accept(attempt, in_flight)
     }
 
-    pub(super) fn is_current(&self, attempt: u64) -> bool {
-        self.join.lock().expect("mutex poisoned").id == attempt
+    pub(super) fn release(&self, attempt: u64) -> bool {
+        self.join.lock().expect("mutex poisoned").release(attempt)
     }
 
     pub(super) fn finish_connect(
@@ -354,6 +363,8 @@ pub(super) mod tests {
         assert_eq!(state.wifi_devices[0].connecting_ssid.as_deref(), Some("home"));
         assert_eq!(state.wifi_devices[1].connecting_ssid, None);
         assert!(!join.cancel(), "cancel never drops a running join");
+        assert!(!join.release(first_attempt) && join.release(second_attempt));
+        assert!(!join.release(second_attempt), "one caller stops a join");
         join.overlay(&mut state);
         assert_eq!(state.connecting_ssid.as_deref(), Some("home"));
         assert!(join.finish(second_attempt, &second, None, false));

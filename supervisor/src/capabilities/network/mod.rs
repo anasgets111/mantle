@@ -327,7 +327,7 @@ pub(crate) mod tests {
     }
 
     /// The saved `home` Wi-Fi profile, UUID `h-1`.
-    fn home() -> HashMap<String, HashMap<String, OwnedValue>> {
+    pub(crate) fn home() -> HashMap<String, HashMap<String, OwnedValue>> {
         let connection = [("type", owned("802-11-wireless")), ("id", owned("home")), ("uuid", owned("h-1"))];
         HashMap::from([
             ("802-11-wireless".into(), HashMap::from([("ssid".into(), owned(&b"home"[..]))])),
