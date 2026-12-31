@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+## 0.23.1 - 2026-12-31
+
 Mistype the password of a new Wi-Fi network, say one letter short of eight, and the shell dropped the Wi-Fi you were on to try it; now it asks again and you stay online. No config needs an edit.
 
 ### Fixed
