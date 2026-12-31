@@ -1,8 +1,8 @@
 # The demo
 
-The README video is recorded by [`demo/director`](../../demo/director/shell.lua), a Mantle shell
-that drives a second, scratch shell on camera. It types each edit into a code pane, saves it, and
-the scratch shell reloads.
+[`demo/director`](../../demo/director/shell.lua) records a shell being built from the starter. It is
+a Mantle shell that drives a second, scratch shell on camera. It types each edit into a code pane,
+saves it, and the scratch shell reloads.
 
 ## Layout
 

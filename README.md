@@ -19,9 +19,8 @@ Mantle ships no shell of its own. [`share/starter`](share/starter) is a one-cloc
 [mantle-material](https://github.com/anasgets111/mantle-material) (Material 3 Expressive) are
 [component libraries](https://anasgets111.github.io/mantle/libraries.html) for apps and shells.
 
-The demo opens on a finished shell, then rebuilds it from the starter one save at a time. Mantle
-itself [types and records it](demo/director).
-
+The demo is [my own shell](https://github.com/anasgets111/dotfiles), built on Mantle. Changing one
+number and saving makes the bar taller, and the colors come from the wallpaper.
 
 https://github.com/user-attachments/assets/d536235d-3361-42fb-aab8-7bf2b43cf693
 
