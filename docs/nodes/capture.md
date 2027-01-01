@@ -47,7 +47,7 @@ is hidden. It does not crop an output. Pass the ID unchanged; names and titles a
 | Hyprland | Yes, when it advertises the toplevel mapping and capture protocols |
 | sway | From 1.12 |
 | mango | From 0.17 |
-| niri | From the release after 26.04 |
+| niri | From 26.12 |
 | labwc, river and others on the `wlr_foreign_toplevel` backend | No: nothing they report ties a window to its capture |
 
 A `live` window preview keeps the app behind it drawing, hidden or not. On niri it also counts as a

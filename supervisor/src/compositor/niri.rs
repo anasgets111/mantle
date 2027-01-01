@@ -102,7 +102,7 @@ impl Parts {
     /// Whether `niri_ipc::state` would `.expect`-panic on `event`: it names a workspace or window
     /// these parts never saw. Release builds abort on panic, so this is checked, not caught.
     ///
-    /// ponytail: matches the `.expect` sites of niri_ipc 26.4.0; re-audit `niri_ipc::state` on upgrade.
+    /// ponytail: matches the `.expect` sites of niri_ipc 26.12.0; re-audit `niri_ipc::state` on upgrade.
     fn desynced(&self, event: &niri_ipc::Event) -> bool {
         use niri_ipc::Event::*;
         match event {
@@ -365,7 +365,7 @@ impl Compositor for Niri {
     /// could focus the wrong workspace.
     fn focus_workspace(&self, id: &str) {
         let Some(reference) = workspace_reference(id) else { return };
-        niri_action(niri_ipc::Action::FocusWorkspace { reference }, "workspaces");
+        niri_action(niri_ipc::Action::FocusWorkspace { reference, skip_animation: false }, "workspaces");
     }
 
     fn focus_window(&self, id: &str) {
@@ -404,7 +404,7 @@ impl Compositor for Niri {
                 return Ok(());
             }
             niri_act(path, niri_ipc::Action::FocusWindow { id })?;
-            niri_act(path, niri_ipc::Action::MoveColumnToIndex { index })
+            niri_act(path, niri_ipc::Action::MoveColumnToIndex { index, focus: true })
         });
     }
 
@@ -791,14 +791,14 @@ mod tests {
         assert_eq!(
             requests,
             [
-                "{\"Action\":{\"FocusWorkspace\":{\"reference\":{\"Id\":5}}}}\n",
+                "{\"Action\":{\"FocusWorkspace\":{\"reference\":{\"Id\":5},\"skip_animation\":false}}}\n",
                 "{\"Action\":{\"FocusWindow\":{\"id\":7}}}\n",
                 "{\"Action\":{\"CloseWindow\":{\"id\":7}}}\n",
                 "{\"Action\":{\"MoveWindowToWorkspace\":{\"window_id\":7,\"reference\":{\"Id\":5},\"focus\":false}}}\n",
                 "{\"Action\":{\"SwitchLayout\":{\"layout\":{\"Index\":2}}}}\n",
                 "\"Windows\"\n",
                 "{\"Action\":{\"FocusWindow\":{\"id\":7}}}\n",
-                "{\"Action\":{\"MoveColumnToIndex\":{\"index\":2}}}\n",
+                "{\"Action\":{\"MoveColumnToIndex\":{\"index\":2,\"focus\":true}}}\n",
                 "\"Windows\"\n",
                 "\"Windows\"\n",
                 "\"Windows\"\n",
