@@ -3,7 +3,7 @@
 //! The only file naming `niri_ipc`. `workspaces/controller.rs` owns payload, reduction, and publish
 //! in terms of `WorkspaceRow`/`ActiveClient`; this maps niri types and drives the loop.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
@@ -17,6 +17,7 @@ use super::{
 use crate::capabilities::RETRY_FIRST;
 use crate::capabilities::keyboard::controller::LayoutSink;
 use crate::capabilities::outputs::{Change, Head, Outcome};
+use crate::capabilities::privacy::DirectCapture;
 use crate::capabilities::windows::controller::WindowEntry;
 use crate::capabilities::workspaces::controller::WorkspaceRow;
 
@@ -146,11 +147,35 @@ impl Parts {
     }
 }
 
+/// Applies a niri cast event to the captures that skip PipeWire, by stream; `false` for any other event.
+/// Not `niri_ipc::state::CastsState`, which panics on the end of a cast it never saw.
+fn apply_cast(captures: &mut BTreeMap<u64, DirectCapture>, event: &niri_ipc::Event) -> bool {
+    if matches!(event, niri_ipc::Event::CastsChanged { .. }) {
+        captures.clear();
+    }
+    let mut set = |cast: &niri_ipc::Cast| {
+        if cast.is_active && cast.kind != niri_ipc::CastKind::PipeWire {
+            let pid = cast.pid.and_then(|pid| client_pid(pid.into()));
+            captures.insert(cast.stream_id, DirectCapture { id: cast.stream_id, pid });
+        } else {
+            captures.remove(&cast.stream_id);
+        }
+    };
+    match event {
+        niri_ipc::Event::CastsChanged { casts } => casts.iter().for_each(set),
+        niri_ipc::Event::CastStartedOrChanged { cast } => set(cast),
+        niri_ipc::Event::CastStopped { stream_id } => drop(captures.remove(stream_id)),
+        _ => return false,
+    }
+    true
+}
+
 /// Folds one event stream into the published state.
 fn follow(mut stream: impl BufRead, sinks: &mut Sinks) -> End {
     let mut line = String::new();
     let mut parts = Parts::default();
     let mut layout_names = Vec::new();
+    let mut captures = BTreeMap::new();
     loop {
         line.clear();
         let event = match stream.read_line(&mut line).and_then(|_| Ok(serde_json::from_str(&line)?)) {
@@ -165,6 +190,10 @@ fn follow(mut stream: impl BufRead, sinks: &mut Sinks) -> End {
             }
         };
         if sinks.keyboard.apply_niri(&mut layout_names, &event) {
+            continue;
+        }
+        if apply_cast(&mut captures, &event) {
+            sinks.captures.send_replace(captures.values().cloned().collect());
             continue;
         }
         if let niri_ipc::Event::ConfigLoaded { failed: false } = event {
@@ -691,6 +720,7 @@ mod tests {
         let lines = vec![
             event_line(&niri_ipc::Event::WorkspacesChanged { workspaces: vec![workspace(5, 1, "eDP-1", true, true)] }),
             r#"{"ScreencastStarted":{"id":1}}"#.to_string(),
+            r#"{"CastsChanged":{"casts":[]}}"#.to_string(),
             event_line(&niri_ipc::Event::WindowsChanged { windows: vec![window(2, "term", "kitty", true, false)] }),
             event_line(&niri_ipc::Event::KeyboardLayoutsChanged { keyboard_layouts: layouts }),
             event_line(&niri_ipc::Event::WindowFocusTimestampChanged { id: 2, focus_timestamp: None }),
@@ -699,6 +729,7 @@ mod tests {
             event_line(&niri_ipc::Event::ConfigLoaded { failed: false }),
         ];
 
+        // The rows are not published again for a cast.
         let mut ran = run_follow(lines);
 
         assert_eq!(ran.end, End::Lost);
@@ -709,6 +740,33 @@ mod tests {
         assert_eq!(ran.keyboard.state.lock().unwrap().active_layout, "Arabic");
         assert_eq!(std::iter::from_fn(|| ran.ws_rx.try_recv().ok()).count(), 4);
         assert_eq!(std::iter::from_fn(|| ran.win_rx.try_recv().ok()).count(), 3);
+    }
+
+    /// Wire JSON as niri 26.12 writes it.
+    #[test]
+    fn casts_outside_pipewire_are_captures_until_they_stop() {
+        let cast = |stream: u64, kind: &str, active: bool, pid: serde_json::Value| {
+            serde_json::json!({ "stream_id": stream, "session_id": 1, "kind": kind, "target": { "Output": { "name": "DP-1" } },
+                "is_dynamic_target": false, "is_active": active, "pid": pid, "pw_node_id": null })
+        };
+        let mut captures = BTreeMap::new();
+        let mut after = |event: serde_json::Value| {
+            assert!(apply_cast(&mut captures, &serde_json::from_value(event).unwrap()));
+            captures.values().map(|capture| (capture.id, capture.pid)).collect::<Vec<_>>()
+        };
+        let started = |cast| serde_json::json!({ "CastStartedOrChanged": { "cast": cast } });
+        let stopped = |stream: u64| serde_json::json!({ "CastStopped": { "stream_id": stream } });
+
+        let casts = [cast(3, "WlrScreencopy", true, 30.into()), cast(4, "PipeWire", true, 40.into())];
+        assert_eq!(after(serde_json::json!({ "CastsChanged": { "casts": casts } })), [(3, Some(30))]);
+        assert_eq!(
+            after(started(cast(5, "ExtImageCopyCapture", true, serde_json::Value::Null))),
+            [(3, Some(30)), (5, None)]
+        );
+        assert_eq!(after(started(cast(3, "WlrScreencopy", false, 30.into()))), [(5, None)], "paused");
+        assert_eq!(after(stopped(9)), [(5, None)], "one never seen");
+        assert_eq!(after(stopped(5)), []);
+        assert!(!apply_cast(&mut captures, &niri_ipc::Event::WindowClosed { id: 3 }));
     }
 
     #[test]

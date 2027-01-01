@@ -529,7 +529,7 @@
 
 ---@class PrivacyUser
 ---One app using a camera, microphone or screen capture.
----@field app_name string PipeWire `application.name`, else `/proc/<pid>/comm`, else `"pid 1234"` (or `"node 56"`); never empty.
+---@field app_name string PipeWire `application.name`, else `/proc/<pid>/comm`, else `"pid 1234"` (or `"node 56"`, `"cast 7"`); never empty.
 
 ---@alias ProfileAction "update"|"delete"|"reapply"|"activate"|"deactivate"
 ---`error.action`: the `_profile` action that failed.
@@ -867,7 +867,7 @@
 ---@class PrivacyState
 ---@field camera_users PrivacyUser[] Apps using a camera, one per name: running PipeWire video streams linked to a camera, and processes holding a `/dev/videoN` open outside PipeWire. Empty when none is.
 ---@field microphone_users PrivacyUser[] Apps with a running PipeWire audio capture, one per name (ADR-0137). Idle streams and sink-monitor captures are absent; a muted microphone still counts.
----@field screencast_users PrivacyUser[] Apps with a running PipeWire screen-capture stream, one per name (ADR-0137). wlr-screencopy tools such as `wf-recorder` and `grim` never appear.
+---@field screencast_users PrivacyUser[] Apps capturing the screen or a window, one per name (ADR-0137): running PipeWire screen-capture streams and, on niri, recorders that capture through the compositor, such as `wf-recorder`. Mantle's own window previews and single screenshots never appear.
 
 ---@class UpdatesState
 ---`mantle.updates`'s payload.

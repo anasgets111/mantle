@@ -75,6 +75,7 @@ pub(crate) fn sinks(
         windows: windows::controller::StatePublisher::new(Arc::clone(&windows), win_tx, kind.name()),
         keyboard: LayoutSink::new(Path::new(rules)),
         reloads: Default::default(),
+        captures: Default::default(),
     };
     (sinks, (workspaces, windows), (ws_rx, win_rx))
 }

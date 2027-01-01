@@ -31,8 +31,8 @@ const STREAM_INPUT_AUDIO: &str = "Stream/Input/Audio";
 /// `Stream/Output/Video`; portals advertising `Video/Source` (e.g. `xdg-desktop-portal-hyprland`)
 /// are classified through [`is_screencast_source`].
 ///
-/// ponytail: `wf-recorder`, `grim`, and other wlr-screencopy clients never reach PipeWire. Catching
-/// them needs compositor-reported screencopy clients, which niri-ipc does not provide.
+/// `wf-recorder` and other clients that capture from the compositor never reach PipeWire; niri's reader
+/// reports those to `privacy`.
 const STREAM_OUTPUT_VIDEO: &str = "Stream/Output/Video";
 
 /// A capture reading a sink monitor, as cava and every visualiser does; the property beats a name list.

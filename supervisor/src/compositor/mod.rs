@@ -12,9 +12,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use shared::{debug, warn};
+use tokio::sync::watch;
 
 use crate::capabilities::keyboard::controller::LayoutSink;
 use crate::capabilities::outputs::{Change, Head, Outcome};
+use crate::capabilities::privacy::DirectCapture;
 use crate::capabilities::windows::controller::{StatePublisher as WindowsPublisher, WindowEntry};
 use crate::capabilities::workspaces::controller::{ActiveClient, StatePublisher};
 use crate::capabilities::{STABLE, next_delay};
@@ -81,6 +83,8 @@ pub struct Sinks {
     pub windows: WindowsPublisher,
     pub keyboard: LayoutSink,
     pub reloads: ReloadBell,
+    /// Who captures the screen without PipeWire, for `privacy`. Only niri tells.
+    pub captures: watch::Sender<Vec<DirectCapture>>,
 }
 
 /// What a session's capabilities ask of its compositor. The defaults log a feature the compositor
@@ -272,8 +276,9 @@ enum End {
     Unwanted,
 }
 
-/// Clears both published states after a lost stream; [`End::Unwanted`] once nobody listens.
+/// Clears what was published after a lost stream; [`End::Unwanted`] once nobody listens.
 fn lost(sinks: &mut Sinks, overview_open: Option<bool>) -> End {
+    sinks.captures.send_replace(Vec::new());
     let workspaces_alive = sinks.workspaces.publish(&[], None, None, overview_open);
     let windows_alive = sinks.windows.publish(Vec::new());
     if workspaces_alive || windows_alive { End::Lost } else { End::Unwanted }

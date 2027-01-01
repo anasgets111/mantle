@@ -17,6 +17,12 @@ pub fn read_comm(proc_root: &Path, pid: u32) -> Option<String> {
     std::fs::read_to_string(proc_root.join(pid.to_string()).join("comm")).ok().map(|text| text.trim_end().to_string())
 }
 
+/// The `PPid` of `<proc_root>/<pid>/status`.
+pub fn read_parent(proc_root: &Path, pid: u32) -> Option<u32> {
+    let status = std::fs::read_to_string(proc_root.join(pid.to_string()).join("status")).ok()?;
+    status.lines().find_map(|line| line.strip_prefix("PPid:"))?.trim().parse().ok()
+}
+
 /// A udev watch on `subsystem`, readable on its uevents.
 pub(crate) fn udev_watch(subsystem: &str) -> std::io::Result<tokio::io::unix::AsyncFd<udev::MonitorSocket>> {
     let socket = udev::MonitorBuilder::new()?.match_subsystem(subsystem)?.listen()?;

@@ -19,6 +19,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 ### Added
 
 - **`mantle.windows`** on niri 26.12: `:set_fullscreen` and `:set_maximized` work, so a taskbar or dock can make any window fullscreen or maximize it. On niri before, both did nothing ([backends](capabilities/windows.md#backend)).
+- **`mantle.privacy`** on niri lists recorders that capture through the compositor, such as `wf-recorder`, in `screencast_users`, so your recording indicator lights up for them too. Window previews drawn by Mantle are left out ([privacy](capabilities/privacy.md#backend)).
 
 ### Changed
 

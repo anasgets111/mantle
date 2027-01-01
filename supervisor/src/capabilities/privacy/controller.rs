@@ -16,7 +16,16 @@ use tokio::sync::watch;
 use crate::capabilities::audio::mixer::{CaptureApp, PrivacySources};
 
 use super::video::{enumerate_video_devices, find_device_openers, holds_device, is_video_name};
-use crate::capabilities::sysfs::read_comm;
+use crate::capabilities::sysfs::{read_comm, read_parent};
+use crate::generation::RENDERER_BINARY;
+
+/// A client reading the screen from the compositor itself, which PipeWire never sees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectCapture {
+    pub id: u64,
+    /// `None` when the compositor cannot tell whose connection it is.
+    pub pid: Option<u32>,
+}
 
 /// `/proc/{pid}/comm`, else `pid {n}`.
 fn process_name(proc_root: &Path, pid: u32) -> String {
@@ -47,6 +56,34 @@ fn name_capture_users(proc_root: &Path, apps: &[CaptureApp]) -> Vec<PrivacyUser>
     users
 }
 
+/// What `comm` keeps of a name.
+const COMM_LEN: usize = 15;
+
+/// PipeWire screen captures, then direct ones by `/proc` name. Mantle's own window previews are no one
+/// watching, and a portal captures for a PipeWire stream, listed while it runs: niri goes on reporting the
+/// portal for 10 s after.
+fn name_screencast_users(proc_root: &Path, pipewire: &PrivacySources, direct: &[DirectCapture]) -> Vec<PrivacyUser> {
+    let mut users = name_capture_users(proc_root, &pipewire.screencasts);
+    for capture in direct {
+        let Some(pid) = capture.pid else {
+            push_unique(&mut users, format!("cast {}", capture.id));
+            continue;
+        };
+        // One that exited captures nothing, and niri's word of it may lag behind: the Renderer's previews
+        // would show as a pid.
+        let Some(name) = read_comm(proc_root, pid) else { continue };
+        // The parent too: any process can take the Renderer's name.
+        let own = name == RENDERER_BINARY[..COMM_LEN] && read_parent(proc_root, pid) == Some(std::process::id());
+        // ponytail: any process that takes a portal's name is skipped; check who owns the portal's bus name
+        // if one ever hides that way.
+        let portal = name == "xdg-desktop-portal"[..COMM_LEN];
+        if !own && !portal {
+            push_unique(&mut users, name);
+        }
+    }
+    users
+}
+
 /// PipeWire camera consumers by stream, then raw V4L2 openers by `/proc` name. The daemon holds the
 /// camera for a consumer already listed (or none running), so it is dropped (ADR-0034).
 fn name_camera_users(proc_root: &Path, opener_pids: &[u32], pipewire: &PrivacySources) -> Vec<PrivacyUser> {
@@ -64,15 +101,17 @@ pub struct PrivacyController {
 impl PrivacyController {
     /// `proc_root`/`dev_root` (defaults `/proc`/`/dev`) are injected per the sysfs/procfs test
     /// convention. `sources` is the PipeWire connection shared with
-    /// `mantle.audio` (ADR-0034). Returns immediately.
+    /// `mantle.audio` (ADR-0034), `direct` the compositor reader's. Returns immediately.
     pub fn new(
         proc_root: PathBuf,
         dev_root: &Path,
         sources: watch::Receiver<PrivacySources>,
+        direct: watch::Receiver<Vec<DirectCapture>>,
         events: UnboundedSender<()>,
     ) -> Self {
         let state = Arc::new(Mutex::new(PrivacyState::default()));
-        crate::task::spawn(run_privacy_task(proc_root, dev_root.to_path_buf(), Arc::clone(&state), sources, events));
+        let (dev_root, shared) = (dev_root.to_path_buf(), Arc::clone(&state));
+        crate::task::spawn(run_privacy_task(proc_root, dev_root, shared, sources, direct, events));
         Self { state }
     }
 
@@ -82,7 +121,7 @@ impl PrivacyController {
 }
 
 /// Watches `dev_root` and its video devices for live-reliable `OPEN`/`CLOSE` (see `privacy::video`) and
-/// drains `sources`. Either triggers a full rebuild of all three lists; only a device event pays for
+/// drains `sources` and `direct`. Any triggers a full rebuild of all three lists; only a device event pays for
 /// the `/proc` scan, once per burst of ready events.
 ///
 /// The camera watch is optional, not the loop. Without a webcam, or after `Inotify`/stream failure,
@@ -92,6 +131,7 @@ async fn run_privacy_task(
     dev_root: PathBuf,
     state: Arc<Mutex<PrivacyState>>,
     mut sources: watch::Receiver<PrivacySources>,
+    mut direct: watch::Receiver<Vec<DirectCapture>>,
     events: UnboundedSender<()>,
 ) {
     let devices = enumerate_video_devices(&dev_root);
@@ -102,7 +142,7 @@ async fn run_privacy_task(
 
     // Scan once: a camera may already be open at startup. The other lists await PipeWire.
     let mut opener_pids = find_device_openers(&proc_root, &devices);
-    *state.lock().expect("mutex poisoned") = rebuild(&proc_root, &opener_pids, &pipewire);
+    *state.lock().expect("mutex poisoned") = rebuild(&proc_root, &opener_pids, &pipewire, &direct.borrow_and_update());
     if events.send(()).is_err() {
         return;
     }
@@ -136,8 +176,10 @@ async fn run_privacy_task(
                 }
                 pipewire = sources.borrow_and_update().clone();
             }
+            Ok(()) = direct.changed() => {}
         }
-        if !publish(&state, &events, rebuild(&proc_root, &opener_pids, &pipewire)) {
+        let rebuilt = rebuild(&proc_root, &opener_pids, &pipewire, &direct.borrow_and_update());
+        if !publish(&state, &events, rebuilt) {
             break;
         }
     }
@@ -164,11 +206,11 @@ async fn recheck_openers(proc_root: &Path, watched: Vec<PathBuf>, opener_pids: &
 
 /// Rebuilds all three lists every time. The PipeWire lists are cheap walks, and one write prevents
 /// a config observing one list a push behind.
-fn rebuild(proc_root: &Path, opener_pids: &[u32], pipewire: &PrivacySources) -> PrivacyState {
+fn rebuild(proc_root: &Path, opener_pids: &[u32], pipewire: &PrivacySources, direct: &[DirectCapture]) -> PrivacyState {
     PrivacyState {
         camera_users: name_camera_users(proc_root, opener_pids, pipewire),
         microphone_users: name_capture_users(proc_root, &pipewire.microphones),
-        screencast_users: name_capture_users(proc_root, &pipewire.screencasts),
+        screencast_users: name_screencast_users(proc_root, pipewire, direct),
     }
 }
 
@@ -327,6 +369,51 @@ mod tests {
         );
     }
 
+    #[test]
+    fn direct_captures_are_named_without_the_renderer_or_a_portal() {
+        let root = tempfile::tempdir().unwrap();
+        let (me, other) = (std::process::id(), 1);
+        for (pid, comm, parent) in [
+            (10, "wf-recorder", me),
+            (11, "mantle-renderer", me),
+            (12, "mantle-renderer", other),
+            (13, "xdg-desktop-por", other),
+        ] {
+            let dir = root.path().join(pid.to_string());
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("comm"), format!("{comm}\n")).unwrap();
+            std::fs::write(dir.join("status"), format!("Name:\t{comm}\nPPid:\t{parent}\n")).unwrap();
+        }
+        let direct = |pids: &[Option<u32>]| pids.iter().map(|&pid| DirectCapture { id: 7, pid }).collect::<Vec<_>>();
+        let named = |pipewire: &PrivacySources, pids: &[Option<u32>]| {
+            let users = name_screencast_users(root.path(), pipewire, &direct(pids));
+            users.into_iter().map(|user| user.app_name).collect::<Vec<_>>()
+        };
+        let shared = PrivacySources { screencasts: vec![capture(94, None, Some("OBS"))], ..Default::default() };
+
+        assert_eq!(named(&shared, &[Some(10), Some(10), Some(11), Some(13)]), ["OBS", "wf-recorder"]);
+        assert_eq!(named(&Default::default(), &[Some(13)]), [""; 0], "its stream ended");
+        assert_eq!(named(&Default::default(), &[Some(12)]), ["mantle-renderer"], "a borrowed name hides nobody");
+        assert_eq!(named(&Default::default(), &[Some(99), None]), ["cast 7"], "99 exited");
+    }
+
+    #[tokio::test]
+    async fn a_direct_capture_is_published_as_it_starts_and_stops() {
+        let (dev, proc_root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (_privacy_tx, sources) = watch::channel(PrivacySources::default());
+        let (direct_tx, direct) = watch::channel(Vec::new());
+        let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
+        let controller = PrivacyController::new(proc_root.path().to_path_buf(), dev.path(), sources, direct, events_tx);
+        assert_eq!(within(events_rx.recv()).await, Some(()), "the empty seed");
+
+        direct_tx.send(vec![DirectCapture { id: 1, pid: None }]).unwrap();
+        assert_eq!(within(events_rx.recv()).await, Some(()));
+        assert_eq!(controller.snapshot().screencast_users, [PrivacyUser { app_name: "cast 1".to_string() }]);
+        direct_tx.send(Vec::new()).unwrap();
+        assert_eq!(within(events_rx.recv()).await, Some(()));
+        assert!(controller.snapshot().screencast_users.is_empty());
+    }
+
     fn capture(node_id: u32, pid: Option<u32>, app_name: Option<&str>) -> CaptureApp {
         CaptureApp { node_id, pid, app_name: app_name.map(str::to_string), running: true }
     }
@@ -342,7 +429,13 @@ mod tests {
         let held = std::fs::File::open(&node).unwrap();
         let (_privacy_tx, sources) = watch::channel(PrivacySources::default());
         let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = PrivacyController::new(proc_root.path().to_path_buf(), dev.path(), sources, events_tx);
+        let controller = PrivacyController::new(
+            proc_root.path().to_path_buf(),
+            dev.path(),
+            sources,
+            watch::channel(Vec::new()).1,
+            events_tx,
+        );
         assert_eq!(within(events_rx.recv()).await, Some(()), "the seed lists both openers");
         let user = |pid: u32| PrivacyUser { app_name: format!("pid {pid}") };
         assert_eq!(controller.snapshot().camera_users, vec![user(1111), user(3333)]);
@@ -362,7 +455,13 @@ mod tests {
         let proc_root = tempfile::tempdir().unwrap();
         let (_privacy_tx, sources) = watch::channel(PrivacySources::default());
         let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
-        let controller = PrivacyController::new(proc_root.path().to_path_buf(), dev.path(), sources, events_tx);
+        let controller = PrivacyController::new(
+            proc_root.path().to_path_buf(),
+            dev.path(),
+            sources,
+            watch::channel(Vec::new()).1,
+            events_tx,
+        );
         assert_eq!(within(events_rx.recv()).await, Some(()), "the empty seed");
 
         let node = dev.path().join("video0");
@@ -411,7 +510,13 @@ mod tests {
         let (privacy_tx, sources) = watch::channel(PrivacySources::default());
         let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
 
-        let controller = PrivacyController::new(proc_root.path().to_path_buf(), dev_root.path(), sources, events_tx);
+        let controller = PrivacyController::new(
+            proc_root.path().to_path_buf(),
+            dev_root.path(),
+            sources,
+            watch::channel(Vec::new()).1,
+            events_tx,
+        );
         assert_eq!(
             within(events_rx.recv()).await,
             Some(()),

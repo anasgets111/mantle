@@ -22,7 +22,7 @@ use super::network::{self, NetworkController};
 use super::notifications::{self, NotificationsController};
 use super::outputs::{self, OutputsController};
 use super::power::{self, PowerController};
-use super::privacy::PrivacyController;
+use super::privacy::{DirectCapture, PrivacyController};
 use super::processes::{self, ProcessesController};
 use super::radio::{self, RadioController};
 use super::secrets::SecretsController;
@@ -82,7 +82,7 @@ pub struct Capabilities {
     /// `run_privacy_task` ever reads.
     privacy_tx: Option<watch::Sender<PrivacySources>>,
     privacy_sources: watch::Receiver<PrivacySources>,
-    /// `workspaces`, `windows`, `keyboard` and `outputs`' shared compositor reader: whichever starts first
+    /// `workspaces`, `windows`, `keyboard`, `outputs` and, on niri, `privacy`'s shared compositor reader: whichever starts first
     /// spawns it, the others attach instead of opening another connection.
     compositor_reader: CompositorReader,
 }
@@ -93,6 +93,7 @@ struct CompositorReader {
     windows: Arc<Mutex<windows::controller::WindowsState>>,
     keyboard: keyboard::controller::LayoutSink,
     reloads: ReloadBell,
+    captures: watch::Sender<Vec<DirectCapture>>,
     compositor: std::cell::OnceCell<Option<CompositorKind>>,
 }
 
@@ -145,6 +146,7 @@ impl Capabilities {
                 windows: Arc::default(),
                 keyboard: keyboard::controller::LayoutSink::new(std::path::Path::new(keyboard::xkb::RULES)),
                 reloads: ReloadBell::default(),
+                captures: watch::Sender::default(),
                 compositor: Default::default(),
             },
         };
@@ -172,6 +174,7 @@ impl Capabilities {
                     windows: windows_publisher,
                     keyboard: self.compositor_reader.keyboard.clone(),
                     reloads: self.compositor_reader.reloads.clone(),
+                    captures: self.compositor_reader.captures.clone(),
                 });
             }
             kind
@@ -409,13 +412,19 @@ impl Capabilities {
             }
             // Camera `/dev/videoN` inotify plus `/proc` scan, joined with PipeWire camera
             // consumers from `privacy_sources` (ADR-0034); microphone/screencast share that channel (ADR-0137).
+            // Screen captures that skip PipeWire come from niri's reader.
             Capability::Privacy => {
                 if self.privacy.is_none() {
                     self.ensure_mixer_thread();
+                    // No other compositor reports who captures the screen, so none is asked.
+                    if crate::compositor::detect_compositor() == Some(CompositorKind::Niri) {
+                        self.ensure_compositor_reader();
+                    }
                     self.privacy = Some(PrivacyController::new(
                         PathBuf::from("/proc"),
                         Path::new("/dev"),
                         self.privacy_sources.clone(),
+                        self.compositor_reader.captures.subscribe(),
                         self.senders.privacy.clone(),
                     ));
                 }
