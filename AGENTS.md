@@ -5,6 +5,8 @@ minimal config. Engine code, tests and comments never cite or depend on a user c
 missing from one is not an engine gap. Tests use self-contained fixtures.
 Mechanism and state live in Rust so any config can use them; taste and policy live in Lua. Rust
 hard-codes policy only for a privacy or security invariant every config must get, and says so.
+Policy is what users would reasonably want different. A fix nobody would turn off is not policy: it
+belongs in Rust, on by default, with no option.
 
 Code is the source of truth. Docs follow it: where a doc disagrees, fix the doc. ADRs are history,
 cited only as the why behind behavior the code confirms.
