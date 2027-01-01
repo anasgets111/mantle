@@ -217,7 +217,7 @@ its answer, so a raising handler is a warning in `mantle log`, not a refusal.
 
 `mantle check` evaluates `shell.lua` and its `require`s exactly as a start does, with no
 Wayland, no GPU, and every capability reading `nil`. `mantle.screens` holds one 1920x1080 output,
-`DP-1`, so a loop that builds a panel per monitor builds one. Then it lays every surface out four times with the
+`DP-1`, so a loop that builds a panel per monitor builds one. Then it lays every surface out five times with the
 real layout code, on that output plus one per `output` name a panel pins:
 
 | Pass | Capabilities read | Catches |
@@ -226,6 +226,7 @@ real layout code, on that output plus one per `output` name a panel pins:
 | `with sample capability data` | One sample push each: every list has one entry, every optional field is set, every string is `"sample"`, every integer `1`, every boolean `true`, every enum its first variant | Typos and bad properties in a list `each` or a branch that only shows with data |
 | `with alternate sample data` | The same push with every boolean `false` and every enum its last variant | A branch taken only on `false` or a later variant, such as unmuted audio or a launcher that drops `no_display` entries |
 | `with empty sample lists` | The first push with every list and map empty | An empty-state branch, such as "No notifications" |
+| `with optional data missing` | The first push with every optional field absent | A read that forgets an optional field can be `nil`, such as `battery.time_to_full + 1` |
 
 In the sample passes, reading a field a capability's state does not have raises, naming the
 nearest one: ``mantle.audio:get().sinks[1] has no `volum`: did you mean `volume`?``. A running shell
@@ -235,7 +236,8 @@ error fails the pass; a running shell only logs it.
 
 It prints `<path>: ok, N surface(s)` and one `<role> <id>` line per surface, preceded by anything
 the config `print`ed, then one `warning:` line per outer shadow the surface cuts off by 4 px or
-more, naming the side and the room it needs. A hidden surface is checked laid out as if shown, alone,
+more, naming the side and the room it needs. A [`persistent_table`](scripting.md#persistent_table)
+key that `defaults` lacks but nearly spells also gets a `warning:` line, with the name it probably meant. A hidden surface is checked laid out as if shown, alone,
 after the passes: nothing it runs changes the exit status or the errors. Checking it pushes its
 pass's sample data again, so `on_change` handlers run, and print, a second time. One hidden in every pass
 whose content fails to lay out shown, or whose pass's sample data or layout fails to run again for

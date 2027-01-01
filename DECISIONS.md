@@ -6881,6 +6881,9 @@ replace per-field `examples` overrides: 65 payload booleans gate content both wa
 default fits them. An error an earlier pass raised prints once. Ceiling: combinations of booleans
 and enum variants between the first and last still never run.
 
+Amended: a fourth set, `sparse`, is `first` with every `Option` field absent, since the others always fill
+them and so hid a missing `nil` check.
+
 ## 0268. Nodes and derived signals record the line that built them
 
 A layout error named its node by tree path alone (`row[0] > row[0] > text ...`), and a failing

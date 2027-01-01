@@ -334,6 +334,14 @@ impl Signal {
         Ok(ud)
     }
 
+    /// The config line that created a `:map`, `computed` or `persistent_table` key.
+    pub(crate) fn created_at(&self) -> Option<Site> {
+        match &self.0 {
+            SignalKind::Computed { site, .. } => *site,
+            _ => None,
+        }
+    }
+
     /// Reads current value (ADR-0044 decision 1). `layout::node` uses it to resolve signal
     /// userdata; `Computed` needs `lua` for [`CpuBudget`], and every caller already holds one.
     pub(crate) fn get_value(&self, lua: &Lua) -> mlua::Result<Value> {

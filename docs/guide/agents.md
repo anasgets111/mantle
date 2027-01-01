@@ -82,8 +82,8 @@ $ mantle check
 ```
 
 `mantle check` runs the same evaluation and layout code as a start, with no Wayland, no GPU and
-no subprocesses, so it is safe while the real shell runs. It lays every surface out in four passes
-(capabilities `nil`, sample data, alternate sample data, empty lists), which catches the
+no subprocesses, so it is safe while the real shell runs. It lays every surface out in five passes
+(capabilities `nil`, sample data, alternate sample data, empty lists, optional data missing), which catches the
 missing-data and empty-list branches an agent rarely reads back. It exits 0 when clean and 1 on an
 error, printing `<config dir>: <error>`, with `file:line` and, for a mistyped property, a
 suggestion:

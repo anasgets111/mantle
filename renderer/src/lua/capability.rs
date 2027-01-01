@@ -476,8 +476,8 @@ fn in_lua_words(err: &serde_json::Error) -> String {
     format!("bad argument #{slot}: expected {}, got {got}{note}", rust_type_in_lua(want))
 }
 
-/// One sample `StateSnapshot` payload per capability from `set` (`first`, `alternate` or
-/// `empty`), generated at build time from shared schemas.
+/// One sample `StateSnapshot` payload per capability from `set` (`first`, `alternate`,
+/// `empty` or `sparse`), generated at build time from shared schemas.
 pub(crate) fn samples(set: &str) -> serde_json::Map<String, serde_json::Value> {
     let mut sets: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/check_samples.json")))

@@ -20,7 +20,7 @@
 
 ---@class ReadOnlyCapability<T>: WatchedSignal<T>
 ---@field get fun(self: ReadOnlyCapability<T>): T? The last pushed payload; `nil` before the first push.
----@field map fun(self: ReadOnlyCapability<T>, fn: (fun(value: T): any), before?: any): Signal<any> As `Signal:map`, but `fn` never runs before the first push: until then the signal holds `before` (default `nil`, the property's default).
+---@field map fun<R>(self: ReadOnlyCapability<T>, fn: (fun(value: T): R), before?: R): Signal<R> As `Signal:map`, but `fn` never runs before the first push: until then the signal holds `before` (default `nil`, the property's default).
 
 ---@class Capability<T>: ReadOnlyCapability<T>
 

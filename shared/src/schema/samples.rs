@@ -11,12 +11,17 @@ enum Set {
     Alternate,
     /// As `First`, but every array and map empty.
     Empty,
+    /// As `First`, but every `Option` field absent.
+    Sparse,
 }
 
-/// Every sample set keyed by `first`, `alternate` and `empty`, each holding every capability's
+const SETS: [(&str, Set); 4] =
+    [("first", Set::First), ("alternate", Set::Alternate), ("empty", Set::Empty), ("sparse", Set::Sparse)];
+
+/// Every sample set keyed by its name in [`SETS`], each holding every capability's
 /// payload keyed by name, as JSON for build-time embedding.
 pub fn check_samples() -> String {
-    let sets: Map<String, Value> = [("first", Set::First), ("alternate", Set::Alternate), ("empty", Set::Empty)]
+    let sets: Map<String, Value> = SETS
         .into_iter()
         .map(|(name, set)| {
             let samples: Map<String, Value> = super::capability_schemas()
@@ -32,7 +37,7 @@ pub fn check_samples() -> String {
     format!("{:#}\n", Value::Object(sets))
 }
 
-/// A value `fragment` accepts, chosen by `set`. Every `Option` is `Some`.
+/// A value `fragment` accepts, chosen by `set`. An `Option` is `Some`; [`fill`] leaves it out for [`Set::Sparse`].
 /// `None` for a type already being built above it, so a recursive type (a menu of menus) ends in
 /// an empty array rather than looping.
 fn sample<'a>(fragment: &'a Value, root: &'a Value, set: Set, path: &mut Vec<&'a str>) -> Option<Value> {
@@ -99,6 +104,9 @@ fn pick(variants: &[Value], set: Set, keep: impl Fn(&Value) -> bool) -> Option<&
 /// `fragment`'s own fields into `object`, plus one entry when it is a map outside [`Set::Empty`].
 fn fill<'a>(object: &mut Map<String, Value>, fragment: &'a Value, root: &'a Value, set: Set, path: &mut Vec<&'a str>) {
     for (field, property) in fragment.get("properties").and_then(Value::as_object).into_iter().flatten() {
+        if set == Set::Sparse && nullable(property) {
+            continue;
+        }
         object.extend(sample(property, root, set, path).map(|value| (field.clone(), value)));
     }
     if set != Set::Empty
@@ -108,12 +116,22 @@ fn fill<'a>(object: &mut Map<String, Value>, fragment: &'a Value, root: &'a Valu
     }
 }
 
+/// Whether `property` is an `Option`, which the engine pushes as an absent key when `None`.
+fn nullable(property: &Value) -> bool {
+    let is_null = |ty: &Value| ty.as_str() == Some("null");
+    property.get("type").and_then(Value::as_array).is_some_and(|types| types.iter().any(is_null))
+        || property
+            .get("anyOf")
+            .and_then(Value::as_array)
+            .is_some_and(|branches| branches.iter().any(|branch| branch.get("type").is_some_and(is_null)))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
     fn samples_cover_the_roster() {
         let sets: serde_json::Value = serde_json::from_str(&super::check_samples()).unwrap();
-        for set in ["first", "alternate", "empty"] {
+        for (set, _) in super::SETS {
             for capability in crate::Capability::ALL {
                 assert!(sets[set][capability.as_str()].is_object(), "{set} {capability}");
             }
@@ -123,6 +141,11 @@ mod tests {
         for mode in [&output["mode"], &output["modes"][0], &output["saved"]["mode"]] {
             assert_eq!(*mode, "1920x1080@60.000", "a mode a config can split");
         }
+        let device = |set: &str| sets[set]["audio"]["sinks"][0].clone();
+        assert!(device("first")["port"].is_string() && device("sparse")["port"].is_null(), "an optional string");
+        let error = |set: &str| sets[set]["network"]["connect_error"].clone();
+        assert!(error("first").is_object() && error("sparse").is_null(), "an optional struct");
+        assert!(device("sparse")["name"].is_string(), "a required field stays");
         assert_eq!(sets["first"]["applications"]["by_app_id"]["sample"], 1);
     }
 }

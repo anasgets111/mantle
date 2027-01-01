@@ -25,8 +25,8 @@ use crate::text::shaping::ShapingHandle;
 ///
 /// Lays out with every capability `nil`, as a boot does, then after one push per capability of each
 /// sample set (ADR-0267): the first, so an `each` runs on a row, the alternate, so a `false` or
-/// last-variant branch runs, and the empty, so an empty-list branch runs. Each failing pass is
-/// reported.
+/// last-variant branch runs, the empty, so an empty-list branch runs, and the sparse, so a read that
+/// forgets an optional field may be absent runs. Each failing pass is reported.
 pub fn run(config_dir: &Path) -> Result<String, String> {
     check(config_dir).map_err(|err| with_source_lines(config_dir, &err))
 }
@@ -65,6 +65,7 @@ fn check(config_dir: &Path) -> Result<String, String> {
     let mut warnings = lay_out_passes(&output, &specs, &namespace, &loader, &shaping, size).map_err(|failures| {
         failures.iter().map(|failure| format!("{}: {failure}", config_dir.display())).collect::<Vec<_>>().join("\n")
     })?;
+    warnings.extend(crate::lua::store::misspelled_keys(loader.lua()));
     for file in &files {
         if let Err(err) = crate::image::refuse_irregular(file) {
             warnings.push(format!("fonts: font file {} is skipped: {err}", file.display()));
@@ -99,6 +100,7 @@ fn lay_out_passes(
         ("with sample capability data", Some("first")),
         ("with alternate sample data", Some("alternate")),
         ("with empty sample lists", Some("empty")),
+        ("with optional data missing", Some("sparse")),
     ];
     let (shape, mut hidden) = (sample_shape(), Vec::new());
     for (pass, set) in passes {
@@ -364,7 +366,7 @@ fn sample_shape() -> serde_json::Value {
         }
     }
     let mut shape = serde_json::Value::Null;
-    for set in ["first", "alternate", "empty"] {
+    for set in ["first", "alternate", "empty", "sparse"] {
         merge(&mut shape, &serde_json::Value::Object(crate::lua::capability::samples(set)));
     }
     shape
@@ -489,7 +491,7 @@ mod tests {
         let report = shadow_report("width = 360, height = 140", DROP);
         let line = r#"warning: panel "lens": rect "pill"'s shadow is cut: needs 54 px above, 72 right, 90 below, 72 left (the surface has 0 on each); grow the surface and pad the content"#;
         assert!(report.contains(line), "{report}");
-        assert_eq!(report.matches("warning:").count(), 1, "four passes and four sides, one line: {report}");
+        assert_eq!(report.matches("warning:").count(), 1, "every pass and four sides, one line: {report}");
         let hidden = shadow_report(r#"width = 360, height = 140, visible = state("open", false)"#, DROP);
         assert!(hidden.contains(line), "a hidden panel is checked as if shown: {hidden}");
         let shell = r#"return { panel { id = "bar", layer = "top" }, panel { id = "lens", layer = "top",
@@ -819,6 +821,41 @@ return panel { id = "p", layer = "top", child = rect { width = "Wide", height = 
             let err = result.expect_err(watch);
             assert!(err.contains("boom") && err.contains("(with sample capability data"), "{watch}: {err}");
         }
+    }
+
+    /// Every other set fills the optional fields, so only the sparse one reads `nil` from them.
+    #[test]
+    fn an_optional_field_used_without_a_nil_check_fails_its_own_pass() {
+        let check = |read: &str| {
+            check_source(&format!(
+                "return panel {{ id = \"p\", layer = \"top\", child = text {{\n    content = mantle.battery:map(function(b) return tostring({read}) end, \"\") }} }}\n"
+            ))
+            .1
+        };
+        let err = check("b.time_to_full + 1").unwrap_err();
+        assert!(err.contains("nil value (field 'time_to_full')"), "{err}");
+        assert!(err.contains("(with optional data missing)"), "{err}");
+        check("(b.time_to_full or 0) + 1").expect("a guarded read passes");
+    }
+
+    #[test]
+    fn a_saved_setting_read_by_a_near_miss_of_its_declared_name_warns() {
+        let report = check_source(
+            r##"local prefs = persistent_table { path = "/s/x.json", defaults = { color = "#ffffff" } }
+local _ = prefs.color, prefs.layout
+return panel { id = "p", layer = "top", child = text {
+    content = prefs.colr:map(function(c) return c or "" end) } }
+"##,
+        )
+        .1
+        .expect("a typo in a saved setting is a warning: the file may hold the key");
+        assert!(
+            report.contains(
+                "warning: shell.lua:4: persistent_table \"/s/x.json\" declares no `colr`: did you mean `color`?"
+            ),
+            "{report}"
+        );
+        assert_eq!(report.matches("warning:").count(), 1, "a key unlike any default may be meant: {report}");
     }
 
     /// The first set reads `muted = true` and battery `"unknown"`, and lists one entry long, so

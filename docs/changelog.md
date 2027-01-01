@@ -16,6 +16,11 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
   - `<=` on a table no longer falls back to `__lt`. Define `__le`.
   - `collectgarbage("setpause")` and `("setstepmul")` raise. Remove them: Mantle now collects between frames.
 
+### Changed
+
+- **`mantle check`** lays the config out a fifth time with every optional field absent, so `battery.time_to_full + 1` without a `nil` check fails there instead of on your screen. It also warns when you read a `persistent_table` key that nearly spells a declared one, such as `colr` for `color` ([what check covers](guide/cli.md#what-check-covers)).
+- **`:map`** keeps the type its function returns in the Lua stubs, so the editor flags a mistake in a second `:map` too ([derived signals](guide/signals.md#derived-signals)).
+
 ## 0.23.1 - 2026-12-31
 
 Mistype the password of a new Wi-Fi network, say one letter short of eight, and the shell dropped the Wi-Fi you were on to try it; now it asks again and you stay online. No config needs an edit.

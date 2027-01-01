@@ -184,6 +184,30 @@ pub(super) fn index_entry_signals(
     table.set_metatable(Some(metatable))
 }
 
+/// For `mantle check`: a warning per key some code read that the file's `defaults` lack but nearly
+/// spell. A key unlike every default may be deliberate, since it reads `nil` until written.
+pub(crate) fn misspelled_keys(lua: &Lua) -> Vec<String> {
+    let Some(registry) = lua.app_data_ref::<StoreRegistry>() else { return Vec::new() };
+    let mut warnings = Vec::new();
+    for (file, (store, defaults)) in &registry.0 {
+        let declared: Vec<String> = defaults.pairs::<String, Value>().flatten().map(|(key, _)| key).collect();
+        // `build_store` caches one signal per key read, beside the real `set`.
+        for (key, signal) in store.pairs::<String, Value>().flatten() {
+            let Value::UserData(signal) = signal else { continue };
+            if declared.contains(&key) {
+                continue;
+            }
+            if let Some(near) = crate::lua::hint::closest(&key, declared.iter().map(String::as_str)) {
+                let message = format!("persistent_table {file:?} declares no `{key}`: did you mean `{near}`?");
+                let site = signal.borrow::<Signal>().ok().and_then(|signal| signal.created_at());
+                warnings.push(site.map_or(message.clone(), |site| format!("{site}: {message}")));
+            }
+        }
+    }
+    warnings.sort_unstable();
+    warnings
+}
+
 /// Config table: real `set` field; `__index` answers other keys with per-file signals.
 fn build_store(lua: &Lua, file: &str, storage: mlua::AnyUserData, defaults: Table) -> mlua::Result<Table> {
     let store = lua.create_table()?;
