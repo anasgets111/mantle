@@ -519,6 +519,23 @@ mod tests {
         assert_eq!(sent(&mut frames), []);
     }
 
+    /// A logind that never answers holds up neither the boot nor the relock the marker owes.
+    #[tokio::test]
+    async fn a_locked_session_is_retaken_while_logind_never_answers() {
+        let bus = private_bus().await;
+        let (asked, mut asks) = mpsc::unbounded_channel();
+        let stalled = lock::logind::tests::StalledManager { asked, refusals: 0, answer: Default::default() };
+        let _logind = bus.serve("org.freedesktop.login1", "/org/freedesktop/login1", stalled).await;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("session-locked"), "").unwrap();
+        let (mut supervisor, _started, _open) = within(booted(&bus, dir.path())).await;
+        within(asks.recv()).await;
+        let mut frames = up(&mut supervisor);
+        assert_eq!(sent(&mut frames), [(true, 1)]);
+        report(&mut supervisor, 1, shared::LockOutcome::Locked);
+        assert!(matches!(supervisor.lock_phase, LockPhase::Held { .. }));
+    }
+
     /// Only the acquisition in flight, by generation and id, moves the phase, the marker or logind's
     /// hint: a late `Locked` after an unlock must not lock the next restart.
     #[tokio::test]

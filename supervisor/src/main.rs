@@ -318,7 +318,7 @@ async fn run_supervisor(
     // `loginctl lock-session` in, `LockedHint` out (ADR-0138). Subscribe here, before a key press,
     // rather than after config happens to read a member.
     let (logind_lock_tx, mut logind_lock_requests) = tokio::sync::mpsc::unbounded_channel::<()>();
-    let session_bridge = lock::logind::SessionBridge::new(connection.clone(), logind_lock_tx).await;
+    let session_bridge = lock::logind::SessionBridge::new(connection.clone(), logind_lock_tx);
     // From boot, so a suspend before the first Renderer is up still waits to learn whether it can
     // lock. One that cannot answers at once (ADR-0385).
     let (sleep_events_tx, mut sleep_events) = tokio::sync::mpsc::unbounded_channel();

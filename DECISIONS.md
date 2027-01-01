@@ -1629,6 +1629,9 @@ prove it works. This creates a later-failure/rollback limitation.
 Empty-config RSS fell 151 to 16 MB, PSS 37 to 13 MB. Verify with a real session and driver mappings;
 unit tests cannot establish lazy GL loading.
 
+Rejected since: starting EGL on a helper thread while the config evaluates. On NVIDIA the first frame came
+7-8 ms later (87 to 94 ms), and evaluation plus the first resolve, the most it could save, take 15 ms.
+
 ## 0072. A tray item is addressed by the name it registered
 
 1. Keep registered destination separate from resolved owner identity. Chromium tray properties accepted
@@ -2613,6 +2616,12 @@ running capture stream are distinct facts.
 
 Reject optional Lua lock-session compliance. Lock-before-suspend delay inhibition is separate work
 requiring its own fd/window/subscription.
+
+Amendment: decision 4's session lookup runs in its own task and retries, so a logind that does not answer
+no longer holds the first Renderer (25 s a call). One stream of every session's signals opens before the
+lookup and is always read, because zbus blocks the whole connection at 64 unread; each sender must own
+logind's name. A lock asked for during the stall can arrive after an unlock and lock again, the safe way
+round.
 
 ## 0139. A held logind idle inhibitor stops idle events, because Obelisk is the idle daemon
 

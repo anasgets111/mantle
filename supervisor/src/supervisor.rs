@@ -576,7 +576,7 @@ pub(crate) mod tests {
         let (idle_tx, idle) = mpsc::unbounded_channel();
         let (capabilities, signals) = Capabilities::new(connection.clone(), sound_tx, idle_tx);
         let (logind_tx, logind) = mpsc::unbounded_channel();
-        let bridge = lock::logind::SessionBridge::new(connection, logind_tx).await;
+        let bridge = lock::logind::SessionBridge::new(connection, logind_tx);
         let (pam_tx, pam) = mpsc::unbounded_channel();
         let (polkit_tx, polkit) = mpsc::unbounded_channel();
         let (done_tx, done) = mpsc::unbounded_channel();
