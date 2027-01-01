@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use futures_util::{StreamExt, stream_select};
 use serde::de::MapAccess;
@@ -154,6 +155,43 @@ async fn run(bus: zbus::Connection, state: Arc<Mutex<AppearanceState>>, events: 
             && !publish(&state, &events, next)
         {
             return;
+        }
+    }
+}
+
+/// Has hidden windows draw again after a theme change, for every config: otherwise each shows a frame of its
+/// old colours when next seen.
+pub fn spawn_theme_redraw(redraw: impl Fn() + Send + Sync + 'static) {
+    crate::task::spawn(async move {
+        if let Some(bus) = super::session_bus("hidden windows keep their old colours after a theme change").await {
+            follow_theme(bus, redraw).await;
+        }
+    });
+}
+
+/// How long apps get to take up a new theme before each redraw: a quick one about what niri's own screen
+/// transition allows, then one for slow apps. Guesses, not measured.
+const THEME_SETTLE: [Duration; 2] = [Duration::from_millis(300), Duration::from_millis(1000)];
+
+async fn follow_theme(bus: zbus::Connection, redraw: impl Fn()) {
+    let subscribed =
+        futures_util::try_join!(subscribe(&bus, NAMESPACE, None), subscribe(&bus, INTERFACE, Some("gtk-theme")),);
+    let Ok(((_proxy, scheme), (_gtk_proxy, gtk))) =
+        subscribed.inspect_err(|err| debug!("cannot follow the portal's theme: {err}"))
+    else {
+        return;
+    };
+    redraw_on_change(futures_util::stream::select(scheme, gtk), redraw).await;
+}
+
+/// A change that arrives while this waits gets its own round after it.
+async fn redraw_on_change(changes: impl futures_util::Stream<Item = ()>, redraw: impl Fn()) {
+    // One switch can change several keys.
+    let mut changes = std::pin::pin!(changes.ready_chunks(64));
+    while changes.next().await.is_some() {
+        for settle in THEME_SETTLE {
+            tokio::time::sleep(settle).await;
+            redraw();
         }
     }
 }
@@ -321,6 +359,35 @@ mod tests {
         FakePortal::setting_changed(fake.signal_emitter(), NAMESPACE, "color-scheme", Value::from(2u32)).await.unwrap();
         within(changed.recv()).await;
         assert_eq!(appearance.snapshot().color_scheme, ColorScheme::Light);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn changes_that_come_together_redraw_once_at_once_and_once_later() {
+        let (start, redraws) = (tokio::time::Instant::now(), std::cell::RefCell::new(Vec::new()));
+        let changes = futures_util::stream::iter([(), ()]);
+        redraw_on_change(changes, || redraws.borrow_mut().push(start.elapsed().as_millis())).await;
+        assert_eq!(redraws.into_inner(), [300, 1300]);
+    }
+
+    #[tokio::test]
+    async fn a_color_scheme_and_a_gtk_theme_change_each_redraw() {
+        for (namespace, key) in [(NAMESPACE, "color-scheme"), (INTERFACE, "gtk-theme")] {
+            let bus = private_bus().await;
+            let portal = serve(&bus, vec![]).await;
+            let (redraws, mut redrawn) = mpsc::unbounded_channel();
+            tokio::spawn(follow_theme(bus.connection().await, move || {
+                let _ = redraws.send(());
+            }));
+            let fake = portal.object_server().interface::<_, FakePortal>(PATH).await.unwrap();
+            // Repeated until heard: nothing tells when the follower has subscribed.
+            within(async {
+                while redrawn.try_recv().is_err() {
+                    FakePortal::setting_changed(fake.signal_emitter(), namespace, key, Value::from("x")).await.unwrap();
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await;
+        }
     }
 
     #[tokio::test]

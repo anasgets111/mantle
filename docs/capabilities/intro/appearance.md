@@ -28,6 +28,12 @@ The source is `org.freedesktop.portal.Settings` on the session bus. Mantle reads
 then again on each `SettingChanged` in it and when `org.freedesktop.portal.Desktop` gains or loses an
 owner. Any other value of a key, or a key the portal does not provide, is the default.
 
+On niri from 26.12 Mantle also has every window draw again when one of these settings or the GTK theme
+changes, whether or not your config reads `appearance`, so a window on a hidden workspace does not show its
+old colours when you go to it. It does so 0.3 s after the change and again a second later; an app that
+restyles more slowly can still flash. A theme changed without the portal, such as by rewriting an app's own
+theme file, is not noticed.
+
 ## Gotchas
 
 | Trap | Fix |

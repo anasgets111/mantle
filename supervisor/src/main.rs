@@ -303,6 +303,10 @@ async fn run_supervisor(
     }
     let (icon_theme_tx, mut icon_themes) = tokio::sync::mpsc::unbounded_channel();
     capabilities::appearance::spawn_icon_theme(icon_theme_tx);
+    // The one compositor with a request for it.
+    if compositor::detect_compositor() == Some(compositor::CompositorKind::Niri) {
+        capabilities::appearance::spawn_theme_redraw(|| compositor::CompositorKind::Niri.backend().redraw_all());
+    }
 
     let socket_path = shared::control_socket_path(&dir);
     let (registry, call_routes, mut inbound_frames, mut connected) = socket::spawn_listener(&socket_path)?;

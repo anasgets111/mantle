@@ -466,6 +466,11 @@ impl Compositor for Niri {
         niri_action(action, "windows");
     }
 
+    /// niri before 26.12 refuses it.
+    fn redraw_all(&self) {
+        niri_action(niri_ipc::Action::ForceSendFrameCallbacks {}, "appearance");
+    }
+
     /// niri clamps `index`, reads `0` as `1` and ignores an unknown id.
     fn move_workspace_to_index(&self, id: &str, index: usize) {
         let Some(reference) = workspace_reference(id) else { return };
@@ -832,6 +837,7 @@ mod tests {
             Niri.set_fullscreen("7", false);
             Niri.set_maximized("7", true);
             Niri.set_maximized("7", false);
+            Niri.redraw_all();
         });
     }
 
@@ -893,6 +899,7 @@ mod tests {
                 "{\"Action\":{\"UnsetWindowFullscreen\":{\"id\":7}}}\n",
                 "{\"Action\":{\"SetWindowMaximizedToEdges\":{\"id\":7}}}\n",
                 "{\"Action\":{\"UnsetWindowMaximizedToEdges\":{\"id\":7}}}\n",
+                "{\"Action\":{\"ForceSendFrameCallbacks\":{}}}\n",
             ]
         );
     }

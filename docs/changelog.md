@@ -28,6 +28,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ### Fixed
 
+- **Theme switches on niri 26.12**, between dark and light or to another GTK theme, no longer flash the old colours when you go to a hidden workspace, unless an app takes over a second to restyle ([appearance](capabilities/appearance.md#backend)).
 - **Held keys on niri 26.12** repeat in text and password fields again, where a held letter typed once. `on_key` gets the letter in `key.text` on each repeat ([key handlers](guide/input.md#key-handlers)).
 - **niri 26.12** no longer fills the log with `skipped a niri event` warnings when you turn the touchpad on or off or record the screen.
 

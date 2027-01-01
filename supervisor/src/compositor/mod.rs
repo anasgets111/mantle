@@ -131,6 +131,10 @@ pub trait Compositor: Sync {
     fn set_floating(&self, id: &str, floating: bool) {
         unsupported(format_args!("set_floating({id:?}, {floating})"))
     }
+    /// Has every window draw a frame, hidden ones included.
+    fn redraw_all(&self) {
+        unsupported(format_args!("redraw_all()"))
+    }
     fn move_workspace_to_index(&self, id: &str, index: usize) {
         unsupported(format_args!("move_workspace_to_index({id:?}, {index})"))
     }
