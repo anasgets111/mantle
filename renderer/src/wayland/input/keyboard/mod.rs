@@ -383,6 +383,9 @@ impl KeyboardHandler for App {
         self.repeating = None;
     }
 
+    /// A repeat the compositor sends (`wl_seat` v10). SCTK gives it no `utf8`, so the press it repeats is
+    /// replayed. One whose press is gone is dropped: what held it lost focus, and the key may belong to a
+    /// password.
     fn repeat_key(
         &mut self,
         _conn: &Connection,
@@ -391,7 +394,9 @@ impl KeyboardHandler for App {
         _serial: u32,
         event: KeyEvent,
     ) {
-        self.apply_key(&event, true, None);
+        let held = self.repeating.as_ref().filter(|(held, _)| held.raw_code == event.raw_code);
+        let Some(press) = held.map(|(held, _)| held.clone()) else { return };
+        self.apply_key(&press, true, None);
     }
 
     // SCTK release events have no `utf8` and edit no buffer. A release stops the repeat it started,
@@ -517,19 +522,23 @@ impl App {
         })
     }
 
-    /// Holds `event` for repeat when repeating it would do anything: a modifier or an Enter would
-    /// only wake the loop to reach [`KeyAction::Ignore`]. A newer press takes the timer over.
+    /// Holds `event` for repeat when repeating it would do anything: an Enter would only wake the loop to
+    /// reach [`KeyAction::Ignore`]. A newer press takes the timer over, except a modifier's: the key held
+    /// under it goes on repeating, in the compositor too.
     fn arm_repeat(&mut self, event: KeyEvent) {
+        if event.keysym.is_modifier_key() {
+            return;
+        }
         let repeats = self.is_plain_tab(&event)
             || !matches!(self.field_key_action(&event, true), KeyAction::Ignore)
             || self.key_route(&event).is_some_and(|route| !self.route_handlers(&route, false).is_empty());
-        self.repeating =
-            self.repeat_info.filter(|_| repeats).map(|(delay, _)| (event, std::time::Instant::now() + delay));
+        let due = self.repeat_info.map(|(delay, _)| std::time::Instant::now() + delay);
+        self.repeating = repeats.then_some((event, due));
     }
 
     /// When the held key next repeats, for `poll`'s timeout.
     pub(in crate::wayland) fn next_repeat_deadline(&self) -> Option<std::time::Instant> {
-        self.repeating.as_ref().map(|(_, due)| *due)
+        self.repeating.as_ref().and_then(|(_, due)| *due)
     }
 
     /// Delivers the held key if its moment has come. One per turn, counted from now rather than
@@ -537,11 +546,13 @@ impl App {
     pub(in crate::wayland) fn fire_due_repeat(&mut self) {
         let now = std::time::Instant::now();
         let Some((_, interval)) = self.repeat_info else { return };
-        let Some((event, _)) = self.repeating.as_ref().filter(|(_, due)| *due <= now) else { return };
+        let Some((event, _)) = self.repeating.as_ref().filter(|(_, due)| due.is_some_and(|due| due <= now)) else {
+            return;
+        };
         let event = event.clone();
         self.apply_key(&event, true, None);
         if let Some((_, due)) = self.repeating.as_mut() {
-            *due = now + interval;
+            *due = Some(now + interval);
         }
     }
 

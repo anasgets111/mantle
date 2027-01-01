@@ -23,6 +23,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ### Fixed
 
+- **Held keys on niri 26.12** repeat in text and password fields again, where a held letter typed once. `on_key` gets the letter in `key.text` on each repeat ([key handlers](guide/input.md#key-handlers)).
 - **niri 26.12** no longer fills the log with `skipped a niri event` warnings when you turn the touchpad on or off or record the screen.
 
 ## 0.23.1 - 2026-12-31

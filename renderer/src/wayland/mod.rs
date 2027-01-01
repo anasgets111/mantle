@@ -238,8 +238,8 @@ pub struct App {
     /// drives its own repeat from a calloop timer, which this renderer does not link (ADR-0124),
     /// so `poll`'s deadline carries it instead.
     repeat_info: Option<(std::time::Duration, std::time::Duration)>,
-    /// The held key and when it next repeats.
-    repeating: Option<(KeyEvent, std::time::Instant)>,
+    /// The held key and when it next repeats, `None` when the compositor sends the repeats itself.
+    repeating: Option<(KeyEvent, Option<std::time::Instant>)>,
     /// Keys pressed while Lua could hear them, held for `on_key_release`.
     pressed_keys: Vec<input::keyboard::HeldPress>,
     /// Surfaces owed a repaint for a field's text, caret, blink or focus, which live outside the retained

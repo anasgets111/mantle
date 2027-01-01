@@ -377,6 +377,12 @@ mod tests {
         KeyboardHandler::press_key(app, &conn, &qh, &keyboard, 0, event);
     }
 
+    /// The repeat a compositor sends itself, without text as SCTK hands it over.
+    fn compositor_repeats(app: &mut App, queue: &EventQueue<App>, event: KeyEvent) {
+        let (conn, qh, keyboard) = (app.conn.clone(), queue.handle(), app.keyboard.clone().unwrap());
+        KeyboardHandler::repeat_key(app, &conn, &qh, &keyboard, 0, KeyEvent { utf8: None, ..event });
+    }
+
     /// Pressing a bar that takes no keyboard makes niri take it from an on-demand panel, so the
     /// panel's `wl_keyboard.leave` lands between the press and its release.
     #[test]
@@ -413,17 +419,21 @@ mod tests {
         let [none, ctrl, alt, logo] =
             [(false, false, false), (true, false, false), (false, true, false), (false, false, true)]
                 .map(|(ctrl, alt, logo)| Held { ctrl, alt, logo, ..Held::default() });
-        for (field, secure) in [
-            ("on_change = function(t) log[#log + 1] = t end", false),
-            (r#"secure_submit = { capability = "lock", action = "authenticate" }"#, true),
-        ] {
+        let plain = "on_change = function(t) log[#log + 1] = t end";
+        let password = r#"secure_submit = { capability = "lock", action = "authenticate" }"#;
+        for (field, secure, by_compositor) in
+            [(plain, false, false), (plain, false, true), (password, true, false), (password, true, true)]
+        {
             let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(&field_with_on_key(field));
             enter(&mut app, &mut queue, &mock, "bar@TEST");
-            app.repeat_info = Some(Default::default());
+            app.repeat_info = (!by_compositor).then(Default::default);
             for (pressed, then) in [(ctrl, none), (alt, none), (logo, none), (none, logo)] {
                 app.held = pressed;
                 press(&mut app, &queue, parse_combo("1").unwrap().0);
                 app.held = then;
+                if by_compositor {
+                    compositor_repeats(&mut app, &queue, parse_combo("1").unwrap().0);
+                }
                 app.fire_due_repeat();
             }
             if secure {
@@ -436,6 +446,23 @@ mod tests {
                 assert_eq!(app.lua_log(), ["", "1:nil", "1:nil", "1:nil", "1:nil", "1:nil", "1:nil", "1", "11"]);
             }
         }
+    }
+
+    /// A key held as the keyboard moves here goes on repeating in the compositor, and may be a password's.
+    #[test]
+    fn a_compositor_repeat_outlives_a_modifier_and_types_nothing_without_its_press() {
+        let (mut app, _dir, mut queue, mock) =
+            App::test_app_with_wire(&field_with_on_key("on_change = function(t) log[#log + 1] = t end"));
+        enter(&mut app, &mut queue, &mock, "bar@TEST");
+        let key = |name: &str| KeyEvent { raw_code: name.as_bytes()[0].into(), ..parse_combo(name).unwrap().0 };
+        press(&mut app, &queue, key("a"));
+        compositor_repeats(&mut app, &queue, key("b"));
+        press(&mut app, &queue, key("Shift_L"));
+        compositor_repeats(&mut app, &queue, key("a"));
+        leave(&mut app, &queue, "bar@TEST");
+        enter(&mut app, &mut queue, &mock, "bar@TEST");
+        compositor_repeats(&mut app, &queue, key("a"));
+        assert_eq!(app.lua_log(), ["", "a", "aa"]);
     }
 
     /// Tab from a multiline field: a chord reaches `on_key` and moves nothing, plain and Shift+Tab move.
@@ -701,7 +728,7 @@ mod tests {
             Key(name) => press(app, queue, key(name)),
             Repeat => {
                 if let Some((_, due)) = &mut app.repeating {
-                    *due = std::time::Instant::now();
+                    *due = Some(std::time::Instant::now());
                 }
                 app.fire_due_repeat();
             }
