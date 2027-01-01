@@ -7,6 +7,15 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+### Breaking
+
+- **Lua 5.5** replaces 5.4, which gets no more releases ([the VM](guide/runtime.md#the-vm)). Set `runtime.version` to `Lua 5.5` in an existing `.luarc.json`. **Edit** what your config uses:
+  - Assigning to a `for` loop's first variable is a syntax error. Copy it to a `local` first.
+  - A float turned into text shows up to 17 digits: `0.1 + 0.2` reads `0.30000000000000004`, not `0.3`. Format it, as in `string.format("%.14g", x)`.
+  - `math.pow`, `log10`, `atan2`, `cosh`, `sinh` and `tanh` are gone. Write `x ^ y`, `math.log(x, 10)` and `math.atan(y, x)`; build the other three from `math.exp`.
+  - `<=` on a table no longer falls back to `__lt`. Define `__le`.
+  - `collectgarbage("setpause")` and `("setstepmul")` raise. Remove them: Mantle now collects between frames.
+
 ## 0.23.1 - 2026-12-31
 
 Mistype the password of a new Wi-Fi network, say one letter short of eight, and the shell dropped the Wi-Fi you were on to try it; now it asks again and you stay online. No config needs an edit.

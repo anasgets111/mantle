@@ -515,7 +515,7 @@ impl RendererClient {
                 drop(kept);
                 // Finish the collector's cycle here, outside every budget: otherwise the apply's
                 // getters pay for sweeping the old evaluation's garbage (ADR-0290).
-                let _ = self.loader.lua().gc_collect();
+                crate::lua::collector::collect(self.loader.lua());
                 self.state.pending = Some((output, specs));
                 true
             }

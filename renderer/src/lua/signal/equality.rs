@@ -8,7 +8,7 @@ pub(super) fn is_comparable_literal(value: &Value) -> bool {
     matches!(value, Value::Nil | Value::Boolean(_) | Value::Integer(_) | Value::Number(_) | Value::String(_))
 }
 
-/// Whether writing `b` over `a` changes nothing a reader sees. Strict by variant, since Lua 5.4
+/// Whether writing `b` over `a` changes nothing a reader sees. Strict by variant, since Lua
 /// prints `1` and `1.0` differently, and floats by bits, so `-0.0` differs from `0.0` and NaN matches itself.
 fn same_scalar(a: &Value, b: &Value) -> bool {
     match (a, b) {

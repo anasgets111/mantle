@@ -7384,6 +7384,8 @@ points.
 
 Amends ADR-0271.
 
+Amendment, ADR-0443: steady churn no longer sweeps inside getters; the main loop collects between frames.
+
 ## 0291. The Renderer decodes capability action arguments before sending them
 
 A wrong argument (`mantle.lock:set_unlock_animation("fast")`, an empty `processes:start` name, a
@@ -8924,6 +8926,8 @@ and made every allocating getter start a cycle. Idle clock push, real bar config
 ponytail: anything that ends a cycle inside a getter (`collectgarbage`, a mode switch, an emergency GC)
 resets the debt, so the returned credit forces one extra cycle. Upgrade: refuse `collectgarbage` in getters.
 
+Amendment, ADR-0443: the collector is stopped and run between frames; Lua 5.5 has no credit to lend.
+
 ## 0373. `femtovg_path` drops zero-length curves; no cross-frame path cache
 
 femtovg halves a cubic until flat or 10 levels deep; one whose points coincide never tests flat: 2047
@@ -10032,3 +10036,19 @@ until it exits.
 
 Rejected: a systemd unit per install, which needs systemd; a pidfd, which cannot tell how an install ended
 before it was opened; a scope for the `sh`, more code for a service setup one setting fixes.
+
+## 0443. Lua 5.5, with the collector run by the main loop (supersedes ADR-0372's credit)
+
+lua.org releases no more 5.4. In 5.5 `LUA_GCSTEP` takes a `size_t` and only takes credit away, so ADR-0372's
+negative step became a forced step in every getter: a small pass went from 0.21 to 0.59 ms.
+
+1. The collector is stopped while budgeted code runs. The main loop spends up to 0.5 ms on a due cycle after it
+   flushes a turn, and polls without waiting until the cycle ends. A heap at 3x what the last cycle left is
+   collected when a budget closes; past it in code under no budget (`shell.lua`, callbacks), the instruction
+   hook hands pacing back to Lua until the next budget.
+2. `luaL_pushresult` steps the collector for each large string even when stopped, so the step multiplier is 1%
+   outside the slices.
+
+Pass p99 against 5.4, by live heap: 3 MiB 1.7 to 0.27 ms, 12 MiB 9.4 to 2.0 ms; equal CPU, peak heap up to a
+third higher. Rejected: stop and restart around each budget, which zeroes the debt (ADR-0290). ponytail: one Lua step
+marks a whole table or frees a whole run of new garbage, so a slice reached 9.5 ms at 12 MiB.

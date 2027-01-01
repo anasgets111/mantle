@@ -6,6 +6,7 @@ use mlua::{FromLuaMulti, Function, IntoLuaMulti, Lua};
 use shared::warn;
 
 use super::tracking::MemoTable;
+use crate::lua::collector;
 use crate::lua::location::Site;
 
 /// Runaway cap on the CPU one outermost evaluation may spend; overrunning it is an error. Sized
@@ -132,17 +133,7 @@ pub(crate) struct CpuBudget<'lua> {
     lua: &'lua Lua,
     /// No outer evaluation had started its CPU clock, so an overrun is this evaluation's own.
     pub(super) fresh: bool,
-    /// The outermost evaluation lent the collector [`GC_CREDIT_KIB`] to return on drop.
-    gc_deferred: bool,
-}
-
-/// Allocation credit lent to the collector for one outermost evaluation, far past the 2.5 ms budget.
-const GC_CREDIT_KIB: i32 = 1 << 20;
-
-/// `collectgarbage("step", kib)`: adds `kib` to the collector's debt, stepping only if it is then positive.
-fn gc_shift_debt(lua: &Lua, kib: i32) -> bool {
-    // SAFETY: `lua_gc` with `LUA_GCSTEP` takes one int and touches no stack slot; `exec_raw` runs it protected.
-    unsafe { lua.exec_raw::<()>((), |state| _ = mlua::ffi::lua_gc(state, mlua::ffi::LUA_GCSTEP, kib)) }.is_ok()
+    outermost: bool,
 }
 
 /// Installs the instruction hook for the life of the VM, once, before any config code runs.
@@ -163,7 +154,12 @@ pub(crate) fn install_hook(lua: &Lua) -> mlua::Result<()> {
         mlua::HookTriggers { every_nth_instruction: Some(CHECK_EVERY_N_INSTRUCTIONS), ..mlua::HookTriggers::new() },
         |lua, _| match expired_budget(lua, true) {
             Some(message) => Err(mlua::Error::runtime(message)),
-            None => Ok(mlua::VmState::Continue),
+            None => {
+                if lua.app_data_ref::<Budgets>().is_none_or(|budgets| budgets.stack.is_empty()) {
+                    collector::catch_up(lua);
+                }
+                Ok(mlua::VmState::Continue)
+            }
         },
     )
 }
@@ -290,15 +286,14 @@ impl<'lua> CpuBudget<'lua> {
             )));
         }
         let fresh = stack.first().is_none_or(|outer| outer.cpu.get().is_none());
-        // Garbage collection runs inside whichever allocation pays the heap's debt, so a getter
-        // was charged for collecting what a capability push or another getter left: 6 budget
-        // errors in 8 runs of a 56-image palette scan, none with the collector stopped. Deferred
-        // here, the evaluation's own allocation is paid for on exit, outside the budget (ADR-0372).
-        let gc_deferred = stack.is_empty() && lua.gc_is_running() && gc_shift_debt(lua, -GC_CREDIT_KIB);
+        let outermost = stack.is_empty();
+        if outermost {
+            collector::stop(lua);
+        }
         let mut deadline = stack.first().cloned().unwrap_or_else(|| Deadline::lazy(RUNAWAY_CAP));
         deadline.site = site;
         stack.push(deadline);
-        Ok(Self { lua, fresh, gc_deferred })
+        Ok(Self { lua, fresh, outermost })
     }
 
     /// Calls `f` under its own budget, erroring when the call raised or ran past the runaway cap: the one
@@ -331,8 +326,8 @@ impl Drop for CpuBudget<'_> {
             budgets.stack.pop();
         }
         // After the pop: a finalizer reading a signal opens a budget of its own.
-        if self.gc_deferred {
-            gc_shift_debt(self.lua, GC_CREDIT_KIB);
+        if self.outermost {
+            collector::relieve(self.lua);
         }
     }
 }
@@ -467,17 +462,19 @@ mod tests {
         assert!(!inside, "collection inside a getter is charged to its budget");
 
         // From a finished cycle, small getters must not start the next one (ADR-0372).
+        lua.load("pad = string.rep('x', 1 << 20)").exec().unwrap();
+        collector::collect(&lua);
+        lua.globals().set("collected", Value::Nil).unwrap();
         let collected: bool = lua
             .load(format!(
-                "pad = string.rep('x', 1 << 20) collected = nil collectgarbage() {finalizer}
-                for i = 1, 100 do computed({{a}}, function() return {{ i }} end):get() end return collected == true"
+                "{finalizer} for i = 1, 100 do computed({{a}}, function() return {{ i }} end):get() end return collected == true"
             ))
             .eval()
             .unwrap();
         assert!(!collected, "a small getter started a collection");
 
         // From a finished cycle, one getter drops ~8 MiB. Paid on exit, a whole cycle runs and
-        // frees it; unpaid, it waits for later allocations to collect.
+        // frees it; unpaid, it waits for the main loop.
         lua.gc_collect().unwrap();
         let before = lua.used_memory();
         lua.load("computed({a}, function() local g = {} for i = 1, 8 do g[i] = string.rep(i, 1 << 20) end return #g end):get()")
@@ -485,5 +482,16 @@ mod tests {
             .unwrap();
         let grown = lua.used_memory().saturating_sub(before);
         assert!(grown < 1 << 20, "the getter's garbage must be collected as it returns, {grown} bytes left");
+
+        // The getter left the collector stopped; the unbudgeted code after it must still be bounded.
+        let peak: f64 = lua
+            .load(
+                "computed({a}, function() return 1 end):get() local peak = 0 \
+                 for i = 1, 300000 do local _ = { i } if i % 1000 == 0 then peak = math.max(peak, collectgarbage('count')) end end \
+                 return peak",
+            )
+            .eval()
+            .unwrap();
+        assert!(peak < 8.0 * 1024.0, "unbudgeted code grew the heap to {peak} KiB");
     }
 }

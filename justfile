@@ -147,7 +147,7 @@ types:
     # `share/starter` ships no `.luarc.json`: `mantle init` writes one pointing at the *installed*
     # stubs, which would overwrite a checked-in copy. Absolute path: a relative one resolves
     # against the workspace being checked.
-    printf '{"runtime.version":"Lua 5.4","workspace.library":["%s/lua-meta"],"workspace.checkThirdParty":false}\n' "$PWD" >"$log/starter.luarc.json"
+    printf '{"runtime.version":"Lua 5.5","workspace.library":["%s/lua-meta"],"workspace.checkThirdParty":false}\n' "$PWD" >"$log/starter.luarc.json"
     # `--check` prints diagnostics to stdout mixed with a progress bar it redraws with carriage
     # returns, so capture and replay without the progress chunks on failure. Not
     # `--check_format=json`: only the human form carries the source line.
@@ -163,7 +163,7 @@ types:
     }
     check share/starter --configpath "$log/starter.luarc.json"
     # No library, which is the point: these files declare everything they reference.
-    printf '{"runtime.version":"Lua 5.4","workspace.checkThirdParty":false}\n' >"$log/meta.luarc.json"
+    printf '{"runtime.version":"Lua 5.5","workspace.checkThirdParty":false}\n' >"$log/meta.luarc.json"
     check lua-meta --configpath "$log/meta.luarc.json"
     echo "lua-meta type-checks, and the starter type-checks against it"
 

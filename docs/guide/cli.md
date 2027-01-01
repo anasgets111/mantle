@@ -253,7 +253,7 @@ the line that created the signal:
 ```text
 /home/me/.config/mantle: widgets/bar.lua:4: attempt to perform arithmetic on a nil value
 stack traceback:
-	widgets/bar.lua:4: in function 'widgets.bar.build'
+	widgets/bar.lua:4: in field 'build'
 	shell.lua:2: in main chunk
 /home/me/.config/mantle: shell.lua:2: text[1]: no property `contnet`; did you mean `content`? (at panel (shell.lua:7) > row (shell.lua:7) on `bar@DP-1`)
 /home/me/.config/mantle: shell.lua:9: text: invalid value for `content`: Signal getter on a `text` node failed: signal created at shell.lua:3: shell.lua:4: attempt to index a number value (local 'n') (at panel (shell.lua:9) on `bar@DP-1`)

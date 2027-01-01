@@ -568,7 +568,7 @@ mod tests {
                 ],
                 &[
                     "widgets/bar.lua:4: attempt to perform arithmetic on a nil value",
-                    "in function 'widgets.bar.build'",
+                    "in field 'build'",
                     "shell.lua:2: in main chunk",
                 ],
             ),

@@ -43,17 +43,17 @@ Saving any of the three re-runs `shell.lua` in place, and the edited module is l
 
 Mantle runs as two processes ([glossary](../glossary.md)). The **Supervisor** is the `mantle`
 process: it owns the backends, watches the config and restarts the other one. The **Renderer**
-holds the Lua VM, the scene and the Wayland connection, all on one thread. There is one Lua 5.4 VM
+holds the Lua VM, the scene and the Wayland connection, all on one thread. There is one Lua 5.5 VM
 per [generation](#evaluation-reload-and-generations). Anything that blocks it freezes every surface
 on every monitor, so the blocking parts of the standard library are removed (ADR-0048).
 
 | Library | Available | Missing |
 | :--- | :--- | :--- |
-| Base | `assert`, `collectgarbage`, `error`, `getmetatable`, `ipairs`, `load`, `next`, `pairs`, `pcall`, `print`, `rawequal`, `rawget`, `rawlen`, `rawset`, `require`, `select`, `setmetatable`, `tonumber`, `tostring`, `type`, `warn`, `xpcall`, `_G`, `_VERSION` (`"Lua 5.4"`). `warn` logs like `log.warn`, on by default; `warn("@off")` / `warn("@on")` toggle it | `dofile`, `loadfile` |
+| Base | `assert`, `collectgarbage`, `error`, `getmetatable`, `ipairs`, `load`, `next`, `pairs`, `pcall`, `print`, `rawequal`, `rawget`, `rawlen`, `rawset`, `require`, `select`, `setmetatable`, `tonumber`, `tostring`, `type`, `warn`, `xpcall`, `_G`, `_VERSION` (`"Lua 5.5"`). `warn` logs like `log.warn`, on by default; `warn("@off")` / `warn("@on")` toggle it | `dofile`, `loadfile` |
 | `coroutine` | `close`, `create`, `isyieldable`, `resume`, `running`, `status`, `wrap`, `yield` | None |
 | `string` | `byte`, `char`, `dump`, `find`, `format`, `gmatch`, `gsub`, `len`, `lower`, `match`, `pack`, `packsize`, `rep`, `reverse`, `sub`, `unpack`, `upper`. Strings have the usual `("x"):upper()` metatable | None |
-| `table` | `concat`, `insert`, `move`, `pack`, `remove`, `sort`, `unpack` | None |
-| `math` | `abs`, `acos`, `asin`, `atan`, `ceil`, `cos`, `deg`, `exp`, `floor`, `fmod`, `huge`, `log`, `max`, `maxinteger`, `min`, `mininteger`, `modf`, `pi`, `rad`, `random`, `randomseed`, `sin`, `sqrt`, `tan`, `tointeger`, `type`, `ult`, plus the 5.3 compatibility functions `atan2`, `cosh`, `frexp`, `ldexp`, `log10`, `pow`, `sinh`, `tanh` | None |
+| `table` | `concat`, `create`, `insert`, `move`, `pack`, `remove`, `sort`, `unpack` | None |
+| `math` | `abs`, `acos`, `asin`, `atan`, `ceil`, `cos`, `deg`, `exp`, `floor`, `fmod`, `huge`, `log`, `max`, `maxinteger`, `min`, `mininteger`, `modf`, `pi`, `rad`, `random`, `randomseed`, `sin`, `sqrt`, `tan`, `tointeger`, `type`, `ult`, plus `frexp` and `ldexp` | `atan2`, `cosh`, `log10`, `pow`, `sinh`, `tanh`, which Lua 5.5 removed |
 | `utf8` | `char`, `charpattern`, `codepoint`, `codes`, `len`, `offset` | None |
 | `package` | `config`, `cpath` (unused), `loaded`, `path` (the config directory only), `preload`, `searchers` (the Lua file searcher only), `searchpath` | `loadlib` exists but raises. C modules never load |
 | `os` | `clock`, `date`, `getenv`, `time`. `require("os")` returns the same four | `difftime`, `execute`, `exit`, `remove`, `rename`, `setlocale`, `tmpname` |
@@ -66,6 +66,9 @@ on every monitor, so the blocking parts of the standard library are removed (ADR
 files, use [`file.read`](scripting.md#file), or
 [`persistent_table`](scripting.md#persistent_table) for JSON the config also writes. To run a program, use `process.run`.
 For `os.difftime(a, b)`, write `a - b`.
+
+Mantle runs the garbage collector itself, mostly between frames, so `collectgarbage` settings made by a
+config do not last (ADR-0443).
 
 The engine adds these globals. Every module sees the same ones.
 
@@ -91,7 +94,7 @@ names inside that directory only.
 | Search path | `<config>/?.lua;<config>/?/init.lua`, nothing else. No system Lua paths, no `./` |
 | Names | Each `.` in a module name is a `/`: `require("widgets.clock")` loads `widgets/clock.lua`. `require("widgets")` also finds `widgets/init.lua` |
 | Cache | `package.loaded` behaves as usual within one evaluation. Every reload drops the config's own modules first, so an edited module is re-read. Standard modules stay |
-| Second value | Lua 5.4's `require` returns the module and its file path. In the last position of a table constructor both land in the table |
+| Second value | Lua 5.5's `require` returns the module and its file path. In the last position of a table constructor both land in the table |
 | Symlinks | `require` follows symlinked files and directories. The reload watcher follows symlinked directories but not symlinked files: saving a file linked from outside the config directory does not reload. Link its directory instead |
 
 Bind every module to a local before listing it, or the file path becomes a surface:

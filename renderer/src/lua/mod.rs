@@ -6,6 +6,7 @@
 pub mod action;
 pub mod calls;
 pub mod capability;
+pub(crate) mod collector;
 pub mod file;
 pub(crate) mod focus;
 pub mod fonts;
@@ -135,7 +136,7 @@ pub(crate) fn define(lua: &Lua, path: &str, stub: Stub, value: impl mlua::IntoLu
 }
 
 /// Points `require` only at the config directory (ADR-0047 decision 1), replacing Lua's default
-/// `/usr/local/share/lua/5.4/?.lua;...;./?.lua;./?/init.lua`. System entries let installed modules
+/// `/usr/local/share/lua/5.5/?.lua;...;./?.lua;./?/init.lua`. System entries let installed modules
 /// shadow config modules; `./` uses an unset Supervisor working directory, and a split config broke
 /// under systemd despite passing by-hand runs. A user path list is the luarocks upgrade path, not a
 /// silent restoration. `package.cpath` stays untouched: safe mode replaces C searchers and makes
@@ -214,8 +215,8 @@ impl Loader {
         for blocking in ["dofile", "loadfile"] {
             lua.globals().set(blocking, Value::Nil)?;
         }
-        // Pause 150, not 200: the heap peaks at 1.5x live instead of 2x, for twice the cycles over
-        // a live set of a few MiB. Incremental, not generational, keeps weak-table timing as tested.
+        // Pause 150 while Lua paces itself; `collector` says when it does. Incremental, not
+        // generational, keeps weak-table timing as tested.
         lua.gc_set_mode(mlua::state::GcMode::Incremental(mlua::state::GcIncParams::default().pause(150)));
         restrict_os(&lua)?;
         point_package_path_at(&lua, config_dir)?;
@@ -260,7 +261,7 @@ impl Loader {
         focus::begin_evaluation(&self.lua);
         icon_theme::begin_evaluation(&self.lua);
         outputs_file::begin_evaluation(&self.lua);
-        let value: Value = self.lua.load(source).set_name(format!("@{name}")).eval()?;
+        let value = self.lua.load(source).set_name(format!("@{name}")).eval::<Value>()?;
         Ok(LoadOutput { surfaces: collect_surfaces(value)? })
     }
 
@@ -341,7 +342,7 @@ fn loaded_module_names(lua: &Lua) -> mlua::Result<std::collections::HashSet<Stri
 /// Explains the "surface N is a X" case a config author cannot see by reading the file:
 /// `return { require(a), require(b) }` is a three-element list ending in a string.
 const REQUIRE_RETURNS_TWO_VALUES: &str = ". If that element came from a `require` in the last \
-position of this table, note that Lua 5.4's `require` returns the module *and* its file path, and a \
+position of this table, note that Lua's `require` returns the module *and* its file path, and a \
 call in last position expands to both: bind it to a local first";
 
 fn collect_surfaces(value: Value) -> Result<Vec<VirtualNode>, LoaderError> {

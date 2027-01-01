@@ -40,7 +40,7 @@ All three must be true:
 
 - **Architectural shape.** "Renderer generations run in separate processes."
 - **Integration patterns between owners.** "The supervisor and renderer use a private control protocol."
-- **Technology choices that carry lock-in.** SCTK, femtovg on EGL, taffy, vendored Lua 5.4. Record
+- **Technology choices that carry lock-in.** SCTK, femtovg on EGL, taffy, vendored Lua 5.5. Record
   only what would be costly to replace.
 - **Scope decisions.** "The capability authority owns revisions and stale-command rejection."
 - **Deliberate deviations from the obvious path.** Record choices a future maintainer might "fix".

@@ -49,7 +49,7 @@ fn desktop_id_from_uri(app_uri: &str) -> Option<&str> {
 }
 
 /// Decodes a `count` variant from the spec's `i64` (`x`) or common off-spec integer types (`i`,
-/// `u`, `t`), clamping to `0..=i64::MAX` (exact Lua 5.4 integer range) and draining anything else
+/// `u`, `t`), clamping to `0..=i64::MAX` (exact Lua integer range) and draining anything else
 /// without allocating.
 struct CountHint;
 

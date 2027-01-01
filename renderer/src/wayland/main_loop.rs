@@ -10,6 +10,9 @@ use super::*;
 use crate::client::FrameOutcome;
 use crate::lua::signal::thread_cpu_time;
 
+/// Lua collection one turn may spend after its frames are sent; an unfinished cycle resumes next turn.
+const GC_SLICE: std::time::Duration = std::time::Duration::from_micros(500);
+
 /// Ends the process on a dead Wayland connection, like the `EXIT_SUPERVISOR_GONE` arm below and for
 /// the same reason: `std::process::exit` skips destructors. Returning an error instead unwinds `App`,
 /// whose EGL surfaces and `wl_surface`s talk to the compositor that just left, which is how a log
@@ -381,6 +384,8 @@ pub fn run(
             Err(err) => return Err(err.into()),
             Ok(()) => {}
         }
+        // After the flush: this turn's frames are already with the compositor.
+        let collecting = crate::lua::collector::work(app.client.lua(), GC_SLICE);
         if let Some(guard) = event_queue.prepare_read() {
             let fd = guard.connection_fd();
             // Collect Lua garbage and hand glibc's free lists back to the OS once something freed in
@@ -388,7 +393,7 @@ pub fn run(
             // worth a full GC. Before the deadline so a trim that just ran leaves no wake behind.
             // ponytail: a trim can land between two animation frames, one frame's hitch per release.
             if app.trim.take_due(std::time::Instant::now()) {
-                let _ = app.client.lua().gc_collect();
+                crate::lua::collector::collect(app.client.lua());
                 // SAFETY: plain one-integer FFI. `malloc_trim` locks the arenas itself and only
                 // `madvise`s pages the allocator already holds free, never live chunks.
                 #[cfg(target_env = "gnu")]
@@ -419,6 +424,7 @@ pub fn run(
                 .chain(app.captures.next_request_deadline())
                 .chain(app.trim.deadline())
                 .chain(app.next_still_deadline())
+                .chain(collecting.then(std::time::Instant::now))
                 .min();
             let timeout = deadline.map_or(nix::poll::PollTimeout::NONE, |due| {
                 crate::wake::poll_timeout(due.saturating_duration_since(std::time::Instant::now()))
