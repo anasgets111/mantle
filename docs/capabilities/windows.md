@@ -63,9 +63,9 @@ Call each as `mantle.windows:<action>(arguments...)`; `?` marks an argument you 
 | --- | --- | --- |
 | `focus` | `id: string` | Focuses a window. |
 | `close` | `id: string` | Asks the compositor to close the window. |
-| `set_fullscreen` | `id: string, fullscreen: boolean` | Sets fullscreen on or off; no-op on niri. |
+| `set_fullscreen` | `id: string, fullscreen: boolean` | Sets fullscreen on or off. On niri from 26.12. |
 | `set_minimized` | `id: string, minimized: boolean` | Sets minimized on or off; wlr only. |
-| `set_maximized` | `id: string, maximized: boolean` | Sets maximized on or off; no-op on niri, sway and mango. |
+| `set_maximized` | `id: string, maximized: boolean` | Sets maximized on or off; no-op on sway and mango. On niri from 26.12. |
 | `move_to_workspace` | `id: string, workspace_id: string` | Moves a window to a workspace; no-op on mango and wlr. |
 | `move_to_index` | `id: string, index: integer` | Moves the window's whole column to a 1-based position on its workspace and focuses the window. `0` counts as `1`, and an index past the end as the last. Ignores a floating window. niri only. |
 | `set_floating` | `id: string, floating: boolean` | Floats or tiles a window; no change when it already is. No-op on wlr. |
@@ -77,13 +77,16 @@ niri, Hyprland, sway and mango share the `workspaces` reader; any other composit
 
 | Backend | Reports | Writes |
 | :--- | :--- | :--- |
-| niri | `floating`, `column`, `tile`, `pid` | `focus`, `close`, `move_to_workspace`, `move_to_index`, `set_floating` |
+| niri | `floating`, `column`, `tile`, `pid` | `focus`, `close`, `set_fullscreen`, `set_maximized`, `move_to_workspace`, `move_to_index`, `set_floating` |
 | Hyprland | `floating`, `fullscreen`, `maximized`, `pid` | `focus`, `close`, `set_fullscreen`, `set_maximized`, `move_to_workspace`, `set_floating` |
 | sway | `floating`, `fullscreen`, `pid` | `focus`, `close`, `set_fullscreen`, `move_to_workspace`, `set_floating` |
 | mango | `floating`, `fullscreen`, `maximized`, `minimized`, `pid` | `focus`, `close`, `set_fullscreen`, `set_floating` |
 | wlr foreign-toplevel | `fullscreen`, `maximized`, `minimized` | `focus`, `close`, `set_fullscreen`, `set_minimized`, `set_maximized` |
 
 A mango window's `workspace_id` is its lowest tag on its output (`nil` on the special tag).
+
+niri takes `set_fullscreen` and `set_maximized` from 26.12. It does not report either state, so a toggle
+button has to remember which one it last asked for.
 
 A flag a backend does not report is `nil`; an action it lacks is logged at debug level and dropped.
 A window's `id` also feeds [`capture { window = id }`](../nodes/capture.md), except on wlr. On sway and

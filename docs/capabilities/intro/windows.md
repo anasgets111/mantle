@@ -24,13 +24,16 @@ niri, Hyprland, sway and mango share the `workspaces` reader; any other composit
 
 | Backend | Reports | Writes |
 | :--- | :--- | :--- |
-| niri | `floating`, `column`, `tile`, `pid` | `focus`, `close`, `move_to_workspace`, `move_to_index`, `set_floating` |
+| niri | `floating`, `column`, `tile`, `pid` | `focus`, `close`, `set_fullscreen`, `set_maximized`, `move_to_workspace`, `move_to_index`, `set_floating` |
 | Hyprland | `floating`, `fullscreen`, `maximized`, `pid` | `focus`, `close`, `set_fullscreen`, `set_maximized`, `move_to_workspace`, `set_floating` |
 | sway | `floating`, `fullscreen`, `pid` | `focus`, `close`, `set_fullscreen`, `move_to_workspace`, `set_floating` |
 | mango | `floating`, `fullscreen`, `maximized`, `minimized`, `pid` | `focus`, `close`, `set_fullscreen`, `set_floating` |
 | wlr foreign-toplevel | `fullscreen`, `maximized`, `minimized` | `focus`, `close`, `set_fullscreen`, `set_minimized`, `set_maximized` |
 
 A mango window's `workspace_id` is its lowest tag on its output (`nil` on the special tag).
+
+niri takes `set_fullscreen` and `set_maximized` from 26.12. It does not report either state, so a toggle
+button has to remember which one it last asked for.
 
 A flag a backend does not report is `nil`; an action it lacks is logged at debug level and dropped.
 A window's `id` also feeds [`capture { window = id }`](../nodes/capture.md), except on wlr. On sway and

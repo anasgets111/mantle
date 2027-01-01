@@ -378,8 +378,27 @@ impl Compositor for Niri {
         niri_action(niri_ipc::Action::CloseWindow { id: Some(id) }, "windows");
     }
 
-    // No `set_fullscreen`: niri only toggles and never reports the state, so a toggle could undo
-    // the request.
+    /// niri before 26.12 refuses this one and `set_maximized`. Its toggles are no stand-in: it never
+    /// reports the state, so a toggle could undo the request.
+    fn set_fullscreen(&self, id: &str, fullscreen: bool) {
+        let Some(id) = window_id(id) else { return };
+        let action = if fullscreen {
+            niri_ipc::Action::SetWindowFullscreen { id: Some(id) }
+        } else {
+            niri_ipc::Action::UnsetWindowFullscreen { id: Some(id) }
+        };
+        niri_action(action, "windows");
+    }
+
+    fn set_maximized(&self, id: &str, maximized: bool) {
+        let Some(id) = window_id(id) else { return };
+        let action = if maximized {
+            niri_ipc::Action::SetWindowMaximizedToEdges { id: Some(id) }
+        } else {
+            niri_ipc::Action::UnsetWindowMaximizedToEdges { id: Some(id) }
+        };
+        niri_action(action, "windows");
+    }
 
     fn move_window(&self, id: &str, workspace_id: &str) {
         let Some(reference) = workspace_reference(workspace_id) else { return };
@@ -750,7 +769,11 @@ mod tests {
             Niri.set_overview(true);
             Niri.set_overview(false);
             Niri.focus_window("x");
+            Niri.toggle_special("magic");
             Niri.set_fullscreen("7", true);
+            Niri.set_fullscreen("7", false);
+            Niri.set_maximized("7", true);
+            Niri.set_maximized("7", false);
         });
     }
 
@@ -781,7 +804,7 @@ mod tests {
             &[
                 "switch_layout index 256 is out of range for niri",
                 r#""x" is not a niri window id"#,
-                r#"set_fullscreen("7", true) is not supported"#,
+                r#"toggle_special("magic") is not supported"#,
                 "window 8 is in no column",
                 "window 9 is in no column",
                 "niri refused FocusWindow { id: 6 }: no such action",
@@ -808,6 +831,10 @@ mod tests {
                 "{\"Action\":{\"MoveWorkspaceToIndex\":{\"index\":1,\"reference\":{\"Id\":5}}}}\n",
                 "{\"Action\":{\"OpenOverview\":{}}}\n",
                 "{\"Action\":{\"CloseOverview\":{}}}\n",
+                "{\"Action\":{\"SetWindowFullscreen\":{\"id\":7}}}\n",
+                "{\"Action\":{\"UnsetWindowFullscreen\":{\"id\":7}}}\n",
+                "{\"Action\":{\"SetWindowMaximizedToEdges\":{\"id\":7}}}\n",
+                "{\"Action\":{\"UnsetWindowMaximizedToEdges\":{\"id\":7}}}\n",
             ]
         );
     }

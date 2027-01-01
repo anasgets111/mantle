@@ -1249,9 +1249,9 @@ local AppearanceCapability = {}
 ---@class WindowsCapability: Capability<WindowsState>, userdata
 ---@field focus fun(self: WindowsCapability, id: string) Focuses a window.
 ---@field close fun(self: WindowsCapability, id: string) Asks the compositor to close the window.
----@field set_fullscreen fun(self: WindowsCapability, id: string, fullscreen: boolean) Sets fullscreen on or off; no-op on niri.
+---@field set_fullscreen fun(self: WindowsCapability, id: string, fullscreen: boolean) Sets fullscreen on or off. On niri from 26.12.
 ---@field set_minimized fun(self: WindowsCapability, id: string, minimized: boolean) Sets minimized on or off; wlr only.
----@field set_maximized fun(self: WindowsCapability, id: string, maximized: boolean) Sets maximized on or off; no-op on niri, sway and mango.
+---@field set_maximized fun(self: WindowsCapability, id: string, maximized: boolean) Sets maximized on or off; no-op on sway and mango. On niri from 26.12.
 ---@field move_to_workspace fun(self: WindowsCapability, id: string, workspace_id: string) Moves a window to a workspace; no-op on mango and wlr.
 ---@field move_to_index fun(self: WindowsCapability, id: string, index: integer) Moves the window's whole column to a 1-based position on its workspace and focuses the window. `0` counts as `1`, and an index past the end as the last. Ignores a floating window. niri only.
 ---@field set_floating fun(self: WindowsCapability, id: string, floating: boolean) Floats or tiles a window; no change when it already is. No-op on wlr.

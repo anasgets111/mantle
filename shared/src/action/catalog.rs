@@ -759,7 +759,7 @@ pub enum WindowsAction {
         #[serde(deserialize_with = "super::non_empty")]
         id: String,
     },
-    /// Sets fullscreen on or off; no-op on niri.
+    /// Sets fullscreen on or off. On niri from 26.12.
     SetFullscreen {
         #[serde(deserialize_with = "super::non_empty")]
         id: String,
@@ -771,7 +771,7 @@ pub enum WindowsAction {
         id: String,
         minimized: bool,
     },
-    /// Sets maximized on or off; no-op on niri, sway and mango.
+    /// Sets maximized on or off; no-op on sway and mango. On niri from 26.12.
     SetMaximized {
         #[serde(deserialize_with = "super::non_empty")]
         id: String,

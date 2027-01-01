@@ -16,6 +16,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
   - `<=` on a table no longer falls back to `__lt`. Define `__le`.
   - `collectgarbage("setpause")` and `("setstepmul")` raise. Remove them: Mantle now collects between frames.
 
+### Added
+
+- **`mantle.windows`** on niri 26.12: `:set_fullscreen` and `:set_maximized` work, so a taskbar or dock can make any window fullscreen or maximize it. On niri before, both did nothing ([backends](capabilities/windows.md#backend)).
+
 ### Changed
 
 - **`mantle check`** lays the config out a fifth time with every optional field absent, so `battery.time_to_full + 1` without a `nil` check fails there instead of on your screen. It also warns when you read a `persistent_table` key that nearly spells a declared one, such as `colr` for `color` ([what check covers](guide/cli.md#what-check-covers)).
