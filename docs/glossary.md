@@ -7,7 +7,7 @@ scope, capability roster) lives in [`CONTEXT.md`](../CONTEXT.md).
 
 | Term | Meaning |
 | :--- | :--- |
-| **Supervisor** | The long-lived `mantle` process. Owns capabilities, idle-notify, PAM, polkit, session processes, the file watcher and the control socket; spawns the Renderer and respawns it after a crash. See [CLI](guide/cli.md#binaries). |
+| **Supervisor** | The long-lived `mantle` process. Owns capabilities, idle-notify, PAM, polkit, session processes, the file watcher and the control socket; spawns the Renderer and respawns it after a crash, and starts itself again after a panic. See [CLI](guide/cli.md#binaries). |
 | **Renderer** | The `mantle-renderer` process: the Lua VM, the scene, the Wayland client and painting. One per generation. See [runtime](guide/runtime.md#the-vm). |
 | **Generation** | One Renderer process and its Lua VM. Only a Renderer replacement (after a crash) starts a new one; a reload does not. |
 | **Instance directory** | `$XDG_RUNTIME_DIR/mantle/<pid>-<start ms>/`, one per running `mantle`: control socket, log, lock file, icon spools. `mantle list`, `log`, `set`, `toggle` and `call` pick one. See [which shell](guide/cli.md#which-config-and-which-shell). |

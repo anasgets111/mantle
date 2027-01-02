@@ -122,7 +122,8 @@ impl Supervisor {
         process_done_tx: tokio::sync::mpsc::UnboundedSender<(u32, u64)>,
     ) -> Self {
         // Read before boot registration; reading later would race it.
-        let lock_phase = match locked_flag.is_set() {
+        let lock_wanted = locked_flag.is_only_asked();
+        let lock_phase = match locked_flag.is_set() && !lock_wanted {
             true => LockPhase::Recovering { debt: Debt::new(RelockReason::SupervisorRestarted), retry_at: None },
             false => LockPhase::Idle,
         };
@@ -154,7 +155,7 @@ impl Supervisor {
             renderer_departed: false,
             exit_code: 0,
             lock_phase,
-            lock_wanted: false,
+            lock_wanted,
             lock_id: 0,
             hydrated: None,
             processes: HashMap::new(),
@@ -492,6 +493,22 @@ impl Supervisor {
         );
     }
 
+    /// Runs a program command held back after a panic, unless its Renderer is gone.
+    pub(crate) async fn dispatch_held(&mut self, envelope: &shared::CommandEnvelope) {
+        if envelope.params.generation_id != self.authoritative.generation_id {
+            return;
+        }
+        match envelope.params.capability.as_str() {
+            "process" => self.dispatch_process_command(envelope).await,
+            _ => self.dispatch_capability_command(Capability::Processes, envelope),
+        }
+    }
+
+    /// Whether this stop ends in a re-exec after a protocol mismatch, not in an exit (ADR-0400).
+    pub(crate) fn will_reexec(&self) -> bool {
+        self.exit_code == shared::EXIT_PROTOCOL_MISMATCH
+    }
+
     /// Reaps authoritative Renderer and live `process.run` children with SIGTERM/SIGKILL and
     /// `DEFAULT_REAP_GRACE`, and returns the process exit status. Skip a Renderer already collected
     /// by [`Supervisor::replace_departed_renderer`], avoiding a misleading "already reaped" log.
@@ -802,6 +819,7 @@ pub(crate) mod tests {
         // renderer_departed = false ensures shutdown reap kills the live replacement child too, and
         // the stop's exit status is what `run_supervisor` hands `process::exit`.
         guard.release(&supervisor.authoritative.child);
+        assert!(supervisor.will_reexec(), "a panic in this teardown must still restart");
         assert_eq!(supervisor.reap().await, shared::EXIT_PROTOCOL_MISMATCH);
         assert!(supervisor.authoritative.child.try_wait().unwrap().is_some());
         assert!(supervisor.processes.is_empty());

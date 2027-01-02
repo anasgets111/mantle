@@ -122,6 +122,10 @@ impl Supervisor {
     /// after a correct password stays up; one already being released is taken again once it lands.
     pub(crate) fn request_lock(&mut self) {
         self.lock_wanted = true;
+        // A lock that may be held is marked already.
+        if self.lock_phase == LockPhase::Idle {
+            self.locked_flag.set_asked();
+        }
         self.lock.record(lock::LockEvent::LockRequested);
         if let LockPhase::Held { release: release @ Release::Scheduled(_), .. } = &mut self.lock_phase {
             *release = Release::None;
@@ -503,7 +507,7 @@ mod tests {
         let (mut supervisor, _started, _open) = booted(&bus, dir.path()).await;
         supervisor.lock_requested_by_logind();
         supervisor.request_lock();
-        assert!(!marked(dir.path()), "nothing was sent, so nothing can be held");
+        assert!(supervisor.locked_flag.is_only_asked(), "nothing was sent, so nothing can be held");
 
         let (tx, mut frames) = mpsc::channel(64);
         supervisor.registry.register(0, tx, Default::default());
@@ -511,7 +515,7 @@ mod tests {
         assert_eq!(sent(&mut frames), [], "not before the Wayland thread has resolved its config");
         supervisor.record_can_lock(true);
         assert_eq!(sent(&mut frames), [(true, 1)]);
-        assert!(marked(dir.path()), "set with the lock; its order is the failed-enqueue test's");
+        assert!(marked(dir.path()) && !supervisor.locked_flag.is_only_asked(), "set with the lock");
         // A reconnect replays again; the lock in flight is not asked twice.
         supervisor.hydrate(0);
         supervisor.record_can_lock(true);
@@ -534,6 +538,25 @@ mod tests {
         assert_eq!(sent(&mut frames), [(true, 1)]);
         report(&mut supervisor, 1, shared::LockOutcome::Locked);
         assert!(matches!(supervisor.lock_phase, LockPhase::Held { .. }));
+    }
+
+    /// A Supervisor that panics before it sent a lock leaves the ask to the next one, which is not told the
+    /// session may be locked: a config that cannot lock answers it for good.
+    #[tokio::test]
+    async fn a_lock_asked_before_a_restart_is_asked_again_and_a_refusal_ends_it() {
+        let bus = private_bus().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut old, _started, _open) = booted(&bus, dir.path()).await;
+        old.request_lock();
+        drop(old);
+
+        let (mut supervisor, _started, _open) = booted(&bus, dir.path()).await;
+        assert_eq!(supervisor.lock_phase, LockPhase::Idle);
+        let mut frames = up(&mut supervisor);
+        assert_eq!(sent(&mut frames), [(true, 1)]);
+        report(&mut supervisor, 1, shared::LockOutcome::Refused("no lock surface".into()));
+        assert!(!marked(dir.path()));
+        assert_eq!(supervisor.next_lock_deadline(), None, "no retry");
     }
 
     /// Only the acquisition in flight, by generation and id, moves the phase, the marker or logind's

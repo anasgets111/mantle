@@ -1,5 +1,5 @@
 //! How `mantle` starts itself again: `-d` in a session of its own, and a re-exec onto the installed
-//! binary after a protocol mismatch (#104).
+//! binary after a protocol mismatch (#104) or a panic ([`crate::crash`]).
 
 use std::error::Error;
 use std::path::Path;
@@ -9,9 +9,9 @@ use shared::error;
 
 use crate::instance;
 
-/// Starts `command`'s child in its own session with every inherited fd above stderr closed on exec.
-/// A launcher's stray fds (a held `flock`, say) would otherwise live as long as the shell and its Renderer.
-fn new_session_without_inherited_fds(command: &mut std::process::Command) {
+/// Starts `command`'s child in its own session, which also leads its own group. For a child the Supervisor
+/// keeps, it says the child outlives the shell: [`crate::crash`] spares it.
+pub(crate) fn in_new_session(command: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
     // SAFETY: runs in the forked child where only this thread exists; `setsid` is async-signal-safe
     // and touches no Rust state.
@@ -21,10 +21,10 @@ fn new_session_without_inherited_fds(command: &mut std::process::Command) {
             _ => Ok(()),
         })
     };
-    without_inherited_fds(command);
 }
 
-/// Closes every fd above stderr on `command`'s exec, the instance lock and D-Bus sockets included.
+/// Closes every fd above stderr on `command`'s exec, the instance lock and D-Bus sockets included. A
+/// launcher's stray fds (a held `flock`, say) would otherwise live as long as the shell and its Renderer.
 fn without_inherited_fds(command: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
     // SAFETY: `close_range` is async-signal-safe and touches no Rust state. An old kernel without it
@@ -63,19 +63,50 @@ pub(crate) fn reexec_command(
         return None;
     }
     let exe = exe.inspect_err(|err| error!("cannot find mantle to re-execute: {err}; start it again")).ok()?;
-    let [stdout, stderr] = stdio;
+    let mut command = same_start(exe, argv, detached, stdio);
+    command.env(REEXEC_ENV, shared::PROTOCOL_VERSION.to_string());
+    Some(command)
+}
+
+/// `exe` without the mark `/proc/self/exe` carries once the file was replaced, so a reinstalled one is found.
+pub(crate) fn undeleted(exe: &Path) -> std::path::PathBuf {
+    exe.to_str().and_then(|exe| exe.strip_suffix(" (deleted)")).map_or_else(|| exe.into(), Into::into)
+}
+
+/// The command that runs `exe` the way this process was started: `argv`, `argv[0]` included, and `stdio`.
+pub(crate) fn same_start(
+    exe: &Path,
+    argv: impl IntoIterator<Item = std::ffi::OsString>,
+    detached: bool,
+    [stdout, stderr]: [std::os::fd::OwnedFd; 2],
+) -> std::process::Command {
     let mut command = std::process::Command::new(exe);
     let mut argv = argv.into_iter();
     // As launched, so a `/proc/<pid>/cmdline` matcher still finds it.
     if let Some(arg0) = argv.next() {
         std::os::unix::process::CommandExt::arg0(&mut command, arg0);
     }
-    command.args(argv).env(REEXEC_ENV, shared::PROTOCOL_VERSION.to_string()).stdout(stdout).stderr(stderr);
+    command.args(argv).stdout(stdout).stderr(stderr);
     if detached {
         command.env(DETACHED_ENV, "1");
     }
     without_inherited_fds(&mut command);
-    Some(command)
+    command
+}
+
+/// Replaces this process with `command`; returns only if that failed, which it reports to stderr and to
+/// `log`. Call it once [`crate::log::Tees::finish`] has put the start's own stderr back.
+pub(crate) fn exec(command: &mut std::process::Command, log: Option<&Path>) {
+    let err = std::os::unix::process::CommandExt::exec(command);
+    let report = || error!("could not execute {}: {err}; start mantle again", command.get_program().display());
+    report();
+    // Best effort: what the caller does next matters more than the line.
+    if let Some(log) = log
+        && let Ok(log) = std::fs::File::options().append(true).open(log)
+        && nix::unistd::dup2_stderr(&log).is_ok()
+    {
+        report();
+    }
 }
 
 /// Set by [`detach_self`] on its child only, so `started` can say "(detached)" without guessing
@@ -110,7 +141,8 @@ pub(crate) fn detach_self(root: &Path) -> Result<(), Box<dyn Error>> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    new_session_without_inherited_fds(&mut command);
+    in_new_session(&mut command);
+    without_inherited_fds(&mut command);
     let mut child = command.spawn()?;
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     // The log too: it lands after the lock, and until then `mantle log` would pick another shell.

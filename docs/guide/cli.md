@@ -175,7 +175,7 @@ Client commands pick one:
 | `log` | That shell, running or stopped | The newest running shell on that config, else its last stopped run | The newest running shell, with a note when several are running, else the last stopped run this login |
 
 A stopped run's log stays until logout clears `$XDG_RUNTIME_DIR`. `mantle log` says so when it
-prints one.
+prints one. A shell that restarts after a panic keeps only the log before its own.
 
 ## Values and arguments
 

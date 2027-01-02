@@ -39,6 +39,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 - **Animations** are less likely to skip a frame about a second after a window closes or a config reloads, in configs that keep a lot of data in Lua ([the VM](guide/runtime.md#the-vm)).
 - **`on_drag`**: a card or splitter that moves under its own drag no longer jumps ahead of a fast mouse. When several moves landed before the next layout, each was measured from the old place, so adding them up counted the same pixels twice. Now they arrive as one `"move"` at the newest position, and `velocity` still counts them all ([pointer](guide/input.md#pointer)).
 - **`geometry`** and `elided`: a card that grew while something on it animated showed one frame placed from its old size. Now what reads the measurement is laid out again before that frame. If the card's own size is tweened, its readers still wait for the tween to end ([geometry](guide/signals.md#geometry-read-a-nodes-laid-out-rect)).
+- **The shell** no longer vanishes for good after an internal error, or leaves a locked screen with no password field. It is back in about a second, still locked if it was, and stops the programs it had started first ([after a panic](guide/runtime.md#after-a-panic)).
 
 ## 0.23.1 - 2026-12-31
 

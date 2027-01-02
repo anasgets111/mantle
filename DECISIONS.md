@@ -1418,6 +1418,8 @@ persistent lock marker was not built yet.
 Decision 4 is superseded, and 3 by the ADR-0058 amendment. Nothing restarts the pair; the service
 unit is deleted.
 
+Amendment, ADR-0445: a panic in the Supervisor restarts the pair in place.
+
 ## 0060. A restarted Supervisor learns the session was locked from a file in the runtime directory
 
 1. Keep the lock fact in $XDG_RUNTIME_DIR/obelisk-session-locked so it survives SIGKILL but not the
@@ -1436,6 +1438,9 @@ protocol cannot query lock state. Clean Supervisor shutdown must not clear the m
 Amended by ADR-0222: the marker is `$XDG_RUNTIME_DIR/obelisk/session-locked`.
 
 Amended by ADR-0391: the marker is `session-locked-<display>`, one per compositor.
+
+Amendment, ADR-0445: the marker reads `asked` for a lock not sent yet, so a restart asks again but does not take the
+session for locked. A clean stop removes it.
 
 ## 0061. Desktop entries are an enumerated capability, not a lookup call
 
@@ -9469,6 +9474,8 @@ not measured; the compositor's own lock screen shows meanwhile. Rejected: passin
 (the marker carries the one fact that must survive); a lifetime "already re-executed" flag (a
 long-lived session would lose the feature at its next upgrade).
 
+Amendment, ADR-0445: a panic re-executes too, under a marker of its own, `MANTLE_PANICS`.
+
 ## 0401. Popups wait for their panel's first configure, except grabs
 
 A `grab = false` popup whose parent panel is not configured yet is not created (#136). While a
@@ -10119,3 +10126,22 @@ A broken save left the shell on screen without timers, actions or children, or w
 
 Rejected: staging new registrations beside the live ones, where a handle the old run left in a global still
 reaches the live set. Tables edited in place are not undone.
+
+## 0445. A panicking Supervisor re-executes itself in place (amends ADR-0059, 0060, 0400)
+
+Release builds abort on a panic, so one in any capability ended the shell, and a session locked at that moment
+was left with no lock client and no way to type the password.
+
+1. The panic hook executes the start's path and arguments under the same pid, or `/proc/self/exe` if that path
+   is gone. Only the panic count, the pid and the first start's time pass on, in `MANTLE_PANICS`; one that names
+   another pid is ignored, so a value set by hand ends nothing.
+2. The new image kills the old Renderer first, because the compositor refuses a second lock client, and relocks
+   from ADR-0060's marker. The other programs the old image started get 5 s to end, and new ones wait for them.
+   Children older than the first start are a launcher's and stay.
+3. The fourth panic in a row, each within 60 s of a start, and any start that fails after a panic wait 30 s. It
+   never gives up, as ADR-0058's brake does not: nothing else would bring the lock screen back.
+
+Measured in a headless compositor, release build: lock screen back in 0.5-1.1 s, and the password unlocks.
+
+Rejected: unwinding, which keeps a half-updated Supervisor holding the lock. Not covered: fatal signals such as
+SIGSEGV, and a suspend during the restart, which is not held for the lock.

@@ -66,8 +66,10 @@ On top of the `ponytail` skill, Mantle adds:
   both.
 - **Deps.** Never pin a crate below its latest compatible version to remove a duplicate. Update to
   the releases that unify it, or ask.
-- **Supervisor.** No service file and no external restart. Durability is panic containment inside
-  the running Supervisor; Renderer respawn stays.
+- **Supervisor.** No service file and no external restart. Nothing contains a panic: release builds
+  abort on one, so the Supervisor re-executes itself in place (`supervisor/src/crash.rs`) and starts
+  cold, with only the session lock marker carried over. A fatal signal such as SIGSEGV still ends it.
+  Renderer respawn stays.
 - **Publishing.** Pushing (branches or tags) and `just swap` are always the user's explicit call.
 - **Deferred work** becomes a labeled GitHub issue here; first read `docs/development/issues.md`.
 

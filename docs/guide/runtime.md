@@ -151,6 +151,7 @@ How each failure ends:
 | The session lock is refused, or the compositor ends it | `mantle.rescue` becomes `{ is_rescue = true, error_log = "<the reason>" }`. The error is logged ([lock](../surfaces/lock.md)) |
 | A reload would recreate the lock surface while locked | Refused with a warning and `mantle.rescue`; save again after unlocking |
 | The Renderer crashes | The Supervisor starts a new generation. After three crashes within 60 s, it waits 30 s before the next respawn |
+| The Supervisor panics | It logs the panic and starts again under the same pid, with the same arguments, in about a second. A locked session stays locked ([after a panic](#after-a-panic)) |
 | The compositor goes away | The Renderer exits with code 71 and the Supervisor shuts down instead of respawning |
 | The compositor lacks `wl_compositor`, `wl_shm` or `wlr-layer-shell-v1` | The Renderer logs the missing protocol and exits with code 69, and the Supervisor shuts down instead of respawning |
 | A new Renderer speaks another protocol, such as after a package upgrade that changed it | The Supervisor logs both protocol versions and closes the Renderer's connection, so the Renderer exits (or is killed 5 s later), and itself stops as on `SIGTERM`, then re-executes the installed `mantle` with the same arguments. The new one starts cold and retakes a held session lock. If that `mantle` cannot be executed, or its own Renderer speaks another protocol too, it exits with status 76: start `mantle` again once the upgrade finishes |
@@ -190,6 +191,20 @@ return panel {
     },
 }
 ```
+
+### After a panic
+
+A panic is a bug in the Supervisor, not in your config. The shell that comes back is a fresh start, and
+`mantle log` shows it; its first line names the log that holds the panic.
+
+- **Locked session.** The compositor covers the screen until the lock screen is back. A suspend during the
+  restart is not held for the lock.
+- **Lost.** Open notifications, a login or polkit prompt and a `persistent_table` change not yet saved.
+- **Programs.** What `process.run` and `session_process` started gets `SIGTERM`, then `SIGKILL` after 5 s, and
+  the new config's programs start once those are gone. A package install and `process.detach` programs go on.
+- **Repeated panics.** The fourth in a row, each within 60 s of a start, waits 30 s. A start that fails after a
+  panic, such as with the system bus down, is tried again every 30 s.
+- **Not covered.** A fatal signal, such as a segmentation fault in a library, ends the shell.
 
 ## What survives a reload
 
@@ -238,6 +253,7 @@ it.
 | Process output line | 64 KiB | One line a `process.run` child writes | The line arrives cut; its tail is dropped |
 | Reload debounce | 200 ms after the last file event | The watcher | A burst of saves reloads once |
 | Respawn brake | 3 Renderer deaths within 60 s | The Supervisor | The next respawn waits 30 s |
+| Restart brake | 4 Supervisor panics in a row, each within 60 s of a start | The Supervisor | The next start waits 30 s |
 
 The CPU budget exempts an evaluation's top level, `process.run`, `palette` and idle callbacks, and
 input handlers (`on_press`, `on_click`, `on_drag`, `on_drag_out`, `on_wheel`, `on_wheel_x`, `on_drop`, `on_hover`,

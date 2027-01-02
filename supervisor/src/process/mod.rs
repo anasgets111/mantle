@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use nix::errno::Errno;
 use nix::sys::signal::{Signal, killpg};
+use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
 use nix::unistd::Pid;
 use tokio::process::{Child, Command};
 
@@ -219,6 +220,45 @@ async fn group_empties_by(pgid: Pid, deadline: tokio::time::Instant) -> bool {
     }
 }
 
+/// [`stop_process_group`] for groups whose [`Child`]ren an exec lost, blocking, as it also runs before the
+/// runtime does. All share one `grace`, and once seen empty a group is never signalled again, as its id may
+/// be reused.
+pub(crate) fn end_groups(mut groups: Vec<Pid>, grace: Duration) {
+    for &group in &groups {
+        for signal in [Signal::SIGTERM, Signal::SIGCONT] {
+            let _ = signal_group_best_effort(group, signal);
+        }
+    }
+    within(grace, || all_ended(&mut groups));
+    for &group in &groups {
+        let _ = signal_group_best_effort(group, Signal::SIGKILL);
+    }
+    if !within(Duration::from_secs(2), || all_ended(&mut groups)) {
+        shared::warn!("process groups {groups:?} outlived SIGKILL");
+    }
+}
+
+/// Reaps the leaders that exited and drops the groups nothing is left of.
+fn all_ended(groups: &mut Vec<Pid>) -> bool {
+    groups.retain(|&group| {
+        let leader = waitid(Id::Pid(group), WaitPidFlag::WEXITED | WaitPidFlag::WNOHANG);
+        matches!(leader, Ok(WaitStatus::StillAlive)) || killpg(group, None) != Err(Errno::ESRCH)
+    });
+    groups.is_empty()
+}
+
+/// Whether `done` within `bound`, asked every 10 ms on this thread.
+pub(crate) fn within(bound: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + bound;
+    while !done() {
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    true
+}
+
 /// Whether every pid leaves `/proc` within 10s.
 #[cfg(test)]
 pub(crate) async fn exited(pids: &[u32]) -> bool {
@@ -244,6 +284,49 @@ mod tests {
     use tokio::io::{AsyncBufReadExt, BufReader};
 
     use super::*;
+
+    /// A group leader running `script` once it has created READY in `dir`. Its LOOP is bounded, so a failing
+    /// test leaves nothing behind.
+    fn group(dir: &std::path::Path, name: &str, script: &str) -> Pid {
+        use std::os::unix::process::CommandExt;
+        let ready = dir.join(name);
+        let script = script.replace("LOOP", "for _ in $(seq 500); do sleep 0.01; done");
+        let script = script.replace("READY", ready.to_str().unwrap());
+        #[expect(clippy::zombie_processes, reason = "`end_groups` is what reaps it")]
+        let child = std::process::Command::new("sh").args(["-c", &script]).process_group(0).spawn().unwrap();
+        assert!(within(Duration::from_secs(10), || ready.exists()), "{name} never started");
+        Pid::from_raw(child.id() as i32)
+    }
+
+    fn assert_ended(groups: &[Pid]) {
+        for &group in groups {
+            let leader = waitid(Id::Pid(group), WaitPidFlag::WEXITED | WaitPidFlag::WNOHANG);
+            assert_eq!(leader, Err(Errno::ECHILD), "not reaped");
+            assert_eq!(killpg(group, None), Err(Errno::ESRCH), "a member outlived its group");
+        }
+    }
+
+    #[test]
+    fn a_program_under_a_shell_gets_the_grace_to_finish_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        // `sh` leaves at once; the program under it takes a moment, as a recorder does.
+        let finished = dir.path().join("finished");
+        let finish = format!("trap 'sleep 0.1; : > {}; exit' TERM", finished.display());
+        let wrapped = group(dir.path(), "wrapped", &format!("({finish}; : > READY; LOOP) & wait"));
+        end_groups(vec![wrapped], Duration::from_secs(4));
+        assert!(finished.exists());
+        assert_ended(&[wrapped]);
+    }
+
+    #[test]
+    fn members_that_ignore_sigterm_are_killed_after_the_grace() {
+        let dir = tempfile::tempdir().unwrap();
+        // A leader that exits on SIGTERM with a helper that does not, and a leader that does not.
+        let polite = group(dir.path(), "polite", "(trap '' TERM; : > READY; LOOP) & wait");
+        let stubborn = group(dir.path(), "stubborn", "trap '' TERM; : > READY; LOOP");
+        end_groups(vec![polite, stubborn], Duration::from_millis(50));
+        assert_ended(&[polite, stubborn]);
+    }
 
     /// A worker blocked in a PAM module ignores its stdin, so it must die with whoever spawned it.
     #[test]

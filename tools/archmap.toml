@@ -73,7 +73,7 @@ name = "Event loop"
 group = "sup_runtime"
 note = "The select! loop, frame routing and the Supervisor state"
 paths = ["supervisor/src/main.rs", "supervisor/src/supervisor.rs", "supervisor/src/snapshot.rs",
-  "supervisor/src/termination.rs", "supervisor/src/log.rs"]
+  "supervisor/src/termination.rs", "supervisor/src/log.rs", "supervisor/src/crash.rs"]
 
 [[box]]
 name = "Action parsing"

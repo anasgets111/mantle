@@ -11,7 +11,7 @@ use std::io::{self, IsTerminal, Read, Write};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::sync::mpsc;
+use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
 use nix::sys::stat::fstat;
@@ -44,7 +44,7 @@ pub fn capture(dir: &Path) -> io::Result<Tees> {
             tee(&file, target, redirect, running.clone())?;
         }
     }
-    Ok(Tees { originals, drained })
+    Ok(Tees { originals, drained: Mutex::new(drained) })
 }
 
 /// How long an exit waits for the [`tee`]s: a child that outlives the shell can hold a pipe open.
@@ -55,17 +55,17 @@ const DRAIN: Duration = Duration::from_millis(500);
 pub struct Tees {
     originals: Vec<(OwnedFd, Redirect)>,
     /// Disconnects once every tee has ended.
-    drained: mpsc::Receiver<()>,
+    drained: Mutex<mpsc::Receiver<()>>,
 }
 
 impl Tees {
     /// Puts back the streams that were teed, which ends their pipes, and waits for the tees to pass on
     /// what was in them. What those streams get afterwards misses the log.
-    pub fn finish(self) {
+    pub fn finish(&self) {
         for (original, redirect) in &self.originals {
             let _ = redirect(original.as_fd());
         }
-        let _ = self.drained.recv_timeout(DRAIN);
+        let _ = self.drained.lock().unwrap_or_else(PoisonError::into_inner).recv_timeout(DRAIN);
     }
 }
 
@@ -74,9 +74,10 @@ type Redirect = fn(BorrowedFd) -> nix::Result<()>;
 
 /// Replaces `target` with a pipe, drained into both the log and where `target` pointed before.
 ///
-/// ponytail: bytes still in the pipe when the process aborts reach neither, so a panic under a
-/// terminal lands on screen but not in the file. Draining from a process that outlives the writer
-/// would fix it, the way `MANTLE_PAM_WORKER` is already a second process.
+/// ponytail: bytes still in the pipe when the process aborts reach neither, so a panic in a teardown
+/// lands on screen but not in the file; one that restarts the shell waits in [`Tees::finish`]. Draining
+/// from a process that outlives the writer would fix it, the way `MANTLE_PAM_WORKER` is already a second
+/// process.
 fn tee(file: &File, target: BorrowedFd, redirect: Redirect, running: mpsc::Sender<()>) -> io::Result<()> {
     let mut original = File::from(target.try_clone_to_owned()?);
     // Asked before the pipe takes the descriptor's place, which is the last moment it is the truth.

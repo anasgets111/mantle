@@ -37,8 +37,8 @@ pub const DOCS_URL: &str = "https://anasgets111.github.io/mantle/";
 /// std's `eprintln!`/`eprint!` panic on a failed write, and under `panic = "abort"` a full log tmpfs
 /// (ADR-0199) would kill lock authority. Both binaries import these over std's with `#[macro_use]`.
 ///
-/// ponytail: a dependency's own write or panic still aborts; containing that needs a separate
-/// lock/PAM process.
+/// A dependency's own write can still panic: the Supervisor then starts again in place, and a dead Renderer
+/// is replaced.
 #[macro_export]
 macro_rules! eprintln {
     ($($arg:tt)*) => {{

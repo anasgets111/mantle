@@ -6,6 +6,7 @@ mod capabilities;
 mod cli;
 mod compositor;
 mod control_client;
+mod crash;
 mod debounce;
 mod generation;
 mod instance;
@@ -36,7 +37,7 @@ use capabilities::greeter::{GREETD_SOCK, trust};
 use capabilities::lock::{self, LockController};
 use capabilities::polkit::agent::PolkitAgent;
 use generation::{Renderer, renderer_binary_path};
-use launch::{DETACHED_ENV, REEXEC_ENV, detach_self, is_detach_marker, reexec_command, take_marker};
+use launch::{DETACHED_ENV, REEXEC_ENV, detach_self, is_detach_marker, reexec_command, same_start, take_marker};
 use shared::{Capability, RendererFrame, SupervisorFrame, debug, error, notice, warn};
 use socket::send_frame_logged;
 use supervisor::Supervisor;
@@ -113,6 +114,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let detached = is_detach_marker(take_marker(DETACHED_ENV).as_deref());
     let reexec_from = take_marker(REEXEC_ENV).and_then(|from| from.to_str()?.parse::<u32>().ok());
+    let restarted = take_marker(crash::PANICS_ENV).and_then(|it| crash::Restarted::parse(&it, std::process::id()));
     if std::env::var_os(pam::WORKER_ENV).is_some() {
         return pam::run_worker();
     }
@@ -206,34 +208,55 @@ fn main() -> Result<(), Box<dyn Error>> {
             if args.detach {
                 return detach_self(&root);
             }
-            let config_dir = config_dir()?;
-            let (dir, _lock) = instance::claim(&root, std::process::id(), &config_dir)?;
             // Before `capture` replaces them, for a re-exec to hand back (#104). The path too: after
             // an upgrade `current_exe()` reads "(deleted)", and `/proc/self/exe` is the old binary.
             let exe = std::env::current_exe();
-            let stdio =
-                [std::io::stdout().as_fd().try_clone_to_owned()?, std::io::stderr().as_fd().try_clone_to_owned()?];
+            let stdio = || -> std::io::Result<_> {
+                Ok([std::io::stdout().as_fd().try_clone_to_owned()?, std::io::stderr().as_fd().try_clone_to_owned()?])
+            };
+            let (stdio, [out, err]) = (stdio()?, stdio()?);
+            // Before anything that can fail, so a restart that fails is tried again.
+            let path = exe.as_ref().map_or_else(|_| process::SELF_EXE.into(), |exe| launch::undeleted(exe));
+            crash::arm(restarted, path, move |exe| {
+                Ok(same_start(exe, std::env::args_os(), detached, [out.try_clone()?, err.try_clone()?]))
+            });
+            let early = restarted.map(|_| termination::watch()).transpose().map_err(crash::retry)?;
+            let config_dir = config_dir().map_err(crash::retry)?;
+            let (dir, _lock) = instance::claim(&root, std::process::id(), &config_dir).map_err(crash::retry)?;
             // Every runtime diagnostic from here on, and every Renderer that inherits these
             // descriptors (ADR-0199). Argument parsing has already had its say above, so a
             // detached run still loses a `-c` substitution notice.
-            let tees = log::capture(&dir)?;
-            let log = dir.join(instance::LOG);
+            let tees = log::capture(&dir).map_err(crash::retry)?;
+            let (tees, log) = crash::LOG.get_or_init(|| (tees, dir.join(instance::LOG)));
             // After `capture`, never before: the colour rule asks whether stderr is a terminal, and
             // by now it is the log or a pipe onto it, so the macros write the plain bytes the file
             // wants and `log::tee` paints the terminal's copy. Untagged: the Supervisor is most of
             // the log.
             shared::log::init("", args.verbose);
+            crash::hook_panics();
             if let Some(from) = reexec_from {
                 notice!("re-executed by a Supervisor on protocol {from} whose renderer spoke another");
             }
+            let inherited = restarted.map(|restarted| {
+                crash::recover(restarted, &root).unwrap_or_else(|| {
+                    forget_asked_lock();
+                    tees.finish();
+                    std::process::exit(0)
+                })
+            });
             // Exit explicitly: `run_supervisor` has finished its teardown, and dropping the runtime
             // would wait on blocking tasks. Two workers, not one per core (ADR-0124), cover
             // socket/D-Bus/inotify/timer waits; the blocking pool is separate. A twenty-core laptop
             // otherwise used twenty bar-serving threads.
-            let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
-            let run = run_supervisor(dir, config_dir, args.profile, args.verbose, detached);
-            let code = runtime.block_on(run).unwrap_or_else(|err| {
+            let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build();
+            let runtime = runtime.map_err(crash::retry)?;
+            let run = run_supervisor(dir, config_dir, args.profile, args.verbose, detached, early, inherited);
+            let code = runtime.block_on(run).map_err(crash::retry).unwrap_or_else(|err| {
                 error!("{err}");
+                // A stop during the wait of `crash::retry`.
+                if termination::asked() {
+                    forget_asked_lock();
+                }
                 1
             });
             // ponytail: a SIGTERM during the teardown is swallowed, so `mantle stop` then sees a new
@@ -242,19 +265,17 @@ fn main() -> Result<(), Box<dyn Error>> {
             let command = reexec_command(code, exe.as_deref(), argv, reexec_from, detached, stdio);
             tees.finish();
             if let Some(mut command) = command {
-                let err = std::os::unix::process::CommandExt::exec(&mut command);
-                let report = || error!("could not re-execute mantle: {err}; start it again to run the installed pair");
-                report();
-                // stderr is the start's own again, so the log needs its own copy. Best effort: the exit
-                // status, 76, matters more than the line.
-                if let Ok(log) = std::fs::File::options().append(true).open(log)
-                    && nix::unistd::dup2_stderr(&log).is_ok()
-                {
-                    report();
-                }
+                launch::exec(&mut command, Some(log));
             }
             std::process::exit(code);
         }
+    }
+}
+
+/// See [`lock::SessionLockedFlag::forget_asked`].
+fn forget_asked_lock() {
+    if let Ok(path) = shared::session_locked_flag_path() {
+        lock::SessionLockedFlag::at(path).forget_asked();
     }
 }
 
@@ -264,6 +285,8 @@ async fn run_supervisor(
     profile: Option<u64>,
     verbose: u8,
     detached: bool,
+    early: Option<tokio::sync::mpsc::UnboundedReceiver<termination::Received>>,
+    mut inherited: Option<tokio::sync::oneshot::Receiver<()>>,
 ) -> Result<i32, Box<dyn Error>> {
     let connection = capabilities::with_call_timeout(zbus::connection::Builder::system()).await?;
 
@@ -363,7 +386,9 @@ async fn run_supervisor(
     );
 
     // Without this, a terminating signal kills the Supervisor and orphans a headless Renderer.
-    let mut terminations = termination::watch()?;
+    let mut terminations = early.map_or_else(termination::watch, Ok)?;
+    // Program commands that wait for the same programs of a Supervisor that panicked to end.
+    let mut held = Vec::new();
     let mut memory_sampler = memory::sampler(profile.map(Duration::from_secs));
 
     loop {
@@ -376,6 +401,12 @@ async fn run_supervisor(
                     error!("{signal} received from {sender}, shutting down");
                 }
                 break;
+            }
+            _ = async { inherited.as_mut().expect("the arm's guard").await }, if inherited.is_some() => {
+                inherited = None;
+                for envelope in std::mem::take(&mut held) {
+                    supervisor.dispatch_held(&envelope).await;
+                }
             }
             // ADR-0058 decision 1: dead and healthy-idle Renderers both send no frames; without
             // this arm `select!` cannot distinguish them. Off during a cooldown: a reaped child's
@@ -447,6 +478,11 @@ async fn run_supervisor(
                     supervisor.capabilities.activation_token_arrived(id, token);
                 }
                 RendererFrame::OutputsFile(path) => supervisor.capabilities.open_outputs(path).await,
+                RendererFrame::Command(envelope)
+                    if inherited.is_some() && ["process", "processes"].contains(&&*envelope.params.capability) =>
+                {
+                    held.push(envelope)
+                }
                 RendererFrame::Command(envelope) => match envelope.params.capability.as_str() {
                     // `process` is addressable but never started, so it is not a roster capability.
                     "process" => supervisor.dispatch_process_command(&envelope).await,
@@ -502,6 +538,10 @@ async fn run_supervisor(
         }
     }
 
+    if !supervisor.will_reexec() {
+        crash::disarm();
+        forget_asked_lock();
+    }
     let exit_code = supervisor.reap().await;
     // Best effort; `socket::bind` removes a missed stale file on the next boot.
     let _ = std::fs::remove_file(&socket_path);

@@ -59,9 +59,9 @@ pub fn is_live(dir: &Path) -> bool {
 }
 
 /// Creates `root/<pid>-<start ms>/` for this Supervisor and holds its lock for as long as the file
-/// lives. The start time makes a reused pid a new directory, so nothing is ever cleared.
+/// lives. The start time makes a reused pid a new directory, so nothing is cleared here.
 ///
-/// ponytail: stopped runs stay until logout clears the tmpfs; prune by age if that ever pressures it.
+/// ponytail: stopped runs of other pids stay until logout clears the tmpfs; prune by age if that ever pressures it.
 pub fn claim(root: &Path, pid: u32, config: &Path) -> io::Result<(PathBuf, File)> {
     DirBuilder::new().recursive(true).mode(0o700).create(root)?;
     let start = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis();
@@ -118,6 +118,20 @@ pub fn stop(instance: &Instance) -> Result<(), Box<dyn std::error::Error>> {
         std::thread::sleep(Duration::from_millis(20));
     }
     Ok(())
+}
+
+/// Deletes what the dead runs of `pid` left under `root`, as a Supervisor that keeps panicking would fill the
+/// tmpfs. Keeps the first, whose log says what went wrong, and the newest, which it returns.
+pub(crate) fn prune(root: &Path, pid: u32) -> Option<Instance> {
+    let mut dead: Vec<_> = list(root).into_iter().filter(|run| run.pid == pid && !run.live).collect();
+    dead.sort_by_key(|run| run.started);
+    let newest = dead.pop();
+    for run in dead.into_iter().skip(1) {
+        if let Err(err) = std::fs::remove_dir_all(&run.dir) {
+            shared::warn!("could not remove {}: {err}", run.dir.display());
+        }
+    }
+    newest
 }
 
 /// Pids wrap, so start time orders instances.
@@ -208,6 +222,25 @@ pub(crate) mod tests {
 
         assert!(!is_live(&dir), "stop returned before the lock was released");
         assert_eq!(exited.join().unwrap().signal(), Some(libc::SIGTERM));
+    }
+
+    #[test]
+    fn pruning_keeps_the_first_and_newest_dead_runs_of_this_pid_and_every_other_directory() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["42-1000", "42-9", "42-2000", "43-1000", "42-note"] {
+            std::fs::create_dir(root.path().join(name)).unwrap();
+            std::fs::write(root.path().join(name).join("config"), "/cfg").unwrap();
+        }
+        let (live, _held) = claim(root.path(), 42, Path::new("/cfg")).unwrap();
+
+        assert_eq!(prune(root.path(), 42).unwrap().dir, root.path().join("42-2000"));
+
+        let mut left: Vec<_> = std::fs::read_dir(root.path()).unwrap().map(|entry| entry.unwrap().path()).collect();
+        left.sort();
+        let mut kept: Vec<_> = ["42-9", "42-2000", "43-1000", "42-note"].map(|name| root.path().join(name)).into();
+        kept.push(live);
+        kept.sort();
+        assert_eq!(left, kept);
     }
 
     #[test]

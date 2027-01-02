@@ -50,6 +50,7 @@ return panel {
 | Owner | The evaluation that started it | The Supervisor | Nobody: own session, reparented to init |
 | Reload | Killed, `on_exit(nil)` | Keeps running | Unaffected |
 | Renderer crash | Killed, no `on_exit` | Keeps running | Unaffected |
+| Supervisor panic | `SIGTERM`, `SIGKILL` after 5 s | `SIGTERM`, whatever its `stop_signal`, `SIGKILL` after 5 s | Unaffected |
 | Shell stops | Killed | Stopped with `stop_signal`, `SIGKILL` after 5 s | Unaffected |
 | Typical uses | `curl`, `getent`, a poll every N seconds, a `--follow` stream | A screen recorder, a daemon the shell owns | Apps, `xdg-open`, a terminal |
 

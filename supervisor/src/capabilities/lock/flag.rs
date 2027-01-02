@@ -1,5 +1,7 @@
 use shared::{error, warn};
 
+const ASKED: &[u8] = b"asked";
+
 /// The one lock fact outliving Supervisor (ADR-0060): `$XDG_RUNTIME_DIR/mantle/session-locked-$WAYLAND_DISPLAY`
 /// exists while that compositor may be locked. After restart `LockState::default()` would make `active` false
 /// and paint behind an invisible fallback (ADR-0058, 0059). A file suffices for this boolean and
@@ -19,6 +21,27 @@ impl SessionLockedFlag {
     /// An extra relock costs a password; a missed one leaves a lock with nothing drawn on it.
     pub fn is_set(&self) -> bool {
         self.path.try_exists().unwrap_or(true)
+    }
+
+    /// Marks a lock asked for but not yet sent: nothing can be held, so a restart asks for it afresh, and a
+    /// config that cannot lock clears it. [`Self::set`] overwrites it.
+    pub fn set_asked(&self) {
+        if let Err(err) = std::fs::write(&self.path, ASKED) {
+            error!("could not write {}; a restart before the lock is up will not lock: {err}", self.path.display());
+        }
+    }
+
+    /// Whether the marker is [`Self::set_asked`]'s. Anything else set may be held.
+    pub fn is_only_asked(&self) -> bool {
+        std::fs::read(&self.path).is_ok_and(|content| content == ASKED)
+    }
+
+    /// On a stop the user asked for: a lock never sent ends with the shell, or the next start would lock the
+    /// screen. A marker that may mean a held lock stays.
+    pub fn forget_asked(&self) {
+        if self.is_only_asked() {
+            self.set(false);
+        }
     }
 
     /// Idempotent both ways. Set before a lock is sent, so a Supervisor that dies before the answer
@@ -45,6 +68,19 @@ impl SessionLockedFlag {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stop_forgets_a_lock_only_asked_for_and_never_one_that_may_be_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let flag = SessionLockedFlag::at(dir.path().join("session-locked"));
+        flag.set_asked();
+        flag.forget_asked();
+        assert!(!flag.is_set(), "the next start would lock the screen");
+        flag.set_asked();
+        flag.set(true);
+        flag.forget_asked();
+        assert!(flag.is_set(), "the next start would not retake a held lock");
+    }
 
     #[test]
     fn a_marker_that_cannot_be_read_reads_as_set() {

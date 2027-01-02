@@ -101,8 +101,10 @@ fn start(command: &InstallCommand, log: &Path) -> std::io::Result<()> {
     crate::instance::take_lock(&file)?;
     let mut installer = Command::new("sh");
     installer.args(["-c", RECORD_EXIT, "sh", &command.program]).args(&command.arguments);
+    // It outlives the shell, one that restarts after a panic included.
+    crate::launch::in_new_session(installer.as_std_mut());
     // Dropping the child leaves it running; tokio still reaps it.
-    installer.process_group(0).stdin(Stdio::null()).stdout(file.try_clone()?).stderr(file).spawn()?;
+    installer.stdin(Stdio::null()).stdout(file.try_clone()?).stderr(file).spawn()?;
     Ok(())
 }
 
@@ -291,6 +293,19 @@ mod tests {
             assert_eq!(state.install_finished_at, ended.install_finished_at, "{case}");
             assert!(!state.installing, "{case}");
         }
+    }
+
+    /// A Supervisor restarted after a panic ends the groups it inherits, but never an install.
+    #[tokio::test]
+    async fn a_running_install_is_not_among_the_programs_a_panic_restart_ends() {
+        let (dir, log) = temp_log();
+        let go = dir.path().join("go");
+        start(&sh(&format!("echo $PPID; {}", wait_file(&go))), &log).unwrap();
+        let recorder: i32 = poll_until(|| std::fs::read_to_string(&log).ok()?.trim().parse().ok()).await;
+        let ended = crate::crash::group_leaders_under(Path::new("/proc"), std::process::id(), 0);
+        std::fs::write(&go, "").unwrap();
+        assert!(!ended.iter().any(|(pid, _)| pid.as_raw() == recorder), "the update would be killed halfway");
+        assert_eq!(follow(Arc::new(STUB), &log).await.install_exit_code, Some(0));
     }
 
     #[tokio::test]

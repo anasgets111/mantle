@@ -9,7 +9,7 @@
 use std::io::Read;
 use std::os::fd::IntoRawFd;
 use std::path::Path;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use nix::sys::signal::{SaFlags, SigAction, SigHandler, SigSet, Signal, sigaction};
@@ -17,7 +17,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 /// Every default-terminate signal but the real-time ones. QUIT, ABRT and the other core-dumping
 /// signals keep their default, so a dump asked for still lands.
-const TERMINATING: [Signal; 10] = [
+pub(crate) const TERMINATING: [Signal; 10] = [
     Signal::SIGHUP,
     Signal::SIGINT,
     Signal::SIGTERM,
@@ -33,6 +33,13 @@ const TERMINATING: [Signal; 10] = [
 /// The pipe's write end, for the handler; set once before any handler is installed.
 static WRITE_FD: AtomicI32 = AtomicI32::new(-1);
 
+/// Whether one has come, for code the main loop is not reading the channel for.
+static ASKED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn asked() -> bool {
+    ASKED.load(Ordering::Relaxed)
+}
+
 /// A terminating signal and who sent it, described while the sender still exists.
 pub struct Received {
     pub signal: Signal,
@@ -45,7 +52,7 @@ pub fn watch() -> std::io::Result<UnboundedReceiver<Received>> {
     watch_signals(&TERMINATING)
 }
 
-fn watch_signals(signals: &[Signal]) -> std::io::Result<UnboundedReceiver<Received>> {
+pub(crate) fn watch_signals(signals: &[Signal]) -> std::io::Result<UnboundedReceiver<Received>> {
     let (mut reader, writer) = std::io::pipe()?;
     // Never block in a handler: a full pipe drops the record, not the process.
     fcntl(&writer, FcntlArg::F_SETFL(OFlag::O_NONBLOCK))?;
@@ -56,6 +63,8 @@ fn watch_signals(signals: &[Signal]) -> std::io::Result<UnboundedReceiver<Receiv
         // SAFETY: `record` only calls `write(2)`, which is async-signal-safe.
         unsafe { sigaction(signal, &action) }?;
     }
+    // A restart after a panic blocks them until here ([`crate::crash`]).
+    signals.iter().copied().collect::<SigSet>().thread_unblock()?;
     let (tx, rx) = unbounded_channel();
     std::thread::Builder::new().name("mantle-signals".into()).spawn(move || {
         let mut bytes = [0u8; 12];
@@ -73,6 +82,7 @@ fn watch_signals(signals: &[Signal]) -> std::io::Result<UnboundedReceiver<Receiv
 }
 
 extern "C" fn record(signo: libc::c_int, info: *mut libc::siginfo_t, _: *mut libc::c_void) {
+    ASKED.store(true, Ordering::Relaxed);
     // SAFETY: the kernel passes a valid `siginfo_t` to an `SA_SIGINFO` handler.
     let (pid, uid) = unsafe { ((*info).si_pid(), (*info).si_uid()) };
     let mut bytes = [0u8; 12];
