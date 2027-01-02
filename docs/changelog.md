@@ -7,6 +7,10 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+### Fixed
+
+- **`mantle.keyboard`**: a game controller that also counts as a keyboard, and drops and reconnects while idle, no longer changes `num_lock` by itself. Any keyboard going away could do this ([backend](capabilities/keyboard.md#backend)).
+
 ## 0.24.1 - 2027-01-02
 
 With RustDesk installed, a "Num Lock" popup could appear about every hour with nobody near the keyboard. Now it no longer does. No config needs an edit.

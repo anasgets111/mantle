@@ -10158,13 +10158,14 @@ so LEDs changed and disagreed with no key pressed.
    ignored until they held still for 250 ms, and the locks stay. With no keyboard left from before, the LEDs then set them.
 2. At the start the newest keyboard wins: on niri only its LEDs are sure to be right.
 3. Values come from sysfs, polled every 250 ms. `EV_LED` only makes the read immediate: a remapper's grab
-   silences it for everyone else, while the compositor still sets the LEDs. The read waits 10 ms, because the
-   kernel turns a keyboard's LEDs off just before it removes them.
+   silences it for everyone else, while the compositor still sets the LEDs. A changed LED
+   counts once it held for 50 ms, because the kernel turns a keyboard's LEDs off milliseconds before it removes them.
 
 Rejected: preferring keyboards outside `/devices/virtual`, whose LEDs are the ones the kernel reset. Compositor
 state: `wl_keyboard.modifiers` reaches only the focused client, niri and sway report no locks, and Hyprland
 announces no change. Advising the `input` group, which opens every keystroke to the user's programs.
 
 Known limits: a press that leaves an LED as the reset left it goes unseen, as on Hyprland after a hotplug; so
-does one in the 250 ms. A poll that lands between the LEDs going off and going away publishes them off. A switch to a text console publishes its locks, and a remapper that lets go of a keyboard
+does one in the 250 ms, or in the 50 ms before a hotplug, which adds up while a device keeps reconnecting. A kernel
+stalled for over 50 ms while it removes a keyboard still publishes its LEDs off. A switch to a text console publishes its locks, and a remapper that lets go of a keyboard
 can reset the LEDs too. A kernel without `CONFIG_INPUT_LEDS` has no locks.

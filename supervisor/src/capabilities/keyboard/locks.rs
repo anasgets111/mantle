@@ -21,9 +21,9 @@ use crate::task::AbortOnDrop;
 /// How often the LEDs are read, and how long they must hold still after a keyboard came or went.
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 
-/// How long after a wake the LEDs are read. The kernel turns a keyboard's LEDs off just before it removes
-/// them, and says so on its event node.
-const WAKE_DELAY: Duration = Duration::from_millis(10);
+/// How long a changed LED must keep its new state to count. The kernel turns a keyboard's LEDs off a few
+/// milliseconds before it removes them (`led_classdev_unregister`), which is no press.
+const HOLD: Duration = Duration::from_millis(50);
 
 /// Where the kernel lists LEDs, input devices and event nodes.
 struct Roots {
@@ -102,6 +102,8 @@ struct Keyboards {
     inputs: Vec<u64>,
     /// Set after a keyboard came or went, until the LEDs held still: when they last changed.
     unsettled: Option<Instant>,
+    /// Changed LEDs of each known keyboard that did not count yet, and since when they look like this.
+    held: Option<(Instant, Vec<Locks>)>,
 }
 
 impl Keyboards {
@@ -113,13 +115,13 @@ impl Keyboards {
             store_locks(state, *locks);
         }
         let known = now.into_iter().map(|(id, locks)| Keyboard { id, locks, settled: true, stream: None }).collect();
-        Self { known, inputs: read_inputs(&roots.inputs), unsettled: None, roots }
+        Self { known, inputs: read_inputs(&roots.inputs), unsettled: None, held: None, roots }
     }
 
     /// Reads every keyboard again and publishes what changed. Whether a lock did.
     ///
-    /// A lock changes when any keyboard's LED does: a compositor writes a change to all of them, and
-    /// one whose LED was wrong already stays silent.
+    /// A lock changes when any keyboard's LED does and keeps it for [`HOLD`]: a compositor writes a
+    /// change to all of them, and one whose LED was wrong already stays silent.
     ///
     /// Not around a hotplug. For a new keyboard the kernel sets the LEDs of every keyboard to the text
     /// console's locks (`kbd_start` in `drivers/tty/vt/keyboard.c`), and the compositor then corrects at
@@ -153,11 +155,22 @@ impl Keyboards {
         }
 
         let still = !plugged && moved.iter().all(|locks: &Locks| *locks == [None; 3]);
+        let held = self.held.take();
         let mut changed = false;
         match self.unsettled {
+            None if still => {}
             None if !plugged => {
-                for locks in moved {
-                    changed |= store_locks(state, locks);
+                let since = held.filter(|(_, before)| *before == moved).map_or(at, |(since, _)| since);
+                if at.duration_since(since) >= HOLD {
+                    for locks in moved {
+                        changed |= store_locks(state, locks);
+                    }
+                } else {
+                    // Back to the state before, so the next look sees the change again.
+                    for (keyboard, locks) in self.known.iter_mut().zip(&moved) {
+                        keyboard.locks = std::array::from_fn(|i| locks[i].map(|on| !on).or(keyboard.locks[i]));
+                    }
+                    self.held = Some((since, moved));
                 }
             }
             Some(since) if still => {
@@ -279,7 +292,8 @@ async fn pump_uevents(wake: UnboundedSender<()>) {
     }
 }
 
-/// Looks at the keyboards after each wake, and every [`POLL_INTERVAL`] while there are any.
+/// Looks at the keyboards after each wake, every [`POLL_INTERVAL`] while there are any, and [`HOLD`]
+/// after an LED changed.
 async fn follow(
     mut keyboards: Keyboards,
     state: &Mutex<KeyboardState>,
@@ -297,13 +311,13 @@ async fn follow(
             continue;
         }
         let poll = keyboards.unsettled.is_some() || !keyboards.known.is_empty();
+        let pause = if keyboards.held.is_some() { HOLD } else { POLL_INTERVAL };
         polled = tokio::select! {
             _ = woken.recv() => {
-                tokio::time::sleep(WAKE_DELAY).await;
                 while woken.try_recv().is_ok() {}
                 false
             }
-            () = tokio::time::sleep(POLL_INTERVAL), if poll => true,
+            () = tokio::time::sleep(pause), if poll => true,
         };
     }
 }
@@ -386,10 +400,17 @@ mod tests {
             set(self.root.path(), id, locks);
         }
 
-        /// Whether a look at once, or after the poll interval, published a change, and the locks after it.
+        /// Whether a look at once, or after the poll interval, published a change, and the locks after
+        /// it. Looks again after [`HOLD`] as [`follow`] does.
         fn look(&mut self, polled: bool) -> (bool, Locks) {
             self.now += if polled { POLL_INTERVAL } else { Duration::ZERO };
-            (self.keyboards.look(&self.state, self.now), self.locks())
+            let mut changed = self.keyboards.look(&self.state, self.now);
+            if self.keyboards.held.is_some() {
+                assert!(!changed);
+                self.now += HOLD;
+                changed = self.keyboards.look(&self.state, self.now);
+            }
+            (changed, self.locks())
         }
 
         fn locks(&self) -> Locks {
@@ -483,6 +504,37 @@ mod tests {
         assert_eq!(desk.look(false), (true, CAPS));
     }
 
+    #[test]
+    fn leds_going_off_before_their_keyboard_goes_change_no_lock() {
+        let mut desk = Desk::new(&[(4, BOTH), (5, BOTH)]);
+        let root = desk.root.path().to_path_buf();
+        // One LED after the other: off, then gone.
+        for (function, locks) in [("numlock", CAPS), ("capslock", [Some(false), None, Some(false)])] {
+            desk.set(5, locks);
+            assert!(!desk.keyboards.look(&desk.state, desk.now), "input5 {function} went off");
+            desk.now += HOLD / 2;
+            std::fs::remove_dir_all(root.join(format!("input5::{function}"))).unwrap();
+            assert!(!desk.keyboards.look(&desk.state, desk.now), "input5 {function} is gone");
+            desk.now += HOLD / 2;
+        }
+        assert_eq!(desk.look(true), (false, BOTH));
+        assert_eq!(desk.look(true), (false, BOTH));
+        desk.set(4, CAPS);
+        assert_eq!(desk.look(true), (true, CAPS), "a press after that counts");
+    }
+
+    #[test]
+    fn a_change_held_for_one_led_does_not_count_for_another() {
+        let mut desk = Desk::new(&[(4, BOTH), (5, BOTH)]);
+        desk.set(5, CAPS);
+        assert!(!desk.keyboards.look(&desk.state, desk.now));
+        desk.now += HOLD;
+        std::fs::remove_dir_all(desk.root.path().join("input5::numlock")).unwrap();
+        desk.set(5, [Some(false), None, Some(false)]);
+        assert!(!desk.keyboards.look(&desk.state, desk.now), "Caps Lock went off just now");
+        assert_eq!(desk.locks(), BOTH);
+    }
+
     fn input_event(type_: u16, code: u16) -> [u8; INPUT_EVENT_SIZE] {
         let mut packet = [0u8; INPUT_EVENT_SIZE];
         packet[16..18].copy_from_slice(&type_.to_ne_bytes());
@@ -500,7 +552,7 @@ mod tests {
 
     /// Runs [`follow`], with a FIFO as the event node of `input4` only.
     #[tokio::test(start_paused = true)]
-    async fn led_events_are_read_at_once_and_everything_else_is_polled() {
+    async fn led_events_skip_the_poll_and_everything_else_waits_for_it() {
         let desk = Desk::new(&[(4, OFF)]);
         let root = desk.root.path();
         std::fs::create_dir_all(root.join("input4::capslock/device/event4")).unwrap();
@@ -515,7 +567,7 @@ mod tests {
             set(root, 4, CAPS);
             io::Write::write_all(&mut node, &input_event(EV_LED, 1)).unwrap();
             published.recv().await.unwrap();
-            assert!(start.elapsed() < POLL_INTERVAL / 4, "the event woke the look");
+            assert!(start.elapsed() < POLL_INTERVAL / 4, "the event woke the look, and it held");
 
             set(root, 4, OFF);
             published.recv().await.unwrap();
@@ -533,7 +585,7 @@ mod tests {
             tokio::time::sleep(POLL_INTERVAL * 2).await;
             set(root, 25, OFF);
             wake.send(()).unwrap();
-            tokio::time::sleep(WAKE_DELAY / 2).await;
+            tokio::time::sleep(Duration::from_millis(25)).await;
             unplug(root, 25);
             tokio::time::sleep(POLL_INTERVAL * 4).await;
             assert!(published.try_recv().is_err(), "nobody pressed Num Lock");

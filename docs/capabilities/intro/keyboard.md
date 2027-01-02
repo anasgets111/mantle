@@ -36,7 +36,7 @@ The first push comes when `keyboard` starts, with whatever layout the compositor
 
 | Trap | Fix |
 | :--- | :--- |
-| `caps_lock` changes up to 250 ms after the key | LEDs are polled. A user who can read `/dev/input` gets changes at once, unless a key remapper holds the keyboard, but don't join the `input` group for it: every program you run could then read all you type, passwords included |
+| `caps_lock` changes up to 300 ms after the key | LEDs are polled. A user who can read `/dev/input` gets changes after 50 ms, unless a key remapper holds the keyboard, but don't join the `input` group for it: every program you run could then read all you type, passwords included |
 | A lock shows the wrong state until you press its key | The LEDs are all Mantle can see, and plugging in a keyboard makes the kernel reset them. On Hyprland a lock that was on can then take a few presses to read right |
 | `backlight_percent` misses a change another program made | It refreshes only on hardware hotkeys and `set_backlight`. Change it through `set_backlight` |
 | `active_layout_code` is `nil` for a layout that has a name | Its name is not in `evdev.xml` (a custom layout, or one from `evdev.extras.xml`), or two layouts share it (`"Mara"`). Fall back to `active_layout` |
