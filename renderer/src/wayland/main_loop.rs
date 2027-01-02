@@ -384,23 +384,27 @@ pub fn run(
             Err(err) => return Err(err.into()),
             Ok(()) => {}
         }
-        // After the flush: this turn's frames are already with the compositor.
+        // After the flush: this turn's frames are already with the compositor. Once a bulk free has settled,
+        // collect, then return glibc's free lists to the OS. Other timers don't count: a text tick frees too
+        // little.
+        if app.trim.take_due(std::time::Instant::now()) {
+            crate::lua::collector::request(app.client.lua());
+        }
         let collecting = app.client.collect_garbage(GC_SLICE);
+        if app.trim.take_collected(
+            std::time::Instant::now(),
+            collecting,
+            app.surfaces.iter().any(|surface| surface.frame_pending),
+        ) {
+            // SAFETY: plain one-integer FFI. `malloc_trim` locks the arenas itself and only
+            // `madvise`s pages the allocator already holds free, never live chunks.
+            #[cfg(target_env = "gnu")]
+            unsafe {
+                libc::malloc_trim(0);
+            }
+        }
         if let Some(guard) = event_queue.prepare_read() {
             let fd = guard.connection_fd();
-            // Collect Lua garbage and hand glibc's free lists back to the OS once something freed in
-            // bulk and the releases stopped, whatever timer is pending: a text tick frees nothing
-            // worth a full GC. Before the deadline so a trim that just ran leaves no wake behind.
-            // ponytail: a trim can land between two animation frames, one frame's hitch per release.
-            if app.trim.take_due(std::time::Instant::now()) {
-                crate::lua::collector::collect(app.client.lua());
-                // SAFETY: plain one-integer FFI. `malloc_trim` locks the arenas itself and only
-                // `madvise`s pages the allocator already holds free, never live chunks.
-                #[cfg(target_env = "gnu")]
-                unsafe {
-                    libc::malloc_trim(0);
-                }
-            }
             // No timeout while idle (ADR-0124): the connection fd, the waker (Supervisor frames,
             // landed decodes, socket-thread exit) and inotify (ADR-0371) wake it. A timeout is armed
             // only while something is pending: a `delay` or `pulse` window (ADR-0146, ADR-0153), an

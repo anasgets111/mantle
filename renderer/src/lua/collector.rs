@@ -33,6 +33,8 @@ struct Pace {
     kept: usize,
     /// A cycle is part done.
     cycling: bool,
+    /// Cycles still due whatever the heap's size, for [`request`].
+    requested: u8,
 }
 
 /// Bytes at which a heap with `live` bytes left by its last cycle reaches `percent`.
@@ -71,6 +73,12 @@ pub(crate) fn collect(lua: &Lua) {
     *super::app_data_or_default::<Pace>(lua) = Pace { live: lua.used_memory(), ..Pace::default() };
 }
 
+/// Makes [`work`] run until a cycle that began after this call has ended. That takes two: Lua may be part way
+/// through one that marked what was released since, even one big strings started, and doesn't say so.
+pub(crate) fn request(lua: &Lua) {
+    super::app_data_or_default::<Pace>(lua).requested = 2;
+}
+
 /// Spends up to `slice` on a cycle that is due or under way; true while it has more to do.
 /// ponytail: one step marks a whole table, so a slice can overrun on a big one. Upgrade: a smaller `START`
 /// for big heaps.
@@ -79,7 +87,7 @@ pub(crate) fn work(lua: &Lua, slice: Duration) -> bool {
     // A copy: a finalizer may read a signal, and the budget that closes may overwrite the original.
     let mut pace = *super::app_data_or_default::<Pace>(lua);
     if !pace.cycling {
-        if before < mark(pace.live, START) {
+        if pace.requested == 0 && before < mark(pace.live, START) {
             return false;
         }
         (pace.cycling, pace.kept) = (true, before);
@@ -103,10 +111,10 @@ pub(crate) fn work(lua: &Lua, slice: Duration) -> bool {
     if done {
         // `kept` is too low by what was made and freed within the cycle, which would set off [`relieve`].
         let live = pace.kept.max(pace.live).min(used);
-        pace = Pace { live, ..Pace::default() };
+        pace = Pace { live, requested: pace.requested.saturating_sub(1), ..Pace::default() };
     }
     *super::app_data_or_default::<Pace>(lua) = pace;
-    pace.cycling
+    pace.cycling || pace.requested > 0
 }
 
 /// Bounds the heap when config code allocates faster than the gaps collect. Called after the
@@ -163,6 +171,57 @@ mod tests {
             work(&lua, Duration::ZERO);
             assert!(!past_limit(&lua), "a getter would pay for a full collection");
         }
+    }
+
+    /// A `__gc` that sets `freed` on a global, and garbage to sweep for more than one slice.
+    fn hold_a_finalizer(lua: &Lua) {
+        lua.load(
+            "held = setmetatable({}, { __gc = function() freed = true end }) for i = 1, 20000 do local _ = { i } end",
+        )
+        .exec()
+        .unwrap();
+    }
+
+    fn freed(lua: &Lua) -> bool {
+        lua.globals().get::<Option<bool>>("freed").unwrap().unwrap_or_default()
+    }
+
+    #[test]
+    fn a_requested_cycle_frees_what_was_released_after_the_one_under_way_marked_it() {
+        let lua = lua_with_finalizer();
+        hold_a_finalizer(&lua);
+        assert!((0..3).all(|_| work(&lua, Duration::ZERO)));
+        lua.load("held = nil").exec().unwrap();
+        request(&lua);
+        while lua.app_data_ref::<Pace>().unwrap().cycling {
+            work(&lua, Duration::ZERO);
+        }
+        assert!(!freed(&lua), "the cycle under way had marked it already");
+        while work(&lua, Duration::ZERO) {}
+        assert!(freed(&lua));
+        assert!(!work(&lua, Duration::ZERO), "the request is over");
+    }
+
+    #[test]
+    fn a_requested_cycle_is_a_new_one_when_big_strings_started_one_while_stopped() {
+        let lua = lua_with_finalizer();
+        hold_a_finalizer(&lua);
+        lua.load("weak = setmetatable({ {} }, { __mode = 'v' })").exec().unwrap();
+        lua.load("for i = 1, 1000000 do local _ = string.rep('x', 4096) if #weak == 0 then return end end error('marking never ended')")
+            .exec()
+            .unwrap();
+        lua.load("held = nil").exec().unwrap();
+        request(&lua);
+        while work(&lua, Duration::ZERO) {}
+        assert!(freed(&lua));
+    }
+
+    #[test]
+    fn a_requested_cycle_starts_without_growth() {
+        let lua = lua_with_finalizer();
+        request(&lua);
+        while work(&lua, Duration::ZERO) {}
+        assert!(collected(&lua));
     }
 
     #[test]

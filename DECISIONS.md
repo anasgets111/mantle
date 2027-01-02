@@ -7398,6 +7398,10 @@ Amends ADR-0271.
 
 Amendment, ADR-0443: steady churn no longer sweeps inside getters; the main loop collects between frames.
 
+Amendment, ADR-0443: a reload no longer collects before its apply. Both evaluations are live then, so the
+collect freed little, raised the peak (41 to 32 MiB without it at 80k rows) and cost up to 14 ms. A heap past
+ADR-0443's limit can still be collected during one.
+
 ## 0291. The Renderer decodes capability action arguments before sending them
 
 A wrong argument (`mantle.lock:set_unlock_animation("fast")`, an empty `processes:start` name, a
@@ -7437,6 +7441,10 @@ time on a 1000-row list, plus a stall per key.
 ponytail: steady typing defers the trim until it stops. Upgrade: cap the deferral.
 
 Amends ADR-0271.
+
+Amendment, ADR-0443: a due trim asks for two sliced cycles instead of one full collect, since Lua may be
+part way through one nobody started, then runs `malloc_trim` once no surface waits for a frame, or after 1 s.
+Longest pause at 12 MiB: 5-8 to 3 ms.
 
 ## 0293. A `list` item's bound signals resolve it again; only its `itemfn` reads build it again
 
@@ -10064,3 +10072,9 @@ negative step became a forced step in every getter: a small pass went from 0.21 
 Pass p99 against 5.4, by live heap: 3 MiB 1.7 to 0.27 ms, 12 MiB 9.4 to 2.0 ms; equal CPU, peak heap up to a
 third higher. Rejected: stop and restart around each budget, which zeroes the debt (ADR-0290). ponytail: one Lua step
 marks a whole table or frees a whole run of new garbage, so a slice reached 9.5 ms at 12 MiB.
+
+Amendment: each slice holds a new table, so Lua's sweep stops there and cannot free a whole run of garbage in
+one step: longest slice at 12 MiB 6-7 to 0.7 ms. Garbage made during a cycle no longer counts as live; counted,
+it let the heap of a loop with no idle time drift up (peak 28 to 20 MiB), and the earlier cycles cost about a
+tenth more collector CPU, a third more at 4x the garbage. A finalizer that writes a signal between frames owes
+a pass.
