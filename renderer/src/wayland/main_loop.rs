@@ -138,6 +138,7 @@ pub fn run(
         // `wl_buffer` there under explicit sync, about 4 releases a second (NVIDIA/egl-wayland2#56).
         // SAFETY: `display` is the live connection `conn` owns, used on its dispatching thread.
         unsafe { wl_display_dispatch_pending(display.cast()) };
+        app.end_drag_batch();
         app.finish_paste();
         app.finish_drop();
         if let Some(started) = dispatch_started

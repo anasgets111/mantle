@@ -33,12 +33,17 @@ pub(in crate::wayland) use press::{ArmedClick, ArmedSerial, Click, ClickedNode, 
 use press::{double_click, press_chooses_focus, release_completes_click};
 use target::{PressTarget, drag_local, wheel_target};
 
-/// Left press on a node with `on_drag`, held until release (ADR-0116 decision 1). Every Motion
-/// calls it wherever the pointer goes; config clamping keeps a slider pinned at its end.
+/// Left press on a node with `on_drag`, held until release (ADR-0116 decision 1). Motion calls it
+/// wherever the pointer goes; config clamping keeps a slider pinned at its end.
 pub(in crate::wayland) struct ActiveDrag {
     instance_id: String,
     target: PressTarget,
     motion: Motion,
+    /// The newest motion `on_drag` has not heard. `pointer` is measured in the node's laid-out box, so
+    /// a handler that adds movement up would count the same pixels again on each one before a pass.
+    moved: Option<(f64, f64)>,
+    /// The handler ran since [`App::end_drag_batch`], so the layout may be behind what it moved.
+    called: bool,
 }
 
 /// Lua name for an evdev button, or `None` when this engine ignores it. Use strings, not raw 273 or
@@ -118,6 +123,9 @@ impl App {
         kind: &PointerEventKind,
         injected: bool,
     ) {
+        if !matches!(kind, PointerEventKind::Motion { .. }) {
+            self.deliver_drag_move();
+        }
         match *kind {
             // Named buttons only (ADR-0050 second amendment); other codes cannot arm or fire a
             // config handler.
@@ -213,8 +221,13 @@ impl App {
                     && !pressed_a_field
                     && let Some(target) = hit.drag
                 {
-                    self.drag =
-                        Some(ActiveDrag { instance_id: instance_id.clone(), target, motion: Motion::default() });
+                    self.drag = Some(ActiveDrag {
+                        instance_id: instance_id.clone(),
+                        target,
+                        motion: Motion::default(),
+                        moved: None,
+                        called: false,
+                    });
                     self.fire_on_drag(&instance_id, position, DragPhase::Start, Some(time));
                 }
                 // An injected press has no serial to drag with, and a locked screen gives nothing away.
@@ -359,9 +372,31 @@ impl App {
             return true;
         }
         let instance_id = self.surfaces[index].surface_id.clone();
-        self.fire_on_drag(&instance_id, position, DragPhase::Move, Some(time));
+        if let Some(drag) = self.drag.as_mut().filter(|drag| drag.instance_id == instance_id) {
+            drag.motion.velocity(Some((time, position)));
+            drag.moved = Some(position);
+            if injected {
+                self.deliver_drag_move();
+            }
+        }
         self.drag_selection(index, &instance_id, position);
         false
+    }
+
+    /// Calls `on_drag` with the motion that waits for it: before any event motion must not pass.
+    pub(in crate::wayland::input) fn deliver_drag_move(&mut self) {
+        let moved = self.drag.as_mut().and_then(|drag| Some((drag.instance_id.clone(), drag.moved.take()?)));
+        if let Some((instance_id, position)) = moved {
+            self.fire_on_drag(&instance_id, position, DragPhase::Move, None);
+        }
+    }
+
+    /// After a turn's events and before its pass, which lays out what the handler moves.
+    pub(in crate::wayland) fn end_drag_batch(&mut self) {
+        self.deliver_drag_move();
+        if let Some(drag) = &mut self.drag {
+            drag.called = false;
+        }
     }
 
     fn click_at(&self, at: (f64, f64)) -> Click {
@@ -397,6 +432,11 @@ impl App {
     /// event's; an end without one (a leave, a closed surface, a compositor move) reports the last
     /// motion's velocity.
     fn fire_on_drag(&mut self, instance_id: &str, position: (f64, f64), phase: DragPhase, time: Option<u32>) {
+        let called = self.drag.as_mut().filter(|drag| drag.instance_id == instance_id);
+        // A second call in one turn: lay out what the first moved. The turn owes its own pass.
+        if called.is_some_and(|drag| std::mem::replace(&mut drag.called, true)) && self.client.re_resolve_if_dirty() {
+            self.client.mark_dirty();
+        }
         let Some(drag) = self.drag.as_mut().filter(|drag| drag.instance_id == instance_id) else {
             return;
         };
@@ -463,6 +503,7 @@ impl App {
     /// finger is gone without one, or another device pressed: a held drag ends here and nothing stays
     /// armed. A finger's drag ends at rest, since nobody flicked it.
     fn pointer_taken(&mut self, position: (f64, f64)) {
+        self.deliver_drag_move();
         let finger = self.finger.take();
         if let Some(drag) = &mut self.drag {
             if finger.is_some() {
@@ -502,6 +543,7 @@ impl App {
         let surface_id = self.surfaces[index].surface_id.clone();
         if let Some(&(_, position)) = self.pointer_at.as_ref().filter(|(at, _)| *at == surface_id) {
             if !self.finger_presses() {
+                self.deliver_drag_move();
                 self.fire_on_drag(&surface_id, position, DragPhase::End, None);
             }
             self.forget_pointer();
@@ -788,6 +830,58 @@ mod tests {
         app.run_lua("w:set(20)");
         app.refresh_hover_after_layout();
         assert!(app.client.next_wake_deadline().is_none());
+    }
+
+    /// Several drag events in one turn: each handler call measures from what the last one moved.
+    #[test]
+    fn a_drag_that_adds_up_its_moves_counts_each_once() {
+        let (mut app, _dir) = App::test_app(
+            r##"x, calls = state("x", 0), {}
+            return panel { id = "p", layer = "top", output = "active", width = 400, height = 40, child = rect {
+                width = 40, height = 40, translate = x:map(function(v) return { x = v, y = 0 } end),
+                on_wheel = function() calls[#calls + 1] = "wheel" end,
+                on_drag = function(_, p, phase, _, velocity)
+                    calls[#calls + 1] = phase
+                    speed = velocity.x
+                    if phase == "start" then grab = p.x else x:set(x:get() + p.x - grab) end
+                end } }"##,
+        );
+        let send = |app: &mut App, x: f64, kind: PointerEventKind| app.pointer_event(0, (x, 10.0), &kind, false);
+        let motion = |time| PointerEventKind::Motion { time };
+        let turn = |app: &mut App| {
+            app.end_drag_batch();
+            app.client.re_resolve_if_dirty();
+            let calls: Vec<String> = app.client.lua().load("local c = calls calls = {} return c").eval().unwrap();
+            (app.client.lua().load("return x:get()").eval::<f32>().unwrap(), calls.join(" "))
+        };
+        send(&mut app, 10.0, PointerEventKind::Enter { serial: 1 });
+        send(&mut app, 10.0, PointerEventKind::Press { time: 0, button: BTN_LEFT, serial: 1 });
+        assert_eq!(turn(&mut app), (0.0, "start".into()));
+        for (time, x) in [(10, 15.0), (20, 20.0), (30, 25.0)] {
+            send(&mut app, x, motion(time));
+        }
+        assert_eq!(turn(&mut app), (15.0, "move".into()), "only the newest of a run");
+        assert_eq!(app.client.lua().load("return speed").eval::<f32>().unwrap(), 500.0, "over every motion");
+        send(&mut app, 30.0, motion(40));
+        use smithay_client_toolkit::seat::pointer::AxisScroll;
+        let scroll = AxisScroll { value120: 120, ..AxisScroll::default() };
+        let wheel =
+            PointerEventKind::Axis { time: 41, horizontal: AxisScroll::default(), vertical: scroll, source: None };
+        send(&mut app, 30.0, wheel);
+        send(&mut app, 35.0, motion(42));
+        assert_eq!(turn(&mut app), (25.0, "move wheel move".into()), "none moves across a wheel");
+        send(&mut app, 40.0, motion(50));
+        send(&mut app, 42.0, PointerEventKind::Release { time: 51, button: BTN_LEFT, serial: 2 });
+        assert_eq!(turn(&mut app), (32.0, "move end".into()), "the release has its own position");
+        send(&mut app, 42.0, PointerEventKind::Press { time: 60, button: BTN_LEFT, serial: 3 });
+        send(&mut app, 47.0, motion(70));
+        send(&mut app, 47.0, PointerEventKind::Leave { serial: 4 });
+        assert_eq!(turn(&mut app), (37.0, "start move end".into()), "a leave ends where the motion was");
+        send(&mut app, 50.0, PointerEventKind::Enter { serial: 5 });
+        send(&mut app, 50.0, PointerEventKind::Press { time: 80, button: BTN_LEFT, serial: 6 });
+        send(&mut app, 55.0, motion(90));
+        app.pointer_left_destroyed_surface(0);
+        assert_eq!(turn(&mut app), (42.0, "start move end".into()), "a closed surface sends no leave");
     }
 
     #[test]

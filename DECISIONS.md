@@ -2322,6 +2322,10 @@ the louder side keeps its level and never passes the cap.
 
 Amended by ADR-0295: drags and wheels go to any node kind; `button` is removed.
 
+Amendment: `on_drag` hears the newest motion once a turn, never merged across other input, and a second call in
+a turn lays out first. Each motion used to be measured in the same old box, so a handler that adds movement up
+counted it twice. Laying out between motions instead makes the queue grow at 1000 events a second.
+
 ## 0117. A workspace knows whether it is empty and what runs on it
 
 1. Add populated and one representative app ID per workspace: focused window, else lowest window
@@ -2822,6 +2826,11 @@ ms of open and gone within two close frames. Lua needed the measured height.
 
 Not built: `width`/`height` bound to an ancestor's geometry signal is a QML-style binding loop; only
 the one-pass lag prevents further protection.
+
+Amendment: the follow-up runs in the turn that earned it, before the swap. A swap that asked for a frame
+callback held the corrected paint back a refresh (ADR-0304). A turn runs at most four passes, scroll clamps
+included; what is left, and what a tick, startup or a reload owes, takes the next turn. Hover that layout
+rewrote owes one pass, never two in a row.
 
 ## 0148. `obelisk toggle <name> <value>` sets a state or restores its declared initial, so one keybind opens and closes a modal named by a string
 
@@ -7681,6 +7690,10 @@ push (ADR-0124). A landed callback repaints a deferred surface even when no twee
 tween may have ended before the push. A hidden surface whose callbacks the compositor holds back
 shows its change when it is shown again, which is what the callback is for.
 
+Rejected since: holding layout for the callback too. Wasted passes cost at most 0.3% of a refresh outside
+drags and 5-6% in a drag at 1000 events a second; `on_drag` measures in the box on screen, so a held pass
+moves a node twice as far; and a still surface would show input a refresh later.
+
 ## 0305. Snapshot revisions do not guard capability commands
 
 Stop stamping snapshot revisions on commands. `expected_revision` was never checked, and a
@@ -8988,6 +9001,8 @@ follow-up drops the carry, so no Lua value is held while idle. A node reading bo
 Rejected: keeping each computed's last value for good, checked on every read. It roots output
 tables across turns (why `Output` keeps only a `Plain` copy) and freezes impure bodies indefinitely.
 Cost: an impure body's answer holds through its pass's follow-up.
+
+Amendment, ADR-0147's: the follow-up's carry now spans the passes of one turn.
 
 ## 0376. `:map` and `computed` take `on_change`
 

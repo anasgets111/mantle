@@ -507,6 +507,35 @@ mod tests {
         )
     }
 
+    /// A move held for the turn's end is heard before the key that came after it, modifiers and all.
+    #[test]
+    fn a_drags_move_is_heard_before_the_key_after_it() {
+        let (mut app, _dir, mut queue, mock) = App::test_app_with_wire(
+            r#"log = {}
+            return panel { id = "bar", layer = "top", output = "TEST", width = 200, height = 40, keyboard_interactivity = "on_demand",
+                on_key = function(key) log[#log + 1] = key["repeat"] and "repeat" or "press" end,
+                on_key_release = function() log[#log + 1] = "release" end,
+                child = rect { width = 200, height = 40, on_drag = function(_, p, phase, held)
+                    log[#log + 1] = phase .. " " .. p.x .. (held.shift and " shift" or "") end } }"#,
+        );
+        enter(&mut app, &mut queue, &mock, "bar@TEST");
+        app.held.shift = true;
+        let key = parse_combo("a").unwrap().0;
+        let at = |app: &mut App, x: f64, kind| app.pointer_event(0, (x, 10.0), &kind, false);
+        at(&mut app, 10.0, PointerEventKind::Press { time: 0, button: 0x110, serial: 1 });
+        at(&mut app, 20.0, PointerEventKind::Motion { time: 1 });
+        press(&mut app, &queue, key.clone());
+        at(&mut app, 30.0, PointerEventKind::Motion { time: 2 });
+        compositor_repeats(&mut app, &queue, key.clone());
+        at(&mut app, 40.0, PointerEventKind::Motion { time: 3 });
+        let (conn, qh, keyboard) = (app.conn.clone(), queue.handle(), app.keyboard.clone().unwrap());
+        KeyboardHandler::release_key(&mut app, &conn, &qh, &keyboard, 0, key.clone());
+        app.held.shift = false;
+        app.end_drag_batch();
+        let log = app.lua_log().join(", ");
+        assert_eq!(log, "start 10.0 shift, move 20.0 shift, press, move 30.0 shift, repeat, move 40.0 shift, release");
+    }
+
     /// Shift before a capital keeps the typing run; a key the field leaves to the config ends it, as Up does
     /// on a multiline field's first row.
     #[test]

@@ -134,6 +134,7 @@ impl Wire {
 
     pub(in crate::wayland) fn roundtrip(&mut self) {
         self.queue.roundtrip(&mut self.app).unwrap();
+        self.app.end_drag_batch();
     }
 
     pub(in crate::wayland) fn device(&self) -> u32 {

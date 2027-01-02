@@ -164,6 +164,7 @@ impl App {
         if self.session_lock.is_some() || !self.transfer.drag_out_armed.as_mut().is_some_and(far) {
             return false;
         }
+        self.deliver_drag_move();
         // An earlier drop its receiver never finished, or the other device's drag: a seat has one. Still armed,
         // this press keeps its popup open.
         self.end_drag_out(DragResult::Cancelled);
@@ -537,6 +538,23 @@ mod tests {
         wire.event(FINISHED);
         assert_eq!(wire.log(), "bar dropped");
         assert!(wire.app.transfer.drag_out.is_none());
+    }
+
+    #[test]
+    fn on_drag_hears_its_last_move_before_on_drag_out() {
+        let mut wire = Wire::new(
+            r#"log = {}
+            return panel { id = "bar", layer = "top", output = "TEST", width = 200, height = 40, child = rect {
+                width = 200, height = 40,
+                on_drag = function(_, p, phase) log[#log + 1] = phase .. " " .. p.x end,
+                on_drag_out = function() log[#log + 1] = "out" return { text = "hi" } end } }"#,
+        );
+        wire.app.set_surface_size(0, (200, 40));
+        wire.app.map_on_configure(0);
+        wire.press(0);
+        wire.moved(0, 55.0);
+        wire.moved(0, 60.0);
+        assert_eq!(wire.log(), "start 50.0, move 55.0, out, end 60.0");
     }
 
     #[test]

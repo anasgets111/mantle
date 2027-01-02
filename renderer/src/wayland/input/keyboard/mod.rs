@@ -342,6 +342,7 @@ impl KeyboardHandler for App {
         serial: u32,
         mut event: KeyEvent,
     ) {
+        self.deliver_drag_move();
         // xkb still gives a chord its character. Dropped here, not read from the modifiers later, so a
         // held chord's repeats stay silent once the modifier is let go, and typing goes on under a new one.
         if self.held.chords() {
@@ -394,6 +395,7 @@ impl KeyboardHandler for App {
         _serial: u32,
         event: KeyEvent,
     ) {
+        self.deliver_drag_move();
         let held = self.repeating.as_ref().filter(|(held, _)| held.raw_code == event.raw_code);
         let Some(press) = held.map(|(held, _)| held.clone()) else { return };
         self.apply_key(&press, true, None);
@@ -409,6 +411,7 @@ impl KeyboardHandler for App {
         _serial: u32,
         event: KeyEvent,
     ) {
+        self.deliver_drag_move();
         if self.repeating.as_ref().is_some_and(|(held, _)| held.raw_code == event.raw_code) {
             self.repeating = None;
         }

@@ -390,6 +390,26 @@ mod tests {
         assert!(t.wire.log().ends_with("button end 50 20 still"), "back where it pressed, it still dragged");
     }
 
+    #[test]
+    fn a_fingers_moves_in_one_batch_reach_on_drag_once() {
+        let mut t = Touch::new(SHELL);
+        t.finger(0, &[(1000, 50, 70), (1016, 60, 70)]);
+        t.wire.log();
+        let batch = |t: &Touch, moves: &[(u32, u32)]| {
+            for &(time, x) in moves {
+                let args = [time, 0, x * 256, 70 * 256].map(u32::to_ne_bytes);
+                t.wire.mock.send(t.touch, 2, args.as_flattened());
+            }
+        };
+        batch(&t, &[(1020, 70), (1024, 80), (1028, 90)]);
+        t.frame();
+        assert_eq!(t.wire.log(), "slider move 90 20 fast");
+        batch(&t, &[(1032, 95), (1036, 99)]);
+        t.wire.mock.send(t.touch, 3, &[]);
+        t.send(4, &[]);
+        assert_eq!(t.wire.log(), "slider move 99 20 fast, slider end 99 20 still", "a cancel ends at rest");
+    }
+
     /// Two moves in all: the first is past the slop already.
     #[test]
     fn a_short_flick_coasts() {

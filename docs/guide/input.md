@@ -103,7 +103,11 @@ After the compositor takes the pointer it may send no release, so the engine end
 armed click there: a running `on_drag` gets its `"end"` at once and `on_click` does not fire.
 
 **Drag.** A left press on an `on_drag` node calls `"start"` at once, so clicking a slider track
-also seeks. Every pointer motion on that surface then calls `"move"`, wherever the pointer is.
+also seeks. Pointer motion on that surface then calls `"move"`, wherever the pointer is. A fast
+mouse can move several times before the shell lays out again; those arrive as one `"move"` at the
+newest position, so a handler may add up how far `pointer` moved. `velocity` still counts each of
+them. Motion is never merged across a press, release, wheel or key, and `"end"` has its own position.
+To draw a freehand line, join the points: a quick stroke can skip some.
 `"end"` comes on the left release, when the pointer leaves the surface, or when the surface closes.
 `rect` is the node's current box and `pointer` is measured against it, so a node that moves mid-drag
 shifts both. A node hidden or removed mid-drag keeps reporting against the last box it had. On
