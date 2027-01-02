@@ -502,6 +502,14 @@ impl RendererClient {
         &self.loader
     }
 
+    /// [`crate::lua::collector::work`], after this turn's pass, so a finalizer that wrote a state owes another.
+    pub fn collect_garbage(&mut self, slice: std::time::Duration) -> bool {
+        let before = lua::signal::write_clock(self.loader.lua());
+        let more = lua::collector::work(self.loader.lua(), slice);
+        self.owes_pass |= lua::signal::write_clock(self.loader.lua()) != before;
+        more
+    }
+
     /// Evaluates `shell.lua` into `pending`, or sets rescue. `true` means there is something to
     /// apply; [`Self::pending_surfaces`] names what it rebuilds (ADR-0216).
     pub fn reevaluate(&mut self) -> bool {
@@ -513,9 +521,6 @@ impl RendererClient {
                 debug!("shell.lua evaluated; applying it");
                 self.idle_registry.drop_aside();
                 drop(kept);
-                // Finish the collector's cycle here, outside every budget: otherwise the apply's
-                // getters pay for sweeping the old evaluation's garbage (ADR-0290).
-                crate::lua::collector::collect(self.loader.lua());
                 self.state.pending = Some((output, specs));
                 true
             }
@@ -1471,6 +1476,46 @@ pub(crate) mod tests {
         assert_eq!(globals.get::<i64>("exits").unwrap(), 1, "on_exit fires once");
         assert_eq!(globals.get::<i64>("exits_at_top").unwrap(), 1, "and before the new top level");
         assert!(globals.get::<mlua::Value>("last_code").unwrap().is_nil(), "with nil");
+    }
+
+    #[test]
+    fn a_write_from_a_finalizer_in_the_gap_owes_a_pass_before_the_loop_sleeps() {
+        let (_dir, _, mut client, _outbound_rx) = client_for(
+            "seen = state('seen', 'no')
+            return panel { id = 'bar', layer = 'top', child = text { content = seen } }",
+        );
+        assert!(run_startup(&mut client));
+        client.re_resolve_if_dirty();
+        assert!(client.next_wake_deadline().is_none());
+
+        crate::lua::collector::collect(client.lua());
+        crate::lua::collector::stop(client.lua());
+        client
+            .lua()
+            .load("setmetatable({}, { __gc = function() seen:set('yes') end }) for i = 1, 5000 do local _ = { i } end")
+            .exec()
+            .unwrap();
+        while client.collect_garbage(std::time::Duration::MAX) {}
+        assert!(client.next_wake_deadline().is_some(), "the loop would sleep on a stale screen");
+        assert!(client.re_resolve_if_dirty());
+        assert!(client.next_wake_deadline().is_none());
+    }
+
+    #[test]
+    fn a_reload_leaves_the_replaced_evaluations_garbage_to_the_gaps_between_frames() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("shell.lua");
+        let source = "setmetatable({}, { __gc = function() collected = true end })
+            return panel { id = 'bar', layer = 'top', child = text { content = 'x' } }";
+        std::fs::write(&path, source).unwrap();
+        let (mut client, _outbound_rx) = test_client(&path);
+        assert!(run_startup(&mut client));
+
+        assert!(reload(&mut client, &path, source));
+        let collected = || client.lua().globals().get::<Option<bool>>("collected").unwrap();
+        assert_eq!(collected(), None, "the new frame waited for a collection");
+        crate::lua::collector::collect(client.lua());
+        assert_eq!(collected(), Some(true));
     }
 
     /// A reload forgets folded raises, so the failing handler of the new config logs in full again.

@@ -385,7 +385,7 @@ pub fn run(
             Ok(()) => {}
         }
         // After the flush: this turn's frames are already with the compositor.
-        let collecting = crate::lua::collector::work(app.client.lua(), GC_SLICE);
+        let collecting = app.client.collect_garbage(GC_SLICE);
         if let Some(guard) = event_queue.prepare_read() {
             let fd = guard.connection_fd();
             // Collect Lua garbage and hand glibc's free lists back to the OS once something freed in

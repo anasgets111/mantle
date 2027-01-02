@@ -68,7 +68,8 @@ files, use [`file.read`](scripting.md#file), or
 For `os.difftime(a, b)`, write `a - b`.
 
 Mantle runs the garbage collector itself, mostly between frames, so `collectgarbage` settings made by a
-config do not last (ADR-0443).
+config do not last (ADR-0443). An object's `__gc` function runs some time after its last reference is gone, usually
+between two frames and, after a reload, often once the new version is on screen.
 
 The engine adds these globals. Every module sees the same ones.
 

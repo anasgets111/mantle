@@ -32,6 +32,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 - **Held keys on niri 26.12** repeat in text and password fields again, where a held letter typed once. `on_key` gets the letter in `key.text` on each repeat ([key handlers](guide/input.md#key-handlers)).
 - **niri 26.12** no longer fills the log with `skipped a niri event` warnings when you turn the touchpad on or off or record the screen.
 - **Starting the shell** no longer waits for logind: with logind stuck, no bar or lock screen came up for up to 50 seconds. A `loginctl lock-session` sent meanwhile locks once logind answers ([lock](capabilities/lock.md)).
+- **Saving a config** that keeps large tables shows the new version sooner. `__gc` functions of the version it replaces may now run after the new one is on screen ([the VM](guide/runtime.md#the-vm)).
 
 ## 0.23.1 - 2026-12-31
 
