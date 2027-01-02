@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+## 0.24.2 - 2027-01-02
+
 A game controller left idle could make "Num Lock off" pop up with nobody at the keyboard, even on 0.24.1. Now it no longer does. No config needs an edit.
 
 ### Fixed
