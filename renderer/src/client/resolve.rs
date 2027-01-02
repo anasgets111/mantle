@@ -80,13 +80,16 @@ impl RendererClient {
                 self.dirty.mark();
                 self.last_resolved = None;
                 self.settle_layout(true);
-                lua::timer::promote(self.loader.lua());
+                self.commit_reload();
                 lua::signal::promote_states(self.loader.lua());
-                self.commands.promote_folders_evaluation();
                 true
             }
             Err(err) => {
                 self.discard_pending();
+                // The refused trees' reads replaced those of the trees still up, which would miss the
+                // writes to come, and any made since the last pass.
+                lua::signal::reset_read_tracker(self.loader.lua());
+                self.dirty.mark();
                 error!("the re-evaluated config failed to apply, keeping the prior scene: {err}");
                 // Not `rescue_applied_output`: this failure is the pending evaluation's, which a
                 // re-resolve of the prior scene cannot clear.
@@ -445,6 +448,7 @@ fn log_applied_surfaces(scene: &Scene, instances: &[SurfaceInstance]) {
 mod tests {
     use super::super::tests::{client_for, instances_for, push, queued_starts, reload, rescue_state, run_startup};
     use super::super::*;
+    use crate::lua::surfaces::evaluate_and_specs;
 
     /// ADR-0070 decision 5: polkit has no roster entry or `mantle.polkit`, so only a
     /// `secure_submit` naming it can request the authentication agent.
@@ -568,7 +572,7 @@ mod tests {
     #[test]
     fn handle_apply_pending_reconciles_the_pending_evaluation_into_the_scene() {
         let (_dir, path, mut client, _outbound_rx) = client_for(r#"return panel { id = "bar", layer = "top" }"#);
-        let (output, specs) = evaluate_and_specs(&client.loader, &path, || ()).unwrap();
+        let (output, specs) = evaluate_and_specs(&client.loader, &path).unwrap();
         client.set_instances(instances_for(&["bar"]));
         client.state.pending = Some((output, specs));
 
@@ -736,6 +740,9 @@ mod tests {
         assert!(!reload(&mut client, &path, &base_src("99", ", opacity = 5")));
         assert_eq!(client.loader.lua().load("return g:get().width").eval::<f32>().unwrap(), 35.0);
         assert!(client.next_wake_deadline().is_none(), "no spurious follow-up scheduled after rollback");
+        assert!(client.re_resolve_if_dirty(), "the prior trees are read again");
+        let other = client.scene.surface("other@TEST").unwrap().children[0].rect.width;
+        assert_eq!(other, 8.0, "a write before the save still reaches the prior scene");
         assert!(!client.re_resolve_if_dirty());
         {
             let lua = client.loader.lua();

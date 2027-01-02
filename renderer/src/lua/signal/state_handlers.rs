@@ -34,7 +34,7 @@ struct Watched {
     cell: CellId,
     name: String,
     /// The write clock after the last read; `None` when the next drain must read again: after a raise,
-    /// or when [`take`] found it written since.
+    /// or when [`set_aside`] found it written since.
     stamp: Option<u64>,
     /// `None` until a read succeeds; the first success is the baseline and fires nothing.
     last: Option<Value>,
@@ -65,7 +65,7 @@ impl Watched {
 }
 
 /// `s:on_change(f)` on a state or, reading its baseline and firing nothing, a `:map` or `computed`.
-/// ponytail: none can be removed, so a call inside a callback adds one per run until [`take`];
+/// ponytail: none can be removed, so a call inside a callback adds one per run until [`set_aside`];
 /// upgrade path: skip a handler already registered.
 pub(super) fn add(lua: &Lua, signal: &AnyUserData, handler: Function) -> mlua::Result<()> {
     let (cell, site) = match &signal.borrow::<Signal>()?.0 {
@@ -194,9 +194,8 @@ fn drain(
     Ok(())
 }
 
-/// Takes the handlers and their queued writes out before each evaluation, which registers its own,
-/// and after a failed one, whose own are dropped before [`restore`].
-pub fn take(lua: &Lua) -> StateHandlers {
+/// Takes the handlers and their queued writes out before each evaluation, which registers its own.
+pub fn set_aside(lua: &Lua) -> StateHandlers {
     let mut taken = std::mem::take(&mut *crate::lua::app_data_or_default::<StateHandlers>(lua));
     // Told apart now: an evaluation counts as writing every cell.
     for watched in &mut taken.derived {
@@ -205,14 +204,14 @@ pub fn take(lua: &Lua) -> StateHandlers {
     taken
 }
 
-/// Puts back what [`take`] took before an evaluation that failed. A derived signal unwritten until
-/// then is read here, so the evaluation itself is no change to it.
-pub fn restore(lua: &Lua, mut taken: StateHandlers) {
-    for watched in taken.derived.iter_mut().filter(|watched| watched.stamp.is_some()) {
+/// The reload failed: its handlers go and `aside` runs again. A derived signal unwritten until the
+/// evaluation is read here, so that itself is no change to it.
+pub fn put_back(lua: &Lua, mut aside: StateHandlers) {
+    for watched in aside.derived.iter_mut().filter(|watched| watched.stamp.is_some()) {
         // A raise clears the stamp, so the next drain reads again and logs it.
         let _ = watched.read(lua);
     }
-    *crate::lua::app_data_or_default::<StateHandlers>(lua) = taken;
+    *crate::lua::app_data_or_default::<StateHandlers>(lua) = aside;
 }
 
 #[cfg(test)]
@@ -337,7 +336,7 @@ mod tests {
         lua.load(r#"s = state("count", 0) runs = 0 s:on_change(function() runs = runs + 1 end) s:set(1)"#)
             .exec()
             .unwrap();
-        take(&lua);
+        set_aside(&lua);
         run(&lua);
         lua.load("s:set(2)").exec().unwrap();
         run(&lua);
@@ -369,7 +368,7 @@ mod tests {
         lua.load("n:set(4)").exec().unwrap();
         run(&lua);
         run(&lua);
-        take(&lua);
+        set_aside(&lua);
         lua.load("n:set(5)").exec().unwrap();
         run(&lua);
 

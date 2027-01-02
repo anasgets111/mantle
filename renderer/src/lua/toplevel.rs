@@ -301,6 +301,16 @@ pub(crate) fn end_press(lua: &Lua) -> Vec<Request> {
     std::mem::take(&mut requests.queue)
 }
 
+/// How many state requests wait, for [`drop_after`].
+pub(crate) fn waiting(lua: &Lua) -> usize {
+    super::app_data_or_default::<Requests>(lua).state.len()
+}
+
+/// The reload failed: drops the state requests it queued behind the first `waiting`.
+pub(crate) fn drop_after(lua: &Lua, waiting: usize) {
+    super::app_data_or_default::<Requests>(lua).state.truncate(waiting);
+}
+
 /// Takes the state requests (maximize, minimize, fullscreen) queued since the last turn.
 pub(crate) fn take_state_requests(lua: &Lua) -> Vec<Request> {
     std::mem::take(&mut super::app_data_or_default::<Requests>(lua).state)

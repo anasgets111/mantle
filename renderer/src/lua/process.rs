@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use mlua::{Function, Lua, Table, Value};
-use shared::ProcessStream;
+use shared::{ProcessStream, info};
 
 use super::luacats::{As, lua_class, lua_fn, spelled, union};
 
@@ -22,6 +22,8 @@ use crate::lua::call_logged;
 struct PendingProcess {
     on_line: Function,
     on_exit: Function,
+    /// The program and arguments, when `shell.lua` started it as it loaded.
+    top_level: Option<(String, Vec<String>)>,
 }
 
 /// Retains callbacks, assigns `CommandEnvelope.id` in the Renderer (ADR-0026), and queues
@@ -55,7 +57,8 @@ impl ProcessRegistry {
 
     fn start(&self, action: &str, cmd: &str, args: &[String], on_line: Function, on_exit: Function) -> ProcessHandle {
         let id = self.commands.next_id();
-        self.pending.borrow_mut().insert(id, PendingProcess { on_line, on_exit });
+        let top_level = self.commands.holding().then(|| (cmd.to_string(), args.to_vec()));
+        self.pending.borrow_mut().insert(id, PendingProcess { on_line, on_exit, top_level });
         self.commands.send_as(id, "process", action, vec![serde_json::json!(cmd), serde_json::json!(args)]);
         ProcessHandle { id, registry: self.clone() }
     }
@@ -73,16 +76,33 @@ impl ProcessRegistry {
         self.commands.send_as(id, "process", "kill", Vec::new());
     }
 
-    /// Kills every child with an id from `first` on and runs each `on_exit(nil)` now, in start order,
-    /// so a guard an exit resets is clear before the next evaluation's top level reads it.
+    /// Kills every child with an id below `first` and runs each `on_exit(nil)` now, in start order,
+    /// when a reload is applied. Not before its top level runs: that may still fail, and the closures of
+    /// the shell on screen would then take a living child for a dead one.
     /// Forgetting the ids drops the output still in flight and the Supervisor's later exit frames.
     /// One pass: a child an `on_exit` starts here outlives this reload, so a retry chain cannot spin.
-    pub fn kill_from(&self, first: u64) {
-        let ids: Vec<u64> = self.pending.borrow().range(first..).map(|(id, _)| *id).collect();
+    pub fn kill_before(&self, first: u64) {
+        for cmd in self.not_started_again(first) {
+            info!("the reload ended {cmd}: the new shell.lua did not start it again with the same arguments");
+        }
+        let ids: Vec<u64> = self.pending.borrow().range(..first).map(|(id, _)| *id).collect();
         for id in ids {
             self.kill(id);
             self.dispatch_exit(id, None);
         }
+    }
+
+    /// Programs the replaced top level started, under an id below `first`, that the new one did not.
+    fn not_started_again(&self, first: u64) -> Vec<String> {
+        let pending = self.pending.borrow();
+        let new: Vec<_> = pending.range(first..).filter_map(|(_, child)| child.top_level.as_ref()).collect();
+        let old = pending.range(..first).filter_map(|(_, child)| child.top_level.as_ref());
+        old.filter(|started| !new.contains(started)).map(|(cmd, _)| cmd.clone()).collect()
+    }
+
+    /// Forgets the children of a failed evaluation, whose starts were held and never sent.
+    pub fn forget_from(&self, first: u64) {
+        self.pending.borrow_mut().split_off(&first);
     }
 
     /// Dispatches `SupervisorFrame::ProcessOutput` to `id`'s `on_line`. Stale/unknown ids, including
@@ -141,6 +161,7 @@ pub fn register(lua: &Lua, registry: ProcessRegistry) -> mlua::Result<()> {
     lua_fn!(
         lua,
         /// Spawns `cmd` with stdout and stderr piped and stdin on `/dev/null`, without blocking (ADR-0026).
+        /// Called while `shell.lua` loads, it starts once the config is applied.
         /// The process belongs to the evaluation: a reload kills its group and calls `on_exit(nil)`.
         /// Callbacks run unbudgeted; a raise is logged as a warning.
         /// [docs](https://anasgets111.github.io/mantle/guide/processes.html#processrun)
@@ -369,12 +390,29 @@ mod tests {
             .exec()
             .unwrap();
         registry.dispatch_output(1, ProcessStream::Stdout, "partial".to_string());
-        registry.kill_from(0);
+        registry.kill_before(2);
         assert!(probe_table(&lua).get::<bool>("n").unwrap(), "a killed capture hands over nil, nil");
 
         lua.load(r#"process.capture("cmd", nil, function(out, code) probe = { out = out } end)"#).exec().unwrap();
         registry.dispatch_exit(2, Some(0));
         assert_eq!(probe_table(&lua).get::<String>("out").unwrap(), "", "no output is an empty string");
+    }
+
+    /// Only what `shell.lua` started as it loaded, which a click's program is not.
+    #[test]
+    fn a_reload_names_the_top_level_programs_the_new_one_did_not_start_again() {
+        let (lua, registry, _rx) = lua_with_process(0);
+        let run = |calls: &str| {
+            lua.load(format!("local function r(c, a) process.run(c, a, print, print) end {calls}")).exec().unwrap()
+        };
+        run("r('click')");
+        registry.commands.hold();
+        run("r('kept', { 'a' }) r('edited', { 'a' }) r('removed')");
+        registry.commands.release();
+        registry.commands.hold();
+        run("r('edited', { 'b' }) r('kept', { 'a' }) r('new')");
+        assert_eq!(registry.not_started_again(4), ["edited", "removed"]);
+        assert!(registry.not_started_again(0).is_empty());
     }
 
     #[test]

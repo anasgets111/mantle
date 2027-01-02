@@ -53,7 +53,7 @@ cited as ADR-NNNN for the why behind behavior the code confirms.
 | Term | Meaning |
 | :--- | :--- |
 | **Watcher** | The Supervisor's inotify observer of the config tree (`.lua`, `.frag`). A debounced save with changed content sends `Reevaluate` to the authoritative generation. |
-| **Loader** | The Renderer's evaluation of `shell.lua` into a node tree and surface specs. It first drops config modules from `package.loaded` and forgets idle thresholds. |
+| **Loader** | The Renderer's evaluation of `shell.lua` into a node tree and surface specs. It first drops config modules from `package.loaded`. |
 | **Topology change** | An edit that adds, removes or re-fingerprints a surface. Applies in place like any reload, except one that renames or removes the lock surface while locked, which is refused (ADR-0216). |
 
 ## Scene

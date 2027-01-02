@@ -2,6 +2,7 @@
 //! outlive a Renderer respawn.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
@@ -76,6 +77,9 @@ impl Image {
     }
 }
 
+/// Callbacks not yet run, and icon jobs not yet started.
+pub type Pending = (HashMap<u64, Function>, Vec<(u64, Job)>);
+
 #[derive(Clone)]
 pub struct PaletteRegistry {
     calls: Calls<PaletteResult>,
@@ -131,10 +135,16 @@ impl PaletteRegistry {
         PaletteHandle { id, calls: self.calls.clone() }
     }
 
-    /// Drops every pending callback at an evaluation boundary; their decodes still finish and are discarded.
-    pub fn clear(&self) {
-        self.waiting.take();
-        self.calls.clear();
+    /// Takes what is pending out before an evaluation. A dropped callback's decode still finishes and is
+    /// discarded.
+    pub fn set_aside(&self) -> Pending {
+        (self.calls.set_aside(), self.waiting.take())
+    }
+
+    /// The reload failed: what it asked for goes and `aside` waits again.
+    pub fn put_back(&self, (callbacks, waiting): Pending) {
+        self.calls.put_back(callbacks);
+        self.waiting.replace(waiting);
     }
 
     /// Starts the waiting icon jobs, then runs each finished call's callback once; a cancelled id is dropped.
@@ -316,11 +326,11 @@ mod tests {
         }
     }
 
-    /// Both a handle's `cancel` and the evaluation boundary's `clear`.
+    /// Both a handle's `cancel` and a reload's `set_aside`.
     #[test]
     fn cancel_or_a_new_evaluation_suppresses_the_callback() {
         let cancels: [fn(&Lua, &PaletteRegistry); 2] =
-            [|lua, _| lua.load("handle:cancel()").exec().unwrap(), |_, registry| registry.clear()];
+            [|lua, _| lua.load("handle:cancel()").exec().unwrap(), |_, registry| drop(registry.set_aside())];
         for cancel in cancels {
             let (lua, registry) = lua_with_palette();
             let dir = tempfile::tempdir().unwrap();

@@ -155,11 +155,18 @@ pub(crate) fn take_actions(lua: &Lua) -> Vec<(String, FieldAction)> {
     std::mem::take(&mut super::app_data_or_default::<Requests>(lua).actions)
 }
 
-/// Drops texts and actions queued for the tree this evaluation replaces.
-pub(crate) fn begin_evaluation(lua: &Lua) {
+/// The texts and actions waiting for their fields.
+pub(crate) type Queued = (Vec<(String, String)>, Vec<(String, FieldAction)>);
+
+/// Takes out what is queued for the tree an evaluation replaces.
+pub(crate) fn set_aside(lua: &Lua) -> Queued {
+    (take_texts(lua), take_actions(lua))
+}
+
+/// The reload failed: what it queued goes and `aside` waits again.
+pub(crate) fn put_back(lua: &Lua, aside: Queued) {
     let mut requests = super::app_data_or_default::<Requests>(lua);
-    requests.texts.clear();
-    requests.actions.clear();
+    (requests.texts, requests.actions) = aside;
 }
 
 pub(crate) fn take_texts(lua: &Lua) -> Vec<(String, String)> {
@@ -193,7 +200,7 @@ mod tests {
     }
 
     #[test]
-    fn actions_queue_only_inside_a_callback_and_a_reload_drops_them() {
+    fn actions_queue_only_inside_a_callback_and_a_reload_sets_them_aside() {
         let lua = Lua::new();
         register(&lua).unwrap();
         let handle: AnyUserData = lua.load("return focus_target('q')").eval().unwrap();
@@ -211,7 +218,9 @@ mod tests {
         begin_callback(&lua, "panel@TEST", false);
         lua.load("t:cut()").exec().unwrap();
         end_callback(&lua);
-        begin_evaluation(&lua);
+        let aside = set_aside(&lua);
         assert!(take_actions(&lua).is_empty());
+        put_back(&lua, aside);
+        assert_eq!(take_actions(&lua), [q(FieldAction::Cut)]);
     }
 }

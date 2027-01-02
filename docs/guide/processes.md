@@ -75,7 +75,7 @@ Spawns a helper, streams its output line by line, and reports its exit.
 | Handle | `handle:kill()`: `SIGTERM` to the whole process group, `SIGKILL` 100 ms later. `on_exit` still fires. A no-op after exit |
 | stdio | stdin `/dev/null`, so a prompt fails instead of hanging; stdout and stderr piped |
 | Environment | Inherited from the shell. The working directory is the shell's and unspecified: use absolute paths. `~/` is not expanded in args |
-| Lifetime | Until the next reload, failed ones included, which kills its group as `kill()` does and calls `on_exit(nil)` at once, before the new evaluation runs; no `on_line` follows. A Renderer replacement or shell exit reaps its group without calling `on_exit` |
+| Lifetime | Until the next reload applies, which kills its group as `kill()` does and calls `on_exit(nil)` at once, after the new top level has run and before its children start; no `on_line` follows. A failed reload leaves it running. One started while `shell.lua` loads spawns once the config is applied. A Renderer replacement or shell exit reaps its group without calling `on_exit` |
 | Limits | A line over 64 KiB is cut there and the rest of that line dropped, with one warning per stream. Callbacks run outside the [CPU budget](runtime.md#limits-and-budgets). A raise in either callback is logged as a warning |
 
 The call returns immediately. A spawn failure (command not on `PATH`) reaches Lua only as
@@ -227,6 +227,39 @@ return panel {
 }
 ```
 
+### Know whether a program is running
+
+A reload calls the old program's `on_exit(nil)` after the new top level has run, so an exit that clears a
+flag would clear the one the new program has just set. Keep the handle in a global and let only the
+current program clear it. This is right whether the top level starts the program or a click does.
+
+```lua
+local following = state("following", false)
+
+function follow()
+    following:set(true)
+    local mine
+    mine = process.run("journalctl", { "-f", "-n", "0" }, function(line) log.info(line) end, function()
+        if follower ~= mine then return end
+        follower = nil
+        following:set(false)
+    end)
+    follower = mine
+end
+
+return panel {
+    id = "journal", layer = "top", anchor = { top = true },
+    child = text {
+        content = following:map(function(on) return on and "Stop" or "Follow" end),
+        on_click = function() if follower then follower:kill() else follow() end end,
+    },
+}
+```
+
+To start it again on every save, call `follow()` at the top level without checking the flag. To keep one
+program running across saves, use [`session_process`](#session_process). The log names each program the old
+top level started that the new one did not start again.
+
 ### Follow a long-running command's output
 
 A `process.run` child that never exits keeps calling `on_line`. Start it at the top level: each
@@ -260,6 +293,8 @@ return panel {
 | Treating `kill()` as cancel | `on_exit` still fires, usually with `nil`. Tag requests with a counter and ignore stale ones |
 | `on_exit` never arrives | It waits for stdout and stderr to close, and a backgrounded grandchild holding the pipes keeps them open. Redirect the grandchild's output |
 | A `process.run` child that must outlive a save | A reload kills it. Use [`session_process`](#session_process) |
+| A top-level `if not running then process.run(...) end`, with `running` a global or `state`, leaves nothing running after a save | `on_exit(nil)` clears the flag only after the new top level has read it. Start the program without the check |
+| A program runs, but its `running` flag is false or its handle `nil` after a save | The old program's `on_exit(nil)` cleared them after the new top level set them. [Let only the current program clear them](#know-whether-a-program-is-running) |
 | A failure logged on every save | A reload's kill calls `on_exit(nil)`. Report only a non-zero `code` |
 | Invalid `stop_signal`, or `signal(name)` with one | Raises `session_process: stop_signal: expected a signal name, ...`, or `mantle.processes:signal: bad argument #2: unknown variant, ...`, and sends nothing. Use a name from the list above |
 

@@ -15,6 +15,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
   - `math.pow`, `log10`, `atan2`, `cosh`, `sinh` and `tanh` are gone. Write `x ^ y`, `math.log(x, 10)` and `math.atan(y, x)`; build the other three from `math.exp`.
   - `<=` on a table no longer falls back to `__lt`. Define `__le`.
   - `collectgarbage("setpause")` and `("setstepmul")` raise. Remove them: Mantle now collects between frames.
+- **`process.run`**: on a save, the old program's `on_exit(nil)` now runs after the new `shell.lua` has loaded, not before, and programs started at the top level spawn once the reload applies ([lifetime](guide/processes.md#processrun)). **Edit:** in a top level that starts a program, drop a check such as `if not running then process.run(...) end` and start it every time, or nothing runs after a save. If its `on_exit` clears a flag or a handle, let only the current program do so, or the old one clears what the new one set ([pattern](guide/processes.md#know-whether-a-program-is-running)). The log names a top-level program that a save ended and did not start again.
 
 ### Added
 
@@ -28,6 +29,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ### Fixed
 
+- **A broken save** leaves the shell on screen fully working: its timers, actions, handlers and `process.run` programs carry on until a save that works replaces them, where `mantle call` used to fail and clocks driven by an `interval` stopped. Nothing the broken config asked for happens either: no program starts, no file is written, no setting changes ([reload](guide/runtime.md#evaluation-reload-and-generations)).
+- **A save the scene refuses** no longer leaves parts of the shell on screen showing old values after later changes.
 - **Theme switches on niri 26.12**, between dark and light or to another GTK theme, no longer flash the old colours when you go to a hidden workspace, unless an app takes over a second to restyle ([appearance](capabilities/appearance.md#backend)).
 - **Held keys on niri 26.12** repeat in text and password fields again, where a held letter typed once. `on_key` gets the letter in `key.text` on each repeat ([key handlers](guide/input.md#key-handlers)).
 - **niri 26.12** no longer fills the log with `skipped a niri event` warnings when you turn the touchpad on or off or record the screen.

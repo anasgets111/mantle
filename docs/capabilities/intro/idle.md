@@ -31,7 +31,7 @@ protocol v1 compositor there is no input-only listener; its regular resume is re
 
 | Event | Thresholds | Inhibit holds |
 | :--- | :--- | :--- |
-| In-place reload | Dropped before the config evaluates again; top-level `register_threshold` calls re-register. The same `seconds` keeps its timer and does not re-run `on_idle` this idle period. A save that fails to evaluate keeps the previous ones | Kept |
+| In-place reload | Replaced by the new config's top-level `register_threshold` calls. The same `seconds` keeps its timer and does not re-run `on_idle` this idle period. A reload that fails keeps the previous ones | Kept |
 | Renderer replacement | Dropped | Dropped |
 
 ## Backend

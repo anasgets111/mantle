@@ -2,6 +2,7 @@
 //! decodes.
 
 mod frame;
+mod reload;
 mod reset;
 mod resolve;
 mod scroll;
@@ -22,7 +23,6 @@ use crate::lua::file::FileRegistry;
 use crate::lua::palette::PaletteRegistry;
 use crate::lua::process::ProcessRegistry;
 use crate::lua::signal::DirtyFlag;
-use crate::lua::surfaces::evaluate_and_specs;
 use crate::lua::{self, Loader};
 use crate::text::shaping::ShapingHandle;
 
@@ -41,12 +41,8 @@ struct ReloadState {
     applied_specs: Vec<SurfaceSpec>,
     applied_output: Option<lua::LoadOutput>,
     pending: Option<(lua::LoadOutput, Vec<SurfaceSpec>)>,
-}
-
-/// Every `on_change` handler registered, held while the next evaluation runs.
-struct ChangeHandlers {
-    pushed: Vec<(CapabilityHandle, Vec<mlua::Function>)>,
-    states: lua::signal::StateHandlers,
+    /// What that evaluation replaces, until it is applied or refused.
+    replaced: Option<reload::Replaced>,
 }
 
 /// One generation's Lua side: VM, retained scene, live signals, and reload state. Deliberately
@@ -191,7 +187,7 @@ impl RendererClient {
             dirty,
             last_resolved: None,
             re_resolve_failure: None,
-            state: ReloadState { applied_specs: Vec::new(), applied_output: None, pending: None },
+            state: ReloadState { applied_specs: Vec::new(), applied_output: None, pending: None, replaced: None },
             shown_resets: HashMap::new(),
             owes_pass: false,
             loader,
@@ -229,62 +225,22 @@ impl RendererClient {
         }
     }
 
-    /// Before each `shell.lua` evaluation, clear what the last one registered: `process.run` children,
-    /// whose `on_exit(nil)` runs first so anything it arms is cleared too, `palette.quantize`
-    /// callbacks, timers, `action` exports (ADR-0197) and `on_change` handlers (ADR-0115, ADR-0288),
-    /// which are returned. Evaluation registers them afresh; retaining them doubles side effects after
-    /// a config save.
-    ///
-    /// Run again when an evaluation *fails*: `shell.lua` may register several before it raises, and
-    /// half a config answering `mantle call` is worse than none. Then the first call's handlers go
-    /// back ([`Self::restore_change_handlers`]), as idle thresholds do
-    /// ([`crate::lua::idle::IdleRegistry::set_aside`]): a broken save must not turn auto-lock off.
-    ///
-    /// `first_child` is the first `process.run` id to kill: 0, or for a failed run where its own begin,
-    /// since a child the last evaluation's `on_exit` just started is not the failed run's.
-    fn clear_registrations(&self, first_child: u64) -> ChangeHandlers {
-        self.process_registry.kill_from(first_child);
-        self.off_thread.palette.clear();
-        self.off_thread.file.clear();
-        let handles = self.capabilities.values().chain([&self.rescue_handle, &self.screens_handle]);
-        let pushed = handles.map(|handle| (handle.clone(), handle.take_handlers())).collect();
-        let states = lua::signal::take_state_handlers(self.loader.lua());
-        lua::action::clear(self.loader.lua());
-        lua::timer::begin_evaluation(self.loader.lua());
-        self.commands.restart_folders_evaluation(true);
-        lua::forget_raised();
-        ChangeHandlers { pushed, states }
-    }
-
-    /// The evaluation failed, so the scene still up keeps its `on_change` handlers (ADR-0441).
-    fn restore_change_handlers(&self, kept: ChangeHandlers) {
-        for (handle, handlers) in kept.pushed {
-            handle.restore_handlers(handlers);
-        }
-        lua::signal::restore_state_handlers(self.loader.lua(), kept.states);
-    }
-
     /// Evaluates `shell.lua` once at startup. `applied_specs` stays empty only on *evaluation*
     /// failure; a failed *apply* keeps it because surfaces are already bound. Split so the caller expands returned specs via
     /// [`Self::apply_instances`].
     pub fn run_startup_evaluation(&mut self) -> Option<Vec<SurfaceSpec>> {
-        self.clear_registrations(0);
-        let own = self.commands.next_id();
-        self.idle_registry.set_aside();
-        match evaluate_and_specs(&self.loader, &self.shell_lua_path, || drop(self.clear_registrations(own))) {
+        match self.evaluate() {
             Ok((output, specs)) => {
                 self.state.applied_specs = specs.clone();
                 // ADR-0044 decision 2 target: later pushes skip `shell.lua`.
                 self.state.applied_output = Some(output);
-                lua::timer::promote(self.loader.lua());
+                // Nothing is on screen to fall back to, and each surface fails its first apply alone.
+                self.commit_reload();
                 lua::signal::promote_states(self.loader.lua());
-                self.commands.promote_folders_evaluation();
                 Some(specs)
             }
             Err(err) => {
                 error!("startup shell.lua evaluation failed: {err}");
-                self.idle_registry.restore_aside();
-                self.discard_pending();
                 self.set_rescue_state(true, &err.to_string());
                 None
             }
@@ -513,35 +469,18 @@ impl RendererClient {
     /// Evaluates `shell.lua` into `pending`, or sets rescue. `true` means there is something to
     /// apply; [`Self::pending_surfaces`] names what it rebuilds (ADR-0216).
     pub fn reevaluate(&mut self) -> bool {
-        let kept = self.clear_registrations(0);
-        let own = self.commands.next_id();
-        self.idle_registry.set_aside();
-        match evaluate_and_specs(&self.loader, &self.shell_lua_path, || drop(self.clear_registrations(own))) {
+        match self.evaluate() {
             Ok((output, specs)) => {
                 debug!("shell.lua evaluated; applying it");
-                self.idle_registry.drop_aside();
-                drop(kept);
                 self.state.pending = Some((output, specs));
                 true
             }
             Err(err) => {
-                self.idle_registry.restore_aside();
-                self.discard_pending();
-                // Before the rescue push, which the kept `mantle.rescue:on_change` hears.
-                self.restore_change_handlers(kept);
                 error!("shell.lua re-evaluation failed: {err}");
                 self.set_rescue_state(true, &err.to_string());
                 false
             }
         }
-    }
-
-    /// Drops staged side effects of `state.pending` when the caller vetoes applying it, or of a
-    /// failed evaluation, after the clear, because that arms the next evaluation.
-    pub fn discard_pending(&mut self) {
-        self.state.pending = None;
-        lua::timer::discard(self.loader.lua());
-        self.commands.restart_folders_evaluation(false);
     }
 
     /// The poll loop's only timeout: when the earliest pending `delay(signal, ms)` is due
@@ -580,7 +519,7 @@ pub(crate) mod tests {
     use crate::lua::capability::tests::queued_command;
     use crate::lua::surfaces::surface_specs;
     use crate::lua::tests::probe;
-    use shared::{ProcessExited, ProcessOutputLine, StateSnapshot, SupervisorFrame};
+    use shared::{StateSnapshot, SupervisorFrame};
 
     /// Reads `rescue:get()` by probe script; `CapabilityHandle` has no getter, so this is the
     /// only way to observe `set_rescue_state`'s stored value.
@@ -1083,7 +1022,7 @@ pub(crate) mod tests {
 
         std::fs::write(&path, config("broken", "error('after the threshold')")).unwrap();
         assert!(!client.reevaluate());
-        assert_eq!(actions(), ["forget_thresholds", "register", "forget_thresholds", "register"]);
+        assert!(actions().is_empty(), "the Supervisor never hears of a failed save");
         // Idle already, so a registration made now runs at once: `idled` came back as well.
         client
             .lua()
@@ -1096,7 +1035,7 @@ pub(crate) mod tests {
 
         std::fs::remove_file(&path).unwrap();
         assert!(!client.reevaluate());
-        assert_eq!(actions(), ["forget_thresholds", "register"]);
+        assert!(actions().is_empty());
         assert_eq!(dispatch(&client, shared::IdleState::Idled), "old idle", "an unreadable file keeps them too");
 
         assert!(reload(&mut client, &path, &config("new", "")));
@@ -1417,7 +1356,7 @@ pub(crate) mod tests {
         assert_eq!(content(&client), "open", "the handler's write lands in the same pass");
 
         // Written before the save and not yet heard: the change is the old handlers', whatever the
-        // failed run and its killed child write.
+        // failed run writes.
         let failing = r#"process.run("sleep", { "9" }, function() end, function() open:set(true) end)
             open:set(true) state("fresh", 1):set(2) extra = 1 error("after the handlers")"#;
         toggle(&mut client);
@@ -1428,7 +1367,7 @@ pub(crate) mod tests {
 
         part("error('again')");
         assert!(!client.reevaluate());
-        assert_eq!(ran(&mut client), "old job,old rescue", "the old child's own child outlived the first failure");
+        assert_eq!(ran(&mut client), "old rescue", "no failure ends the old child");
         tick(&client, 1);
         toggle(&mut client);
         assert_eq!(ran(&mut client), "old clock oldnilone,old state,old map", "each once after two failures");
@@ -1439,43 +1378,6 @@ pub(crate) mod tests {
         tick(&client, 2);
         toggle(&mut client);
         assert_eq!(ran(&mut client), "new clock newniltwo,new state,new map", "a good save drops the old ones");
-    }
-
-    /// A reload kills what the last evaluation started and runs each `on_exit(nil)` once, before the
-    /// new top level; the Supervisor's output and exit frames still in flight reach no callback.
-    #[test]
-    fn a_reload_kills_the_last_evaluations_process_run_children() {
-        use crate::lua::capability::tests::queued_command;
-        let (_dir, _, mut client, mut rx) = client_for(
-            r#"lines, exits = lines or 0, exits or 0
-            exits_at_top = exits
-            process.run("tail", { "-f", "log" }, function() lines = lines + 1 end,
-                function(code) exits, last_code = exits + 1, code end)
-            return panel { id = "bar", layer = "top" }"#,
-        );
-        assert!(run_startup(&mut client));
-        let run = queued_command(&mut rx).expect("the top level ran a child");
-        let output = |id| {
-            SupervisorFrame::ProcessOutput(ProcessOutputLine {
-                id,
-                stream: shared::ProcessStream::Stdout,
-                line: "x".into(),
-            })
-        };
-        let _ = client.handle_frame(output(run.id));
-
-        assert_eq!(client.handle_frame(SupervisorFrame::Reevaluate), FrameOutcome::ApplyPending);
-        let kill = queued_command(&mut rx).expect("the reload killed the child");
-        assert_eq!((kill.id, kill.params.action.as_str()), (run.id, "kill"));
-        assert_eq!(queued_command(&mut rx).expect("the new evaluation ran its own").params.action, "run");
-        let _ = client.handle_frame(output(run.id));
-        let _ = client.handle_frame(SupervisorFrame::ProcessExited(ProcessExited { id: run.id, code: Some(0) }));
-
-        let globals = client.lua().globals();
-        assert_eq!(globals.get::<i64>("lines").unwrap(), 1, "no on_line after the kill");
-        assert_eq!(globals.get::<i64>("exits").unwrap(), 1, "on_exit fires once");
-        assert_eq!(globals.get::<i64>("exits_at_top").unwrap(), 1, "and before the new top level");
-        assert!(globals.get::<mlua::Value>("last_code").unwrap().is_nil(), "with nil");
     }
 
     #[test]
@@ -1650,7 +1552,7 @@ pub(crate) mod tests {
         assert!(run_startup(&mut client));
         assert_eq!(folder_commands(&mut rx).len(), 2);
 
-        // Mid-eval Lua error after unwatch(A) and watch(C): emits nothing, resets evaluating flag.
+        // Mid-eval Lua error after unwatch(A) and watch(C): emits nothing, and later calls go out at once.
         std::fs::write(&path, format!("mantle.folders:unwatch({a:?})\nmantle.folders:watch({c:?})\nerror('boom')"))
             .unwrap();
         assert!(!client.reevaluate());
@@ -1678,7 +1580,7 @@ pub(crate) mod tests {
         client.loader.lua().load(format!("mantle.folders:unwatch({c:?})")).exec().unwrap();
         assert_eq!(folder_commands(&mut rx), [("unwatch".into(), vec![serde_json::json!(c)])]);
 
-        // Vetoed pending reload (`discard_pending`): stages nothing, preserves {A, B, D}.
+        // Vetoed pending reload (`discard_pending`): emits nothing, preserves {A, B, D}.
         std::fs::write(&path, format!("mantle.folders:watch({c:?})\n{}", lock_config("#202020FF"))).unwrap();
         assert!(client.reevaluate());
         assert!(folder_commands(&mut rx).is_empty());

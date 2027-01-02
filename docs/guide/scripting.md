@@ -112,7 +112,7 @@ tick()
 | `fn` | Called with no arguments under the [Lua CPU budget](runtime.md#limits-and-budgets). A raise or blown budget is logged as a warning |
 | Handle | `handle:cancel()` disarms it. A no-op once fired or cancelled. Dropping the handle does not disarm |
 | Order | Timers due at the same moment fire in the order they were armed; one may cancel another in the same batch |
-| Lifetime | Every evaluation clears all timers, including chains armed from callbacks. Timers armed during an evaluation start only once its result is applied |
+| Lifetime | An applied reload clears all timers, including chains armed from callbacks; a failed one keeps them. Timers armed while `shell.lua` loads start once its result is applied |
 
 For a delayed or blinking *value*, `delay` and `pulse` ([signals](signals.md)) need no callback.
 
@@ -172,7 +172,7 @@ end)
 | `name` | Any non-empty string; nothing splits on `.`. Empty, or declared twice in one evaluation, raises |
 | Arguments, return, failure | As [values and arguments](cli.md#values-and-arguments): each argument JSON-decoded when it parses, the return printed bare or as JSON. A return that is not convertible to JSON fails the call |
 | Limits | [Lua CPU budget](runtime.md#limits-and-budgets) |
-| Lifetime | Cleared before every evaluation and again when one fails, so declare at the top level |
+| Lifetime | Until the next reload applies, which clears them all, so declare at the top level. A failed reload leaves them |
 
 CLI flags such as `--pid`: [cli](cli.md).
 
@@ -411,7 +411,7 @@ in a callback, like [`palette.quantize`](#palettequantize). Worked example: [Col
 | `path` | Absolute, or `~/` under `$HOME`. Anything else raises at the call |
 | Order | Writes run one at a time in call order, so two writes to a path end with the later text. A read does not wait for them: read in the write's `on_done`. A symlink keeps its link and its target is replaced; the file's mode is kept |
 | Handle | `handle:cancel()` drops the callback. A started write still lands |
-| Reload | Drops pending callbacks, so keep what they touch in named [state](signals.md#named-state). A write begun before the reload still lands |
+| Reload | Drops pending callbacks, so keep what they touch in named [state](signals.md#named-state). A write begun before the reload still lands. Calls made while `shell.lua` loads start once the reload applies; one that fails drops them and keeps the earlier callbacks |
 | `mantle check` | Calls return a handle and do nothing |
 
 ## fonts
@@ -484,7 +484,7 @@ outputs_file("~/.config/mantle/outputs.json")
 | Trap | Fix |
 | :--- | :--- |
 | A `palette` callback never runs after a save | A reload drops the callbacks of calls still in flight. Call it from the top level so each load repeats it |
-| `timer` or `action` declared only inside a callback | Every evaluation clears both, so they vanish on the next save. Declare actions at the top level; start timer chains from the top level too |
+| `timer` or `action` declared only inside a callback | An applied reload clears both, so they vanish on the next good save. Declare actions at the top level; start timer chains from the top level too |
 | A `timer` re-armed every few milliseconds to move something | Each tick runs Lua and resolves again. Use `animate` ([Lua cost](animation.md#lua-cost)) |
 | Two modules declare the same action | Raises. Pick unique names |
 | `store.key:get()` right after `store:set` | Still the old value. The signal updates on the next push |

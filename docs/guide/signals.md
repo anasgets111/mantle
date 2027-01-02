@@ -122,7 +122,7 @@ return rect {
 | Change only | A write of the held value runs nothing, nor does a change undone before the handlers run. Declaring the state, and a reload re-seeding it, run nothing |
 | Chains | A handler may write state, which runs that state's handlers next. After 8 rounds the rest are dropped with a logged error, so two handlers undoing each other stop |
 | Failure | Each handler runs under the [CPU budget](runtime.md#limits-and-budgets). A raise is logged; the value stays written and the other handlers still run |
-| Reload | Handlers are dropped before each evaluation, which registers them again; one that fails puts them back. Several per state are allowed, and none can be removed: a call inside a callback adds another handler each time it runs, until the next reload |
+| Reload | A reload that applies drops the handlers, and its top level registers them again. One that fails, raised or refused, leaves them. Several per state are allowed, and none can be removed: a call inside a callback adds another handler each time it runs, until the next reload |
 | Kinds | State, [capabilities](../capabilities/index.md), and a `:map`, `computed` or `persistent_table` key, which runs `fn` when a source's write changes its value; a raise in its function is logged and the last value kept. `nil` on `delay`, `pulse`, hover, pointer, scroll, geometry, elided, settled and image_status |
 
 Derived signals (`:map`, `computed`, `delay`, `pulse`) have no name. Each evaluation builds them

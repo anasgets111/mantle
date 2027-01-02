@@ -22,6 +22,11 @@ use crate::lua::signal::{Signal, from_userdata};
 #[derive(Default)]
 struct StoreRegistry(HashMap<String, (Table, Table)>);
 
+/// Every store's defaults, which a second declaration of its file replaces in place.
+pub(super) fn defaults(lua: &Lua) -> Vec<Table> {
+    super::app_data_or_default::<StoreRegistry>(lua).0.values().map(|(_, kept)| kept.clone()).collect()
+}
+
 /// Registers `persistent_table`. Resolve `mantle.storage` at call time; registration runs in
 /// `Loader::new`, before `lua::namespace::build` creates `mantle`.
 pub fn register(lua: &Lua) -> mlua::Result<()> {

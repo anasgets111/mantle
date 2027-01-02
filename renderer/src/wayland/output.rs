@@ -287,8 +287,8 @@ impl App {
             const RENAMES_LOCK: &str =
                 "this reload renames the lock surface; refused while locked, save again after unlock";
             warn!("{RENAMES_LOCK}");
-            self.client.set_rescue_state(true, RENAMES_LOCK);
             self.client.discard_pending();
+            self.client.set_rescue_state(true, RENAMES_LOCK);
             return;
         }
         let outputs = geometries_from(&self.screens(departing));

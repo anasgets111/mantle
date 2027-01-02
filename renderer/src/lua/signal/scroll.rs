@@ -59,6 +59,18 @@ impl Signal {
         Ok(())
     }
 
+    /// A reload failed: back to the request and offset from before it.
+    pub(super) fn put_back_scroll(&self, asked: Option<ScrollRequest>, offset: Option<f32>) {
+        let SignalKind::Scroll { id, request, dirty, .. } = &self.0 else { return };
+        request.set(asked);
+        if asked.is_some() {
+            dirty.note_scroll_request(*id, request);
+        }
+        if let Some((offset, handle)) = offset.filter(|_| offset != self.scroll_offset()).zip(self.scroll_handle()) {
+            handle.set_changed(Value::Number(f64::from(offset)));
+        }
+    }
+
     /// The request waiting for the next positioning pass, left in place.
     pub(crate) fn pending_scroll(&self) -> Option<ScrollRequest> {
         if let SignalKind::Scroll { request, .. } = &self.0 { request.get() } else { None }

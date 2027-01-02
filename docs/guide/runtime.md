@@ -157,21 +157,19 @@ How each failure ends:
 
 An error from an engine function, a method on an engine object (`signal:reveal`, `mantle.idle:register_threshold`) or a capability action keeps its leading `file:line:` through `pcall`. Only an unknown capability field omits it there; the logged and `mantle check` forms carry it.
 
-A failed reload keeps the old scene, but not everything the old evaluation registered
-([what survives](#what-survives-a-reload)):
+A failed reload, whether it raised or was refused, leaves the shell on screen fully working: its timers,
+actions, `on_change` handlers, idle thresholds, `palette` and `file` callbacks and `process.run` children
+carry on, and named `state` values, globals and loaded modules go back to what they were. Nothing the
+failed run asked for happens: no program starts, no file is written and no capability action is sent.
 
-| Failure | Registered afterwards |
-| :--- | :--- |
-| Evaluation (a Lua error, or an unreadable `shell.lua`) | The `on_change` handlers and idle thresholds of the last save that evaluated, so auto-lock from either keeps working and a dimmed screen still gets its `on_resume`. No actions, timers or `process.run` children; a kept handler can start new ones |
-| Apply | The new evaluation's actions, handlers and thresholds; no timers |
+Two things are not undone: a table from the last run, held in a global or a `state`, that the failed run
+edited in place, and a capability it read for the first time, which stays started. Build a new table instead
+of editing a shared one at the top level.
 
-Fix and save to get the rest back.
-
-After a failed evaluation, a kept handler can be worse than none: if it counts idle seconds and an
-`interval` or a `process.run` child resets the count, the reset is gone and the screen can lock while
-you use it. Use [`mantle.idle:register_threshold`](../capabilities/idle.md) for idle locking: both of its
-callbacks survive. Named `state` values, globals and loaded modules go back to what they were; tables the
-failed run edited in place and its `mantle.clock:configure` calls persist.
+What the top level asks for goes out once the reload applies, or at startup as soon as the evaluation
+succeeds: first `file.read` and `file.write`, then `process.run`, `process.capture`, `process.detach`,
+`persistent_table` and capability actions, `mantle.idle:inhibit` among them, in the order they were called. A
+write may still be under way when a program starts, so run a program that reads the file from the write's callback.
 
 `mantle.rescue` clears when a reload applies. A rescue from a failed live update or startup apply
 also clears when a later pass over the same scene applies. A config can draw its own error banner:
@@ -198,16 +196,16 @@ return panel {
 | Thing | In-place reload | New generation (crash) | Shell stops |
 | :--- | :--- | :--- | :--- |
 | `state`, `hover`, `hover_rect`, `scroll`, `geometry` values (by name) | Kept. A changed scalar `state` seed re-seeds once the evaluation succeeds ([named state](signals.md#named-state)). A `hover`, `scroll` or `geometry` name that no node binds and no Lua value holds may be dropped, which resets it; that includes a node removed rather than hidden, and one only an unplugged output's tree held. List a `scroll` in [`reset_on_close`](../surfaces/index.md#reset-on-close) for a reset you can rely on | Lost | Lost |
-| Plain Lua globals the config assigns | Kept: same VM. One that replaced a global of Lua or the engine, such as `text` or `print`, is put back before each evaluation. All go back to what they were when the evaluation fails | Lost | Lost |
-| Config modules in `package.loaded` | Dropped, re-required. Put back when the evaluation fails | Lost | Lost |
+| Plain Lua globals the config assigns | Kept: same VM. One that replaced a global of Lua or the engine, such as `text` or `print`, is put back before each evaluation. All go back to what they were when the reload fails | Lost | Lost |
+| Config modules in `package.loaded` | Dropped, re-required. Put back when the reload fails | Lost | Lost |
 | Derived signals (`:map`, `computed`, `delay`, `pulse`) | Rebuilt. A pending `delay` or open `pulse` resets | Rebuilt | Lost |
 | `persistent_table` (by file) | Same table | Same file, new table | On disk |
 | `session_process` (by name) | Keeps running, same table | Keeps running (the Supervisor holds it) | Stopped |
-| `process.run` child | Killed with its process group, failed reloads included. Its `on_exit(nil)` runs before the new evaluation; no `on_line` follows | Killed with its process group | Killed |
+| `process.run` child | Killed with its process group once the new evaluation is applied, just before that one's children start. Its `on_exit(nil)` runs then, after the new top level; no `on_line` follows. Kept when the reload fails | Killed with its process group | Killed |
 | `process.detach` program | Unaffected | Unaffected | Unaffected |
-| `timer`, `interval` | Cleared. The new evaluation's timers start when its result is applied | Cleared | Gone |
-| `action`, `mantle.<cap>:on_change`, `state:on_change`, a derived `:on_change` | Cleared, re-registered by the new evaluation. The `on_change` handlers are kept when the evaluation fails | Cleared | Gone |
-| `mantle.idle` thresholds | Cleared, re-registered. Kept when the evaluation fails | Cleared | Gone |
+| `timer`, `interval` | Replaced once the new evaluation is applied. Kept when the reload fails | Cleared | Gone |
+| `action`, `mantle.<cap>:on_change`, `state:on_change`, a derived `:on_change` | Replaced once the new evaluation is applied. Kept when the reload fails | Cleared | Gone |
+| `mantle.idle` thresholds | Replaced once the new evaluation is applied. Kept when the reload fails | Cleared | Gone |
 | `fonts { ... }` chain | Not re-read | Re-read | Gone |
 | `icon_theme` | Re-read; back to the desktop's theme when the call is gone | Re-read | Gone |
 | `outputs_file` | Re-read; back to the default path when the call is gone | Re-read | Gone; the file stays |
@@ -215,7 +213,7 @@ return panel {
 | Capability state (`mantle.<cap>`) | Unchanged | Replayed from the Supervisor's last snapshot | Gone |
 
 Top-level side effects run again on every reload. A top-level `timer` chain or long-running
-`process.run` is restarted, not doubled, because the old ones are cleared first. To keep a program
+`process.run` is restarted, not doubled, because the old ones are ended first. To keep a program
 running through a save, declare it with `session_process` ([processes](processes.md#which-one-do-i-use)).
 
 ## Limits and budgets
@@ -369,7 +367,7 @@ must also be assigned on every evaluation, because each one starts by putting th
 | The log warns that an evaluation went over the 2.5 ms frame target | The named signal is slow but still works. Index and format inside it, and move the rest out |
 | `dofile` or `loadfile` is nil | Use `require` for Lua modules; read other files with [`file.read`](scripting.md#file) |
 | A global counter keeps growing across reloads | Globals live in the VM, and a reload reuses the VM. Use `local`, or `state` when it should persist on purpose |
-| After a broken save, `mantle call` says no action exists | A failed evaluation clears actions and timers, and keeps `on_change` handlers and idle thresholds; a failed apply keeps the new actions. Fix the error and save again |
+| A program stops at a save and does not come back | The top level skipped starting it because a global or `state` still said it was running: the old one's `on_exit(nil)` comes after the new top level. Start it on every evaluation, and [let only the current program clear the flag](processes.md#know-whether-a-program-is-running) |
 | A config edit to `fonts { ... }` does nothing | The font chain is read when the Renderer starts. Restart the shell |
 | Saving a `.json` or an image beside `shell.lua` does not reload | Only `.lua` and `.frag` changes trigger a reload |
 
@@ -378,7 +376,7 @@ See also: [cli](cli.md) · [signals](signals.md) · [processes](processes.md) ·
 generation, Supervisor and Renderer.
 
 Source: [VM setup and `require`](../../renderer/src/lua/mod.rs),
-[reload](../../renderer/src/client/mod.rs), [apply](../../renderer/src/client/resolve.rs),
+[reload](../../renderer/src/client/reload.rs), [apply](../../renderer/src/client/resolve.rs),
 [watcher](../../supervisor/src/watcher.rs), [budget](../../renderer/src/lua/signal/budget.rs),
 [scalar checks](../../renderer/src/lua/marshal.rs), [property ranges](../../renderer/src/layout/node/style/mod.rs),
 [respawn](../../supervisor/src/supervisor.rs), [respawn brake](../../supervisor/src/generation.rs).

@@ -19,10 +19,10 @@
 //! ([`IdleRegistry::set_aside`]); otherwise an in-place reload (ADR-0047) stacks callbacks on the
 //! same VM, so the tenth reload of a screen-dimming config dims ten times. That also sends
 //! `forget_thresholds`, so the Supervisor's fan-out entries go with the callbacks they fed
-//! (ADR-0158). What remains is the new tree's registrations, sent behind it on the same socket. The
-//! listener itself stays: a reload re-registers the same durations, and a recreated one restarts
-//! its timer and fires `idled` again (ADR-0159). Only reaping the generation destroys it. When the
-//! evaluation fails, the client puts them back.
+//! (ADR-0158); it is held until the reload is applied, with the new tree's registrations behind it on
+//! the same socket. The listener itself stays: a reload re-registers the same durations, and a
+//! recreated one restarts its timer and fires `idled` again (ADR-0159). Only reaping the generation
+//! destroys it. When the reload fails, the client puts them back and the Supervisor hears nothing.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -55,29 +55,25 @@ pub struct IdleRegistry {
     state: Capability,
 }
 
-struct Inner {
+/// One evaluation's registrations.
+#[derive(Default)]
+pub struct Registered {
     /// Keyed by seconds, the only field `shared::IdleEvent` carries for matching.
     thresholds: HashMap<u64, Vec<Threshold>>,
     /// Durations whose last event was `Idled`. The shared listener never resends it, so a later
     /// registration there catches up from this.
     idled: HashSet<u64>,
+}
+
+struct Inner {
+    live: Registered,
     /// Never reused, so a handle cancelled twice cannot reach a later registration.
     next_id: u64,
-    /// The last good evaluation's `thresholds` and `idled`, while another runs.
-    aside: (HashMap<u64, Vec<Threshold>>, HashSet<u64>),
 }
 
 impl IdleRegistry {
     pub fn new(state: Capability) -> Self {
-        IdleRegistry {
-            inner: Rc::new(RefCell::new(Inner {
-                thresholds: HashMap::new(),
-                idled: HashSet::new(),
-                next_id: 1,
-                aside: Default::default(),
-            })),
-            state,
-        }
+        IdleRegistry { inner: Rc::new(RefCell::new(Inner { live: Registered::default(), next_id: 1 })), state }
     }
 
     /// `idle:register_threshold(sec, on_idle, on_resume)`.
@@ -90,8 +86,8 @@ impl IdleRegistry {
             let mut inner = self.inner.borrow_mut();
             let id = inner.next_id;
             inner.next_id += 1;
-            let catch_up = inner.idled.contains(&sec).then(|| on_idle.clone());
-            inner.thresholds.entry(sec).or_default().push(Threshold { id, on_idle, on_resume });
+            let catch_up = inner.live.idled.contains(&sec).then(|| on_idle.clone());
+            inner.live.thresholds.entry(sec).or_default().push(Threshold { id, on_idle, on_resume });
             (id, catch_up)
         };
         debug!("registered threshold at {sec}s with handle {id}");
@@ -109,15 +105,15 @@ impl IdleRegistry {
     /// duration, which is the point at which its listener has no user left.
     fn cancel_threshold(&self, id: u64) {
         let mut inner = self.inner.borrow_mut();
-        let held = inner.thresholds.iter_mut().find(|(_, entries)| entries.iter().any(|entry| entry.id == id));
+        let held = inner.live.thresholds.iter_mut().find(|(_, entries)| entries.iter().any(|entry| entry.id == id));
         let Some((&sec, entries)) = held else { return };
         entries.retain(|entry| entry.id != id);
         if !entries.is_empty() {
             return;
         }
-        inner.thresholds.remove(&sec);
+        inner.live.thresholds.remove(&sec);
         // The Supervisor destroys this listener, so a later registration's fresh one says `idled`.
-        inner.idled.remove(&sec);
+        inner.live.idled.remove(&sec);
         drop(inner);
         self.state.commands().send("idle", "cancel", vec![serde_json::json!(sec)]);
     }
@@ -129,7 +125,7 @@ impl IdleRegistry {
     pub fn dispatch_event(&self, threshold_sec: u64, state: shared::IdleState) {
         let callbacks: Vec<Function> = {
             let mut inner = self.inner.borrow_mut();
-            let Some(entries) = inner.thresholds.get(&threshold_sec) else { return };
+            let Some(entries) = inner.live.thresholds.get(&threshold_sec) else { return };
             let callbacks = entries
                 .iter()
                 .map(|entry| match state {
@@ -138,8 +134,8 @@ impl IdleRegistry {
                 })
                 .collect();
             match state {
-                shared::IdleState::Idled => inner.idled.insert(threshold_sec),
-                shared::IdleState::Resumed { .. } => inner.idled.remove(&threshold_sec),
+                shared::IdleState::Idled => inner.live.idled.insert(threshold_sec),
+                shared::IdleState::Resumed { .. } => inner.live.idled.remove(&threshold_sec),
             };
             callbacks
         };
@@ -157,51 +153,23 @@ impl IdleRegistry {
         }
     }
 
-    /// Drops local registrations, and tells the Supervisor to drop the fan-out entries feeding them
-    /// (ADR-0158). Silent when nothing was registered, so a config that never asked for a threshold
-    /// is not the reason `idle` starts.
-    fn forget_thresholds(&self) {
-        let mut inner = self.inner.borrow_mut();
-        if inner.thresholds.is_empty() {
-            return;
-        }
-        inner.thresholds.clear();
-        // A reload's registrations reuse the listener and must not re-run `on_idle` (ADR-0159).
-        // ponytail: a later registration in this idle period misses its catch-up; keep the set if needed.
-        inner.idled.clear();
-        drop(inner);
-        self.state.commands().send("idle", "forget_thresholds", Vec::new());
-    }
-
-    /// [`Self::forget_thresholds`] before an evaluation, holding what it drops until
-    /// [`Self::drop_aside`] or [`Self::restore_aside`] says how the evaluation went.
-    pub fn set_aside(&self) {
-        let mut inner = self.inner.borrow_mut();
-        let thresholds = std::mem::take(&mut inner.thresholds);
-        let registered = !thresholds.is_empty();
-        inner.aside = (thresholds, std::mem::take(&mut inner.idled));
-        drop(inner);
-        if registered {
+    /// Takes the registrations out before an evaluation, and tells the Supervisor to drop the fan-out
+    /// entries feeding them (ADR-0158). Silent when nothing was registered, so a config that never asked
+    /// for a threshold is not the reason `idle` starts.
+    /// `idled` goes along: a reload's registrations reuse the listener and must not re-run `on_idle` (ADR-0159).
+    /// ponytail: a later registration in this idle period misses its catch-up; keep the set if needed.
+    pub fn set_aside(&self) -> Registered {
+        let aside = std::mem::take(&mut self.inner.borrow_mut().live);
+        if !aside.thresholds.is_empty() {
             self.state.commands().send("idle", "forget_thresholds", Vec::new());
         }
+        aside
     }
 
-    /// The evaluation succeeded: its own registrations replace the ones set aside.
-    pub fn drop_aside(&self) {
-        self.inner.borrow_mut().aside = Default::default();
-    }
-
-    /// The evaluation failed: its registrations go and the ones set aside come back, so a broken
-    /// save neither stops auto-lock nor strands a dimmed screen without its `on_resume`.
-    pub fn restore_aside(&self) {
-        self.forget_thresholds();
-        let mut inner = self.inner.borrow_mut();
-        (inner.thresholds, inner.idled) = std::mem::take(&mut inner.aside);
-        let durations: Vec<u64> = inner.thresholds.keys().copied().collect();
-        drop(inner);
-        for sec in durations {
-            self.state.commands().send("idle", "register", vec![serde_json::json!(sec)]);
-        }
+    /// The reload failed: a broken save neither stops auto-lock nor strands a dimmed screen without its
+    /// `on_resume`.
+    pub fn put_back(&self, aside: Registered) {
+        self.inner.borrow_mut().live = aside;
     }
 
     /// The `mantle.idle` member.

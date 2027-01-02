@@ -76,13 +76,17 @@ impl<T: Send + 'static> Calls<T> {
         self.0.borrow_mut().pending.remove(&id);
     }
 
-    /// Drops every pending callback at an evaluation boundary: each closes over the locals of an
-    /// evaluation being replaced or rejected.
-    pub fn clear(&self) {
-        self.0.borrow_mut().pending.clear();
+    /// Takes the pending callbacks out before an evaluation: each closes over the locals of one.
+    pub fn set_aside(&self) -> HashMap<u64, Function> {
+        std::mem::take(&mut self.0.borrow_mut().pending)
     }
 
-    /// Hands each finished call's callback and result to `run` once; a cancelled or cleared id is dropped.
+    /// The reload failed: its callbacks go and `aside` waits again.
+    pub fn put_back(&self, aside: HashMap<u64, Function>) {
+        self.0.borrow_mut().pending = aside;
+    }
+
+    /// Hands each finished call's callback and result to `run` once; a cancelled or set-aside id is dropped.
     pub fn poll(&self, mut run: impl FnMut(u64, &Function, T)) {
         let results: Vec<(u64, T)> = std::iter::from_fn(|| self.0.borrow().results.try_recv().ok()).collect();
         for (id, result) in results {
@@ -92,7 +96,7 @@ impl<T: Send + 'static> Calls<T> {
     }
 
     /// Takes the next result off the channel, runs `between`, then puts it back, so a test can cancel
-    /// or clear after the work finished and before `poll` sees it.
+    /// or set them aside after the work finished and before `poll` sees it.
     #[cfg(test)]
     pub fn replay(&self, between: impl FnOnce()) {
         let result = self.0.borrow().results.recv_timeout(std::time::Duration::from_secs(5)).unwrap();

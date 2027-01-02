@@ -2295,6 +2295,8 @@ evaluation's handlers before the re-evaluation it triggers clears them.
 
 Amendment, ADR-0441: a failed evaluation puts the handlers decision 3 cleared back.
 
+Amendment, ADR-0444: decision 3's handlers are set aside before a re-evaluation and go only once it applies.
+
 ## 0116. Pointer drags and wheels on a button, and the microphone's volume
 
 1. Buttons receive left-drag start/move/end with local unclamped pointer coordinates. Hold through
@@ -3207,6 +3209,8 @@ test.
 
 Not built: registration acknowledgement. A lost `register` remains lost, the roadmap's *Capability
 start acknowledgement* row for a different frame.
+
+Amendment, ADR-0444: `forget_thresholds` goes out when the reload applies, still ahead of the new registrations.
 
 ## 0159. Re-arming the idle listeners on release was tried and reverted, on evidence that turned out to be something else
 
@@ -4893,6 +4897,9 @@ Accepted: the budget is per callback, as `action` and `on_change` are, so a batc
 timer.
 
 Rejected: a heap with cancellation bookkeeping; the expected workload does not justify it.
+
+Amendment, ADR-0444: nothing is staged beside the live timers any more. The old ones are set aside before the
+evaluation, replaced when it applies and put back when it fails.
 
 ## 0204. A `Background` surface claims input only where a handler sits, because paint stands in for occlusion and nothing is behind the bottom layer
 
@@ -10042,6 +10049,9 @@ child resets loses its reset, and the screen can lock during use. Accepted, beca
 locks; `mantle.idle:register_threshold` has neither fault, since both its callbacks survive. Tables the
 failed run edited in place and its `mantle.clock:configure` calls persist.
 
+Amendment, ADR-0444: this now covers a refused apply and every registry, timers, actions and `process.run`
+children included, so "Not kept" and the end of decision 1 no longer hold.
+
 ## 0442. An install's log is all anyone knows of it
 
 A shell restarted during an install showed nothing: it cannot wait on a process it did not start. Now an
@@ -10078,3 +10088,19 @@ one step: longest slice at 12 MiB 6-7 to 0.7 ms. Garbage made during a cycle no 
 it let the heap of a loop with no idle time drift up (peak 28 to 20 MiB), and the earlier cycles cost about a
 tenth more collector CPU, a third more at 4x the garbage. A finalizer that writes a signal between frames owes
 a pass.
+
+## 0444. A reload is one transaction (amends ADR-0115, 0158, 0203, 0441)
+
+A broken save left the shell on screen without timers, actions or children, or with half of the new config's.
+
+1. What the shell on screen registered, its queued requests, states, globals, modules and store defaults are set
+   aside before the evaluation, out of its reach. They go when the apply succeeds and come back when anything fails.
+2. Commands and file work are held until the apply; files start first, so a program is not started ahead of the
+   file it reads. Capability starts are not held: they only read, and the next good save wants them.
+3. The old children end at the apply, before the new ones start. Their `on_exit(nil)` therefore follows the new
+   top level: run earlier, it would tell the old closures that a living child is dead, and a failed save cannot
+   undo that. So an exit that clears a flag must check that the flag is still its own. Timers it arms are dropped.
+4. A first evaluation commits before its apply, since each surface fails alone at startup.
+
+Rejected: staging new registrations beside the live ones, where a handle the old run left in a global still
+reaches the live set. Tables edited in place are not undone.

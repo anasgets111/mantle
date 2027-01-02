@@ -104,10 +104,9 @@ $ mantle log -f
 12:01:07 NOTICE renderer/socket: shell reloaded
 ```
 
-A reload that raises or whose scene is rejected is logged as an error, and the previous scene
-stays on screen ([failure table](runtime.md#evaluation-reload-and-generations)). It also drops the
-old evaluation's actions, so `mantle call` after a failure may not find a name that worked a
-minute ago. The fix is to correct the file and save again.
+A reload that raises or whose scene is rejected is logged as an error, and the previous shell stays on
+screen and keeps working ([failure table](runtime.md#evaluation-reload-and-generations)), so
+`mantle call` after a failure still runs the old actions. Correct the file and save again.
 
 ### 5. Drive
 

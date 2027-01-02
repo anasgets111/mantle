@@ -86,33 +86,42 @@ pub(crate) fn surface_specs(output: &LoadOutput) -> Result<Vec<SurfaceSpec>, Loa
 // slow evaluation blocks Wayland dispatch (ADR-0039), configure handling, and `app.exit`; `while
 // true do end` wedges the process. Upgrade by extending ADR-0021's hook over
 // `Loader::evaluate_file`.
-/// Evaluates `shell.lua` and parses its surfaces. A failure leaves the scene still up the named
-/// states, globals and config modules it had. `on_failure` runs before they return: it drops what
-/// the failed run registered, and a killed child's `on_exit` may write them once more.
+/// Evaluates `shell.lua` and parses its surfaces.
 pub(crate) fn evaluate_and_specs(
     loader: &Loader,
     shell_lua_path: &Path,
-    on_failure: impl FnOnce(),
 ) -> Result<(LoadOutput, Vec<SurfaceSpec>), LoaderError> {
-    let states = signal::save_states(loader.lua())?;
-    // `_LOADED` is what `require` reads, `package.loaded` until a config assigns over it. A kept handler
-    // calling `require` then gets the module it had, not the failed run's copy (ADR-0441).
-    let save = |table: Table| {
-        let entries = table.pairs::<Value, Value>().collect::<mlua::Result<Vec<_>>>()?;
-        mlua::Result::Ok((table, entries))
-    };
-    let saved = [save(loader.lua().globals())?, save(loader.lua().named_registry_value("_LOADED")?)?];
-    let evaluated = loader.evaluate_file(shell_lua_path).and_then(|output| {
-        let specs = surface_specs(&output)?;
-        Ok((output, specs))
-    });
-    if evaluated.is_err() {
-        on_failure();
-        signal::restore_states(loader.lua(), states);
-        for (table, entries) in saved {
+    let output = loader.evaluate_file(shell_lua_path)?;
+    let specs = surface_specs(&output)?;
+    Ok((output, specs))
+}
+
+/// The named states, globals, config modules and `persistent_table` defaults of the shell on screen, for a reload that fails.
+pub(crate) struct Saved {
+    states: signal::SavedStates,
+    tables: Vec<(Table, Vec<(Value, Value)>)>,
+}
+
+impl Saved {
+    pub(crate) fn take(loader: &Loader) -> mlua::Result<Self> {
+        // `_LOADED` is what `require` reads, `package.loaded` until a config assigns over it. A kept
+        // handler calling `require` then gets the module it had, not the failed run's copy (ADR-0441).
+        let save = |table: Table| {
+            let entries = table.pairs::<Value, Value>().collect::<mlua::Result<Vec<_>>>()?;
+            mlua::Result::Ok((table, entries))
+        };
+        let lua = loader.lua();
+        let tables = [lua.globals(), lua.named_registry_value("_LOADED")?];
+        let tables = tables.into_iter().chain(super::store::defaults(lua)).map(save).collect::<mlua::Result<_>>()?;
+        Ok(Self { states: signal::save_states(lua)?, tables })
+    }
+
+    pub(crate) fn restore(self, loader: &Loader) -> mlua::Result<()> {
+        signal::restore_states(loader.lua(), self.states);
+        for (table, entries) in self.tables {
             table.clear()?;
             entries.into_iter().try_for_each(|(name, value)| table.raw_set(name, value))?;
         }
+        Ok(())
     }
-    evaluated
 }

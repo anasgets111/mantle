@@ -9,7 +9,7 @@
 //! and nothing splits it, so an action may contain any character its config wrote and no delimiter
 //! rule can surprise anyone.
 //!
-//! Registrations last exactly one evaluation. They are closures over that evaluation's locals, so a
+//! Registrations last until a reload is applied. They are closures over that evaluation's locals, so a
 //! handler kept past a reload would call yesterday's code over yesterday's captures -- the reason
 //! `capability::CapabilityHandle`'s `on_change` handlers are cleared the same way (ADR-0115).
 
@@ -35,7 +35,7 @@ fn answer(lua: &Lua, value: Value) -> Result<serde_json::Value, String> {
 /// Every `action(name, fn)` this evaluation declared. In `app_data` beside the other registries, so
 /// ADR-0044 decision 4's persistent VM holds it and a replaced Renderer starts empty.
 #[derive(Default)]
-struct ActionRegistry(HashMap<String, Function>);
+struct ActionRegistry(Actions);
 
 pub fn register(lua: &Lua) -> mlua::Result<()> {
     super::luacats::lua_fn!(
@@ -43,7 +43,7 @@ pub fn register(lua: &Lua) -> mlua::Result<()> {
         /// Declares what `mantle call <name> [args...]` runs (ADR-0197). Each argument arrives JSON-decoded,
         /// or as a string when it is not JSON. The return prints as JSON (≤ 1 MiB), a string bare and `nil`
         /// as nothing; a raise or an unconvertible return fails the call. Runs under the Lua CPU budget.
-        /// Every evaluation clears all actions, so declare at the top level.
+        /// A reload clears all actions, so declare at the top level.
         /// [docs](https://anasgets111.github.io/mantle/guide/scripting.html#action)
         fn action(
             lua,
@@ -103,14 +103,17 @@ pub fn names(lua: &Lua) -> serde_json::Value {
     serde_json::json!(names)
 }
 
-/// Drops every registration before an evaluation re-adds them, the counterpart to
-/// `capability::CapabilityHandle::take_handlers`. Also correct after a *failed* evaluation: half a
-/// config's actions answering is worse than none, and the scene still on screen belongs to the
-/// evaluation before it.
-pub fn clear(lua: &Lua) {
-    if let Some(mut registry) = lua.app_data_mut::<ActionRegistry>() {
-        registry.0.clear();
-    }
+/// Every handler, by name.
+pub type Actions = HashMap<String, Function>;
+
+/// Takes the declared actions out before an evaluation, which declares its own.
+pub fn set_aside(lua: &Lua) -> Actions {
+    std::mem::take(&mut super::app_data_or_default::<ActionRegistry>(lua).0)
+}
+
+/// The reload failed: its actions go and `aside` answers again.
+pub fn put_back(lua: &Lua, aside: Actions) {
+    super::app_data_or_default::<ActionRegistry>(lua).0 = aside;
 }
 
 #[cfg(test)]
@@ -164,20 +167,5 @@ mod tests {
             let why = failure(dispatch(&lua, name, &[]));
             assert!(why.contains("limit"), "{name}: {why}");
         }
-    }
-
-    #[test]
-    fn a_registration_made_before_an_evaluation_raised_does_not_survive_it() {
-        let lua = lua_registered(register);
-        // `shell.lua` may declare several actions and then fail. Clearing before evaluation cannot
-        // reach these, so the caller clears again on failure; without it a rejected config keeps
-        // answering `mantle call`.
-        assert!(lua.load(r#"action("half", function() return 1 end) error("bad")"#).exec().is_err());
-        assert_eq!(dispatch(&lua, "half", &[]), shared::CallOutcome::Returned(serde_json::json!(1)));
-        clear(&lua);
-        failure(dispatch(&lua, "half", &[]));
-        // And the name is free again, which is what re-evaluation depends on.
-        lua.load(r#"action("half", function() return 2 end)"#).exec().unwrap();
-        assert_eq!(dispatch(&lua, "half", &[]), shared::CallOutcome::Returned(serde_json::json!(2)));
     }
 }

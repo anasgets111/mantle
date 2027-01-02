@@ -27,17 +27,13 @@ use crate::lua::warn_raised;
 
 include!(concat!(env!("OUT_DIR"), "/actions.rs"));
 
-/// Stages `mantle.folders` commands across a `shell.lua` evaluation so a failed or vetoed reload
-/// preserves live watches and a promoted reload unwatches only paths removed by the new config.
-#[derive(Default)]
-struct FolderStaging {
-    evaluating: bool,
-    /// Canonical (`shared::folder_key`) paths active on the Supervisor.
-    active: BTreeSet<String>,
-    /// Canonical paths remaining watched at the end of the in-progress evaluation.
-    pending: BTreeSet<String>,
-    /// Validated `(action, arguments)` pairs recorded during evaluation, in call order.
-    commands: Vec<(String, Vec<serde_json::Value>)>,
+/// What an evaluation sends the Supervisor, held until its result is applied so a refused one has no
+/// outside effect.
+pub(crate) struct Held {
+    /// In call order.
+    commands: Vec<CommandEnvelope>,
+    /// The folders watched before it ran.
+    folders: BTreeSet<String>,
 }
 
 fn folder_arg_key(arguments: &[serde_json::Value]) -> Option<String> {
@@ -58,7 +54,10 @@ pub struct CommandSender {
     started: Rc<RefCell<HashSet<String>>>,
     /// The last `CanLock` sent. The first is sent even when `false`: a sleep waits for it.
     can_lock: Rc<Cell<Option<bool>>>,
-    folders: Rc<RefCell<FolderStaging>>,
+    /// Canonical (`shared::folder_key`) paths watched.
+    folders: Rc<RefCell<BTreeSet<String>>>,
+    /// `Some` from an evaluation's start until it is applied or refused.
+    held: Rc<RefCell<Option<Held>>>,
     /// Notifications whose `invoke_action` still owes the Supervisor an `ActivationToken` frame.
     activations: Rc<RefCell<Vec<u32>>>,
     outbound_tx: UnboundedSender<RendererFrame>,
@@ -73,6 +72,7 @@ impl CommandSender {
             started: Rc::new(RefCell::new(HashSet::new())),
             can_lock: Rc::default(),
             folders: Rc::default(),
+            held: Rc::default(),
             activations: Rc::default(),
             outbound_tx,
         }
@@ -117,70 +117,67 @@ impl CommandSender {
         self.outbound_tx.clone()
     }
 
-    /// Drops staged folder commands, leaving live `active` watches intact. `evaluating` stages new
-    /// ones for a fresh `shell.lua` evaluation; `false`, after a failed evaluation or apply, returns
-    /// runtime folder actions to direct send.
-    pub(crate) fn restart_folders_evaluation(&self, evaluating: bool) {
-        let mut folders = self.folders.borrow_mut();
-        folders.evaluating = evaluating;
-        folders.pending.clear();
-        folders.commands.clear();
+    /// Holds every command from here on. Starting a capability is not held: it only reads, happens once
+    /// per generation, and the next save that works wants it too.
+    pub(crate) fn hold(&self) {
+        let folders = self.folders.take();
+        self.held.replace(Some(Held { commands: Vec::new(), folders }));
     }
 
-    /// Unwatches paths dropped since the last promoted state and flushes this evaluation's staged
-    /// folder commands in call order.
-    pub(crate) fn promote_folders_evaluation(&self) {
-        let (dropped, commands) = {
-            let mut folders = self.folders.borrow_mut();
-            folders.evaluating = false;
-            let dropped: Vec<String> = folders
-                .active
-                .difference(&folders.pending)
-                .filter(|key| {
-                    !folders.commands.iter().any(|(action, args)| {
-                        action == "unwatch" && folder_arg_key(args).as_deref() == Some(key.as_str())
-                    })
-                })
-                .cloned()
-                .collect();
-            folders.active = std::mem::take(&mut folders.pending);
-            (dropped, std::mem::take(&mut folders.commands))
+    pub(crate) fn holding(&self) -> bool {
+        self.held.borrow().is_some()
+    }
+
+    /// Stops holding, for [`Self::send_held`] once the replaced evaluation's children are killed.
+    pub(crate) fn release(&self) -> Option<Held> {
+        self.held.take()
+    }
+
+    /// Stops holding and forgets what was held: nothing reached the Supervisor, so it still watches the
+    /// folders it did.
+    pub(crate) fn drop_held(&self) {
+        if let Some(held) = self.held.take() {
+            self.folders.replace(held.folders);
+        }
+    }
+
+    /// Unwatches the folders the applied evaluation no longer names, then sends its commands.
+    pub(crate) fn send_held(&self, held: Option<Held>) {
+        let Some(Held { commands, folders }) = held else { return };
+        let unwatched = |key: &String| {
+            commands.iter().map(|command| &command.params).any(|params| {
+                (params.capability.as_str(), params.action.as_str()) == ("folders", "unwatch")
+                    && folder_arg_key(&params.arguments).as_ref() == Some(key)
+            })
         };
+        let dropped: Vec<String> =
+            folders.difference(&self.folders.borrow()).filter(|key| !unwatched(key)).cloned().collect();
         for key in dropped {
             self.send_as(self.next_id(), "folders", "unwatch", vec![serde_json::Value::String(key)]);
         }
-        for (action, arguments) in commands {
-            self.send_as(self.next_id(), "folders", &action, arguments);
+        for command in commands {
+            // Again: an old child's `on_exit` may have named the folder since.
+            self.note_folder(&command.params.capability, &command.params.action, &command.params.arguments);
+            self.emit(command);
         }
     }
 
-    /// Queues the command envelope for the socket thread, staging `folders` commands during an
-    /// evaluation until the scene accepts it.
-    pub(crate) fn send(&self, capability: &str, action: &str, arguments: Vec<serde_json::Value>) {
-        if capability == "folders" {
-            let mut folders = self.folders.borrow_mut();
-            let target = if folders.evaluating { &mut folders.pending } else { &mut folders.active };
-            if let Some(key) = folder_arg_key(&arguments) {
-                match action {
-                    "watch" => {
-                        target.insert(key);
-                    }
-                    "unwatch" => {
-                        target.remove(&key);
-                    }
-                    _ => {}
-                }
-            }
-            if folders.evaluating {
-                folders.commands.push((action.to_string(), arguments));
-                return;
-            }
-        }
-        if (capability, action) == ("notifications", "invoke_action")
-            && let Some(id) = arguments.first().and_then(serde_json::Value::as_u64)
+    /// Keeps `folders` at what the Supervisor watches once this command reaches it.
+    fn note_folder(&self, capability: &str, action: &str, arguments: &[serde_json::Value]) {
+        if capability == "folders"
+            && let Some(key) = folder_arg_key(arguments)
         {
-            self.activations.borrow_mut().push(id as u32);
+            match action {
+                "watch" => _ = self.folders.borrow_mut().insert(key),
+                "unwatch" => _ = self.folders.borrow_mut().remove(&key),
+                _ => {}
+            }
         }
+    }
+
+    /// Sends a command to the Supervisor, or holds it during a reload.
+    pub(crate) fn send(&self, capability: &str, action: &str, arguments: Vec<serde_json::Value>) {
+        self.note_folder(capability, action, &arguments);
         self.send_as(self.next_id(), capability, action, arguments);
     }
 
@@ -207,7 +204,24 @@ impl CommandSender {
             },
             id,
         };
-        if self.outbound_tx.send(RendererFrame::Command(envelope)).is_err() {
+        match &mut *self.held.borrow_mut() {
+            Some(held) => held.commands.push(envelope),
+            None => self.emit(envelope),
+        }
+    }
+
+    /// Queues `envelope` for the socket thread.
+    fn emit(&self, envelope: CommandEnvelope) {
+        let CommandParams { capability, action, arguments, .. } = &envelope.params;
+        if (capability.as_str(), action.as_str()) == ("notifications", "invoke_action")
+            && let Some(id) = arguments.first().and_then(serde_json::Value::as_u64)
+        {
+            self.activations.borrow_mut().push(id as u32);
+        }
+        if let Err(err) = self.outbound_tx.send(RendererFrame::Command(envelope))
+            && let RendererFrame::Command(CommandEnvelope { params, .. }) = err.0
+        {
+            let CommandParams { capability, action, .. } = params;
             error!("mantle.{capability}:{action}: failed to queue the command, the control-socket writer is gone");
         }
     }
@@ -310,13 +324,13 @@ impl CapabilityHandle {
 
     /// Takes the handlers out before the client re-evaluates `shell.lua`; re-registering without
     /// this would double every reload side effect.
-    pub fn take_handlers(&self) -> Vec<Function> {
+    pub fn set_aside(&self) -> Vec<Function> {
         self.handlers.take()
     }
 
-    /// Puts back what [`Self::take_handlers`] took, when the evaluation failed (ADR-0441).
-    pub fn restore_handlers(&self, handlers: Vec<Function>) {
-        self.handlers.replace(handlers);
+    /// The reload failed: its handlers go and `aside` hears the pushes again (ADR-0441).
+    pub fn put_back(&self, aside: Vec<Function>) {
+        self.handlers.replace(aside);
     }
 }
 

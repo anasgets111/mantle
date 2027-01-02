@@ -16,7 +16,8 @@ use super::budget::install_hook;
 use super::equality::{is_comparable_literal, literal_was_edited, same_value};
 use super::tracking::Output;
 use super::{
-    CellId, DirtyFlag, HELD_SLOT, Signal, SignalKind, before_slot, from_userdata, is_signal, new_derived, next_cell_id,
+    CellId, DirtyFlag, HELD_SLOT, ScrollRequest, Signal, SignalKind, before_slot, from_userdata, is_signal,
+    new_derived, next_cell_id,
 };
 
 /// Applies an `mantle set`/`toggle` to named `state` (ADR-0112), using `set`'s marshalling and
@@ -214,29 +215,53 @@ pub fn begin_evaluation(lua: &Lua) {
     }
 }
 
-/// Every state's signal, seed and value, and the declared names, for [`restore_states`].
-pub(crate) struct SavedStates(Vec<(String, Signal, Seed, Value)>, HashSet<String>);
+/// Every state's signal, seed and value, the declared names, and every scroll's signal, request and
+/// offset, for [`restore_states`].
+pub struct SavedStates(
+    Vec<(String, Signal, Seed, Value)>,
+    HashSet<String>,
+    Vec<(String, Signal, Option<ScrollRequest>, Option<f32>)>,
+);
 
 pub(crate) fn save_states(lua: &Lua) -> mlua::Result<SavedStates> {
+    // First and on its own: making a registry's app data while another is borrowed panics.
+    let scrolls = crate::lua::app_data_or_default::<SlotRegistry>(lua).0[SlotKind::Scroll as usize]
+        .iter()
+        .map(|(name, signal)| (name.clone(), signal.clone(), signal.pending_scroll(), signal.scroll_offset()))
+        .collect();
     let registry = crate::lua::app_data_or_default::<StateRegistry>(lua);
     let states = registry
         .0
         .iter()
         .map(|(name, (signal, seed))| Ok((name.clone(), signal.clone(), seed.clone(), signal.get_value(lua)?)));
-    Ok(SavedStates(states.collect::<mlua::Result<_>>()?, registry.1.clone()))
+    Ok(SavedStates(states.collect::<mlua::Result<_>>()?, registry.1.clone(), scrolls))
 }
 
 /// The evaluation failed: the scene still up gets back the seeds, the names and the values, with no
 /// `on_change` for either way.
-pub(crate) fn restore_states(lua: &Lua, SavedStates(states, names): SavedStates) {
+pub(crate) fn restore_states(lua: &Lua, SavedStates(states, names, scrolls): SavedStates) {
+    // A signal kept in a global may have been read during a refused apply, over values that go here.
+    super::note_everything_written();
     let mut registry = crate::lua::app_data_or_default::<StateRegistry>(lua);
     registry.1 = names;
     // A state only the failed run declared starts over when a good save declares it.
     registry.0.clear();
     for (name, signal, seed, value) in states {
-        // Refused only when the config made its own table invalid in place.
-        let _ = signal.reseed(value);
+        // A write owes a pass, so only what the failed run changed gets one.
+        let kept = signal.get_value(lua).is_ok_and(|now| now == value && now.type_name() == value.type_name());
+        if !kept {
+            // Refused only when the config made its own table invalid in place.
+            let _ = signal.reseed(value);
+        }
         registry.0.insert(name, (signal, seed));
+    }
+    drop(registry);
+    // A refused apply may have consumed a request or clamped an offset to its own content.
+    let slots = &mut crate::lua::app_data_or_default::<SlotRegistry>(lua).0[SlotKind::Scroll as usize];
+    slots.clear();
+    for (name, signal, request, offset) in scrolls {
+        signal.put_back_scroll(request, offset);
+        slots.insert(name, signal);
     }
 }
 
@@ -690,7 +715,7 @@ impl LuaType for StateSignal {
             r#"---@class StateSignal<T>: Signal<T>, userdata
 ---What `state` returns: the only signal Lua writes.
 ---@field set fun(self: StateSignal<T>, value: T) Stores `value` and re-resolves its readers. Raises on NaN, infinity, an integer past ±(2^53−1) or a string over 64 KiB; tables are not checked. Types are checked by LuaLS only.
----@field on_change fun(self: StateSignal<T>, fn: fun(current: T, previous: T)) Runs `fn` after a write that changes the value, from Lua or `mantle set`/`toggle`, before the next layout pass; not on declaration or reload (ADR-0288). `fn` may act and write state; a write it makes runs handlers in turn, up to 8 rounds. Each runs under the CPU budget; a raise is logged and the value kept. Cleared before each evaluation, and put back when it fails.
+---@field on_change fun(self: StateSignal<T>, fn: fun(current: T, previous: T)) Runs `fn` after a write that changes the value, from Lua or `mantle set`/`toggle`, before the next layout pass; not on declaration or reload (ADR-0288). `fn` may act and write state; a write it makes runs handlers in turn, up to 8 rounds. Each runs under the CPU budget; a raise is logged and the value kept. A reload that applies drops the handlers; one that fails leaves them.
 "#
             .to_string(),
         );
@@ -921,7 +946,12 @@ mod tests {
         let loader = crate::lua::Loader::new(DirtyFlag::new(), dir.path()).unwrap();
         let evaluates = |source: &str| {
             std::fs::write(&path, source).unwrap();
-            crate::lua::surfaces::evaluate_and_specs(&loader, &path, || ()).is_ok()
+            let saved = crate::lua::surfaces::Saved::take(&loader).unwrap();
+            let evaluated = crate::lua::surfaces::evaluate_and_specs(&loader, &path).is_ok();
+            if !evaluated {
+                saved.restore(&loader).unwrap();
+            }
+            evaluated
         };
         assert!(evaluates(r#"f = state("f", { k = "all" }) n = state("n", {}) n:set({ 7 }) return {}"#));
         assert!(!evaluates(r#"state("n", "") error("broken")"#));

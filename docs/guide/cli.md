@@ -85,7 +85,7 @@ In a terminal, `mantle call volume.up 10` prints the handler's return value, suc
 | `mantle toggle <name>` | Flips that state. It must hold a boolean |
 | `mantle toggle <name> <value>` | Sets the state to `value`. If it already holds `value`, restores the `initial` its `state(name, initial)` declares |
 | `mantle call <name> [args...]` | Runs the config's `action(name, fn)` with `args`, waits for it and prints what it returned |
-| `mantle call` | Prints each `action` name the running config declares, one per line, sorted. After a failed reload, the actions [it left](runtime.md#evaluation-reload-and-generations) |
+| `mantle call` | Prints each `action` name the running config declares, one per line, sorted. After a failed reload, those of the shell still on screen |
 | `mantle input <surface> <verb> ...` | Sends synthetic pointer or keyboard input to one surface of the running config, for testing. See [Injecting input](#injecting-input) |
 | `mantle set`, `mantle toggle` | Prints each `state` the running config declares, sorted, as `name<TAB>value`. The value is JSON with strings quoted, so passed back as one argument, `mantle set <name> <value>` restores it: `"true"` stays a string. A value JSON cannot hold (a function, a number-keyed table that is not a list) prints the name alone. After a failed reload, the states of the scene still on screen |
 | `mantle -V`, `--version` | Prints `mantle <version>` |
@@ -393,7 +393,6 @@ value, and a non-zero exit means it failed.
 | :--- | :--- |
 | `mantle set label true` stores a boolean, `mantle set count 3` a number | Quote JSON strings: `mantle set label '"true"'` |
 | `mantle toggle modal` is refused on a string state | A bare toggle needs a boolean. Pass the value: `mantle toggle modal settings` |
-| `mantle call x` says no action exists after a broken save | A Lua error in the config clears actions until an evaluation succeeds. Fix the config and save ([runtime](runtime.md#evaluation-reload-and-generations)) |
 | `mantle -c dir list` is refused | `list` shows every config's shells; drop `-c` |
 | `mantle log -f` exits at once | That shell has stopped. The command printed its last run |
 | `XDG_RUNTIME_DIR is not set` | The command runs in an environment without it. Start the compositor from a proper login session |

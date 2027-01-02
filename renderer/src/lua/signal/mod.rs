@@ -31,8 +31,8 @@ pub(crate) use budget::{CpuBudget, LayoutPassBudget, anchor_cpu_budget, thread_c
 pub use dirty::{DirtyFlag, DirtyScope, LiveSignalHandle};
 use equality::same_value;
 pub use globals::{
-    any_focused_registered, any_hover_registered, any_pointer_registered, begin_evaluation, declared_states,
-    promote_states, register, take_layout_changed, write_drop_hover, write_selection, write_state,
+    SavedStates, any_focused_registered, any_hover_registered, any_pointer_registered, begin_evaluation,
+    declared_states, promote_states, register, take_layout_changed, write_drop_hover, write_selection, write_state,
 };
 pub(crate) use globals::{
     forget_unheld, geometry_cells, layout_changed_len, note_layout_changed, reset, reset_target, restore_states,
@@ -43,7 +43,8 @@ pub(crate) use scroll::ScrollRequest;
 use scroll::finite;
 pub(crate) use state_handlers::check as check_state_handlers;
 pub use state_handlers::{
-    StateHandlers, restore as restore_state_handlers, run as run_state_handlers, take as take_state_handlers,
+    StateHandlers, put_back as put_back_state_handlers, run as run_state_handlers,
+    set_aside as set_aside_state_handlers,
 };
 #[cfg(test)]
 pub(crate) use tracking::MemoTable;

@@ -35,8 +35,8 @@ pub enum IdleAction {
     Cancel {
         seconds: u64,
     },
-    // Sent by the Renderer's `IdleRegistry::forget_thresholds` before each evaluation, not by a
-    // config (ADR-0158). It rides the same ordered socket as the registrations that follow it,
+    // Sent by the Renderer's `IdleRegistry::set_aside` when a reload applies, not by a config
+    // (ADR-0158). It rides the same ordered socket as the registrations that follow it,
     // which is the whole point: a reset the Supervisor ran on its own timing landed after them.
     ForgetThresholds,
     Inhibit {

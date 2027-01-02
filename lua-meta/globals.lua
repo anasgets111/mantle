@@ -28,7 +28,7 @@ function os.getenv(name) end
 ---Declares what `mantle call <name> [args...]` runs (ADR-0197). Each argument arrives JSON-decoded,
 ---or as a string when it is not JSON. The return prints as JSON (≤ 1 MiB), a string bare and `nil`
 ---as nothing; a raise or an unconvertible return fails the call. Runs under the Lua CPU budget.
----Every evaluation clears all actions, so declare at the top level.
+---A reload clears all actions, so declare at the top level.
 ---[docs](https://anasgets111.github.io/mantle/guide/scripting.html#action)
 ---@param name string Non-empty and unique per evaluation, else raises. Opaque: nothing splits on `.`.
 ---@param handler fun(...: any): any?
@@ -245,7 +245,7 @@ local TimerHandle = {}
 function TimerHandle:cancel() end
 
 ---Runs `callback` once, `ms` from now, on a monotonic clock, under the Lua CPU budget (ADR-0203).
----Repeat with `interval`. Every evaluation clears all timers, so arm at the top level;
+---Repeat with `interval`. A reload clears all timers, so arm at the top level;
 ---a discarded handle still fires.
 ---[docs](https://anasgets111.github.io/mantle/guide/scripting.html#timer)
 ---@param ms number `[1, 86400000]`; outside raises.
@@ -270,6 +270,7 @@ local ProcessHandle = {}
 function ProcessHandle:kill() end
 
 ---Spawns `cmd` with stdout and stderr piped and stdin on `/dev/null`, without blocking (ADR-0026).
+---Called while `shell.lua` loads, it starts once the config is applied.
 ---The process belongs to the evaluation: a reload kills its group and calls `on_exit(nil)`.
 ---Callbacks run unbudgeted; a raise is logged as a warning.
 ---[docs](https://anasgets111.github.io/mantle/guide/processes.html#processrun)

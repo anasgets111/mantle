@@ -222,6 +222,7 @@ impl Loader {
         point_package_path_at(&lua, config_dir)?;
         location::name_required_chunks_relatively(&lua, config_dir)?;
         nodes::register_node_constructors(&lua)?;
+        // What a call here registers, queues or sends joins `client::reload::Replaced`, or a failed save keeps it.
         action::register(&lua)?;
         json::register(&lua)?;
         log::register(&lua)?;
@@ -258,7 +259,6 @@ impl Loader {
         self.restore_engine_globals()?;
         self.forget_config_modules()?;
         signal::begin_evaluation(&self.lua);
-        focus::begin_evaluation(&self.lua);
         icon_theme::begin_evaluation(&self.lua);
         outputs_file::begin_evaluation(&self.lua);
         let value = self.lua.load(source).set_name(format!("@{name}")).eval::<Value>()?;
@@ -273,6 +273,7 @@ impl Loader {
 
     /// Registers the globals whose calls post to a per-generation registry: `process`, `palette`
     /// and `file`. A start and `mantle check` both call this, so a global added here exists in both.
+    /// What it keeps or sends joins `client::reload::Replaced`.
     pub fn register_registries(
         &self,
         commands: &capability::CommandSender,
@@ -503,7 +504,9 @@ pub(crate) mod tests {
         let path = dir.path().join("shell.lua");
         for broken in ["text = 1 error('broken')", "return { lock { id = 'a' }, lock { id = 'b' } }"] {
             std::fs::write(&path, broken).unwrap();
-            assert!(surfaces::evaluate_and_specs(&loader, &path, || ()).is_err());
+            let saved = surfaces::Saved::take(&loader).unwrap();
+            assert!(surfaces::evaluate_and_specs(&loader, &path).is_err());
+            saved.restore(&loader).unwrap();
             assert!(loader.lua().load("return text == wrapper and print == nil").eval::<bool>().unwrap(), "{broken}");
         }
     }

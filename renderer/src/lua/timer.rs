@@ -7,8 +7,8 @@
 //! position (ADR-0124's hidden subtrees are never resolved, so a pull-based timer behind one would
 //! silently never fire).
 //!
-//! Registrations last exactly one evaluation, cleared beside `action`'s for the same reason: a
-//! callback kept past a reload is a closure over the previous evaluation's locals (ADR-0115).
+//! Registrations last until a reload is applied, as `action`'s do: a callback kept past one is a
+//! closure over the previous evaluation's locals (ADR-0115).
 
 use std::time::{Duration, Instant};
 
@@ -42,7 +42,7 @@ pub fn now(lua: &Lua) -> Instant {
     Instant::now()
 }
 
-struct Entry {
+pub struct Entry {
     due: Instant,
     id: TimerId,
     callback: Function,
@@ -50,7 +50,10 @@ struct Entry {
     every: Option<Duration>,
 }
 
-/// Every armed timer, earliest first, in `app_data` beside the other registries.
+/// Armed timers, earliest first.
+pub type Timers = Vec<Entry>;
+
+/// Every armed timer in `app_data` beside the other registries.
 ///
 /// ponytail: a sorted `Vec`, so arming and cancelling are both O(n) in the number armed. Dispatch
 /// is linear: the due prefix moves into `firing` in one drain, and each callback is taken by index
@@ -58,15 +61,10 @@ struct Entry {
 /// on the cancellation path, which here is the common one.
 #[derive(Default)]
 struct TimerRegistry {
-    entries: Vec<Entry>,
-    /// Armed by an evaluation whose output has not been applied yet, and dropped if it never is
-    /// (ADR-0203). Deadlines are absolute, so the wait costs a promoted timer no accuracy.
-    staged: Vec<Entry>,
+    entries: Timers,
     /// The batch [`dispatch_due`] is part-way through. Held here rather than in a local so that
     /// `cancel` can still reach a timer whose turn has not come.
     firing: Vec<Option<Entry>>,
-    /// Whether `arm` is being reached from an evaluation rather than from a callback.
-    evaluating: bool,
     next_id: TimerId,
 }
 
@@ -76,25 +74,20 @@ impl TimerRegistry {
     fn arm(&mut self, due: Instant, callback: Function, every: Option<Duration>) -> TimerId {
         let id = self.next_id;
         self.next_id += 1;
-        let list = if self.evaluating { &mut self.staged } else { &mut self.entries };
-        insert(list, Entry { due, id, callback, every });
+        insert(&mut self.entries, Entry { due, id, callback, every });
         debug!(2; "armed timer {id}");
         id
     }
 
     /// Removes `id` and hands back its callback, or `None` when it already fired or was cancelled.
     /// One lookup serves both `cancel` and dispatch, which is what makes cancelling a timer that is
-    /// gone a no-op rather than an error. Searches `staged` too, so a config cancelling at its top
-    /// level reaches the timer it just armed.
+    /// gone a no-op rather than an error.
     fn take(&mut self, id: TimerId) -> Option<Function> {
         if let Some(at) = self.entries.iter().position(|entry| entry.id == id) {
             return Some(self.entries.remove(at).callback);
         }
-        if let Some(slot) = self.firing.iter_mut().find(|slot| slot.as_ref().is_some_and(|entry| entry.id == id)) {
-            return slot.take().map(|entry| entry.callback);
-        }
-        let at = self.staged.iter().position(|entry| entry.id == id)?;
-        Some(self.staged.remove(at).callback)
+        let slot = self.firing.iter_mut().find(|slot| slot.as_ref().is_some_and(|entry| entry.id == id))?;
+        slot.take().map(|entry| entry.callback)
     }
 }
 
@@ -137,7 +130,7 @@ pub fn register(lua: &Lua) -> mlua::Result<()> {
     lua_fn!(
         lua,
         /// Runs `callback` once, `ms` from now, on a monotonic clock, under the Lua CPU budget (ADR-0203).
-        /// Repeat with `interval`. Every evaluation clears all timers, so arm at the top level;
+        /// Repeat with `interval`. A reload clears all timers, so arm at the top level;
         /// a discarded handle still fires.
         /// [docs](https://anasgets111.github.io/mantle/guide/scripting.html#timer)
         fn timer(
@@ -185,8 +178,7 @@ pub fn next_deadline(lua: &Lua) -> Option<Instant> {
 /// with a deadline already behind `now`, and is why the batch cannot grow while it runs.
 ///
 /// An interval re-arms under its id before its callback runs, so `cancel` from inside reaches
-/// it. It goes into the live list even mid-evaluation: it belongs to the evaluation that
-/// armed it, which the next `promote` replaces.
+/// it.
 pub fn dispatch_due(lua: &Lua, now: Instant) {
     let batch = {
         let Some(mut registry) = lua.app_data_mut::<TimerRegistry>() else { return };
@@ -215,33 +207,15 @@ pub fn dispatch_due(lua: &Lua, now: Instant) {
     }
 }
 
-/// Drops the live set and holds back what the evaluation about to run arms, the counterpart to
-/// [`super::action::clear`]. `next_id` keeps counting, so a handle from before this cancels nothing
-/// armed after it.
-pub fn begin_evaluation(lua: &Lua) {
-    let mut registry = super::app_data_or_default::<TimerRegistry>(lua);
-    registry.entries.clear();
-    registry.staged.clear();
-    registry.firing.clear();
-    registry.evaluating = true;
+/// Takes the armed timers out. Deadlines are absolute, so the wait costs a timer no accuracy. `next_id`
+/// keeps counting, so a handle from before this cancels nothing armed after it.
+pub fn set_aside(lua: &Lua) -> Timers {
+    std::mem::take(&mut super::app_data_or_default::<TimerRegistry>(lua).entries)
 }
 
-/// The evaluation's output reached the screen, so what it armed becomes the live set.
-pub fn promote(lua: &Lua) {
-    if let Some(mut registry) = lua.app_data_mut::<TimerRegistry>() {
-        registry.entries = std::mem::take(&mut registry.staged);
-        registry.evaluating = false;
-    }
-}
-
-/// The evaluation's output was refused, superseded, or never produced, so what it armed goes with
-/// it. Also the "no evaluation is in flight" reset: after a failed one, nothing will
-/// arrive to promote, and leaving `evaluating` set would stage a callback's timer forever.
-pub fn discard(lua: &Lua) {
-    if let Some(mut registry) = lua.app_data_mut::<TimerRegistry>() {
-        registry.staged.clear();
-        registry.evaluating = false;
-    }
+/// Drops what was armed since [`set_aside`] and puts `aside` back.
+pub fn put_back(lua: &Lua, aside: Timers) {
+    super::app_data_or_default::<TimerRegistry>(lua).entries = aside;
 }
 
 #[cfg(test)]
@@ -307,36 +281,35 @@ mod tests {
         assert!(earliest < Instant::now() + Duration::from_secs(30), "the 10ms one, not the 60s one");
     }
 
-    /// The replacement is the point: ids must keep counting across `begin_evaluation`, or the stale handle
+    /// The replacement is the point: ids must keep counting across `set_aside`, or the stale handle
     /// would cancel whatever reused its number.
     #[test]
-    fn clear_disarms_everything_and_a_stale_handle_cannot_cancel_a_later_timer() {
+    fn set_aside_disarms_everything_and_a_stale_handle_cannot_cancel_a_later_timer() {
         let lua = lua_registered(register);
         lua.load("stale_fired = false; kept = timer(1, function() stale_fired = true end)").exec().unwrap();
 
-        begin_evaluation(&lua);
-        promote(&lua);
+        set_aside(&lua);
         lua.load("replacement_fired = false; timer(1, function() replacement_fired = true end)").exec().unwrap();
         lua.load("kept:cancel()").exec().expect("a handle outliving its registration still answers");
         fire_after_days(&lua, 1);
 
-        assert!(!lua.globals().get::<bool>("stale_fired").unwrap(), "clear disarmed it");
+        assert!(!lua.globals().get::<bool>("stale_fired").unwrap(), "set_aside disarmed it");
         assert!(lua.globals().get::<bool>("replacement_fired").unwrap(), "the stale handle cancelled nothing");
     }
 
-    /// After a failed evaluation nothing arrives to promote, so the flag has to come down: a timer
-    /// armed later from a callback would otherwise stage forever and never fire.
     #[test]
-    fn a_discard_leaves_the_registry_ready_for_a_callback_to_arm_into() {
+    fn a_timer_cancels_only_the_one_it_names_in_the_same_batch() {
         let lua = lua_registered(register);
-        begin_evaluation(&lua);
-        discard(&lua);
-        lua.load("fired = false; timer(1, function() fired = true end)").exec().unwrap();
-
-        assert!(next_deadline(&lua).is_some(), "armed live, not staged");
+        lua.load(
+            r#"fired = ""
+            timer(1, function() last:cancel() end)
+            timer(2, function() fired = fired .. "kept" end)
+            last = timer(3, function() fired = fired .. "cancelled" end)"#,
+        )
+        .exec()
+        .unwrap();
         fire_after_days(&lua, 1);
-
-        assert!(lua.globals().get::<bool>("fired").unwrap());
+        assert_eq!(lua.globals().get::<String>("fired").unwrap(), "kept");
     }
 
     #[test]

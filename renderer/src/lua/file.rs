@@ -1,7 +1,8 @@
 //! `file` global (ADR-0048 amendment): whole-file read and write off the Lua thread, results by
 //! callback, the same shape as `palette.quantize`. The config VM itself still has no blocking IO.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::rc::Rc;
@@ -33,21 +34,29 @@ struct Options;
 
 spelled!(Options => r#"{ in_place?: boolean, [string]: "no such property" }"#);
 
+/// Callbacks not yet run.
+pub type Pending = HashMap<u64, Function>;
+
+/// Work in call order; `true` for a write, which the one writer thread runs.
+pub type Jobs = Vec<(bool, Job)>;
+
 #[derive(Clone)]
 pub struct FileRegistry {
     calls: Calls<Outcome>,
     /// One thread for all writes, so two writes to a path land in call order. Started by the first write.
     writer: Rc<OnceCell<Sender<Job>>>,
+    /// An evaluation's work, which starts once it is applied; a failed one must not write.
+    held: Rc<RefCell<Option<Jobs>>>,
 }
 
 impl FileRegistry {
     pub fn new(waker: Option<crate::wake::Waker>) -> Self {
-        Self { calls: Calls::new(waker, false), writer: Rc::default() }
+        Self { calls: Calls::new(waker, false), writer: Rc::default(), held: Rc::default() }
     }
 
     /// For a config check: evaluating `shell.lua` must not write the user's files.
     pub fn checking() -> Self {
-        Self { calls: Calls::new(None, true), writer: Rc::default() }
+        Self { calls: Calls::new(None, true), writer: Rc::default(), held: Rc::default() }
     }
 
     /// A write that outlives a cancel or reload still lands; only its callback goes.
@@ -59,6 +68,16 @@ impl FileRegistry {
     ) -> FileHandle {
         let (id, job) = self.calls.submit(on_done, work);
         if let Some(job) = job {
+            match &mut *self.held.borrow_mut() {
+                Some(held) => held.push((ordered, job)),
+                None => self.start(vec![(ordered, job)]),
+            }
+        }
+        FileHandle { id, calls: self.calls.clone() }
+    }
+
+    pub fn start(&self, jobs: Jobs) {
+        for (ordered, job) in jobs {
             if ordered {
                 let writer = self.writer.get_or_init(|| {
                     let (tx, rx) = std::sync::mpsc::channel::<Job>();
@@ -71,15 +90,29 @@ impl FileRegistry {
                 std::thread::spawn(job);
             }
         }
-        FileHandle { id, calls: self.calls.clone() }
     }
 
-    /// Drops every pending callback at an evaluation boundary.
-    pub fn clear(&self) {
-        self.calls.clear();
+    /// Holds the work an evaluation asks for.
+    pub fn hold(&self) {
+        self.held.replace(Some(Jobs::new()));
     }
 
-    /// Runs each finished call's callback once; a cancelled or cleared id is dropped.
+    /// Stops holding and hands over the work: to [`Self::start`] once the evaluation is applied, else dropped.
+    pub fn release(&self) -> Jobs {
+        self.held.take().unwrap_or_default()
+    }
+
+    /// Takes the pending callbacks out before an evaluation.
+    pub fn set_aside(&self) -> Pending {
+        self.calls.set_aside()
+    }
+
+    /// The reload failed: its callbacks go and `aside` waits again.
+    pub fn put_back(&self, aside: Pending) {
+        self.calls.put_back(aside);
+    }
+
+    /// Runs each finished call's callback once; a cancelled or set-aside id is dropped.
     pub fn poll(&self) {
         self.calls.poll(|id, on_done, outcome| {
             let what = format_args!("file(id={id}): callback");
@@ -308,7 +341,7 @@ mod tests {
     }
 
     #[test]
-    fn clear_drops_the_callback_but_the_write_lands() {
+    fn a_reload_drops_the_callback_but_the_write_lands() {
         let (lua, registry) = lua_with_file();
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("out.txt");
@@ -318,7 +351,7 @@ mod tests {
         ))
         .exec()
         .unwrap();
-        registry.calls.replay(|| registry.clear());
+        registry.calls.replay(|| drop(registry.set_aside()));
         registry.poll();
         assert!(!lua.load("return fired").eval::<bool>().unwrap());
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "x");

@@ -26,7 +26,6 @@ stays within one page is in that page's Gotchas table.
 | Symptom | Cause | Fix |
 | :--- | :--- | :--- |
 | Saving a file leaves the old UI on screen, and `mantle.rescue.is_rescue` is `true` | The reload failed: an evaluation or apply error keeps the previous scene, sets `mantle.rescue` and logs the error. The next reload that applies clears it | [Find out why a reload did nothing](runtime.md#find-out-why-a-reload-did-nothing), [error banner](runtime.md#evaluation-reload-and-generations) |
-| After a broken save, `mantle call` says the action does not exist and timers stop | The save raised a Lua error: a failed evaluation drops every action and timer. `on_change` handlers and idle thresholds stay those of the last save that evaluated. A save that evaluates but fails to apply keeps its actions and handlers, not its timers | [Evaluation, reload and generations](runtime.md#evaluation-reload-and-generations) |
 | An `on_change`, `timer`, `process.run`, `palette` or idle callback does nothing | Its error is a warning, and so is a blown CPU budget in `on_change` or `timer`. Read `mantle log` | [Output and logging](runtime.md#output-and-logging) |
 | `mantle.<cap>:<action>(...)` returns `nil` and nothing changes | Actions are fire and forget. A wrong argument raises at the call, so the Supervisor refused what needs its live state, such as a stale ID, with a log line | Read `mantle log`; [actions](../capabilities/index.md#actions) |
 | A keybind running `mantle set` or `mantle toggle` does nothing | It may have been refused (an undeclared name, a bare `toggle` on a non-boolean). The compositor discards the error | Run the command in a terminal or read `mantle log` ([values and arguments](cli.md#values-and-arguments)) |
@@ -87,6 +86,6 @@ config that never reads it runs no server, watcher or agent. The quoted log line
 See also: [runtime](runtime.md), [cli](cli.md), [signals](signals.md), [processes](processes.md),
 [capabilities](../capabilities/index.md), [glossary](../glossary.md) (rescue, hydration, generation).
 
-Source: [reload and rescue](../../renderer/src/client/mod.rs),
+Source: [reload and rescue](../../renderer/src/client/reload.rs),
 [apply](../../renderer/src/client/resolve.rs), [check](../../renderer/src/check.rs),
 [callback logging](../../renderer/src/lua/capability.rs), [log subsystems](../../shared/src/log.rs).
