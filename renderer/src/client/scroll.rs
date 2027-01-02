@@ -239,6 +239,96 @@ mod tests {
         assert_eq!(then_offset(&mut client, "open:set(true) s:scroll_to(60)"), 60.0);
     }
 
+    /// A viewport sized from a measurement clamps in the follow-up pass, and the offset's reader hears it.
+    #[test]
+    fn a_clamp_made_by_the_follow_up_reaches_its_reader() {
+        let (_dir, _, mut client, _) = client_for(
+            r#"
+            s = scroll("s")
+            h = state("h", 100)
+            local g = geometry("head")
+            local tiles = {}
+            for i = 1, 10 do tiles[i] = rect { width = 10, height = 20 } end
+            return {
+                panel { id = "bar", layer = "top", child = row { children = {
+                    rect { width = 10, height = h, geometry = g },
+                    column { width = 100, height = g:map(function(r) return r.height end), scroll = s, children = tiles },
+                } } },
+                panel { id = "thumb", layer = "top", child = rect { height = 1, width = s:map(function(v) return v end) } },
+            }
+            "#,
+        );
+        assert!(run_startup(&mut client));
+        let thumb = |client: &RendererClient| client.scene.surface("thumb@TEST").unwrap().children[0].rect.width;
+        assert_eq!(then_offset(&mut client, "s:scroll_to(900)"), 100.0);
+        assert_eq!(thumb(&client), 100.0);
+        assert_eq!(then_offset(&mut client, "h:set(150)"), 50.0);
+        assert_eq!(thumb(&client), 50.0);
+    }
+
+    /// The offset's reader moves a rect that sizes the viewport, which clamps again: every reader ends on the last.
+    #[test]
+    fn a_clamp_after_a_clamp_reaches_its_reader() {
+        let (_dir, _, mut client, _) = client_for(
+            r#"
+            s = scroll("s")
+            h = state("h", 100)
+            local g = geometry("thumb")
+            local tiles = {}
+            for i = 1, 10 do tiles[i] = rect { width = 10, height = 20 } end
+            return {
+                panel { id = "bar", layer = "top", child = column { width = 100, scroll = s, children = tiles,
+                    height = computed({ h, g }, function(h, r) return r.width <= 50 and h + 25 or h end) } },
+                panel { id = "thumb", layer = "top", child = rect { height = 1, geometry = g,
+                    width = s:map(function(v) return v end) } },
+            }
+            "#,
+        );
+        assert!(run_startup(&mut client));
+        then_offset(&mut client, "s:scroll_to(900)");
+        client.loader.lua().load("h:set(150)").exec().unwrap();
+        client.re_resolve_if_dirty();
+        let mut turns = 0;
+        while client.next_wake_deadline().is_some() {
+            client.re_resolve_if_dirty();
+            turns += 1;
+            assert!(turns < 10, "the loop never sleeps");
+        }
+        assert_eq!(then_offset(&mut client, ""), 25.0);
+        assert_eq!(client.scene.surface("thumb@TEST").unwrap().children[0].rect.width, 25.0);
+    }
+
+    /// Each clamp shrinks the thumb, which grows the viewport, which clamps: ten rounds, a few passes a turn.
+    #[test]
+    fn a_long_chain_of_clamps_spreads_over_turns_and_ends() {
+        let (_dir, _, mut client, _) = client_for(
+            r#"
+            s = scroll("s")
+            on = state("on", false)
+            local g = geometry("thumb")
+            local tiles = {}
+            for i = 1, 10 do tiles[i] = rect { width = 10, height = 20 } end
+            return {
+                panel { id = "bar", layer = "top", child = column { width = 100, scroll = s, children = tiles,
+                    height = computed({ on, g }, function(on, r) return on and math.min(200, 210 - r.width) or 100 end) } },
+                panel { id = "thumb", layer = "top", child = rect { height = 1, geometry = g,
+                    width = s:map(function(v) return v end) } },
+            }
+            "#,
+        );
+        assert!(run_startup(&mut client));
+        then_offset(&mut client, "s:scroll_to(900)");
+        client.loader.lua().load("on:set(true)").exec().unwrap();
+        let mut turns = 0;
+        while turns == 0 || client.next_wake_deadline().is_some() {
+            client.re_resolve_if_dirty();
+            turns += 1;
+            assert!(turns < 20, "the loop never sleeps");
+        }
+        assert!(turns > 2, "one turn ran the whole chain");
+        assert_eq!(client.scene.surface("thumb@TEST").unwrap().children[0].rect.width, 0.0);
+    }
+
     /// An arrow's `:scroll_by` adds to the run's target, not to the drawn offset, so clicks mid-run
     /// add up, and two in one turn both count.
     #[test]

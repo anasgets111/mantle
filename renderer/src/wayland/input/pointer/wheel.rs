@@ -230,7 +230,7 @@ impl App {
         if !moved.is_empty() {
             self.mark_surfaces_stale(&moved);
             self.apply_resolved_surface_state_for(&[&moved]);
-            self.refresh_hover_after_layout();
+            self.refresh_hover();
         }
     }
 }

@@ -37,6 +37,7 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 - **Starting the shell** no longer waits for logind: with logind stuck, no bar or lock screen came up for up to 50 seconds. A `loginctl lock-session` sent meanwhile locks once logind answers ([lock](capabilities/lock.md)).
 - **Saving a config** that keeps large tables shows the new version sooner. `__gc` functions of the version it replaces may now run after the new one is on screen ([the VM](guide/runtime.md#the-vm)).
 - **Animations** are less likely to skip a frame about a second after a window closes or a config reloads, in configs that keep a lot of data in Lua ([the VM](guide/runtime.md#the-vm)).
+- **`geometry`** and `elided`: a card that grew while something on it animated showed one frame placed from its old size. Now what reads the measurement is laid out again before that frame. If the card's own size is tweened, its readers still wait for the tween to end ([geometry](guide/signals.md#geometry-read-a-nodes-laid-out-rect)).
 
 ## 0.23.1 - 2026-12-31
 

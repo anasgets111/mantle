@@ -9,6 +9,9 @@ use crate::layout::node::SurfaceSpec;
 use crate::lua;
 use crate::lua::capability::CommandSender;
 
+/// The most passes one turn runs: a write, its clamp, the follow-up of what that moved, and its clamp.
+const PASSES: u32 = 4;
+
 impl RendererClient {
     /// Applies the last evaluation to current instances, setting rescue on failure. Returns whether
     /// any surface applied, so `crate::wayland::run` can log a startup that applied nothing.
@@ -117,22 +120,38 @@ impl RendererClient {
     /// readable through this client's field ordering and decision 1's resolve-at-layout-time rule.
     /// Called once per poll turn after inbound frames; `DirtyFlag::take` coalesces pushes. Returns
     /// whether it re-resolved; `false` means clean or failed.
-    /// A scroll offset the pass clamped or revealed under a getter re-resolves its readers once more
-    /// this turn: the clamp depends on sizes that depend on the offset.
-    // ponytail: one follow-up, a second clamp waits for the next write; upgrade: a capped fixed point.
+    /// The pass repeats for the readers of a layout measurement it changed (ADR-0147) or of a scroll
+    /// offset it clamped or revealed: a clamp depends on sizes that depend on the offset, and the next
+    /// pass may move a measured rect, which clamps again. What the last of [`PASSES`] leaves goes to
+    /// the next turn.
+    // ponytail: a clamp straight after a clamp waits for the next write; upgrade: a capped fixed point.
     pub fn re_resolve_if_dirty(&mut self) -> bool {
         // A map that sets a state, a handler watching a rect and the pass's own writes all answer it.
         let _layout = self.dirty.marking_from_layout();
         // Wheel clamps applied in place: no Lua reader by construction.
         self.dirty.take_quiet();
         let passed = self.pass_if_dirty();
-        let settled = if passed { self.scene.read_by_lua(self.dirty.take_quiet()) } else { Vec::new() };
-        if !settled.is_empty() {
-            for cell in settled {
-                self.dirty.mark_cell(cell);
+        // Before anything is painted: a first swap that asks for a frame callback would hold the
+        // corrected layout back a whole refresh.
+        let (mut applied, mut passes, mut for_clamp) = (passed, 1, false);
+        while applied {
+            let clamped = self.scene.read_by_lua(self.dirty.take_quiet());
+            // Two in a row feed each other.
+            for_clamp = !for_clamp && !clamped.is_empty();
+            if !for_clamp && !self.layout_follow_up {
+                break;
             }
+            if for_clamp {
+                clamped.into_iter().for_each(|cell| self.dirty.mark_cell(cell));
+            }
+            if passes == PASSES {
+                self.owes_pass = true;
+                break;
+            }
+            passes += 1;
             let first = self.last_resolved.take();
-            self.last_resolved = if self.pass_if_dirty() {
+            applied = self.pass_if_dirty();
+            self.last_resolved = if applied {
                 first.zip(self.last_resolved.take()).map(|(mut ids, more)| {
                     ids.extend(more);
                     ids.sort();
@@ -198,6 +217,7 @@ impl RendererClient {
 
     fn pass_if_dirty(&mut self) -> bool {
         let written = self.dirty.take_outside();
+        self.hover_follow_up &= !written;
         // Every writer of this turn has returned, so no handler runs inside one (ADR-0288).
         lua::signal::run_state_handlers(self.loader.lua());
         self.owes_pass = false;
@@ -606,10 +626,7 @@ mod tests {
 
         client.loader.lua().load("w:set(40)").exec().unwrap();
         assert!(client.re_resolve_if_dirty());
-        assert_eq!(client.take_last_resolved(), Some(vec!["bar@TEST".to_string()]));
-        assert!(client.next_wake_deadline().is_some(), "the follow-up must not wait for an unrelated wake");
-        assert!(client.re_resolve_if_dirty(), "a later move earns its own follow-up");
-        assert_eq!(client.take_last_resolved(), Some(vec!["reader@TEST".to_string()]));
+        assert_eq!(client.take_last_resolved(), Some(vec!["bar@TEST".to_string(), "reader@TEST".to_string()]));
         let reader = client.scene.surface("reader@TEST").unwrap();
         assert_eq!(reader.children[0].rect.width, 40.0, "the reader laid out from the moved rect");
         assert!(client.next_wake_deadline().is_none(), "nothing is owed once the readers caught up");
@@ -617,7 +634,7 @@ mod tests {
         client.loader.lua().load("w:set(50)").exec().unwrap();
         assert!(client.re_resolve_if_dirty());
         client.loader.lua().load("w:set(60)").exec().unwrap();
-        assert!(client.re_resolve_if_dirty(), "one pass takes the follow-up and the new write");
+        assert!(client.re_resolve_if_dirty());
         while client.next_wake_deadline().is_some() {
             client.re_resolve_if_dirty();
         }
@@ -756,7 +773,6 @@ mod tests {
         // Part 3: Normal follow-up still works once a subsequent pass succeeds.
         client.loader.lua().load("w:set(40)").exec().unwrap();
         assert!(client.re_resolve_if_dirty());
-        assert!(client.re_resolve_if_dirty());
         assert_eq!(client.scene.surface("reader@TEST").unwrap().children[0].rect.width, 80.0);
         assert!(!client.re_resolve_if_dirty());
     }
@@ -774,17 +790,34 @@ mod tests {
             }"#,
         );
         assert!(run_startup(&mut client));
+        assert!(client.next_wake_deadline().is_some(), "a follow-up left for the next turn wakes the loop");
         assert!(client.re_resolve_if_dirty());
         assert_eq!(client.take_last_resolved(), Some(vec!["reader@TEST".to_string()]));
         assert!(client.scene.surface("reader@TEST").unwrap().visible);
         assert!(!client.re_resolve_if_dirty(), "an unchanged measurement schedules no work");
         client.loader.lua().load("w:set(500)").exec().unwrap();
         assert!(client.re_resolve_if_dirty());
-        assert_eq!(client.take_last_resolved(), Some(vec!["writer@TEST".to_string()]));
-        assert!(client.re_resolve_if_dirty());
-        assert_eq!(client.take_last_resolved(), Some(vec!["reader@TEST".to_string()]));
+        assert_eq!(client.take_last_resolved(), Some(vec!["reader@TEST".to_string(), "writer@TEST".to_string()]));
         assert!(!client.scene.surface("reader@TEST").unwrap().visible);
         assert!(!client.re_resolve_if_dirty());
+    }
+
+    #[test]
+    fn a_write_joining_an_owed_follow_up_earns_its_own() {
+        let (_dir, _, mut client, _) = client_for(
+            r#"local cut = elided("body")
+            w = state("w", 40)
+            return {
+                panel { id = "writer", layer = "top", child = text { width = w,
+                    content = "A label too long for its box", elide = "end", elided = cut } },
+                panel { id = "reader", layer = "top", visible = cut },
+            }"#,
+        );
+        assert!(run_startup(&mut client));
+        client.loader.lua().load("w:set(500)").exec().unwrap();
+        assert!(client.re_resolve_if_dirty());
+        assert!(!client.scene.surface("reader@TEST").unwrap().visible, "the reader heard the second change");
+        assert!(client.next_wake_deadline().is_none());
     }
 
     #[test]
@@ -1067,7 +1100,7 @@ mod tests {
         assert!(run_startup(&mut client));
         client.loader.lua().load("open:set(true)").exec().unwrap();
         client.re_resolve_if_dirty();
-        assert!(rescue_state(&client.loader).0, "refused before the first measurement");
+        assert!(client.scene.surface("banner@TEST").unwrap().visible, "refused before the first measurement");
         while client.next_wake_deadline().is_some() {
             client.re_resolve_if_dirty();
         }

@@ -216,8 +216,9 @@ To fire on only one edge, combine the pulse with its source:
 ### geometry: read a node's laid-out rect
 
 Layout writes the rect after it solves. A change triggers one follow-up pass over the surfaces
-that read the rect. A rect that moves again in that follow-up earns another only if something else
-was written in between, so a binding that feeds its own measurement cannot loop.
+that read the rect, normally before the change is drawn. A rect that moves again in that
+follow-up earns another only if something else was written in between, so a binding that feeds its
+own measurement cannot loop.
 
 A tween on a layout property such as `width` or `font_size` is the exception. It writes the rect
 every frame, so `:get()` sees it move, but readers resolve again only when every layout tween in

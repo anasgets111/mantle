@@ -139,6 +139,12 @@ impl DirtyFlag {
         });
     }
 
+    /// Whether a pass would have something to re-resolve.
+    pub(crate) fn is_marked(&self) -> bool {
+        let state = self.0.borrow();
+        state.all || !state.cells.is_empty() || !state.instances.is_empty()
+    }
+
     /// Whether anything was marked since the last call outside [`Self::marking_from_layout`].
     pub(crate) fn take_outside(&self) -> bool {
         std::mem::take(&mut self.0.borrow_mut().outside)

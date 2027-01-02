@@ -433,6 +433,12 @@ impl App {
     /// the pointer starts, or stale tint follows the old row off the viewport. No user crossing
     /// occurred.
     pub(in crate::wayland) fn refresh_hover_after_layout(&mut self) {
+        self.refresh_hover();
+        self.client.settle_hover();
+    }
+
+    /// The same before the turn's pass, which reads what this writes, so nothing is owed for it.
+    fn refresh_hover(&mut self) {
         let _layout = self.client.marking_from_layout();
         self.refresh_drag_after_layout();
         let Some((surface_id, position)) = &self.pointer_at else {
@@ -689,13 +695,99 @@ mod tests {
         app.pointer_event(0, (30.0, 10.0), &PointerEventKind::Enter { serial: 1 }, false);
         assert!(hover_bool(&app, "h"));
         turn(&mut app);
-        assert!(app.client.next_wake_deadline().is_some(), "the reader of the new width gets its pass");
+        let row = &app.client.scene().surface("bar").unwrap().children[0];
+        assert_eq!(row.children[1].rect.width, 20.0, "the reader of the new width gets its pass");
         let mut turns = 0;
         while app.client.next_wake_deadline().is_some() {
             turn(&mut app);
             turns += 1;
             assert!(turns < 10, "the loop never sleeps");
         }
+        let row = &app.client.scene().surface("bar").unwrap().children[0];
+        assert_eq!(row.children[0].rect.width, 40.0, "the node the pointer no longer covers dropped its hover");
+    }
+
+    /// The tween's end already owes its geometry reader a pass, which then moves a box from under a still pointer.
+    #[test]
+    fn a_box_moved_by_a_tweens_end_loses_its_hover() {
+        let (mut app, _dir) = App::test_app(
+            r#"
+            local h, g = hover("h"), geometry("g")
+            w = state("w", 20)
+            return panel { id = "bar", layer = "top", output = "active", width = 200, height = 80, child = column { children = {
+                rect { height = 40, width = w, geometry = g, animate = { width = { duration = 100 } } },
+                row { children = {
+                    rect { height = 40, width = g:map(function(r) return r and r.width or 1 end) },
+                    rect { height = 40, width = 40, hover = h },
+                    rect { height = 40, width = h:map(function(on) return on and 10 or 30 end) },
+                } },
+            } } }
+            "#,
+        );
+        while app.client.re_resolve_if_dirty() {}
+        app.pointer_event(0, (30.0, 60.0), &PointerEventKind::Enter { serial: 1 }, false);
+        app.run_lua("w:set(60)");
+        app.refresh_hover_after_layout();
+        let started = app.client.scene().surface("bar").unwrap().children[0].children[0].tweens[0].started;
+        app.client.tick_animations(&["bar".into()], started + std::time::Duration::from_millis(200));
+        app.refresh_hover_after_layout();
+        assert!(hover_bool(&app, "h"), "its reader has not moved it yet");
+        let mut turns = 0;
+        while app.client.next_wake_deadline().is_some() {
+            app.client.re_resolve_if_dirty();
+            app.refresh_hover_after_layout();
+            turns += 1;
+            assert!(turns < 10, "the loop never sleeps");
+        }
+        let row = &app.client.scene().surface("bar").unwrap().children[0].children[1];
+        assert_eq!((row.children[1].rect.x, hover_bool(&app, "h")), (60.0, false));
+        assert_eq!(row.children[2].rect.width, 30.0, "what reads the hover still draws it");
+    }
+
+    /// A wheel rewrites hover before the turn's pass, so it takes nothing from what that pass may owe.
+    #[test]
+    fn a_row_scrolled_under_the_pointer_that_shrinks_away_loses_its_hover() {
+        use smithay_client_toolkit::seat::pointer::AxisScroll;
+        let (mut app, _dir) = App::test_app(
+            r#"
+            local h = hover("h")
+            return panel { id = "bar", layer = "top", output = "active", width = 200, height = 40,
+                child = column { width = 200, height = 40, scroll = scroll("s"), children = {
+                    rect { height = 40, width = 40 },
+                    rect { height = 40, width = h:map(function(on) return on and 20 or 40 end), hover = h },
+                } } }
+            "#,
+        );
+        while app.client.re_resolve_if_dirty() {}
+        app.pointer_event(0, (30.0, 10.0), &PointerEventKind::Enter { serial: 1 }, false);
+        let scroll = AxisScroll { absolute: 40.0, ..AxisScroll::default() };
+        let wheel =
+            PointerEventKind::Axis { time: 1, horizontal: AxisScroll::default(), vertical: scroll, source: None };
+        app.pointer_event(0, (30.0, 10.0), &wheel, false);
+        assert!(hover_bool(&app, "h"));
+        let mut turns = 0;
+        while turns == 0 || app.client.next_wake_deadline().is_some() {
+            app.client.re_resolve_if_dirty();
+            app.refresh_hover_after_layout();
+            turns += 1;
+            assert!(turns < 10, "the loop never sleeps");
+        }
+        let list = &app.client.scene().surface("bar").unwrap().children[0];
+        assert_eq!(list.children[1].rect.width, 40.0, "the row the pointer no longer covers dropped its hover");
+    }
+
+    #[test]
+    fn a_pass_that_changes_no_hover_owes_no_other() {
+        let (mut app, _dir) = App::test_app(
+            r#"w = state("w", 10)
+            return panel { id = "bar", layer = "top", output = "active", width = 200, height = 80,
+                child = rect { width = 100, height = w, hover = hover("h") } }"#,
+        );
+        app.pointer_event(0, (5.0, 5.0), &PointerEventKind::Enter { serial: 1 }, false);
+        app.client.re_resolve_if_dirty();
+        app.run_lua("w:set(20)");
+        app.refresh_hover_after_layout();
+        assert!(app.client.next_wake_deadline().is_none());
     }
 
     #[test]

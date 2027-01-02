@@ -68,6 +68,9 @@ pub struct RendererClient {
     /// measurement in that pass gets no second follow-up unless a write from elsewhere joined it, so
     /// a binding fed by its own measurement settles or stops, never spins.
     layout_follow_up: bool,
+    /// Whether the last pass was owed to hover rewritten after a layout, which then owes no other: a
+    /// node that shrinks from under the pointer and grows back would flip for ever.
+    hover_follow_up: bool,
     /// Clone of `crate::wayland::App`'s `ShapingHandle`: one worker and font set per process
     /// (ADR-0023).
     shaping: ShapingHandle,
@@ -170,6 +173,7 @@ impl RendererClient {
             instances: Vec::new(),
             holds_session_lock: false,
             layout_follow_up: false,
+            hover_follow_up: false,
             shaping,
             capabilities: namespace.capabilities,
             commands,
@@ -332,6 +336,14 @@ impl RendererClient {
     /// [`DirtyFlag::marking_from_layout`], for hover rewritten because a node moved under the pointer.
     pub fn marking_from_layout(&self) -> impl Sized + use<> {
         self.dirty.marking_from_layout()
+    }
+
+    /// After hover was rewritten from a pass: its readers' pass is owed now, since a mark alone wakes
+    /// nothing. Never two in a row, unless the pass also took a write from elsewhere. A pass already
+    /// owed, as by a tween's end, reads the new hover too and is not hover's own.
+    pub fn settle_hover(&mut self) {
+        self.hover_follow_up = !self.owes_pass && !self.hover_follow_up && self.dirty.is_marked();
+        self.owes_pass |= self.hover_follow_up;
     }
 
     /// Forces a whole-scene pass, for a surface state change no signal carries.
