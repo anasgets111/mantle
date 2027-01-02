@@ -481,7 +481,7 @@ async fn run_supervisor(
                 RendererFrame::Command(envelope)
                     if inherited.is_some() && ["process", "processes"].contains(&&*envelope.params.capability) =>
                 {
-                    held.push(envelope)
+                    process::registry::hold(&mut held, &supervisor.registry, envelope);
                 }
                 RendererFrame::Command(envelope) => match envelope.params.capability.as_str() {
                     // `process` is addressable but never started, so it is not a roster capability.

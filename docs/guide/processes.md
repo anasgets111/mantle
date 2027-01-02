@@ -258,8 +258,8 @@ return panel {
 ```
 
 To start it again on every save, call `follow()` at the top level without checking the flag. To keep one
-program running across saves, use [`session_process`](#session_process). The log names each program the old
-top level started that the new one did not start again.
+program running across saves, use [`session_process`](#session_process). With `mantle -v`, the log
+names each program the old top level started that the new one did not start again.
 
 ### Follow a long-running command's output
 

@@ -33,6 +33,30 @@ pub(crate) fn process_run_args(arguments: &[serde_json::Value]) -> Option<(Strin
     Some((cmd, args))
 }
 
+/// Holds a program command until what a Supervisor that panicked left running has ended. A kill takes back
+/// the start held before it, so a program that a save dropped meanwhile never runs.
+pub(crate) fn hold(
+    held: &mut Vec<shared::CommandEnvelope>,
+    registry: &socket::GenerationRegistry,
+    envelope: shared::CommandEnvelope,
+) {
+    let (id, generation_id) = (envelope.id, envelope.params.generation_id);
+    let is = |envelope: &shared::CommandEnvelope, actions: &[&str]| {
+        envelope.params.capability == "process" && actions.contains(&&*envelope.params.action)
+    };
+    let start = held.iter().position(|start| {
+        (start.id, start.params.generation_id) == (id, generation_id) && is(start, &["run", "capture"])
+    });
+    match start {
+        Some(start) if is(&envelope, &["kill"]) => {
+            held.remove(start);
+            let exited = SupervisorFrame::ProcessExited(ProcessExited { id, code: None });
+            send_frame_logged(registry, generation_id, &exited);
+        }
+        _ => held.push(envelope),
+    }
+}
+
 /// Dispatches `process.run`/`process.kill` (ADR-0037), including parse and spawn.
 pub(crate) fn dispatch(
     processes: &mut LiveProcesses,
@@ -495,6 +519,33 @@ mod tests {
             &envelope(3, "detach", sh(&format!("touch '{}'", marker.display()))),
         );
         crate::capabilities::test_support::poll_until(|| marker.exists().then_some(())).await;
+    }
+
+    #[test]
+    fn a_kill_takes_back_only_its_own_held_start_and_reports_the_exit() {
+        let (registry, mut rx) = registry_with_connection(1);
+        let other = shared::CommandEnvelope {
+            params: shared::CommandParams { capability: "processes".into(), ..envelope(1, "signal", vec![]).params },
+            id: 1,
+        };
+        let mut held = Vec::new();
+        for command in [
+            other.clone(),
+            envelope(1, "run", vec![]),
+            envelope(2, "capture", vec![]),
+            envelope(3, "run", vec![]),
+            envelope(1, "kill", vec![]),
+            envelope(2, "kill", vec![]),
+            envelope(4, "kill", vec![]),
+        ] {
+            hold(&mut held, &registry, command);
+        }
+        assert_eq!(held, [other, envelope(3, "run", vec![]), envelope(4, "kill", vec![])]);
+        for id in [1, 2] {
+            assert!(matches!(serde_json::from_slice::<SupervisorFrame>(&rx.try_recv().unwrap()).unwrap(),
+                SupervisorFrame::ProcessExited(ProcessExited { id: got, code: None }) if got == id));
+        }
+        assert!(rx.try_recv().is_err());
     }
 
     async fn captured(script: &str) -> Vec<ProcessOutputLine> {
