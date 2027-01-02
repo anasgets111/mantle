@@ -24,10 +24,13 @@ const STEP: i32 = 200;
 /// builds (`luaL_pushresult`), stopped or not. Never 0, which means a whole cycle per step.
 const FORCED_STEP: i32 = 1;
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Pace {
-    /// Heap bytes the last finished cycle left.
+    /// Heap bytes the last finished cycle left, without the garbage made meanwhile.
     live: usize,
+    /// What the cycle under way has left, so far, of the heap it began with. Garbage made meanwhile is not live:
+    /// counted as such, a loop with no idle time let the heap drift to twice its peak.
+    kept: usize,
     /// A cycle is part done.
     cycling: bool,
 }
@@ -35,10 +38,6 @@ struct Pace {
 /// Bytes at which a heap with `live` bytes left by its last cycle reaches `percent`.
 fn mark(live: usize, percent: usize) -> usize {
     live + live.max(MIN_LIVE) / 100 * (percent - 100)
-}
-
-fn finished(lua: &Lua) {
-    *super::app_data_or_default::<Pace>(lua) = Pace { live: lua.used_memory(), cycling: false };
 }
 
 fn step_work(lua: &Lua, percent: i32) {
@@ -69,21 +68,25 @@ pub(crate) fn catch_up(lua: &Lua) {
 /// Runs a full collection.
 pub(crate) fn collect(lua: &Lua) {
     let _ = lua.gc_collect();
-    finished(lua);
+    *super::app_data_or_default::<Pace>(lua) = Pace { live: lua.used_memory(), ..Pace::default() };
 }
 
 /// Spends up to `slice` on a cycle that is due or under way; true while it has more to do.
-/// ponytail: one step marks a whole table, or frees a whole run of new garbage, so a slice can overrun on
-/// a big heap. Upgrade: a smaller `START` for big heaps.
+/// ponytail: one step marks a whole table, so a slice can overrun on a big one. Upgrade: a smaller `START`
+/// for big heaps.
 pub(crate) fn work(lua: &Lua, slice: Duration) -> bool {
-    {
-        let mut pace = super::app_data_or_default::<Pace>(lua);
-        if !pace.cycling && lua.used_memory() < mark(pace.live, START) {
+    let before = lua.used_memory();
+    // A copy: a finalizer may read a signal, and the budget that closes may overwrite the original.
+    let mut pace = *super::app_data_or_default::<Pace>(lua);
+    if !pace.cycling {
+        if before < mark(pace.live, START) {
             return false;
         }
-        pace.cycling = true;
+        (pace.cycling, pace.kept) = (true, before);
     }
-    // No app data stays borrowed here: a finalizer may read a signal.
+    // Lua enters its sweep by freeing, in one step, every object newer than the newest live one: this table.
+    // If it can't be made, the slice only runs long.
+    let _head = lua.create_table();
     let started = Instant::now();
     step_work(lua, STEP);
     let done = loop {
@@ -95,10 +98,15 @@ pub(crate) fn work(lua: &Lua, slice: Duration) -> bool {
         }
     };
     step_work(lua, FORCED_STEP);
+    let used = lua.used_memory();
+    pace.kept = (pace.kept + used).saturating_sub(before);
     if done {
-        finished(lua);
+        // `kept` is too low by what was made and freed within the cycle, which would set off [`relieve`].
+        let live = pace.kept.max(pace.live).min(used);
+        pace = Pace { live, ..Pace::default() };
     }
-    !done
+    *super::app_data_or_default::<Pace>(lua) = pace;
+    pace.cycling
 }
 
 /// Bounds the heap when config code allocates faster than the gaps collect. Called after the
@@ -131,10 +139,8 @@ mod tests {
         let lua = lua_with_finalizer();
         assert!(!work(&lua, Duration::MAX) && !collected(&lua), "nothing has grown yet");
 
-        // Survivors between the garbage: Lua frees an unbroken run of it in one step.
-        lua.load("kept = {} for i = 1, 20000 do local t = { i } if i % 10 == 0 then kept[i] = t end end")
-            .exec()
-            .unwrap();
+        // No survivors: without a live object ahead of it, Lua frees the whole run in one step.
+        lua.load("for i = 1, 20000 do local _ = { i } end").exec().unwrap();
         assert!(!collected(&lua), "config code never collects");
 
         let grown = lua.used_memory();
@@ -142,6 +148,21 @@ mod tests {
         assert!(slices > 1, "the cycle is split over slices: {slices}");
         assert!(collected(&lua) && lua.used_memory() < grown / 2, "the last slice finishes it");
         assert!(!work(&lua, Duration::ZERO), "a finished cycle waits for new growth");
+    }
+
+    #[test]
+    fn one_slice_a_frame_does_not_let_the_heap_drift_up() {
+        let lua = lua_with_finalizer();
+        lua.load("heap = {} for i = 1, 10000 do heap[i] = { i } end").exec().unwrap();
+        collect(&lua);
+        let live = lua.used_memory();
+        let frame = lua.load("for i = 1, 600 do local _ = { i } end").into_function().unwrap();
+        for _ in 0..3000 {
+            frame.call::<()>(()).unwrap();
+            assert!(lua.used_memory() < 3 * live, "{} bytes, {live} live", lua.used_memory());
+            work(&lua, Duration::ZERO);
+            assert!(!past_limit(&lua), "a getter would pay for a full collection");
+        }
     }
 
     #[test]
