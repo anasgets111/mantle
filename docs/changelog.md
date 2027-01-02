@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+A game controller left idle could make "Num Lock off" pop up with nobody at the keyboard, even on 0.24.1. Now it no longer does. No config needs an edit.
+
 ### Fixed
 
 - **`mantle.keyboard`**: a game controller that also counts as a keyboard, and drops and reconnects while idle, no longer changes `num_lock` by itself. Any keyboard going away could do this ([backend](capabilities/keyboard.md#backend)).
