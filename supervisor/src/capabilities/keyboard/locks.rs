@@ -1,31 +1,46 @@
-//! Lock-state monitoring for `mantle.keyboard` (ADR-0034). Sysfs LED `brightness` files do not
-//! emit inotify `MODIFY` when `input_leds` changes them. `EV_LED` on the input device is primary
-//! and sysfs, polled, is the fallback when this user cannot open the input device.
+//! Lock-state monitoring for `mantle.keyboard` (ADR-0446). The sysfs lock LEDs of every keyboard are
+//! the source. They announce no change, so they are polled, and read at once on `EV_LED` where this user
+//! can open the input device. That stream alone is not enough: under a key remapper's grab it is silent.
 
 use std::fs::File;
 use std::io::{self, Read};
-use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use shared::state::keyboard::KeyboardState;
-use shared::{debug, error, warn};
+use shared::{debug, error};
 use tokio::io::unix::AsyncFd;
-use tokio::sync::mpsc::UnboundedSender;
-use tokio::time::MissedTickBehavior;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-use super::super::udev_watch;
+use super::super::{read_parsed, udev_watch};
+use crate::task::AbortOnDrop;
 
-/// Resolved sysfs nodes for all three lock indicators. All-or-nothing: a missing sibling makes
-/// [`resolve_lock_leds`] return `None` because hardware exposes all three or none.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LockLeds {
-    pub caps: PathBuf,
-    pub num: PathBuf,
-    pub scroll: PathBuf,
+/// How often the LEDs are read, and how long they must hold still after an input device came or went.
+const POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+/// Where the kernel lists LEDs, input devices and event nodes.
+struct Roots {
+    leds: PathBuf,
+    inputs: PathBuf,
+    nodes: PathBuf,
+}
+
+/// Caps, num and scroll lock. `None` is an LED that cannot be read: the keyboard has none, or is being
+/// added or removed.
+type Locks = [Option<bool>; 3];
+
+/// A keyboard with a Caps Lock LED.
+struct Keyboard {
+    /// The `N` of its `inputN`. The kernel counts up and never reuses one.
+    id: u64,
+    /// Its LEDs as last read.
+    locks: Locks,
+    /// Whether its LEDs held still since it appeared.
+    settled: bool,
+    /// Its `EV_LED` stream, or `None` until its event node opens.
+    stream: Option<AbortOnDrop>,
 }
 
 /// `leds_root` directories ending in `::<suffix>`, sorted by name so the pick does not follow
@@ -41,209 +56,131 @@ pub(super) fn find_leds(leds_root: &Path, suffix: &str) -> Vec<PathBuf> {
     dirs
 }
 
-/// The first device, by name, with all three lock LEDs, so they never mix across keyboards.
-pub fn resolve_lock_leds(leds_root: &Path) -> Option<LockLeds> {
-    find_leds(leds_root, "::capslock").into_iter().find_map(|caps| {
-        let device = caps.file_name()?.to_str()?.strip_suffix("::capslock")?;
-        let sibling = |function| {
-            let dir = caps.with_file_name(format!("{device}{function}"));
-            dir.is_dir().then_some(dir)
-        };
-        Some(LockLeds { num: sibling("::numlock")?, scroll: sibling("::scrolllock")?, caps })
-    })
+/// Every keyboard's LEDs, oldest keyboard first. `max_brightness` need not be `1`, so any nonzero
+/// value is on.
+fn read_keyboards(leds_root: &Path) -> Vec<(u64, Locks)> {
+    let mut keyboards: Vec<(u64, Locks)> = find_leds(leds_root, "::capslock")
+        .iter()
+        .filter_map(|caps| {
+            let id = caps.file_name()?.to_str()?.strip_prefix("input")?.strip_suffix("::capslock")?.parse().ok()?;
+            let locks = ["capslock", "numlock", "scrolllock"].map(|function| {
+                let led = leds_root.join(format!("input{id}::{function}"));
+                Some(read_parsed::<i64>(&led, "brightness")? != 0)
+            });
+            Some((id, locks))
+        })
+        .collect();
+    keyboards.sort();
+    keyboards
 }
 
-/// Reads one LED's `brightness`: `0` is off, any nonzero value on. Use `!= 0`, since
-/// `max_brightness` need not be `1`.
-pub fn read_led_on(led_dir: &Path) -> io::Result<bool> {
-    let text = std::fs::read_to_string(led_dir.join("brightness"))?;
-    Ok(text.trim().parse::<i64>().unwrap_or(0) != 0)
+/// The ids of every input device, keyboard or not.
+fn read_inputs(inputs_root: &Path) -> Vec<u64> {
+    let Ok(entries) = std::fs::read_dir(inputs_root) else { return Vec::new() };
+    let id = |name: &std::ffi::OsStr| name.to_str()?.strip_prefix("input")?.parse().ok();
+    let mut inputs: Vec<u64> = entries.flatten().filter_map(|entry| id(&entry.file_name())).collect();
+    inputs.sort();
+    inputs
 }
 
-/// From `linux/input-event-codes.h`.
-const EV_SYN: u16 = 0x00;
-const SYN_REPORT: u16 = 0x00;
-const SYN_DROPPED: u16 = 0x03;
-const EV_LED: u16 = 0x11;
-const LED_NUML: u16 = 0x00;
-const LED_CAPSL: u16 = 0x01;
-const LED_SCROLLL: u16 = 0x02;
-
-const INPUT_EVENT_SIZE: usize = std::mem::size_of::<libc::input_event>();
-
-nix::ioctl_read_buf!(eviocgbit_types, b'E', 0x20, u8);
-nix::ioctl_read_buf!(eviocgbit_leds, b'E', 0x20 + 0x11, u8);
-nix::ioctl_read_buf!(eviocgled, b'E', 0x19, u8);
-
-fn bit_set(bits: &[u8], index: u16) -> bool {
-    let index = usize::from(index);
-    bits.get(index / 8).is_some_and(|byte| byte & (1 << (index % 8)) != 0)
+struct Keyboards {
+    roots: Roots,
+    /// Oldest first.
+    known: Vec<Keyboard>,
+    inputs: Vec<u64>,
+    /// An input device came or went and the LEDs have not held still since.
+    unsettled: bool,
 }
 
-fn event_fields(packet: &[u8; INPUT_EVENT_SIZE]) -> (u16, u16, i32) {
-    const TYPE: usize = std::mem::offset_of!(libc::input_event, type_);
-    const CODE: usize = std::mem::offset_of!(libc::input_event, code);
-    const VALUE: usize = std::mem::offset_of!(libc::input_event, value);
-    (
-        u16::from_ne_bytes([packet[TYPE], packet[TYPE + 1]]),
-        u16::from_ne_bytes([packet[CODE], packet[CODE + 1]]),
-        i32::from_ne_bytes([packet[VALUE], packet[VALUE + 1], packet[VALUE + 2], packet[VALUE + 3]]),
-    )
-}
-
-/// Applies one `input_event`. `true` only for `EV_LED` of caps, num, or scroll. `value != 0` is on.
-fn apply_lock_event(state: &mut KeyboardState, packet: &[u8; INPUT_EVENT_SIZE]) -> bool {
-    let (event_type, code, value) = event_fields(packet);
-    if event_type != EV_LED {
-        return false;
-    }
-    let on = value != 0;
-    match code {
-        LED_CAPSL => state.caps_lock = on,
-        LED_NUML => state.num_lock = on,
-        LED_SCROLLL => state.scroll_lock = on,
-        _ => return false,
-    }
-    true
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum Stream {
-    Ignore,
-    Apply,
-    Resync,
-}
-
-/// Kernel evdev protocol: after `SYN_DROPPED` the queue is unreliable until the next `SYN_REPORT`,
-/// where the state must be re-read. `dropped` carries that window across packets.
-fn classify(dropped: &mut bool, packet: &[u8; INPUT_EVENT_SIZE]) -> Stream {
-    match event_fields(packet) {
-        (EV_SYN, SYN_DROPPED, _) => {
-            *dropped = true;
-            Stream::Ignore
+impl Keyboards {
+    /// The keyboards there at the start. They can disagree: the newest is the one whose LEDs the
+    /// compositor set last, so it is stored last.
+    fn new(roots: Roots, state: &Mutex<KeyboardState>) -> Self {
+        let now = read_keyboards(&roots.leds);
+        for (_, locks) in &now {
+            store_locks(state, *locks);
         }
-        (EV_SYN, SYN_REPORT, _) if std::mem::take(dropped) => Stream::Resync,
-        _ if *dropped => Stream::Ignore,
-        _ => Stream::Apply,
+        let known = now.into_iter().map(|(id, locks)| Keyboard { id, locks, settled: true, stream: None }).collect();
+        Self { known, inputs: read_inputs(&roots.inputs), unsettled: false, roots }
     }
-}
 
-/// `EV_LED` in the event bitmap, then `LED_CAPSL` in the LED bitmap. `EV_MAX` is 0x1f (4 bytes)
-/// and `LED_MAX` is 0x0f (2 bytes).
-fn supports_caps_led(file: &File) -> bool {
-    let mut events = [0u8; 4];
-    let mut leds = [0u8; 2];
-    // SAFETY: `file` is an open evdev fd and each buffer is the size its ioctl is encoded with.
-    unsafe {
-        eviocgbit_types(file.as_raw_fd(), &mut events).is_ok()
-            && bit_set(&events, EV_LED)
-            && eviocgbit_leds(file.as_raw_fd(), &mut leds).is_ok()
-            && bit_set(&leds, LED_CAPSL)
-    }
-}
+    /// Reads every keyboard again and publishes what changed. Whether a lock did. `quiet` is a look
+    /// that nothing but the poll interval caused.
+    ///
+    /// A lock changes when any keyboard's LED does: a compositor writes a change to all of them, and
+    /// one whose LED was wrong already stays silent.
+    ///
+    /// Not around a hotplug. For a new keyboard the kernel sets the LEDs of every keyboard to the text
+    /// console's locks (`kbd_start` in `drivers/tty/vt/keyboard.c`), and the compositor then corrects at
+    /// most the new one. So until the LEDs held still, the locks stay as they were. Only with no
+    /// keyboard left from before do the LEDs say what the locks are now.
+    fn look(&mut self, state: &Mutex<KeyboardState>, quiet: bool) -> bool {
+        // In this order: the kernel lists a device before it touches the LEDs, so a look that reads
+        // them changed also sees why.
+        let now = read_keyboards(&self.roots.leds);
+        let inputs = read_inputs(&self.roots.inputs);
+        let same_keyboards = now.iter().map(|(id, _)| id).eq(self.known.iter().map(|keyboard| &keyboard.id));
+        let plugged = inputs != self.inputs || !same_keyboards;
+        self.inputs = inputs;
+        self.unsettled |= plugged;
 
-/// Publishes the device's current LED bitmap.
-fn sync_locks(file: &File, state: &Mutex<KeyboardState>) -> nix::Result<()> {
-    let mut bits = [0u8; 2];
-    // SAFETY: `file` is an open evdev fd and `bits` is the size the ioctl is encoded with.
-    unsafe { eviocgled(file.as_raw_fd(), &mut bits)? };
-    store_leds(state, [LED_CAPSL, LED_NUML, LED_SCROLLL].map(|led| Some(bit_set(&bits, led))));
-    Ok(())
-}
-
-/// Why [`find_led_device`] found nothing.
-#[derive(Debug, PartialEq, Eq)]
-enum NoLedDevice {
-    /// No `event*` node with `LED_CAPSL`: the ordinary gap between unplug and replug.
-    Absent,
-    /// A node or `dir` exists but this user cannot open it.
-    Denied,
-}
-
-/// First readable `event*` in `dir` that exposes `LED_CAPSL`. One unreadable node does not stop the
-/// search, but it decides the failure when no other node qualifies.
-fn find_led_device(dir: &Path) -> Result<File, NoLedDevice> {
-    let denied = |err: &io::Error| err.kind() == io::ErrorKind::PermissionDenied;
-    let entries =
-        std::fs::read_dir(dir).map_err(|err| if denied(&err) { NoLedDevice::Denied } else { NoLedDevice::Absent })?;
-    let mut any_denied = false;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("event")) {
-            continue;
+        let mut before = std::mem::take(&mut self.known);
+        let mut moved = Vec::new();
+        for (id, locks) in now {
+            let keyboard = match before.iter().position(|keyboard| keyboard.id == id) {
+                Some(at) => {
+                    let keyboard = before.swap_remove(at);
+                    let was = keyboard.locks;
+                    moved.push(std::array::from_fn(|i| locks[i].filter(|on| was[i].is_some_and(|was| was != *on))));
+                    Keyboard { locks, ..keyboard }
+                }
+                None => Keyboard { id, locks, settled: false, stream: None },
+            };
+            self.known.push(keyboard);
         }
-        match File::options().read(true).custom_flags(libc::O_NONBLOCK).open(&path) {
-            Ok(file) if supports_caps_led(&file) => return Ok(file),
-            Ok(_) => {}
-            Err(err) => any_denied |= denied(&err),
-        }
-    }
-    Err(if any_denied { NoLedDevice::Denied } else { NoLedDevice::Absent })
-}
 
-/// First readable `/dev/input/event*` that exposes `LED_CAPSL`. Publishes its LED bitmap and
-/// returns the fd for live `EV_LED` events. The kernel queues those per open fd, so there is no
-/// subscribe-before-read race. Silent when nothing is there; warns once when the nodes exist but
-/// cannot be opened.
-fn open_led_stream(state: &Mutex<KeyboardState>) -> Option<AsyncFd<File>> {
-    static WARNED: AtomicBool = AtomicBool::new(false);
-    let file = match find_led_device(Path::new("/dev/input")) {
-        Ok(file) => file,
-        Err(NoLedDevice::Denied) => {
-            if !WARNED.swap(true, Ordering::Relaxed) {
-                warn!(
-                    "cannot open /dev/input/event*; lock state may lag up to 250 ms or stay false. Add the user to the `input` group"
-                );
+        let mut changed = false;
+        if !self.unsettled {
+            for locks in moved {
+                changed |= store_locks(state, locks);
             }
-            return None;
+        } else if quiet && !plugged && moved.iter().all(|locks: &Locks| *locks == [None; 3]) {
+            self.unsettled = false;
+            if !self.known.iter().any(|keyboard| keyboard.settled) {
+                for keyboard in &self.known {
+                    changed |= store_locks(state, keyboard.locks);
+                }
+            }
+            self.known.iter_mut().for_each(|keyboard| keyboard.settled = true);
         }
-        Err(NoLedDevice::Absent) => return None,
-    };
-    if let Err(err) = sync_locks(&file, state) {
-        debug!("failed to read initial evdev LED state; will pick up from the first EV_LED event: {err}");
+        changed
     }
-    // SAFETY: the AsyncFd owns the file, so its fd stays open and unchanged until the AsyncFd drops.
-    unsafe { AsyncFd::register(file) }.inspect_err(|err| debug!("failed to open an EV_LED event stream: {err}")).ok()
-}
 
-/// Re-reads the sysfs LEDs until `until` resolves: they announce no change (ADR-0034). `None`
-/// means the receiver is gone.
-async fn poll_leds<T>(
-    leds: &LockLeds,
-    state: &Mutex<KeyboardState>,
-    events: &UnboundedSender<()>,
-    until: impl Future<Output = T>,
-) -> Option<T> {
-    // ponytail: fixed 250 ms; make it configurable, or poll only while a config reads a lock field.
-    let mut tick = tokio::time::interval(Duration::from_millis(250));
-    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut until = std::pin::pin!(until);
-    loop {
-        tokio::select! {
-            woke = &mut until => return Some(woke),
-            _ = tick.tick() => {
-                if store_leds(state, read_leds(leds)) && events.send(()).is_err() {
-                    return None;
+    /// Streams the keyboards that have none yet. Whether one opened.
+    fn open_streams(&mut self, wake: &UnboundedSender<()>) -> bool {
+        let mut opened = false;
+        for keyboard in self.known.iter_mut().filter(|keyboard| keyboard.stream.is_none()) {
+            match open_event_node(&self.roots, keyboard.id) {
+                Ok(fd) => {
+                    keyboard.stream = Some(AbortOnDrop(crate::task::spawn(pump_leds(fd, wake.clone()))));
+                    opened = true;
+                }
+                Err(err) => {
+                    debug!("only polling the lock LEDs of input{}; cannot open its event node: {err}", keyboard.id)
                 }
             }
         }
+        opened
     }
 }
 
-/// The caps, num and scroll LEDs read from sysfs; an unreadable one is `None` and keeps its last value.
-fn read_leds(leds: &LockLeds) -> [Option<bool>; 3] {
-    [&leds.caps, &leds.num, &leds.scroll].map(|led| {
-        read_led_on(led).inspect_err(|err| debug!("failed to read {led:?}; keeping its last state: {err}")).ok()
-    })
-}
-
-/// Stores the LEDs read into the three lock fields and nothing else, so a layout or backlight another
-/// task wrote meanwhile stands. Whether a lock changed.
-fn store_leds(state: &Mutex<KeyboardState>, read: [Option<bool>; 3]) -> bool {
+/// Stores the locks given and nothing else, so a layout or backlight another task wrote meanwhile
+/// stands. Whether a lock changed.
+fn store_locks(state: &Mutex<KeyboardState>, locks: Locks) -> bool {
     let mut guard = state.lock().expect("mutex poisoned");
     let state = &mut *guard;
     let mut changed = false;
-    for (lock, on) in [&mut state.caps_lock, &mut state.num_lock, &mut state.scroll_lock].into_iter().zip(read) {
+    for (lock, on) in [&mut state.caps_lock, &mut state.num_lock, &mut state.scroll_lock].into_iter().zip(locks) {
         if let Some(on) = on {
             changed |= std::mem::replace(lock, on) != on;
         }
@@ -251,107 +188,109 @@ fn store_leds(state: &Mutex<KeyboardState>, read: [Option<bool>; 3]) -> bool {
     changed
 }
 
-/// Forwards `EV_LED` changes until the fd ends, which unplugging the keyboard does with `ENODEV`.
-/// `false` means the signal receiver is gone and the watch should stop for good.
-async fn pump_leds(fd: &AsyncFd<File>, state: &Mutex<KeyboardState>, events: &UnboundedSender<()>) -> bool {
-    let mut dropped = false;
-    loop {
+/// From `linux/input-event-codes.h`.
+const EV_SYN: u16 = 0x00;
+const SYN_DROPPED: u16 = 0x03;
+const EV_LED: u16 = 0x11;
+
+const INPUT_EVENT_SIZE: usize = std::mem::size_of::<libc::input_event>();
+
+/// Whether the LEDs may have changed: an `EV_LED`, or a `SYN_DROPPED` that may have lost one.
+fn touches_leds(packet: &[u8; INPUT_EVENT_SIZE]) -> bool {
+    const TYPE: usize = std::mem::offset_of!(libc::input_event, type_);
+    const CODE: usize = std::mem::offset_of!(libc::input_event, code);
+    let event_type = u16::from_ne_bytes([packet[TYPE], packet[TYPE + 1]]);
+    let code = u16::from_ne_bytes([packet[CODE], packet[CODE + 1]]);
+    event_type == EV_LED || (event_type, code) == (EV_SYN, SYN_DROPPED)
+}
+
+/// Opens the `eventN` node of keyboard `id`.
+fn open_event_node(roots: &Roots, id: u64) -> io::Result<AsyncFd<File>> {
+    let device = roots.leds.join(format!("input{id}::capslock/device"));
+    let node = std::fs::read_dir(device)?
+        .flatten()
+        .map(|entry| entry.file_name())
+        .find(|name| name.to_string_lossy().starts_with("event"))
+        .ok_or(io::ErrorKind::NotFound)?;
+    let file = File::options().read(true).custom_flags(libc::O_NONBLOCK).open(roots.nodes.join(node))?;
+    // SAFETY: the AsyncFd owns the file, so its fd stays open and unchanged until the AsyncFd drops.
+    Ok(unsafe { AsyncFd::register(file) }?)
+}
+
+/// Sends a wake after each read that touched the LEDs, until the fd ends, which unplugging the
+/// keyboard does with `ENODEV`.
+async fn pump_leds(fd: AsyncFd<File>, wake: UnboundedSender<()>) {
+    let ended = loop {
         let mut ready = match fd.readable().await {
             Ok(ready) => ready,
-            Err(err) => {
-                debug!("evdev LED stream ended ({err}); waiting for a keyboard to appear");
-                return true;
-            }
+            Err(err) => break err,
         };
+        let mut buf = [0u8; INPUT_EVENT_SIZE * 32];
+        match ready.try_io(|fd| fd.get_ref().read(&mut buf)) {
+            Ok(Ok(0)) => break io::ErrorKind::UnexpectedEof.into(),
+            // The kernel returns whole events only, so `as_chunks` leaves no remainder.
+            Ok(Ok(n)) => {
+                if buf[..n].as_chunks().0.iter().any(touches_leds) && wake.send(()).is_err() {
+                    return;
+                }
+            }
+            Ok(Err(err)) => break err,
+            Err(_would_block) => {}
+        }
+    };
+    debug!("evdev LED stream ended: {ended}");
+}
+
+/// Sends a wake on every uevent of an input device or LED: a new keyboard has both.
+async fn pump_uevents(wake: UnboundedSender<()>) {
+    let watched = async {
+        let mut watch = udev_watch(&["input", "leds"])?;
         loop {
-            let mut buf = [0u8; INPUT_EVENT_SIZE * 32];
-            match ready.try_io(|fd| fd.get_ref().read(&mut buf)) {
-                Ok(Ok(0)) => {
-                    debug!("evdev LED stream ended (eof); waiting for a keyboard to appear");
-                    return true;
-                }
-                // The kernel returns whole events only, so `as_chunks` leaves no remainder.
-                Ok(Ok(n)) => {
-                    let mut changed = false;
-                    for packet in buf[..n].as_chunks::<INPUT_EVENT_SIZE>().0 {
-                        changed |= match classify(&mut dropped, packet) {
-                            Stream::Ignore => false,
-                            Stream::Apply => apply_lock_event(&mut state.lock().expect("mutex poisoned"), packet),
-                            Stream::Resync => sync_locks(fd.get_ref(), state).is_ok(),
-                        };
-                    }
-                    if changed && events.send(()).is_err() {
-                        return false;
-                    }
-                }
-                Ok(Err(err)) => {
-                    debug!("evdev LED stream ended ({err}); waiting for a keyboard to appear");
-                    return true;
-                }
-                Err(_would_block) => break,
+            let mut guard = watch.readable_mut().await?;
+            for _event in guard.get_inner().iter() {}
+            guard.clear_ready();
+            if wake.send(()).is_err() {
+                return io::Result::Ok(());
             }
         }
+    };
+    if let Err(err) = watched.await {
+        error!("the udev input watch failed ({err}); a keyboard plugged in without another one may go unseen");
     }
 }
 
-/// Re-opens the stream on every `input` uevent: a replugged keyboard is a new `/dev/input/event*`
-/// node, which the fd that died with the old one never sees. Without this the locks stay frozen
-/// where the unplug left them until the shell restarts.
-pub(super) fn watch_locks(leds_root: &Path, state: Arc<Mutex<KeyboardState>>, events: UnboundedSender<()>) {
-    let leds_root = leds_root.to_path_buf();
-    let mut stream = open_led_stream(&state);
-    // Read before the first snapshot, as evdev's `sync_locks` is, so it never starts at `false`.
-    if let (None, Some(leds)) = (&stream, resolve_lock_leds(&leds_root)) {
-        store_leds(&state, read_leds(&leds));
-    }
-    crate::task::spawn(async move {
-        let mut watch = udev_watch("input")
-            .inspect_err(|err| {
-                error!(
-                    "failed to set up the udev input watch ({err}); lock state will freeze if the keyboard is replugged"
-                )
-            })
-            .ok();
-        loop {
-            if let Some(live) = stream.take() {
-                if !pump_leds(&live, &state, &events).await {
-                    return;
-                }
-                continue;
-            }
-            // Re-resolved per wait: a replugged keyboard's LEDs are a new `inputN` directory.
-            let leds = resolve_lock_leds(&leds_root);
-            if leds.is_none() && watch.is_none() {
-                debug!("no lock-state source (neither evdev nor sysfs LEDs); caps/num/scroll_lock stay false");
-                return;
-            }
-            let uevent = async {
-                let Some(watch) = watch.as_mut() else { return std::future::pending().await };
-                let mut guard = watch.readable_mut().await?;
-                for _event in guard.get_inner().iter() {}
-                guard.clear_ready();
-                io::Result::Ok(())
-            };
-            let woke = match &leds {
-                Some(leds) => match poll_leds(leds, &state, &events, uevent).await {
-                    Some(woke) => woke,
-                    None => return,
-                },
-                None => uevent.await,
-            };
-            if let Err(err) = woke {
-                error!(
-                    "the udev input watch's fd errored ({err}); lock state will freeze if the keyboard is replugged"
-                );
-                watch = None;
-                continue;
-            }
-            stream = open_led_stream(&state);
-            if stream.is_some() && events.send(()).is_err() {
-                return;
-            }
+/// Looks at the keyboards after each wake, and every [`POLL_INTERVAL`] while there are any.
+async fn follow(
+    mut keyboards: Keyboards,
+    state: &Mutex<KeyboardState>,
+    events: &UnboundedSender<()>,
+    (wake, mut woken): (UnboundedSender<()>, UnboundedReceiver<()>),
+) {
+    let mut quiet = false;
+    loop {
+        if keyboards.look(state, quiet) && events.send(()).is_err() {
+            return;
         }
-    });
+        // Only after a wake, so a node this user may not open is not tried on every poll. A change
+        // between the look and the open woke nobody, so look again.
+        if !quiet && keyboards.open_streams(&wake) {
+            continue;
+        }
+        let poll = keyboards.unsettled || !keyboards.known.is_empty();
+        quiet = tokio::select! {
+            _ = woken.recv() => false,
+            () = tokio::time::sleep(POLL_INTERVAL), if poll => true,
+        };
+    }
+}
+
+pub(super) fn watch_locks(leds_root: &Path, state: Arc<Mutex<KeyboardState>>, events: UnboundedSender<()>) {
+    let roots = Roots { leds: leds_root.into(), inputs: "/sys/class/input".into(), nodes: "/dev/input".into() };
+    // Read before the first snapshot, so it never starts at `false`.
+    let keyboards = Keyboards::new(roots, &state);
+    let (wake, woken) = unbounded_channel();
+    crate::task::spawn(pump_uevents(wake.clone()));
+    crate::task::spawn(async move { follow(keyboards, &state, &events, (wake, woken)).await });
 }
 
 #[cfg(test)]
@@ -359,104 +298,180 @@ mod tests {
     use super::*;
     use crate::capabilities::test_support::within;
 
-    fn write_led(dir: &Path, name: &str, brightness: &str) -> PathBuf {
-        let led_dir = dir.join(name);
-        std::fs::create_dir(&led_dir).unwrap();
-        std::fs::write(led_dir.join("brightness"), brightness).unwrap();
-        led_dir
+    const OFF: Locks = [Some(false); 3];
+    const CAPS: Locks = [Some(true), Some(false), Some(false)];
+    const NUM: Locks = [Some(false), Some(true), Some(false)];
+    const BOTH: Locks = [Some(true), Some(true), Some(false)];
+    const LEDS: [&str; 3] = ["capslock", "numlock", "scrolllock"];
+
+    /// Sets the LEDs of `input<id>`, adding them if need be.
+    fn set(root: &Path, id: u64, locks: Locks) {
+        for (function, on) in LEDS.into_iter().zip(locks) {
+            let Some(on) = on else { continue };
+            let led = root.join(format!("input{id}::{function}"));
+            std::fs::create_dir_all(&led).unwrap();
+            std::fs::write(led.join("brightness"), if on { "1\n" } else { "0\n" }).unwrap();
+        }
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn sysfs_poll_publishes_only_a_changed_led_and_stops_with_the_receiver() {
-        let root = tempfile::tempdir().unwrap();
-        let caps = write_led(root.path(), "input3::capslock", "0");
-        write_led(root.path(), "input3::numlock", "1");
-        write_led(root.path(), "input3::scrolllock", "0");
-        let leds = resolve_lock_leds(root.path()).unwrap();
-        let state = Mutex::new(KeyboardState::default());
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-
-        assert_eq!(poll_leds(&leds, &state, &tx, rx.recv()).await, Some(Some(())), "the first read publishes num_lock");
-        assert!(state.lock().unwrap().num_lock);
-        poll_leds(&leds, &state, &tx, tokio::time::sleep(Duration::from_secs(2))).await;
-        assert!(rx.try_recv().is_err(), "unchanged reads publish nothing");
-
-        std::fs::write(caps.join("brightness"), "1").unwrap();
-        assert_eq!(poll_leds(&leds, &state, &tx, rx.recv()).await, Some(Some(())));
-        assert!(state.lock().unwrap().caps_lock);
-
-        drop(rx);
-        std::fs::write(caps.join("brightness"), "0").unwrap();
-        assert_eq!(poll_leds(&leds, &state, &tx, std::future::pending::<()>()).await, None);
+    /// Adds `input<id>` as the kernel does: every keyboard's LEDs go to the text console's locks, off.
+    fn plug(root: &Path, id: u64) {
+        std::fs::create_dir(root.join(format!("input{id}"))).unwrap();
+        for (other, _) in read_keyboards(root) {
+            set(root, other, OFF);
+        }
+        set(root, id, OFF);
     }
 
-    fn input_event(type_: u16, code: u16, value: i32) -> [u8; 24] {
-        let mut packet = [0u8; 24];
+    fn unplug(root: &Path, id: u64) {
+        for function in LEDS {
+            std::fs::remove_dir_all(root.join(format!("input{id}::{function}"))).unwrap();
+        }
+        std::fs::remove_dir(root.join(format!("input{id}"))).unwrap();
+    }
+
+    /// One directory as all three [`Roots`], and what was published from it.
+    struct Desk {
+        root: tempfile::TempDir,
+        state: Mutex<KeyboardState>,
+        keyboards: Keyboards,
+    }
+
+    impl Desk {
+        fn new(keyboards: &[(u64, Locks)]) -> Self {
+            let root = tempfile::tempdir().unwrap();
+            for (id, _) in keyboards {
+                plug(root.path(), *id);
+            }
+            keyboards.iter().for_each(|(id, locks)| set(root.path(), *id, *locks));
+            let state = Mutex::default();
+            let path = || root.path().to_path_buf();
+            let keyboards = Keyboards::new(Roots { leds: path(), inputs: path(), nodes: path() }, &state);
+            Self { root, state, keyboards }
+        }
+
+        fn set(&self, id: u64, locks: Locks) {
+            set(self.root.path(), id, locks);
+        }
+
+        /// Whether a look published a change, and the locks after it.
+        fn look(&mut self, quiet: bool) -> (bool, Locks) {
+            (self.keyboards.look(&self.state, quiet), self.locks())
+        }
+
+        fn locks(&self) -> Locks {
+            let state = self.state.lock().unwrap();
+            [state.caps_lock, state.num_lock, state.scroll_lock].map(Some)
+        }
+    }
+
+    #[test]
+    fn a_keyboard_added_beside_another_changes_no_lock() {
+        let mut desk = Desk::new(&[(4, NUM), (25, NUM)]);
+        // `input100` sorts before `input4` as text, `input99` after it.
+        for (old, new) in [(25, 99), (99, 100)] {
+            unplug(desk.root.path(), old);
+            assert_eq!(desk.look(false), (false, NUM));
+            plug(desk.root.path(), new);
+            assert_eq!(desk.look(false), (false, NUM), "the kernel turned every LED off");
+            desk.set(new, NUM);
+            assert_eq!(desk.look(true), (false, NUM), "niri corrects the new keyboard only");
+            assert_eq!(desk.look(true), (false, NUM));
+        }
+        desk.set(100, OFF);
+        assert_eq!(desk.look(true), (true, OFF), "Num Lock pressed: the other LED was off already");
+        desk.set(4, NUM);
+        desk.set(100, NUM);
+        assert_eq!(desk.look(true), (true, NUM));
+    }
+
+    #[test]
+    fn leds_reset_for_a_keyboard_whose_own_are_not_there_yet_change_no_lock() {
+        let mut desk = Desk::new(&[(4, NUM)]);
+        std::fs::create_dir(desk.root.path().join("input5")).unwrap();
+        desk.set(4, OFF);
+        assert_eq!(desk.look(false), (false, NUM));
+        desk.set(5, OFF);
+        assert_eq!(desk.look(true), (false, NUM));
+        assert_eq!(desk.look(true), (false, NUM));
+        desk.set(4, CAPS);
+        assert_eq!(desk.look(true), (true, BOTH), "a press after that counts");
+    }
+
+    #[test]
+    fn a_keyboard_plugged_in_alone_sets_the_locks_once_its_leds_hold_still() {
+        let mut desk = Desk::new(&[(4, NUM)]);
+        unplug(desk.root.path(), 4);
+        assert_eq!(desk.look(false), (false, NUM));
+        plug(desk.root.path(), 5);
+        assert_eq!(desk.look(false), (false, NUM));
+        desk.set(5, CAPS);
+        assert_eq!(desk.look(true), (false, NUM));
+        assert_eq!(desk.look(true), (true, CAPS));
+        desk.set(5, OFF);
+        assert_eq!(desk.look(true), (true, OFF));
+    }
+
+    #[test]
+    fn a_missing_led_is_not_an_led_that_is_off() {
+        let mut desk = Desk::new(&[(4, NUM), (5, CAPS)]);
+        std::fs::remove_dir_all(desk.root.path().join("input5::numlock")).unwrap();
+        desk.keyboards = Keyboards::new(desk.keyboards.roots, &desk.state);
+        assert_eq!(desk.locks(), BOTH);
+        // The kernel removes a keyboard's LEDs one by one, and the device last.
+        std::fs::remove_dir_all(desk.root.path().join("input4::numlock")).unwrap();
+        assert_eq!(desk.look(false), (false, BOTH));
+    }
+
+    fn input_event(type_: u16, code: u16) -> [u8; INPUT_EVENT_SIZE] {
+        let mut packet = [0u8; INPUT_EVENT_SIZE];
         packet[16..18].copy_from_slice(&type_.to_ne_bytes());
         packet[18..20].copy_from_slice(&code.to_ne_bytes());
-        packet[20..24].copy_from_slice(&value.to_ne_bytes());
         packet
     }
 
     #[test]
-    fn ev_led_packet_updates_only_that_lock() {
-        let mut state = KeyboardState::default();
-        assert!(apply_lock_event(&mut state, &input_event(0x11, 0x01, 1)));
-        assert!(state.caps_lock && !state.num_lock && !state.scroll_lock);
-        assert!(apply_lock_event(&mut state, &input_event(0x11, 0x00, 5)));
-        assert!(state.caps_lock && state.num_lock && !state.scroll_lock);
-        assert!(apply_lock_event(&mut state, &input_event(0x11, 0x02, -1)));
-        assert!(state.caps_lock && state.num_lock && state.scroll_lock);
-        assert!(apply_lock_event(&mut state, &input_event(0x11, 0x01, 0)));
-        assert!(!state.caps_lock && state.num_lock && state.scroll_lock);
-
-        assert!(!apply_lock_event(&mut state, &input_event(0x01, 0x01, 1)), "EV_KEY is ignored");
-        assert!(!state.caps_lock, "a non-LED event must not turn caps back on");
-        assert!(!apply_lock_event(&mut state, &input_event(0x11, 0x07, 1)), "LED_MUTE is ignored");
-        assert!(state.num_lock && state.scroll_lock);
+    fn led_events_and_dropped_ones_touch_the_leds() {
+        assert!(touches_leds(&input_event(EV_LED, 1)));
+        assert!(touches_leds(&input_event(EV_SYN, SYN_DROPPED)));
+        assert!(!touches_leds(&input_event(EV_SYN, 0)));
+        assert!(!touches_leds(&input_event(0x01, 0x3a)));
     }
 
-    /// Runs [`pump_leds`] over `packets` sent down a socket that then closes: a stand-in for an
-    /// evdev fd, which no tempdir can make. Returns its result, the state and the signals sent.
-    async fn pump(packets: &[[u8; INPUT_EVENT_SIZE]], listening: bool) -> (bool, KeyboardState, usize) {
-        let (read, mut write) = std::os::unix::net::UnixStream::pair().unwrap();
-        read.set_nonblocking(true).unwrap();
-        // SAFETY: the AsyncFd owns the file, so its fd stays open and unchanged until the AsyncFd drops.
-        let fd = unsafe { AsyncFd::register(File::from(std::os::fd::OwnedFd::from(read))) }.unwrap();
-        io::Write::write_all(&mut write, packets.as_flattened()).unwrap();
-        drop(write);
-        let state = Mutex::new(KeyboardState::default());
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        if !listening {
-            rx.close();
+    /// Runs [`follow`], with a FIFO as the event node of `input4` only.
+    #[tokio::test(start_paused = true)]
+    async fn led_events_are_read_at_once_and_everything_else_is_polled() {
+        let desk = Desk::new(&[(4, OFF)]);
+        let root = desk.root.path();
+        std::fs::create_dir_all(root.join("input4::capslock/device/event4")).unwrap();
+        nix::unistd::mkfifo(&root.join("event4"), nix::sys::stat::Mode::S_IRWXU).unwrap();
+        let mut node = File::options().read(true).write(true).open(root.join("event4")).unwrap();
+        let (events, mut published) = unbounded_channel();
+        let (wake, woken) = unbounded_channel();
+
+        let script = async {
+            tokio::time::sleep(POLL_INTERVAL / 2).await;
+            let start = tokio::time::Instant::now();
+            set(root, 4, CAPS);
+            io::Write::write_all(&mut node, &input_event(EV_LED, 1)).unwrap();
+            published.recv().await.unwrap();
+            assert!(start.elapsed() < POLL_INTERVAL / 4, "the event woke the look");
+
+            set(root, 4, OFF);
+            published.recv().await.unwrap();
+
+            set(root, 4, NUM);
+            published.recv().await.unwrap();
+            plug(root, 25);
+            wake.send(()).unwrap();
+            io::Write::write_all(&mut node, &input_event(EV_LED, 0)).unwrap();
+            tokio::time::sleep(POLL_INTERVAL * 4).await;
+            assert!(published.try_recv().is_err(), "nobody pressed Num Lock");
+        };
+        tokio::select! {
+            () = follow(desk.keyboards, &desk.state, &events, (wake.clone(), woken)) => panic!("it ended"),
+            () = within(script) => {}
         }
-        let live = within(pump_leds(&fd, &state, &tx)).await;
-        let mut sent = 0;
-        while rx.try_recv().is_ok() {
-            sent += 1;
-        }
-        (live, state.into_inner().unwrap(), sent)
-    }
-
-    #[tokio::test]
-    async fn pump_leds_applies_lock_events_until_the_stream_ends() {
-        // Forty events overrun one 32-event read, so the second read must start on an event boundary.
-        let mut packets = vec![input_event(0x11, 0x01, 1); 38];
-        packets.extend([input_event(0x11, 0x00, 1), input_event(0x11, 0x02, 1)]);
-        let (live, state, sent) = pump(&packets, true).await;
-        assert!(live, "an ended stream waits for the next keyboard");
-        assert!(state.caps_lock && state.num_lock && state.scroll_lock);
-        assert_eq!(sent, 2, "one signal per read that changed a lock");
-
-        let (live, state, sent) = pump(&[input_event(0x01, 0x1e, 1)], true).await;
-        assert_eq!((live, state, sent), (true, KeyboardState::default(), 0), "a key press changes no lock");
-
-        // The resync's `EVIOCGLED` fails on a socket, so the dropped window changes nothing.
-        let dropped = [input_event(0, 3, 0), input_event(0x11, 0x01, 1), input_event(0, 0, 0)];
-        let (live, state, sent) = pump(&dropped, true).await;
-        assert_eq!((live, state, sent), (true, KeyboardState::default(), 0));
-
-        let (live, state, _) = pump(&[input_event(0x11, 0x01, 1)], false).await;
-        assert!(!live && state.caps_lock, "a gone receiver stops the watch for good");
+        assert!(desk.state.lock().unwrap().num_lock);
     }
 }

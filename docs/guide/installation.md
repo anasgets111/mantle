@@ -89,7 +89,7 @@ capabilities your config uses. Each capability page says what happens when its b
 | [`battery`](../capabilities/battery.md#backend) | UPower |
 | [`power`](../capabilities/power.md#backend) | UPower, power-profiles-daemon |
 | [`brightness`](../capabilities/brightness.md#backend) | A `/sys/class/backlight` device, logind |
-| [`keyboard`](../capabilities/keyboard.md#backend) | Read access to the `/dev/input` keyboard; niri, Hyprland, sway or mango for layouts |
+| [`keyboard`](../capabilities/keyboard.md#backend) | A keyboard with lock LEDs; niri, Hyprland, sway or mango for layouts |
 | [`workspaces`](../capabilities/workspaces.md#backend) | niri, Hyprland, sway or mango |
 | [`windows`](../capabilities/windows.md#backend) | niri, Hyprland, sway or mango, else `wlr-foreign-toplevel-management-v1` |
 | [`outputs`](../capabilities/outputs.md#backend) | `zwlr_output_manager_v1`; `zwlr_output_power_manager_v1` for `power`, which niri lacks |

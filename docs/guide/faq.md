@@ -78,7 +78,7 @@ config that never reads it runs no server, watcher or agent. The quoted log line
 | Unlock refuses the right password | PAM stack `login` in use and `pam_nologin` or `pam_shells` refusing | Install the `mantle` PAM stack ([install](installation.md#install)) |
 | Locked session with no lock screen | The Renderer died and its replacement could not retake the lock (`could not take the session lock over`) | Switch VT and unlock through the compositor's own mechanism |
 | Keyboard layout switch does nothing | No supported compositor, only one layout configured (`layout_count` 1), or the compositor refused the switch | Configure several layouts in the compositor; on Hyprland, `MANTLE_LOG=debug` shows the reply to `switchxkblayout main <i>` |
-| Caps/Num Lock always `false` | No readable `/dev/input` keyboard with LEDs and no sysfs LED | Give the user read access to the input device |
+| Caps/Num Lock always `false` | No keyboard has a Caps Lock LED: `ls /sys/class/leds` lists no `input*::capslock` | None; the LEDs are the [source](../capabilities/keyboard.md#backend) |
 | `brightness` reads `nil` | No `/sys/class/backlight` device; external monitors are not covered | None; `brightness` is backlight-only |
 | Brightness writes ignored | Session not active (another VT), so logind refuses `SetBrightness` | Switch back to the session |
 | Pairing prompt never shows | The adapter is not visible and this shell did not start the pairing | Make the adapter visible or pair from the shell; PIN and passkey entry use a [secure field](../capabilities/bluetooth.md#pair-a-new-device) |

@@ -119,7 +119,7 @@ impl BrightnessController {
 /// Builds the udev watch first, so a device added during the first read is not missed. Then
 /// publishes a changed reading after each udev event, or every [`POLL_INTERVAL`] without a watch.
 async fn run_brightness_task(backlight_root: PathBuf, controller: BrightnessController, events: UnboundedSender<()>) {
-    let watch = udev_watch("backlight");
+    let watch = udev_watch(&["backlight"]);
     if !controller.refresh(&backlight_root, &events) {
         return;
     }

@@ -829,6 +829,8 @@ second forever, for a change the kernel already announces.
    and retries evdev. 0034.1 rejected polling the backlight because the kernel announces its
    changes; lock LEDs announce nothing (no inotify, no uevent). Rejected: our own `uaccess` rule
    for keyboards, which would let the session read every keystroke.
+
+   Amendment, ADR-0446: no one keyboard is followed any more, and sysfs is the source either way.
 2. Keep a narrow keyboard-layout trait for Hyprland/niri, not a workspace abstraction.
 3. Select one primary keyboard and expose index-based switching; Lua computes cycling. ADR-0205
    keeps the one-keyboard selection and corrects what "primary" means on Hyprland.
@@ -10145,3 +10147,23 @@ Measured in a headless compositor, release build: lock screen back in 0.5-1.1 s,
 
 Rejected: unwinding, which keeps a half-updated Supervisor holding the lock. Not covered: fatal signals such as
 SIGSEGV, and a suspend during the restart, which is not held for the lock.
+
+## 0446. Lock state follows every keyboard's LEDs, except around a hotplug (amends ADR-0034.2)
+
+Locks came from the first keyboard with lock LEDs. For each new keyboard the kernel sets the LEDs of all of them
+to the text console's locks, and niri corrects only the new one. RustDesk replaces a uinput keyboard every hour,
+so LEDs changed and disagreed with no key pressed.
+
+1. A lock changes when any keyboard's LED does. After an input device comes or goes, LED changes are ignored until
+   they held still for 250 ms, and the locks stay. With no keyboard left from before, the LEDs then set them.
+2. At the start the newest keyboard wins: on niri only its LEDs are sure to be right.
+3. Values come from sysfs, polled every 250 ms. `EV_LED` only makes the read immediate: a remapper's grab
+   silences it for everyone else, while the compositor still sets the LEDs.
+
+Rejected: preferring keyboards outside `/devices/virtual`, whose LEDs are the ones the kernel reset. Compositor
+state: `wl_keyboard.modifiers` reaches only the focused client, niri and sway report no locks, and Hyprland
+announces no change. Advising the `input` group, which opens every keystroke to the user's programs.
+
+Known limits: a press that leaves an LED as the reset left it goes unseen, as on Hyprland after a hotplug; so
+does one in the 250 ms. A switch to a text console publishes its locks, and a remapper that lets go of a keyboard
+can reset the LEDs too. A kernel without `CONFIG_INPUT_LEDS` has no locks.

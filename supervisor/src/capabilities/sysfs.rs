@@ -23,9 +23,11 @@ pub fn read_parent(proc_root: &Path, pid: u32) -> Option<u32> {
     status.lines().find_map(|line| line.strip_prefix("PPid:"))?.trim().parse().ok()
 }
 
-/// A udev watch on `subsystem`, readable on its uevents.
-pub(crate) fn udev_watch(subsystem: &str) -> std::io::Result<tokio::io::unix::AsyncFd<udev::MonitorSocket>> {
-    let socket = udev::MonitorBuilder::new()?.match_subsystem(subsystem)?.listen()?;
+/// A udev watch on `subsystems`, readable on their uevents.
+pub(crate) fn udev_watch(subsystems: &[&str]) -> std::io::Result<tokio::io::unix::AsyncFd<udev::MonitorSocket>> {
+    let builder = udev::MonitorBuilder::new()?;
+    let socket =
+        subsystems.iter().try_fold(builder, |builder, subsystem| builder.match_subsystem(subsystem))?.listen()?;
     // SAFETY: the AsyncFd owns the socket, so its fd stays open and unchanged until the AsyncFd drops.
     Ok(unsafe { tokio::io::unix::AsyncFd::register(socket) }?)
 }

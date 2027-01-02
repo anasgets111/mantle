@@ -21,7 +21,7 @@ inotify = "0.11.5"
 lewton = "0.10.2"
 libc.workspace = true
 niri-ipc = "26.12.0"
-nix = { workspace = true, features = ["fs", "ioctl", "process", "signal", "time", "user"] }
+nix = { workspace = true, features = ["fs", "process", "signal", "time", "user"] }
 nonstick = "0.1.2"
 pipewire = "0.10.1"
 png.workspace = true

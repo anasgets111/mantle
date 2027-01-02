@@ -7,6 +7,14 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+### Changed
+
+- **`mantle.keyboard`** no longer suggests joining the `input` group, which lets every program you run read all you type. Without it the lock keys work the same, up to 250 ms late. A kernel built without `CONFIG_INPUT_LEDS` now shows no locks, even with the group ([gotchas](capabilities/keyboard.md#gotchas)).
+
+### Fixed
+
+- **`mantle.keyboard`**: `caps_lock`, `num_lock` and `scroll_lock` no longer change when a keyboard is added or removed beside another one. A "Num Lock" popup could appear every hour with RustDesk installed, which keeps replacing a virtual keyboard. In the `input` group, they no longer freeze under a key remapper such as kanata ([backend](capabilities/keyboard.md#backend)).
+
 ## 0.24.0 - 2027-01-02
 
 **Happy 2027!** Mantle had its first release in October and its 55th on New Year's Eve. The first one of this year is about the bad days.
