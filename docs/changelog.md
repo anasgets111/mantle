@@ -7,13 +7,15 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+With RustDesk installed, a "Num Lock" popup could appear about every hour with nobody near the keyboard. Now it no longer does. No config needs an edit.
+
 ### Changed
 
 - **`mantle.keyboard`** no longer suggests joining the `input` group, which lets every program you run read all you type. Without it the lock keys work the same, up to 250 ms late. A kernel built without `CONFIG_INPUT_LEDS` now shows no locks, even with the group ([gotchas](capabilities/keyboard.md#gotchas)).
 
 ### Fixed
 
-- **`mantle.keyboard`**: `caps_lock`, `num_lock` and `scroll_lock` no longer change when a keyboard is added or removed beside another one. A "Num Lock" popup could appear every hour with RustDesk installed, which keeps replacing a virtual keyboard. In the `input` group, they no longer freeze under a key remapper such as kanata ([backend](capabilities/keyboard.md#backend)).
+- **`mantle.keyboard`**: plugging in a second keyboard, or a program adding a virtual one as RustDesk does, no longer changes `caps_lock`, `num_lock` or `scroll_lock`. For users in the `input` group, the locks no longer freeze under a key remapper such as kanata ([backend](capabilities/keyboard.md#backend)).
 
 ## 0.24.0 - 2027-01-02
 

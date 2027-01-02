@@ -13,12 +13,17 @@ use shared::state::keyboard::KeyboardState;
 use shared::{debug, error};
 use tokio::io::unix::AsyncFd;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::time::Instant;
 
-use super::super::{read_parsed, udev_watch};
+use super::super::{read_attr, read_parsed, udev_watch};
 use crate::task::AbortOnDrop;
 
-/// How often the LEDs are read, and how long they must hold still after an input device came or went.
+/// How often the LEDs are read, and how long they must hold still after a keyboard came or went.
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+/// How long after a wake the LEDs are read. The kernel turns a keyboard's LEDs off just before it removes
+/// them, and says so on its event node.
+const WAKE_DELAY: Duration = Duration::from_millis(10);
 
 /// Where the kernel lists LEDs, input devices and event nodes.
 struct Roots {
@@ -83,13 +88,20 @@ fn read_inputs(inputs_root: &Path) -> Vec<u64> {
     inputs
 }
 
+/// Whether an input device has LEDs, lock LEDs or not: what makes the kernel reset every keyboard's.
+fn has_leds(inputs_root: &Path, id: u64) -> bool {
+    const EV_LED_BIT: u64 = 1 << EV_LED;
+    let events = read_attr(&inputs_root.join(format!("input{id}/capabilities")), "ev");
+    events.and_then(|bits| u64::from_str_radix(&bits, 16).ok()).is_some_and(|bits| bits & EV_LED_BIT != 0)
+}
+
 struct Keyboards {
     roots: Roots,
     /// Oldest first.
     known: Vec<Keyboard>,
     inputs: Vec<u64>,
-    /// An input device came or went and the LEDs have not held still since.
-    unsettled: bool,
+    /// Set after a keyboard came or went, until the LEDs held still: when they last changed.
+    unsettled: Option<Instant>,
 }
 
 impl Keyboards {
@@ -101,11 +113,10 @@ impl Keyboards {
             store_locks(state, *locks);
         }
         let known = now.into_iter().map(|(id, locks)| Keyboard { id, locks, settled: true, stream: None }).collect();
-        Self { known, inputs: read_inputs(&roots.inputs), unsettled: false, roots }
+        Self { known, inputs: read_inputs(&roots.inputs), unsettled: None, roots }
     }
 
-    /// Reads every keyboard again and publishes what changed. Whether a lock did. `quiet` is a look
-    /// that nothing but the poll interval caused.
+    /// Reads every keyboard again and publishes what changed. Whether a lock did.
     ///
     /// A lock changes when any keyboard's LED does: a compositor writes a change to all of them, and
     /// one whose LED was wrong already stays silent.
@@ -114,15 +125,15 @@ impl Keyboards {
     /// console's locks (`kbd_start` in `drivers/tty/vt/keyboard.c`), and the compositor then corrects at
     /// most the new one. So until the LEDs held still, the locks stay as they were. Only with no
     /// keyboard left from before do the LEDs say what the locks are now.
-    fn look(&mut self, state: &Mutex<KeyboardState>, quiet: bool) -> bool {
+    fn look(&mut self, state: &Mutex<KeyboardState>, at: Instant) -> bool {
         // In this order: the kernel lists a device before it touches the LEDs, so a look that reads
         // them changed also sees why.
         let now = read_keyboards(&self.roots.leds);
         let inputs = read_inputs(&self.roots.inputs);
         let same_keyboards = now.iter().map(|(id, _)| id).eq(self.known.iter().map(|keyboard| &keyboard.id));
-        let plugged = inputs != self.inputs || !same_keyboards;
+        let added = inputs.iter().filter(|id| !self.inputs.contains(id));
+        let plugged = !same_keyboards || added.into_iter().any(|id| has_leds(&self.roots.inputs, *id));
         self.inputs = inputs;
-        self.unsettled |= plugged;
 
         let mut before = std::mem::take(&mut self.known);
         let mut moved = Vec::new();
@@ -132,6 +143,8 @@ impl Keyboards {
                     let keyboard = before.swap_remove(at);
                     let was = keyboard.locks;
                     moved.push(std::array::from_fn(|i| locks[i].filter(|on| was[i].is_some_and(|was| was != *on))));
+                    // An LED that cannot be read keeps its last state, to compare the next read with.
+                    let locks = std::array::from_fn(|i| locks[i].or(was[i]));
                     Keyboard { locks, ..keyboard }
                 }
                 None => Keyboard { id, locks, settled: false, stream: None },
@@ -139,19 +152,26 @@ impl Keyboards {
             self.known.push(keyboard);
         }
 
+        let still = !plugged && moved.iter().all(|locks: &Locks| *locks == [None; 3]);
         let mut changed = false;
-        if !self.unsettled {
-            for locks in moved {
-                changed |= store_locks(state, locks);
-            }
-        } else if quiet && !plugged && moved.iter().all(|locks: &Locks| *locks == [None; 3]) {
-            self.unsettled = false;
-            if !self.known.iter().any(|keyboard| keyboard.settled) {
-                for keyboard in &self.known {
-                    changed |= store_locks(state, keyboard.locks);
+        match self.unsettled {
+            None if !plugged => {
+                for locks in moved {
+                    changed |= store_locks(state, locks);
                 }
             }
-            self.known.iter_mut().for_each(|keyboard| keyboard.settled = true);
+            Some(since) if still => {
+                if at.duration_since(since) >= POLL_INTERVAL {
+                    self.unsettled = None;
+                    if !self.known.iter().any(|keyboard| keyboard.settled) {
+                        for keyboard in &self.known {
+                            changed |= store_locks(state, keyboard.locks);
+                        }
+                    }
+                    self.known.iter_mut().for_each(|keyboard| keyboard.settled = true);
+                }
+            }
+            _ => self.unsettled = Some(at),
         }
         changed
     }
@@ -266,19 +286,23 @@ async fn follow(
     events: &UnboundedSender<()>,
     (wake, mut woken): (UnboundedSender<()>, UnboundedReceiver<()>),
 ) {
-    let mut quiet = false;
+    let mut polled = false;
     loop {
-        if keyboards.look(state, quiet) && events.send(()).is_err() {
+        if keyboards.look(state, Instant::now()) && events.send(()).is_err() {
             return;
         }
         // Only after a wake, so a node this user may not open is not tried on every poll. A change
         // between the look and the open woke nobody, so look again.
-        if !quiet && keyboards.open_streams(&wake) {
+        if !polled && keyboards.open_streams(&wake) {
             continue;
         }
-        let poll = keyboards.unsettled || !keyboards.known.is_empty();
-        quiet = tokio::select! {
-            _ = woken.recv() => false,
+        let poll = keyboards.unsettled.is_some() || !keyboards.known.is_empty();
+        polled = tokio::select! {
+            _ = woken.recv() => {
+                tokio::time::sleep(WAKE_DELAY).await;
+                while woken.try_recv().is_ok() {}
+                false
+            }
             () = tokio::time::sleep(POLL_INTERVAL), if poll => true,
         };
     }
@@ -314,9 +338,16 @@ mod tests {
         }
     }
 
+    /// Adds `input<id>` with the event types `ev`, before any LED.
+    fn add_input(root: &Path, id: u64, ev: &str) {
+        let capabilities = root.join(format!("input{id}/capabilities"));
+        std::fs::create_dir_all(&capabilities).unwrap();
+        std::fs::write(capabilities.join("ev"), format!("{ev}\n")).unwrap();
+    }
+
     /// Adds `input<id>` as the kernel does: every keyboard's LEDs go to the text console's locks, off.
     fn plug(root: &Path, id: u64) {
-        std::fs::create_dir(root.join(format!("input{id}"))).unwrap();
+        add_input(root, id, "120013");
         for (other, _) in read_keyboards(root) {
             set(root, other, OFF);
         }
@@ -327,7 +358,7 @@ mod tests {
         for function in LEDS {
             std::fs::remove_dir_all(root.join(format!("input{id}::{function}"))).unwrap();
         }
-        std::fs::remove_dir(root.join(format!("input{id}"))).unwrap();
+        std::fs::remove_dir_all(root.join(format!("input{id}"))).unwrap();
     }
 
     /// One directory as all three [`Roots`], and what was published from it.
@@ -335,6 +366,7 @@ mod tests {
         root: tempfile::TempDir,
         state: Mutex<KeyboardState>,
         keyboards: Keyboards,
+        now: Instant,
     }
 
     impl Desk {
@@ -347,16 +379,17 @@ mod tests {
             let state = Mutex::default();
             let path = || root.path().to_path_buf();
             let keyboards = Keyboards::new(Roots { leds: path(), inputs: path(), nodes: path() }, &state);
-            Self { root, state, keyboards }
+            Self { root, state, keyboards, now: Instant::now() }
         }
 
         fn set(&self, id: u64, locks: Locks) {
             set(self.root.path(), id, locks);
         }
 
-        /// Whether a look published a change, and the locks after it.
-        fn look(&mut self, quiet: bool) -> (bool, Locks) {
-            (self.keyboards.look(&self.state, quiet), self.locks())
+        /// Whether a look at once, or after the poll interval, published a change, and the locks after it.
+        fn look(&mut self, polled: bool) -> (bool, Locks) {
+            self.now += if polled { POLL_INTERVAL } else { Duration::ZERO };
+            (self.keyboards.look(&self.state, self.now), self.locks())
         }
 
         fn locks(&self) -> Locks {
@@ -388,7 +421,7 @@ mod tests {
     #[test]
     fn leds_reset_for_a_keyboard_whose_own_are_not_there_yet_change_no_lock() {
         let mut desk = Desk::new(&[(4, NUM)]);
-        std::fs::create_dir(desk.root.path().join("input5")).unwrap();
+        add_input(desk.root.path(), 5, "120013");
         desk.set(4, OFF);
         assert_eq!(desk.look(false), (false, NUM));
         desk.set(5, OFF);
@@ -421,6 +454,33 @@ mod tests {
         // The kernel removes a keyboard's LEDs one by one, and the device last.
         std::fs::remove_dir_all(desk.root.path().join("input4::numlock")).unwrap();
         assert_eq!(desk.look(false), (false, BOTH));
+        desk.set(4, CAPS);
+        assert_eq!(desk.look(false), (true, CAPS), "an LED that reads again is compared with its last state");
+    }
+
+    #[test]
+    fn a_press_counts_while_devices_without_leds_come_and_go() {
+        let mut desk = Desk::new(&[(4, OFF)]);
+        add_input(desk.root.path(), 5, "17");
+        assert_eq!(desk.look(false), (false, OFF));
+        desk.set(4, CAPS);
+        assert_eq!(desk.look(false), (true, CAPS), "a mouse was plugged in");
+        std::fs::remove_dir_all(desk.root.path().join("input5")).unwrap();
+        desk.set(4, OFF);
+        assert_eq!(desk.look(false), (true, OFF), "and out");
+    }
+
+    #[test]
+    fn looks_that_see_nothing_new_do_not_put_off_settling() {
+        let mut desk = Desk::new(&[(4, OFF)]);
+        plug(desk.root.path(), 5);
+        desk.look(false);
+        for _ in 0..5 {
+            desk.now += POLL_INTERVAL / 5;
+            desk.look(false);
+        }
+        desk.set(4, CAPS);
+        assert_eq!(desk.look(false), (true, CAPS));
     }
 
     fn input_event(type_: u16, code: u16) -> [u8; INPUT_EVENT_SIZE] {
@@ -465,6 +525,16 @@ mod tests {
             plug(root, 25);
             wake.send(()).unwrap();
             io::Write::write_all(&mut node, &input_event(EV_LED, 0)).unwrap();
+            tokio::time::sleep(POLL_INTERVAL * 4).await;
+            assert!(published.try_recv().is_err(), "nobody pressed Num Lock");
+
+            // Going, the kernel turns the LED off before it removes it.
+            set(root, 25, NUM);
+            tokio::time::sleep(POLL_INTERVAL * 2).await;
+            set(root, 25, OFF);
+            wake.send(()).unwrap();
+            tokio::time::sleep(WAKE_DELAY / 2).await;
+            unplug(root, 25);
             tokio::time::sleep(POLL_INTERVAL * 4).await;
             assert!(published.try_recv().is_err(), "nobody pressed Num Lock");
         };
