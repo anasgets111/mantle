@@ -7,39 +7,49 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+**Happy 2027!** Mantle had its first release in October and its 55th on New Year's Eve. The first one of this year is about the bad days.
+
+You lock the screen and walk away. While you are gone the shell's main process crashes, and you come back to a locked screen with no password field. Until now, your way back in was a text console or the power button.
+
+Now the shell restarts itself in about a second, still locked, and your password works. Save a broken config and the old shell runs on as if you hadn't saved. Log in while the login service hangs and your bar comes up anyway.
+
+Two things can need an edit: Lua is now 5.5, and `process.run` and `process.capture` changed for configs that track whether their program is running. Restart the shell after you update, or the old version keeps running.
+
+Thank you for running Mantle, and have a good year.
+
 ### Breaking
 
-- **Lua 5.5** replaces 5.4, which gets no more releases ([the VM](guide/runtime.md#the-vm)). Set `runtime.version` to `Lua 5.5` in an existing `.luarc.json`. **Edit** what your config uses:
+- **Lua 5.5** replaces 5.4, which gets no more releases ([the VM](guide/runtime.md#the-vm)). Set `runtime.version` to `Lua 5.5` in an existing `.luarc.json`; lua-language-server knows it from 3.16. **Edit** what your config uses:
   - Assigning to a `for` loop's first variable is a syntax error. Copy it to a `local` first.
   - A float turned into text shows up to 17 digits: `0.1 + 0.2` reads `0.30000000000000004`, not `0.3`. Format it, as in `string.format("%.14g", x)`.
   - `math.pow`, `log10`, `atan2`, `cosh`, `sinh` and `tanh` are gone. Write `x ^ y`, `math.log(x, 10)` and `math.atan(y, x)`; build the other three from `math.exp`.
+  - `utf8.offset` also returns where the character ends, so `s:sub(utf8.offset(s, n))` gives one character, not the rest of the text. Write `s:sub((utf8.offset(s, n)))`.
   - `<=` on a table no longer falls back to `__lt`. Define `__le`.
   - `collectgarbage("setpause")` and `("setstepmul")` raise. Remove them: Mantle now collects between frames.
-- **`process.run`**: on a save, the old program's `on_exit(nil)` now runs after the new `shell.lua` has loaded, not before, and programs started at the top level spawn once the reload applies ([lifetime](guide/processes.md#processrun)). **Edit:** in a top level that starts a program, drop a check such as `if not running then process.run(...) end` and start it every time, or nothing runs after a save. If its `on_exit` clears a flag or a handle, let only the current program do so, or the old one clears what the new one set ([pattern](guide/processes.md#know-whether-a-program-is-running)). The log names a top-level program that a save ended and did not start again.
+- **`process.run`** and `process.capture`: when a save replaces a program, the old one's `on_exit(nil)` or `on_done` now runs after the new `shell.lua` has loaded, not before. **Edit:** if `shell.lua` starts the program as it loads, start it every time, without an `if not running` check, or nothing runs after a save. If the callback clears a flag or a handle, let only the current program clear it ([pattern](guide/processes.md#know-whether-a-program-is-running)).
 
 ### Added
 
-- **`mantle.windows`** on niri 26.12: `:set_fullscreen` and `:set_maximized` work, so a taskbar or dock can make any window fullscreen or maximize it. On niri before, both did nothing ([backends](capabilities/windows.md#backend)).
-- **`mantle.privacy`** on niri lists recorders that capture through the compositor, such as `wf-recorder`, in `screencast_users`, so your recording indicator lights up for them too. Window previews drawn by Mantle are left out ([privacy](capabilities/privacy.md#backend)).
+- **`mantle.windows`** on niri 26.12: a taskbar or dock can make any window fullscreen or maximize it, with `:set_fullscreen` and `:set_maximized`. On niri both did nothing before ([backends](capabilities/windows.md#backend)).
+- **`mantle.privacy`** on niri: your recording indicator lights up for `wf-recorder` and others that capture through the compositor. They are in `screencast_users` ([privacy](capabilities/privacy.md#backend)).
 
 ### Changed
 
-- **`mantle check`** lays the config out a fifth time with every optional field absent, so `battery.time_to_full + 1` without a `nil` check fails there instead of on your screen. It also warns when you read a `persistent_table` key that nearly spells a declared one, such as `colr` for `color` ([what check covers](guide/cli.md#what-check-covers)).
-- **`:map`** keeps the type its function returns in the Lua stubs, so the editor flags a mistake in a second `:map` too ([derived signals](guide/signals.md#derived-signals)).
+- **`mantle check`** finds two mistakes that used to wait for your screen. `battery.time_to_full + 1` fails the check, because that field is absent when there is no estimate, and reading `colr` from a `persistent_table` that declares `color` gets a warning ([what check covers](guide/cli.md#what-check-covers)).
+- **`:map`** tells your editor what type it returns, so a mistake in a second `:map` is underlined too ([derived signals](guide/signals.md#derived-signals)).
 
 ### Fixed
 
-- **A broken save** leaves the shell on screen fully working: its timers, actions, handlers and `process.run` programs carry on until a save that works replaces them, where `mantle call` used to fail and clocks driven by an `interval` stopped. Nothing the broken config asked for happens either: no program starts, no file is written, no setting changes ([reload](guide/runtime.md#evaluation-reload-and-generations)).
-- **A save the scene refuses** no longer leaves parts of the shell on screen showing old values after later changes.
-- **Theme switches on niri 26.12**, between dark and light or to another GTK theme, no longer flash the old colours when you go to a hidden workspace, unless an app takes over a second to restyle ([appearance](capabilities/appearance.md#backend)).
-- **Held keys on niri 26.12** repeat in text and password fields again, where a held letter typed once. `on_key` gets the letter in `key.text` on each repeat ([key handlers](guide/input.md#key-handlers)).
-- **niri 26.12** no longer fills the log with `skipped a niri event` warnings when you turn the touchpad on or off or record the screen.
-- **Starting the shell** no longer waits for logind: with logind stuck, no bar or lock screen came up for up to 50 seconds. A `loginctl lock-session` sent meanwhile locks once logind answers ([lock](capabilities/lock.md)).
-- **Saving a config** that keeps large tables shows the new version sooner. `__gc` functions of the version it replaces may now run after the new one is on screen ([the VM](guide/runtime.md#the-vm)).
-- **Animations** are less likely to skip a frame about a second after a window closes or a config reloads, in configs that keep a lot of data in Lua ([the VM](guide/runtime.md#the-vm)).
-- **`on_drag`**: a card or splitter that moves under its own drag no longer jumps ahead of a fast mouse. When several moves landed before the next layout, each was measured from the old place, so adding them up counted the same pixels twice. Now they arrive as one `"move"` at the newest position, and `velocity` still counts them all ([pointer](guide/input.md#pointer)).
-- **`geometry`** and `elided`: a card that grew while something on it animated showed one frame placed from its old size. Now what reads the measurement is laid out again before that frame. If the card's own size is tweened, its readers still wait for the tween to end ([geometry](guide/signals.md#geometry-read-a-nodes-laid-out-rect)).
-- **The shell** no longer vanishes for good after an internal error, or leaves a locked screen with no password field. It is back in about a second, still locked if it was, and stops the programs it had started first ([after a panic](guide/runtime.md#after-a-panic)).
+- **A crash** of the shell's main process no longer leaves you with an empty desktop, or a locked screen with no password field. The shell is back in about a second, still locked if it was. It stops the programs it was running, a screen recording included, then starts those your config starts as it loads. A crash inside a system library can still end it ([after a panic](guide/runtime.md#after-a-panic)).
+- **A broken save** leaves the shell on screen fully working until you save one that loads. Before, clocks driven by an `interval` stopped and `mantle call` failed. Nothing the broken config asked for happens: no program starts, no file is written, no setting changes ([reload](guide/runtime.md#evaluation-reload-and-generations)).
+- **Starting the shell** no longer waits for logind. With logind stuck, there was no bar and no lock screen for up to 50 seconds. A `loginctl lock-session` sent meanwhile locks once logind answers ([lock](capabilities/lock.md)).
+- **D-Bus**: where the system runs dbus-broker, as Arch and Fedora do, another program could end one of the shell's D-Bus connections with a single message. What the shell read there, such as battery or Wi-Fi, stood still until you restarted it ([RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html)).
+- **`on_drag`**: a card or splitter stays under a fast mouse instead of running ahead of it. Moves that land between two layouts now arrive as one `"move"` at the newest position, and `velocity` still counts them all ([pointer](guide/input.md#pointer)).
+- **`geometry`** and `elided`: what sits beside a growing card no longer spends one frame in its old place. If the card's own size is tweened, its readers still wait for the tween to end ([geometry](guide/signals.md#geometry-read-a-nodes-laid-out-rect)).
+- **Configs that keep a lot of data in Lua** show a save sooner, and their animations are less likely to skip a frame about a second after a window closes or a config reloads. `__gc` functions of the old version may now run after the new one is on screen ([the VM](guide/runtime.md#the-vm)).
+- **Held keys on niri 26.12** repeat in text and password fields again, where a held letter typed once. `on_key` gets the letter in `key.text` on each repeat. On every compositor, pressing Shift or another modifier no longer stops a held key ([key handlers](guide/input.md#key-handlers)).
+- **Theme switches on niri 26.12** no longer flash the old colours when you go to a hidden workspace, unless an app takes over a second to restyle ([appearance](capabilities/appearance.md#backend)).
+- **The log on niri 26.12** no longer fills with `skipped a niri event` when you turn the touchpad on or off or record the screen.
 
 ## 0.23.1 - 2026-12-31
 

@@ -12,7 +12,8 @@ and the change to make. It is also the GitHub release notes, where links out of 
 
 First merge `Unreleased` entries on one API, move the biggest up, and open the section with two
 sentences. The first is a hook: a moment the reader knows, told plainly, and what happens now instead.
-The second says which configs need an edit. Entries read the same way: a real situation before a field name's
+The second says which configs need an edit. A release with one theme may open with a short story instead:
+the moment, what happens now, then the edits. Entries read the same way: a real situation before a field name's
 definition, and no filler.
 
 `just tag-release X.Y.Z` sets the version, runs `just stubs`, dates the changelog's `Unreleased`,
