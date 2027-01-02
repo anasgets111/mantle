@@ -7,6 +7,8 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+## 0.24.0 - 2027-01-02
+
 **Happy 2027!** Mantle had its first release in October and its 55th on New Year's Eve. The first one of this year is about the bad days.
 
 You lock the screen and walk away. While you are gone the shell's main process crashes, and you come back to a locked screen with no password field. Until now, your way back in was a text console or the power button.
