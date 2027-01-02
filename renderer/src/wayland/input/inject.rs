@@ -450,7 +450,7 @@ mod tests {
 
     /// A key held as the keyboard moves here goes on repeating in the compositor, and may be a password's.
     #[test]
-    fn a_compositor_repeat_outlives_a_modifier_and_types_nothing_without_its_press() {
+    fn a_held_key_repeats_past_a_modifier_but_not_a_shortcut_or_a_lost_keyboard() {
         let (mut app, _dir, mut queue, mock) =
             App::test_app_with_wire(&field_with_on_key("on_change = function(t) log[#log + 1] = t end"));
         enter(&mut app, &mut queue, &mock, "bar@TEST");
@@ -463,6 +463,13 @@ mod tests {
         enter(&mut app, &mut queue, &mock, "bar@TEST");
         compositor_repeats(&mut app, &queue, key("a"));
         assert_eq!(app.lua_log(), ["", "a", "aa"]);
+
+        press(&mut app, &queue, key("a"));
+        app.held.ctrl = true;
+        press(&mut app, &queue, KeyEvent { raw_code: 47, ..key("v") });
+        app.held.ctrl = false;
+        compositor_repeats(&mut app, &queue, key("a"));
+        assert_eq!(app.lua_log(), ["", "a", "aa", "aaa"], "a shortcut the field takes ends the repeat");
     }
 
     /// Tab from a multiline field: a chord reaches `on_key` and moves nothing, plain and Shift+Tab move.

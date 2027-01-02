@@ -356,6 +356,7 @@ impl KeyboardHandler for App {
             let field_takes = self.secure_field_takes_keys()
                 || self.focus.text_field.as_ref().is_some_and(|field| self.text_field_takes_keys(field));
             if field_takes && let Some(action) = clipboard_chord(&event, self.secure_field_takes_keys()) {
+                self.repeating = None;
                 self.run_field_action(action, Some(serial));
                 return;
             }
