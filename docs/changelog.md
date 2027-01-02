@@ -7,11 +7,13 @@ version is 0.x, a minor release can break the Lua API. A `Breaking` entry needs 
 
 ## Unreleased
 
+## 0.24.1 - 2027-01-02
+
 With RustDesk installed, a "Num Lock" popup could appear about every hour with nobody near the keyboard. Now it no longer does. No config needs an edit.
 
 ### Changed
 
-- **`mantle.keyboard`** no longer suggests joining the `input` group, which lets every program you run read all you type. Without it the lock keys work the same, up to 250 ms late. A kernel built without `CONFIG_INPUT_LEDS` now shows no locks, even with the group ([gotchas](capabilities/keyboard.md#gotchas)).
+- **`mantle.keyboard`** no longer tells you to join the `input` group: it lets every program you run read all you type. Lock keys work without it, at most a quarter of a second late. Only on a custom kernel built without `CONFIG_INPUT_LEDS` do they now always read off ([gotchas](capabilities/keyboard.md#gotchas)).
 
 ### Fixed
 
